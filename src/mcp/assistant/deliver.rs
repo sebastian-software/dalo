@@ -21,12 +21,13 @@
 //! or changed fails the write (`assistant-target-changed`).
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use super::bundle::BundleFile;
 use super::receipt::{RECEIPT_FILE, Receipt};
 use super::target::{Folder, classify, classify_target};
+use crate::assistant_install::{self, InstallError, InstallStep};
 use crate::mcp::error::{Error, Result};
 
 /// The name prefix of a staging directory.
@@ -87,7 +88,7 @@ pub fn install(
         .tempdir_in(parent)
         .map_err(|error| Error::io("create directory", parent, &error))?;
     let stage = |name: &str, bytes: &[u8]| {
-        write_file(staging.path(), name, bytes).map_err(|error| {
+        assistant_install::write_file(staging.path(), name, bytes).map_err(|error| {
             if is_real_dir(staging.path()) {
                 Error::io("write", target.join(name), &error)
             } else {
@@ -108,24 +109,36 @@ pub fn install(
     seam(&Step::Commit).map_err(|error| Error::io("write", target, &error))?;
     verify_staging(staging.path(), &receipt, target)?;
     recheck(target, expected)?;
-    match expected {
-        Folder::Missing => {
-            fs::rename(staging.path(), target)
-                .map_err(|error| Error::io("rename", target, &error))?;
+    let aside = if matches!(expected, Folder::Missing) {
+        None
+    } else {
+        Some(Aside::new(parent, PREVIOUS_PREFIX)?)
+    };
+    let result = assistant_install::install(
+        staging.path(),
+        target,
+        aside.as_ref().map(|aside| aside.moved.as_path()),
+        |step| match step {
+            InstallStep::VerifyBackup(moved) => check_aside(moved, target, expected, seam),
+            InstallStep::Backup(from, to) => rename(from, to, target),
+            InstallStep::Publish(from, to) => {
+                if aside.is_some() {
+                    seam(&Step::Swap).map_err(|error| Error::io("rename", target, &error))?;
+                }
+                rename(from, to, target)
+            }
+            InstallStep::Restore(from, to) => restore_folder(from, to, seam),
+        },
+    );
+    match result {
+        Ok(()) => {
             let _ = staging.keep();
         }
-        _ => {
-            let aside = move_aside(target, parent, PREVIOUS_PREFIX)?;
-            let aside = verify_aside(aside, target, expected, seam)?;
-            let swapped = seam(&Step::Swap).and_then(|()| fs::rename(staging.path(), target));
-            if let Err(error) = swapped {
-                // Put the old folder back; it was verified as own.
-                restore(aside, target, seam)?;
-                return Err(Error::io("rename", target, &error));
-            }
-            let _ = staging.keep();
-            // Deletes the old folder; a failure leaves a leftover.
-            drop(aside);
+        Err(InstallError::Backup(error) | InstallError::Publish(error)) => return Err(error),
+        Err(InstallError::Restore { recovery, .. }) => {
+            let aside = aside.expect("rollback requires a backup");
+            let _ = aside.dir.keep();
+            return Err(recovery);
         }
     }
     sync_dir(parent);
@@ -142,7 +155,8 @@ pub fn remove(target: &Path, expected: &Folder, seam: Seam<'_>) -> Result<()> {
     let parent = parent_of(target)?;
     seam(&Step::Remove).map_err(|error| Error::io("remove", target, &error))?;
     recheck(target, expected)?;
-    let aside = move_aside(target, parent, REMOVING_PREFIX)?;
+    let aside = Aside::new(parent, REMOVING_PREFIX)?;
+    rename(target, &aside.moved, target)?;
     let aside = verify_aside(aside, target, expected, seam)?;
     sync_dir(parent);
     let path = aside.dir.path().to_path_buf();
@@ -213,83 +227,85 @@ struct Aside {
     moved: PathBuf,
 }
 
-/// Moves the folder into a fresh sibling temporary directory.
-fn move_aside(target: &Path, parent: &Path, prefix: &str) -> Result<Aside> {
-    let dir = tempfile::Builder::new()
-        .prefix(prefix)
-        .tempdir_in(parent)
-        .map_err(|error| Error::io("create directory", parent, &error))?;
-    let moved = dir.path().join(ASIDE_FOLDER);
-    fs::rename(target, &moved).map_err(|error| Error::io("rename", target, &error))?;
-    Ok(Aside { dir, moved })
+impl Aside {
+    fn new(parent: &Path, prefix: &str) -> Result<Self> {
+        let dir = tempfile::Builder::new()
+            .prefix(prefix)
+            .tempdir_in(parent)
+            .map_err(|error| Error::io("create directory", parent, &error))?;
+        let moved = dir.path().join(ASIDE_FOLDER);
+        Ok(Self { dir, moved })
+    }
 }
 
-/// Verifies the folder moved aside against what the target was classified
-/// as (it may have changed between the re-check and the move), and moves
-/// it back when it differs or the seam fails.
+fn rename(from: &Path, to: &Path, target: &Path) -> Result<()> {
+    assistant_install::rename_noreplace(from, to)
+        .map_err(|error| Error::io("rename", target, &error))
+}
+
+fn check_aside(moved: &Path, target: &Path, expected: &Folder, seam: Seam<'_>) -> Result<()> {
+    seam(&Step::Aside).map_err(|error| Error::io("rename", target, &error))?;
+    let now = classify_target(moved);
+    if now == *expected {
+        Ok(())
+    } else {
+        Err(changed(now, target))
+    }
+}
+
+/// Verify the moved folder before removing it. If it changed, restore it
+/// or retain the temporary directory and report its path.
 fn verify_aside(aside: Aside, target: &Path, expected: &Folder, seam: Seam<'_>) -> Result<Aside> {
-    let failure = match seam(&Step::Aside) {
-        Err(error) => Error::io("rename", target, &error),
-        Ok(()) => {
-            let now = classify_target(&aside.moved);
-            if now == *expected {
-                return Ok(aside);
-            }
-            changed(now, target)
+    if let Err(failure) = check_aside(&aside.moved, target, expected, seam) {
+        if let Err(recovery) = restore_folder(&aside.moved, target, seam) {
+            let _ = aside.dir.keep();
+            return Err(recovery);
         }
-    };
-    restore(aside, target, seam)?;
-    Err(failure)
+        return Err(failure);
+    }
+    Ok(aside)
 }
 
-/// Moves the folder aside back to `target`. When that fails (or something
-/// new is at `target`), the temporary directory is kept, and the error
-/// names the folder in it.
-fn restore(aside: Aside, target: &Path, seam: Seam<'_>) -> Result<()> {
-    let result = seam(&Step::Restore).and_then(|()| {
-        if fs::symlink_metadata(target).is_ok() {
-            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
-        }
-        fs::rename(&aside.moved, target)
-    });
-    match result {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            let kept = aside.dir.keep();
-            Err(Error::io("move back", kept.join(ASIDE_FOLDER), &error))
-        }
-    }
-}
-
-/// Writes the new file `name` (a relative path of `/`-separated parts)
-/// below `root` and syncs it. Missing directories between `root` and the
-/// file are created one by one; `root` itself never is, so a staging
-/// directory that vanished fails the write (`NotFound`) instead of being
-/// recreated, and an existing entry on the way must be a real directory.
-fn write_file(root: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
-    let mut dir = root.to_path_buf();
-    let mut parts: Vec<&str> = name.split('/').collect();
-    let file_name = parts.pop().unwrap_or_default();
-    for part in parts {
-        dir.push(part);
-        match fs::create_dir(&dir) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && is_real_dir(&dir) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    if !is_real_dir(root) {
-        return Err(io::ErrorKind::NotFound.into());
-    }
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dir.join(file_name))?;
-    file.write_all(bytes)?;
-    file.sync_all()
+fn restore_folder(from: &Path, to: &Path, seam: Seam<'_>) -> Result<()> {
+    seam(&Step::Restore)
+        .and_then(|()| assistant_install::rename_noreplace(from, to))
+        .map_err(|error| Error::io("move back", from, &error))
 }
 
 /// Syncs a directory after a rename; a failure only loses durability.
 fn sync_dir(dir: &Path) {
     let _ = fs::File::open(dir).and_then(|directory| directory.sync_all());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp::assistant::bundle::FILES;
+
+    #[test]
+    fn update_keeps_a_concurrently_created_empty_directory_and_the_previous_bundle() {
+        let skills = tempfile::tempdir().unwrap();
+        let target = skills.path().join("dalo-mcp");
+        install(&target, &Folder::Missing, FILES, &mut |_| Ok(())).unwrap();
+        let previous = classify_target(&target);
+        assert!(matches!(previous, Folder::Own(_)));
+
+        let error = install(&target, &previous, FILES, &mut |step| {
+            if *step == Step::Swap {
+                fs::create_dir(&target)?;
+            }
+            Ok(())
+        })
+        .unwrap_err();
+
+        let Error::Io {
+            operation, path, ..
+        } = error
+        else {
+            panic!("expected the recovery path");
+        };
+        assert_eq!(operation, "move back");
+        assert_eq!(classify_target(&path), previous);
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+    }
 }

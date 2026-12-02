@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::assistant_install::{self, InstallError, InstallStep};
 use crate::error::{DaloError, DaloResult};
 use crate::source::SourceKind;
 use crate::store::{self, StorePaths};
@@ -640,7 +641,6 @@ fn install_bundle_using(
     files: &[(&str, &str)],
     mut publish: impl FnMut(&Path, &Path) -> DaloResult<()>,
 ) -> DaloResult<AssistantInstallReport> {
-    store::read_config(paths)?;
     let config = store::read_config(paths)?;
     if !config.sources.iter().any(|source| {
         source.id == "local"
@@ -693,11 +693,7 @@ fn install_bundle_using(
     let prepare = (|| -> DaloResult<()> {
         fs::create_dir(&staging)?;
         for (relative, content) in files {
-            let path = staging.join(relative);
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(path, content)?;
+            assistant_install::write_file(&staging, relative, content.as_bytes())?;
         }
         store::write_toml_atomic(&staging.join(RECEIPT), &desired)?;
         if read_existing(&skill_path)? != previous {
@@ -713,51 +709,45 @@ fn install_bundle_using(
     }
 
     let backup = transaction.join("previous");
-    if previous.is_some() {
-        publish(&skill_path, &backup)?;
-    }
-    let replacement = (|| {
-        if previous.is_some() && read_existing(&backup)? != previous {
-            return Err(blocked(
-                "the previous assistant changed before replacement; preserving those changes",
-            ));
+    let result = assistant_install::install(
+        &staging,
+        &skill_path,
+        previous.as_ref().map(|_| backup.as_path()),
+        |step| match step {
+            InstallStep::VerifyBackup(moved) => {
+                if read_existing(moved)? != previous {
+                    return Err(blocked(
+                        "the previous assistant changed before replacement; preserving those changes",
+                    ));
+                }
+                Ok(())
+            }
+            InstallStep::Backup(from, to)
+            | InstallStep::Publish(from, to)
+            | InstallStep::Restore(from, to) => publish(from, to),
+        },
+    );
+    match result {
+        Err(InstallError::Backup(error)) => Err(error),
+        Err(InstallError::Restore { failure, recovery }) => Err(blocked(format!(
+            "assistant installation failed: {failure}; recovery could not restore `{}`: {recovery}; the previous bundle remains at `{}`",
+            skill_path.display(),
+            backup.display()
+        ))),
+        Err(InstallError::Publish(error)) => {
+            fs::remove_dir_all(&transaction)?;
+            Err(error)
         }
-        publish(&staging, &skill_path)
-    })();
-    if let Err(error) = replacement {
-        if previous.is_some()
-            && let Err(recovery_error) = publish(&backup, &skill_path)
-        {
-            return Err(blocked(format!(
-                "assistant installation failed: {error}; recovery could not restore `{}`: {recovery_error}; the previous bundle remains at `{}`",
-                skill_path.display(),
-                backup.display()
-            )));
+        Ok(()) => {
+            fs::remove_dir_all(&transaction)?;
+            Ok(report)
         }
-        fs::remove_dir_all(&transaction)?;
-        return Err(error);
     }
-    fs::remove_dir_all(&transaction)?;
-    Ok(report)
 }
 
 fn publish(from: &Path, to: &Path) -> DaloResult<()> {
-    // An existence check followed by rename would still overwrite an empty
-    // directory created concurrently. The OS must enforce no replacement.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        use rustix::fs::{CWD, RenameFlags, renameat_with};
-        renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(std::io::Error::from)?;
-        Ok(())
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        Err(blocked(format!(
-            "safe assistant publication from `{}` to `{}` requires Linux or macOS",
-            from.display(),
-            to.display()
-        )))
-    }
+    assistant_install::rename_noreplace(from, to)?;
+    Ok(())
 }
 
 fn read_existing(path: &Path) -> DaloResult<Option<BundleReceipt>> {

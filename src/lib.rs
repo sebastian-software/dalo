@@ -28,6 +28,7 @@ pub mod adopt;
 pub mod agent;
 pub mod approval;
 pub mod assistant;
+mod assistant_install;
 pub mod audit;
 pub mod autosync;
 pub mod binary;
