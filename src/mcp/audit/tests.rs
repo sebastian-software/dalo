@@ -773,23 +773,16 @@ fn execution_env_names_the_variable_only() {
     assert_eq!(findings_hash(&a), findings_hash(&b));
 }
 
-/// The reference documents every rule id and every deny-listed name.
 #[test]
-fn reference_documents_the_rules_and_the_env_deny_list() {
-    let reference =
-        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mcp/reference.md"))
-            .unwrap();
-    for rule in AuditRule::ALL {
-        assert!(
-            reference.contains(&format!("| `{}` |", rule.as_str())),
-            "the audit rule table lacks `{}`",
-            rule.as_str()
-        );
-    }
-    for entry in env::documented() {
-        assert!(
-            reference.contains(&format!("`{entry}`")),
-            "the reference does not list `{entry}`"
-        );
-    }
+fn audit_rules_and_env_deny_list_match_the_contract() {
+    let contract: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/mcp/fixtures/json-contract.json"
+    )))
+    .expect("valid MCP JSON contract fixture");
+    assert_eq!(
+        contract["audit_rules"],
+        serde_json::json!(AuditRule::ALL.map(AuditRule::as_str))
+    );
+    assert_eq!(contract["audit_env"], serde_json::json!(env::documented()));
 }

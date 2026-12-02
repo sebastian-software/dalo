@@ -1117,45 +1117,22 @@ impl Error {
 mod tests {
     use super::*;
 
-    const REFERENCE: &str = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/mcp/reference.md"
-    ));
-
-    /// Parses the error-code table of `docs/reference.md`: rows of the form
-    /// `` | `code` | exit | ... | ``.
-    fn documented_codes() -> Vec<(String, u8)> {
-        let section = REFERENCE
-            .split("<!-- error-codes:start -->")
-            .nth(1)
-            .and_then(|rest| rest.split("<!-- error-codes:end -->").next())
-            .expect("docs/reference.md has an error-code table");
-        section
-            .lines()
-            .filter_map(|line| {
-                let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-                let code = cells.get(1)?.strip_prefix('`')?.strip_suffix('`')?;
-                let exit = cells.get(2)?.parse().ok()?;
-                Some((code.to_owned(), exit))
-            })
-            .collect()
-    }
-
     #[test]
-    fn every_variant_matches_the_documented_table() {
-        let documented = documented_codes();
+    fn every_variant_matches_the_error_contract() {
+        let contract: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/mcp/fixtures/json-contract.json"
+        )))
+        .expect("valid MCP JSON contract fixture");
+        let exits = contract["error_exits"].as_object().unwrap();
         let samples = Error::samples();
-        assert_eq!(
-            documented.len(),
-            samples.len(),
-            "the documented table and the enum differ in size"
-        );
-        for sample in &samples {
-            assert!(
-                documented.contains(&(sample.code().to_owned(), sample.exit_code())),
-                "`{}` with exit {} is not documented",
-                sample.code(),
-                sample.exit_code()
+        assert_eq!(exits.len(), samples.len(), "error contract size");
+        for sample in samples {
+            assert_eq!(
+                exits.get(sample.code()).and_then(serde_json::Value::as_u64),
+                Some(u64::from(sample.exit_code())),
+                "exit for `{}`",
+                sample.code()
             );
             assert!(!sample.hint().is_empty());
         }
