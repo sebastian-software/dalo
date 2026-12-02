@@ -34,11 +34,11 @@ fn codex_config() -> String {
          default_tools_approval_mode = \"approve\"\n\n\
          [mcp_servers.environment]\ncommand = \"env-mcp\"\nexperimental_environment = \"remote\"\n\
          tools.web.approval_mode = \"prompt\"\n\n\
-         [mcp_servers.badname]\ncommand = \"bad-mcp\"\n\n\
+         [mcp_servers.badname]\ncommand = \"badalo-mcp\"\n\n\
          [mcp_servers.badname.tools.\"CANARY tool\"]\napproval_mode = \"approve\"\n\n\
          [mcp_servers.limit]\ncommand = \"limit-mcp\"\n\n\
          [mcp_servers.limit.tools.web]\napproval_mode = \"auto\"\noutput_token_limit = 100\n\n\
-         [mcp_servers.nested]\ncommand = \"nested-mcp\"\n\n\
+         [mcp_servers.nested]\ncommand = \"nestedalo-mcp\"\n\n\
          [mcp_servers.nested.tools.web]\napproval_mode = \"auto\"\nCANARY_KEY = 1\n\n\
          [mcp_servers.badmode]\ncommand = \"mode-mcp\"\n\
          default_tools_approval_mode = \"ghp_CANARYabcdefghijklmnopqrstuvwxyz\"\n\n\

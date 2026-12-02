@@ -1,4 +1,4 @@
-//! CLI regressions ported from d-mcp 46505921b084081699eb9aac07eee96a402fab0e.
+//! CLI regression coverage for Dalo MCP.
 //! Internal hook tests and obsolete V1 compatibility are outside this CLI suite.
 
 use crate::common::{TestEnv, snapshot};

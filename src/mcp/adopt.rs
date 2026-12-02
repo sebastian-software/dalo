@@ -231,7 +231,7 @@ pub struct AdoptOptions<'a> {
     /// Set `transport.allow_insecure_http` for a non-loopback HTTP candidate;
     /// the adopted report includes the cleartext warning.
     pub allow_insecure_http: bool,
-    /// Looks up a variable of d-mcp's environment; `None` reads the process
+    /// Looks up a variable of dalo-mcp's environment; `None` reads the process
     /// environment. The values are compared in memory only.
     pub var: Option<VarLookup<'a>>,
 }
@@ -292,7 +292,7 @@ pub struct Adoption {
 pub struct Retry {
     /// The retained selectors in the requested order.
     pub entries: Vec<String>,
-    /// Exact arguments, starting with `d-mcp`; use the same cwd and environment.
+    /// Exact arguments, starting with `dalo-mcp`; use the same cwd and environment.
     pub argv: Vec<String>,
 }
 
@@ -331,7 +331,7 @@ pub(crate) struct Context<'a> {
 }
 
 impl Context<'_> {
-    /// Looks a variable up in d-mcp's environment.
+    /// Looks a variable up in dalo-mcp's environment.
     pub(crate) fn lookup(&self, name: &str) -> Option<std::ffi::OsString> {
         match self.options.var {
             Some(var) => var(name),

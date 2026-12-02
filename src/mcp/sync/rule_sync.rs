@@ -40,7 +40,7 @@
 //! verified, and removed before the entry is removed); no owned entry
 //! without its owned `deny` / `ask` (they are added before the entry step,
 //! and removed only after the entry's removal verified). One exception is
-//! outside d-mcp's control: when an update ends `lost` and the settings
+//! outside dalo-mcp's control: when an update ends `lost` and the settings
 //! file refuses the removal of its owned `allow`, that `allow` stays until
 //! the next sync, which re-adds the entry first (as `vanished`).
 //!

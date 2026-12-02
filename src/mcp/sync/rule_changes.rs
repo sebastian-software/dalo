@@ -324,14 +324,14 @@ pub(super) fn re_add_hint(server: &str) -> String {
 /// The entry notice part for a lost owned `allow` (per-rule drift).
 pub(super) fn drift_hint(server: &str) -> String {
     format!(
-        "a managed `allow` rule was removed outside d-mcp; run `dalo mcp sync --harness claude --take-over {server}` to restore it"
+        "a managed `allow` rule was removed outside dalo-mcp; run `dalo mcp sync --harness claude --take-over {server}` to restore it"
     )
 }
 
 /// The entry notice part for a rule-level collision.
 pub(super) fn collision_hint(server: &str) -> String {
     format!(
-        "an identical permission rule exists and is not managed by d-mcp; run `dalo mcp sync --harness claude --take-over {server}` to manage it"
+        "an identical permission rule exists and is not managed by dalo-mcp; run `dalo mcp sync --harness claude --take-over {server}` to manage it"
     )
 }
 

@@ -447,7 +447,7 @@ pub(crate) struct WriteOutcome {
     pub(crate) target: PathBuf,
     /// The result per rule, ordered by array and rule.
     pub(crate) rules: Vec<RuleOutcome>,
-    /// The arrays this write inserted, to record as inserted by d-mcp.
+    /// The arrays this write inserted, to record as inserted by dalo-mcp.
     pub(crate) inserted_arrays: BTreeSet<RuleArray>,
     /// The inserted arrays this write removed because they became empty.
     pub(crate) removed_arrays: BTreeSet<RuleArray>,

@@ -132,7 +132,7 @@ pub struct RecordMeta {
     pub policy_ownership: PolicyOwnership,
     /// A security revocation blocks reactivation until explicit release and re-adoption.
     pub revocation_blocked: bool,
-    /// Where `dalo mcp adopt` took the entry from; `None` for entries d-mcp
+    /// Where `dalo mcp adopt` took the entry from; `None` for entries dalo-mcp
     /// added or `sync --take-over` accepted.
     pub adopted_from: Option<AdoptedFrom>,
     /// The fields whose literals adoption replaced, sorted. Only with
@@ -264,7 +264,7 @@ pub fn settle(record: &Record, actual: Option<&str>) -> (Option<Record>, Settled
         Some(previous) => (Some(with(previous)), Settled::Reverted),
         // An Add of a new entry that did not take effect drops the record:
         // an absent entry is added again, and a same-name entry with other
-        // content was not written by d-mcp, so it is reported as a
+        // content was not written by dalo-mcp, so it is reported as a
         // Collision, never owned.
         None => (None, Settled::Dropped),
     }
@@ -469,7 +469,7 @@ fn parse_replaced(entry: &Entry, field: &str) -> Parse<Vec<ReplacedField>> {
             var: var.to_owned(),
         });
     }
-    // Written sorted and non-empty; anything else is not d-mcp's.
+    // Written sorted and non-empty; anything else is not dalo-mcp's.
     if replaced.is_empty() || !replaced.is_sorted() {
         return corrupt(&field, entry.value_offset());
     }

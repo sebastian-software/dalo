@@ -1,22 +1,22 @@
 #!/bin/sh
-# A fake `codex` for d-mcp's tests. The behaviour comes from the file
+# A fake `codex` for dalo-mcp's tests. The behaviour comes from the file
 # `$CODEX_HOME/fake-codex-mode` (default `list`), and every call is recorded
 # in `$CODEX_HOME/fake-codex.log` (its working directory in
 # `$CODEX_HOME/fake-codex-cwd.log`), so tests need no environment variables.
 # The CANARY strings stand for foreign secrets: none of them may ever reach
-# d-mcp's output or store. It also echoes its arguments to stderr, which
-# d-mcp must drain and drop.
+# dalo-mcp's output or store. It also echoes its arguments to stderr, which
+# dalo-mcp must drain and drop.
 #
 # `--version` prints the verified version `codex-cli 0.165.0` (in the mode
 # `version-0.166.0` the other verified one, in the mode `version-mismatch`
 # an unverified one, in the mode `version-garbage` a canary, in the mode
 # `version-line` the first line of `$CODEX_HOME/fake-codex-version`), in
 # every mode.
-# d-mcp runs only `codex --version` and `codex mcp list --json`.
+# dalo-mcp runs only `codex --version` and `codex mcp list --json`.
 #
 # Like the fake `claude`, it refuses to run (exit 97) unless `$CODEX_HOME`
 # lies in a test root: a directory in the system temp directory that holds
-# the marker `.d-mcp-test-root`, one level up (`<root>/codex`) or two
+# the marker `.dalo-mcp-test-root`, one level up (`<root>/codex`) or two
 # (`$HOME/.codex` with `HOME=<root>/home`). So it never touches a real
 # Codex home.
 #
@@ -28,7 +28,7 @@ refuse() {
   echo "fake codex refuses to run: $1" >&2
   exit 97
 }
-# d-mcp must pass the resolved CODEX_HOME.
+# dalo-mcp must pass the resolved CODEX_HOME.
 [ -n "$CODEX_HOME" ] || refuse "CODEX_HOME is unset"
 temp=$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || refuse "no temp dir"
 # The resolved CODEX_HOME; when it does not exist, its resolved parent.
@@ -37,12 +37,12 @@ home=$(cd "$CODEX_HOME" 2>/dev/null && pwd -P) ||
   refuse "CODEX_HOME cannot be resolved"
 root=
 for candidate in "${home%/*}" "${home%/*/*}"; do
-  if [ -n "$candidate" ] && [ -f "$candidate/.d-mcp-test-root" ]; then
+  if [ -n "$candidate" ] && [ -f "$candidate/.dalo-mcp-test-root" ]; then
     root=$candidate
     break
   fi
 done
-[ -n "$root" ] || refuse "CODEX_HOME is not inside a d-mcp test root"
+[ -n "$root" ] || refuse "CODEX_HOME is not inside a dalo-mcp test root"
 case "$root/" in
   "$temp"/*) ;;
   *) refuse "CODEX_HOME is not inside the system temp directory" ;;

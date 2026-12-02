@@ -1,4 +1,4 @@
-//! CLI regressions ported from d-mcp 46505921b084081699eb9aac07eee96a402fab0e.
+//! CLI regression coverage for Dalo MCP.
 //! Internal hook tests and obsolete V1 compatibility are outside this CLI suite.
 
 use crate::common::{TestEnv, snapshot};
@@ -70,7 +70,7 @@ fn op(value: &Value, name: &str) -> String {
     entry(value, name)["operation"].as_str().unwrap().to_owned()
 }
 
-/// `original` followed by the separator d-mcp inserts before appended
+/// `original` followed by the separator dalo-mcp inserts before appended
 /// entries.
 fn with_separator(original: &str) -> String {
     let eol = if original.contains("\r\n") {
@@ -185,7 +185,7 @@ fn an_update_in_the_middle_keeps_comments_and_neighbours() {
         removed,
         format!("{}{}", &original[..header], &original[next..])
     );
-    assert!(removed.contains("# Comment directly above a header d-mcp will manage"));
+    assert!(removed.contains("# Comment directly above a header dalo-mcp will manage"));
 }
 
 #[test]
@@ -521,8 +521,8 @@ fn rendering_covers_every_auth_form_and_never_writes_secret_values() {
         (
             "oauth",
             "name = \"oauth\"\n[transport]\ntype = \"http\"\nurl = \"https://o.example/mcp\"\n\
-             [auth]\ntype = \"oauth\"\nclient_id = \"d-mcp-client\"\nscopes = [\"write\", \"read\"]\nclient_secret_env = \"O_SECRET\"\n",
-            "[mcp_servers.oauth]\nurl = \"https://o.example/mcp\"\nscopes = [\"read\", \"write\"]\n\n[mcp_servers.oauth.oauth]\nclient_id = \"d-mcp-client\"\n",
+             [auth]\ntype = \"oauth\"\nclient_id = \"dalo-mcp-client\"\nscopes = [\"write\", \"read\"]\nclient_secret_env = \"O_SECRET\"\n",
+            "[mcp_servers.oauth]\nurl = \"https://o.example/mcp\"\nscopes = [\"read\", \"write\"]\n\n[mcp_servers.oauth.oauth]\nclient_id = \"dalo-mcp-client\"\n",
         ),
         (
             "open",
@@ -568,8 +568,8 @@ fn rendering_covers_every_auth_form_and_never_writes_secret_values() {
     // The manual step: a hand-entered client secret is preserved, never
     // hashed (no drift) and kept on Update; the gap disappears.
     let with_secret = written.replace(
-        "client_id = \"d-mcp-client\"\n",
-        "client_id = \"d-mcp-client\"\nclient_secret = \"CANARY_HAND_ENTERED_SECRET\"\n",
+        "client_id = \"dalo-mcp-client\"\n",
+        "client_id = \"dalo-mcp-client\"\nclient_secret = \"CANARY_HAND_ENTERED_SECRET\"\n",
     );
     fs::write(env.codex_config(), &with_secret).unwrap();
     let (code, value, _) = sync_json(&env, &[]);
@@ -588,7 +588,7 @@ fn rendering_covers_every_auth_form_and_never_writes_secret_values() {
     let updated = config(&env);
     assert!(updated.contains(
         "[mcp_servers.oauth]\nurl = \"https://o.example/mcp\"\nscopes = [\"read\"]\n\n\
-         [mcp_servers.oauth.oauth]\nclient_id = \"d-mcp-client\"\nclient_secret = \"CANARY_HAND_ENTERED_SECRET\"\n"
+         [mcp_servers.oauth.oauth]\nclient_id = \"dalo-mcp-client\"\nclient_secret = \"CANARY_HAND_ENTERED_SECRET\"\n"
     ));
     assert!(!format!("{value}{stderr}{}", state(&env)).contains("CANARY"));
 }
@@ -1147,7 +1147,7 @@ fn drift_of_an_unselected_entry_points_to_take_over_and_unmanage() {
 /// `tests/fixtures/codex-rewrite/approval-policies`: four definitions with
 /// Codex tool approval policies (every mode, an explicit `auto`, a server
 /// default with and without tool overrides, a quoted dotted tool name and a
-/// 128-character descriptive one, stdio and HTTP), the file d-mcp wrote for
+/// 128-character descriptive one, stdio and HTTP), the file dalo-mcp wrote for
 /// them, the same file after the real Codex 0.166.0 re-saved it for
 /// `codex mcp add foreign --env FOREIGN=... -- /bin/echo hi`, and that file
 /// after Codex persisted two "always allow" answers (`config/value/write` of
@@ -1170,7 +1170,7 @@ fn real_codex_rewrites_of_approval_policies() {
     for name in names {
         assert_eq!(op(&value, name), "add", "{name}");
     }
-    let written = fs::read_to_string(dir.join("written-by-d-mcp.toml")).unwrap();
+    let written = fs::read_to_string(dir.join("written-by-dalo-mcp.toml")).unwrap();
     assert_eq!(
         config(&env),
         written,
@@ -1206,7 +1206,7 @@ fn real_codex_rewrites_of_approval_policies() {
     assert!(!format!("{value}{}", state(&env)).contains("CANARY"));
 }
 
-/// `tests/fixtures/codex-rewrite`: three definitions, the file d-mcp wrote
+/// `tests/fixtures/codex-rewrite`: three definitions, the file dalo-mcp wrote
 /// for them, and the same file after the real Codex 0.165.0 re-saved it
 /// for `codex mcp add foreign --env FOREIGN=... -- /bin/echo hi` (captured
 /// in a temporary `CODEX_HOME`; Codex 0.166.0 produced the same bytes). Codex reorders keys, rewrites `30` as
@@ -1223,7 +1223,7 @@ fn a_real_codex_rewrite_plans_unchanged() {
         select(&env, name);
     }
     assert_eq!(sync_json(&env, &[]).0, 0);
-    let written = fs::read_to_string(dir.join("written-by-d-mcp.toml")).unwrap();
+    let written = fs::read_to_string(dir.join("written-by-dalo-mcp.toml")).unwrap();
     assert_eq!(
         config(&env),
         written,
@@ -1520,7 +1520,7 @@ fn policy_drift_is_reported_with_its_notices_and_never_overwritten() {
         "changed outside Dalo MCP; run `dalo mcp sync --take-over pol-oauth` to accept the change"
     );
     assert_eq!(policy_changes(&value, "pol-oauth")["kind"], "drift");
-    // Without `--take-over`, d-mcp never modifies a drifted entry.
+    // Without `--take-over`, dalo-mcp never modifies a drifted entry.
     assert_eq!(config(&env), mixed);
 
     // A drifted server that is no longer selected is kept, with a removal

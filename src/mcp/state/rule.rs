@@ -305,8 +305,8 @@ pub(super) fn render_rule(key: &RuleKey, record: &RuleRecord) -> Table {
 /// | owned | unchanged | unchanged | unchanged |
 ///
 /// A pending remove with `prior_count = 0` is always dropped: the element
-/// was already absent, so nothing of d-mcp's remains, and an equal element
-/// that appeared since is not d-mcp's.
+/// was already absent, so nothing of dalo-mcp's remains, and an equal element
+/// that appeared since is not dalo-mcp's.
 ///
 /// Comparing counts instead of presence keeps a hand-made duplicate of an
 /// owned element from being taken for it: after a crash between the

@@ -180,7 +180,7 @@ pub enum Error {
     /// The current directory cannot be determined.
     #[error("the current directory cannot be determined")]
     CurrentDirUnavailable,
-    /// A harness configuration file changed between d-mcp's read and its
+    /// A harness configuration file changed between dalo-mcp's read and its
     /// persist, or its symlink was retargeted. Nothing was written.
     #[error(
         "{} changed while dalo mcp was editing it; nothing was written, run the command again",
@@ -230,7 +230,7 @@ pub enum Error {
         match restored {
             Some(true) => "the original content was restored",
             Some(false) => "restoring the original content FAILED, check the file by hand",
-            None => "the entry is left as the harness wrote it and is not taken as d-mcp's write (a new entry stays unowned; a replaced one is reported as drift on the next sync)",
+            None => "the entry is left as the harness wrote it and is not taken as dalo-mcp's write (a new entry stays unowned; a replaced one is reported as drift on the next sync)",
         }
     )]
     HarnessVerifyFailed {
@@ -424,7 +424,7 @@ pub enum Error {
         /// The folder.
         path: PathBuf,
     },
-    /// d-mcp's skill folder was changed after dalo mcp wrote it.
+    /// dalo-mcp's skill folder was changed after dalo mcp wrote it.
     #[error(
         "{} was changed after dalo mcp wrote it; dalo mcp leaves it as it is (review it and remove it by hand)",
         path.display()
@@ -946,7 +946,7 @@ impl Error {
             Error::HarnessNoNeutralDir {
                 harness: "claude",
                 program: "claude",
-                path: PathBuf::from("/tmp/d-mcp-x"),
+                path: PathBuf::from("/tmp/dalo-mcp-x"),
             },
             Error::HarnessEditFailed { path: path.clone() },
             Error::HarnessPathNotUtf8 { harness: "codex" },
@@ -1242,11 +1242,11 @@ mod tests {
         let neutral = Error::HarnessNoNeutralDir {
             harness: "claude",
             program: "claude",
-            path: PathBuf::from("/tmp/d-mcp-x"),
+            path: PathBuf::from("/tmp/dalo-mcp-x"),
         };
         assert_eq!(
             neutral.hint(),
-            "no neutral working directory for `claude`: /tmp/d-mcp-x has a `.mcp.json` at or above it or an exact working-directory `projects` entry of the claude configuration, so nothing was run for claude; remove it or set TMPDIR to another directory"
+            "no neutral working directory for `claude`: /tmp/dalo-mcp-x has a `.mcp.json` at or above it or an exact working-directory `projects` entry of the claude configuration, so nothing was run for claude; remove it or set TMPDIR to another directory"
         );
         assert_eq!(neutral.code(), "harness-no-neutral-dir");
         assert_eq!(neutral.exit_code(), EXIT_FAILURE);

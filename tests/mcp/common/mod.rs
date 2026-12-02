@@ -2,20 +2,20 @@
 //!
 //! Every command runs with an otherwise empty environment: `HOME`,
 //! `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the `XDG_*` directories point into
-//! a fresh temporary directory, `D_MCP_STORE` is unset and the current
-//! directory is inside the temporary directory. No test touches the real `~/.d-mcp` or real harness
+//! a fresh temporary directory, `DALO_MCP_STORE` is unset and the current
+//! directory is inside the temporary directory. No test touches the real `~/.dalo-mcp` or real harness
 //! configuration.
 //!
 //! `PATH` is always controlled: by default it holds only an empty directory,
 //! so neither a real `codex` nor a real `claude` is ever found or run (a
-//! binary on `PATH` makes its harness count as present, and d-mcp writes
+//! binary on `PATH` makes its harness count as present, and dalo-mcp writes
 //! Claude Code entries through `claude`). Tests that need a harness CLI put
 //! the fakes on `PATH` with [`TestEnv::with_path`], [`TestEnv::fake_codex_dir`]
 //! and [`TestEnv::fake_claude_dir`]. The fake `claude` refuses to run unless
 //! its `HOME` lies in a directory marked by [`TEST_ROOT_MARKER`].
 //!
 //! Git tests use [`TestEnv::with_git`]: `PATH` then holds only a symlink to
-//! the resolved `git` binary, and git's configuration is isolated for d-mcp
+//! the resolved `git` binary, and git's configuration is isolated for dalo-mcp
 //! and for the repository builders alike (`GIT_CONFIG_GLOBAL` points to a
 //! file in the temporary root, `GIT_CONFIG_NOSYSTEM=1`, and
 //! `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS` are unset). Remotes are
@@ -34,13 +34,13 @@ use tempfile::TempDir;
 
 /// The marker file in the temporary root; the fake `claude` runs only when
 /// its `HOME` is a child of a directory that holds it.
-pub const TEST_ROOT_MARKER: &str = ".d-mcp-test-root";
+pub const TEST_ROOT_MARKER: &str = ".dalo-mcp-test-root";
 
-/// An isolated environment for running `d-mcp`.
+/// An isolated environment for running `dalo-mcp`.
 pub struct TestEnv {
     /// Keeps the temporary directory alive; removed on drop.
     _dir: TempDir,
-    /// The canonical form of the temporary directory: d-mcp sees the
+    /// The canonical form of the temporary directory: dalo-mcp sees the
     /// working directory through `getcwd`, which resolves symlinks (on
     /// macOS the temp dir lies under `/var`, a symlink to `/private/var`),
     /// so every path a test compares against must be canonical too.
@@ -85,7 +85,7 @@ impl TestEnv {
     }
 
     /// Puts only the resolved `git` binary on `PATH` (a symlink in
-    /// `<root>/git-bin`) and gives d-mcp's git the isolated global
+    /// `<root>/git-bin`) and gives dalo-mcp's git the isolated global
     /// configuration [`TestEnv::git_config`] (an empty file) and no system
     /// configuration.
     pub fn with_git(mut self) -> Self {
@@ -107,7 +107,7 @@ impl TestEnv {
         self.root().join("git-bin")
     }
 
-    /// The global git configuration d-mcp's git reads with
+    /// The global git configuration dalo-mcp's git reads with
     /// [`TestEnv::with_git`].
     pub fn git_config(&self) -> PathBuf {
         self.root().join("gitconfig")
@@ -275,19 +275,19 @@ impl TestEnv {
             .collect()
     }
 
-    /// The Claude Code skill folder: `$CLAUDE_CONFIG_DIR/skills/d-mcp`, or
-    /// `$HOME/.claude/skills/d-mcp` without `CLAUDE_CONFIG_DIR`.
+    /// The Claude Code skill folder: `$CLAUDE_CONFIG_DIR/skills/dalo-mcp`, or
+    /// `$HOME/.claude/skills/dalo-mcp` without `CLAUDE_CONFIG_DIR`.
     pub fn claude_skill(&self) -> PathBuf {
         if self.claude_config_dir {
-            self.claude_dir().join("skills/d-mcp")
+            self.claude_dir().join("skills/dalo-mcp")
         } else {
-            self.home().join(".claude/skills/d-mcp")
+            self.home().join(".claude/skills/dalo-mcp")
         }
     }
 
-    /// The Codex skill folder, `$HOME/.agents/skills/d-mcp`.
+    /// The Codex skill folder, `$HOME/.agents/skills/dalo-mcp`.
     pub fn codex_skill(&self) -> PathBuf {
-        self.home().join(".agents/skills/d-mcp")
+        self.home().join(".agents/skills/dalo-mcp")
     }
 
     /// The library environment matching [`TestEnv::cmd`], for in-process
@@ -302,7 +302,7 @@ impl TestEnv {
         self.root().join("home")
     }
 
-    /// The default store, `$HOME/.d-mcp`.
+    /// The default store, `$HOME/.dalo-mcp`.
     pub fn default_store(&self) -> PathBuf {
         self.home().join(".dalo/mcp")
     }
@@ -312,10 +312,10 @@ impl TestEnv {
         self.root().join("work")
     }
 
-    /// A `d-mcp` command with the isolated environment and no `D_MCP_STORE`.
+    /// A `dalo-mcp` command with the isolated environment and no `DALO_MCP_STORE`.
     ///
     /// The environment starts empty, so no variable of the developer's shell
-    /// (such as a `GITHUB_TOKEN` a test expects to be unset) reaches d-mcp.
+    /// (such as a `GITHUB_TOKEN` a test expects to be unset) reaches dalo-mcp.
     /// Only the system temp directory (`TMPDIR`, which the fakes use to find
     /// the test root) and the coverage variables of `cargo llvm-cov`
     /// (`LLVM_PROFILE_FILE`, `CARGO_LLVM_COV*`) are passed on.
@@ -340,7 +340,7 @@ impl TestEnv {
             .env("XDG_STATE_HOME", self.root().join("xdg/state"))
             .env("XDG_CACHE_HOME", self.root().join("xdg/cache"))
             .env("XDG_RUNTIME_DIR", self.root().join("xdg"))
-            .env_remove("D_MCP_STORE")
+            .env_remove("DALO_MCP_STORE")
             .env_remove("MCP_CLIENT_SECRET")
             .current_dir(self.work());
         if self.claude_config_dir {
@@ -362,10 +362,10 @@ impl TestEnv {
         cmd
     }
 
-    /// Runs `d-mcp <args>` in text mode and returns exit code, stdout and
+    /// Runs `dalo-mcp <args>` in text mode and returns exit code, stdout and
     /// stderr.
     pub fn text(&self, args: &[&str]) -> (i32, String, String) {
-        let output = self.cmd().args(args).output().expect("run d-mcp");
+        let output = self.cmd().args(args).output().expect("run dalo-mcp");
         (
             output.status.code().expect("exit code"),
             String::from_utf8(output.stdout).expect("utf-8 stdout"),
@@ -373,7 +373,7 @@ impl TestEnv {
         )
     }
 
-    /// Runs `d-mcp --json <args>` and returns exit code, parsed stdout and
+    /// Runs `dalo-mcp --json <args>` and returns exit code, parsed stdout and
     /// stderr.
     pub fn json(&self, args: &[&str]) -> (i32, Value, String) {
         let output = self
@@ -381,7 +381,7 @@ impl TestEnv {
             .arg("--json")
             .args(args)
             .output()
-            .expect("run d-mcp");
+            .expect("run dalo-mcp");
         let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
         let value: Value = serde_json::from_str(&stdout)
             .unwrap_or_else(|error| panic!("stdout is not JSON ({error}): {stdout}"));
@@ -534,7 +534,7 @@ pub const CANARY: &str = "CANARY";
 
 /// Whether `output` holds the numeric `canary` as a whole alphanumeric token.
 ///
-/// A plain substring check is not enough for a numeric canary: d-mcp prints
+/// A plain substring check is not enough for a numeric canary: dalo-mcp prints
 /// hex digests such as `display_hash`, keyed per store, and one of them
 /// contains the canary's digits by chance in some runs.
 pub fn contains_numeric_canary(output: &str, canary: &str) -> bool {
@@ -589,14 +589,14 @@ impl TestEnv {
         RealSetup { repo, cwd, team }
     }
 
-    /// A `d-mcp` command like [`TestEnv::cmd`], run from `dir`.
+    /// A `dalo-mcp` command like [`TestEnv::cmd`], run from `dir`.
     pub fn cmd_in(&self, dir: &Path) -> Command {
         let mut cmd = self.cmd();
         cmd.current_dir(dir);
         cmd
     }
 
-    /// Runs `d-mcp --json <args>` from `dir`; returns exit code, parsed
+    /// Runs `dalo-mcp --json <args>` from `dir`; returns exit code, parsed
     /// stdout and stderr.
     pub fn json_in(&self, dir: &Path, args: &[&str]) -> (i32, Value, String) {
         let output = self
@@ -604,7 +604,7 @@ impl TestEnv {
             .arg("--json")
             .args(args)
             .output()
-            .expect("run d-mcp");
+            .expect("run dalo-mcp");
         let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
         let value: Value = serde_json::from_str(&stdout)
             .unwrap_or_else(|error| panic!("stdout is not JSON ({error}): {stdout}"));
@@ -615,9 +615,9 @@ impl TestEnv {
         )
     }
 
-    /// Runs `d-mcp <args>` in text mode from `dir`.
+    /// Runs `dalo-mcp <args>` in text mode from `dir`.
     pub fn text_in(&self, dir: &Path, args: &[&str]) -> (i32, String, String) {
-        let output = self.cmd_in(dir).args(args).output().expect("run d-mcp");
+        let output = self.cmd_in(dir).args(args).output().expect("run dalo-mcp");
         (
             output.status.code().expect("exit code"),
             String::from_utf8(output.stdout).expect("utf-8 stdout"),
@@ -669,7 +669,7 @@ pub fn system_git() -> PathBuf {
 /// (`<root>/builder-gitconfig`, no system configuration, `HOME` in the
 /// temporary root).
 pub struct Remote {
-    /// The bare repository; its path is the URL d-mcp clones.
+    /// The bare repository; its path is the URL dalo-mcp clones.
     pub bare: PathBuf,
     /// The work tree.
     pub work: PathBuf,
@@ -684,7 +684,7 @@ impl Remote {
         if !config.exists() {
             fs::write(
                 &config,
-                "[user]\n\tname = d-mcp test\n\temail = test@example.invalid\n\
+                "[user]\n\tname = dalo-mcp test\n\temail = test@example.invalid\n\
                  [init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n\
                  [tag]\n\tgpgsign = false\n",
             )

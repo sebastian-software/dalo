@@ -1,4 +1,4 @@
-//! Core library of `d-mcp`.
+//! Core library of `dalo-mcp`.
 //!
 //! The binary in `src/main.rs` is a thin wrapper around [`run`]. Keeping the
 //! entry point in the library lets tests drive the command-line interface
@@ -93,7 +93,7 @@ use clap::Parser;
 
 pub use cli::Cli;
 
-/// Runs `d-mcp` with the arguments of the current process.
+/// Runs `dalo-mcp` with the arguments of the current process.
 ///
 /// Returns the exit code the process should terminate with.
 #[must_use = "return the exit code from `main` so the process terminates with it"]
@@ -101,7 +101,7 @@ pub fn run() -> ExitCode {
     run_from(std::env::args_os())
 }
 
-/// Runs `d-mcp` with the given arguments, the first being the program name.
+/// Runs `dalo-mcp` with the given arguments, the first being the program name.
 ///
 /// Help and version output go to stdout with exit code 0; usage errors go to
 /// stderr with clap's usage exit code 2. If writing help or version output
@@ -166,12 +166,12 @@ mod tests {
 
     #[test]
     fn version_flag_succeeds() {
-        assert_eq!(run_from(["d-mcp", "--version"]), ExitCode::SUCCESS);
+        assert_eq!(run_from(["dalo-mcp", "--version"]), ExitCode::SUCCESS);
     }
 
     #[test]
     fn unknown_argument_fails_with_usage_code() {
-        assert_eq!(run_from(["d-mcp", "--no-such-flag"]), ExitCode::from(2));
+        assert_eq!(run_from(["dalo-mcp", "--no-such-flag"]), ExitCode::from(2));
     }
 
     #[test]

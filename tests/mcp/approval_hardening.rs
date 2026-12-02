@@ -415,7 +415,7 @@ fn execution_env_and_unparsed_launchers_block_until_accepted() {
     remote.write(
         "servers/hooked.toml",
         format!(
-            "name = \"hooked\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\nargs = [\"-y\", \"hooked-mcp@1.0.0\"]\n[env]\nNODE_OPTIONS = {{ value = \"--require {canary}\" }}\n"
+            "name = \"hooked\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\nargs = [\"-y\", \"hookedalo-mcp@1.0.0\"]\n[env]\nNODE_OPTIONS = {{ value = \"--require {canary}\" }}\n"
         ),
     );
     remote.write(

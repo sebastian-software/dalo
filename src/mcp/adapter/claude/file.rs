@@ -33,7 +33,7 @@ use crate::mcp::error::{Error, Result};
 use crate::mcp::store;
 
 /// The domain tag of Claude Code entry hashes.
-pub const ENTRY_HASH_TAG: &str = "d-mcp-claude-entry-v1";
+pub const ENTRY_HASH_TAG: &str = "dalo-mcp-claude-entry-v1";
 
 /// The delay before the one retry of a parse: a running Claude Code session
 /// can be in the middle of rewriting the file.

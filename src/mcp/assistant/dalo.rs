@@ -21,8 +21,8 @@ use super::receipt::is_version;
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
 /// The release tag the binary was built from, set by a release build
-/// through `D_MCP_RELEASE_TAG`; `None` for any other build.
-pub const RELEASE_TAG: Option<&str> = option_env!("D_MCP_RELEASE_TAG");
+/// through `DALO_MCP_RELEASE_TAG`; `None` for any other build.
+pub const RELEASE_TAG: Option<&str> = option_env!("DALO_MCP_RELEASE_TAG");
 
 /// What dalo mcp knows about Dalo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,13 +60,13 @@ impl Dalo {
     }
 }
 
-/// Looks `dalo` up on d-mcp's `PATH` and runs `dalo --version`.
+/// Looks `dalo` up on dalo-mcp's `PATH` and runs `dalo --version`.
 #[must_use]
 pub fn detect(env: &Environment, runner: &ProcessRunner) -> Dalo {
     let Some(program) = find_program(env.path.as_deref(), "dalo".as_ref()) else {
         return Dalo::Absent;
     };
-    let Ok(dir) = tempfile::Builder::new().prefix("d-mcp-").tempdir() else {
+    let Ok(dir) = tempfile::Builder::new().prefix("dalo-mcp-").tempdir() else {
         return Dalo::Unknown;
     };
     let invocation = Invocation::new(program)

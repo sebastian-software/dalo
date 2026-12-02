@@ -5,6 +5,9 @@ use std::fs;
 fn command(home: &std::path::Path) -> assert_cmd::Command {
     let mut cmd = cargo_bin_cmd!("dalo");
     cmd.env_clear().env("HOME", home).current_dir(home);
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        cmd.env("LLVM_PROFILE_FILE", profile);
+    }
     cmd
 }
 

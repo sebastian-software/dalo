@@ -7,7 +7,7 @@
       "headers": {"Authorization": "Bearer ${REVIEW_TOKEN}"}
     },
     "build": {
-      "command": "/opt/CANARY_PROJECT_COMMAND/build-mcp",
+      "command": "/opt/CANARY_PROJECT_COMMAND/buildalo-mcp",
       "args": ["--token", "CANARY_PROJECT_ARGS"],
       "env": {"BUILD_TOKEN": "CANARY_PROJECT_ENV"}
     },

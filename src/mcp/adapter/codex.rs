@@ -313,7 +313,10 @@ fn neutral_dir(preferred: Option<&Path>) -> Option<(PathBuf, Option<tempfile::Te
     if let Some(dir) = preferred.filter(|dir| is_neutral(dir)) {
         return Some((dir.to_path_buf(), None));
     }
-    let temp = tempfile::Builder::new().prefix("d-mcp-").tempdir().ok()?;
+    let temp = tempfile::Builder::new()
+        .prefix("dalo-mcp-")
+        .tempdir()
+        .ok()?;
     let path = temp.path().to_path_buf();
     is_neutral(&path).then_some((path, Some(temp)))
 }
@@ -845,7 +848,7 @@ impl Adapter for CodexAdapter {
         let Ok(codex_home) = env.codex_home() else {
             return unknown();
         };
-        // From a neutral directory, so no project configuration of d-mcp's
+        // From a neutral directory, so no project configuration of dalo-mcp's
         // own working directory is listed or trusted.
         let store = env.store_root(None).ok();
         let Some((cwd, _temp)) = neutral_dir(store.as_deref()) else {
@@ -950,7 +953,10 @@ mod tests {
             temp.path()
         ));
         assert!(!owner_changes(None, temp.path()));
-        assert!(!owner_changes(Some(own), Path::new("/nonexistent/d-mcp")));
+        assert!(!owner_changes(
+            Some(own),
+            Path::new("/nonexistent/dalo-mcp")
+        ));
         let warning = StoreWarning::OwnerNotKept {
             path: "/c/config.toml".into(),
         };
@@ -992,7 +998,7 @@ mod tests {
     fn neutral_directories_have_no_project_layer() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        let store = root.join("home/.d-mcp");
+        let store = root.join("home/.dalo-mcp");
         fs::create_dir_all(&store).unwrap();
         assert!(is_neutral(&store));
         assert!(!is_neutral(Path::new("relative")));

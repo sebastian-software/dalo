@@ -5,7 +5,7 @@
 //! `approvals.toml` keeps hashes only, so the definition behind an earlier
 //! approved `definition_hash` is found again: every version that
 //! `servers/<server>.toml` had in any commit reachable from a ref of the
-//! clone (`refs/d-mcp/pin`, the fetched ref and the cloned refs) is listed
+//! clone (`refs/dalo-mcp/pin`, the fetched ref and the cloned refs) is listed
 //! with [`Git::file_versions`], newest first, and read and parsed until
 //! every wanted hash is found. A blob whose definition hashes to a wanted
 //! hash *is* that definition, whichever commit or ref it came from.

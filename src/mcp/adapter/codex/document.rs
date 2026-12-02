@@ -33,7 +33,7 @@ use crate::mcp::canonical::tagged_hash;
 use crate::mcp::spanned::{self, Node, NodeKind};
 
 /// Domain tag of the Codex entry hash (sent and read back).
-pub const ENTRY_HASH_TAG: &str = "d-mcp-codex-entry-v1";
+pub const ENTRY_HASH_TAG: &str = "dalo-mcp-codex-entry-v1";
 /// The root table of MCP server entries.
 pub const ROOT: &str = "mcp_servers";
 /// The preserved OAuth client secret (see [`PRESERVED_KEYS`]).
@@ -44,7 +44,7 @@ const PRESERVED_TABLE: &str = "oauth";
 /// per tool (see [`entry_text`]).
 const TOOLS_TABLE: &str = policy::TOOLS_KEY;
 /// Harness-local preserved keys of the `oauth` sub-table: never written,
-/// read into a model, hashed or shown by d-mcp, and kept verbatim on Update
+/// read into a model, hashed or shown by dalo-mcp, and kept verbatim on Update
 /// while they fit the new rendering (`preserved_key_fits`).
 /// Codex writes `oauth.callback_url` itself next to a client secret given to
 /// `codex mcp add` (verified against Codex 0.165.0); `callback_port` is the

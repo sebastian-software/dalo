@@ -835,7 +835,7 @@ pub fn build(
     checks.push(
         Check::ok(
             CheckId::CredentialNames,
-            "Claude Code reads some variables as empty in a remote server's URL and headers; d-mcp's list of these credential names can be incomplete",
+            "Claude Code reads some variables as empty in a remote server's URL and headers; dalo-mcp's list of these credential names can be incomplete",
         )
         .hint("if a header variable reaches a Claude Code server empty, rename the variable")
         .harness(Harness::Claude),

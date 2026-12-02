@@ -1,4 +1,4 @@
-//! CLI regressions ported from d-mcp 46505921b084081699eb9aac07eee96a402fab0e.
+//! CLI regression coverage for Dalo MCP.
 //! Internal hook tests and obsolete V1 compatibility are outside this CLI suite.
 
 use crate::common::{TestEnv, stdio};
@@ -290,7 +290,7 @@ fn foreign_bytes_stay_byte_identical() {
     assert!(text.ends_with("\n  \"tail\": [1,2,  3]\n}\n"), "{text}");
     assert!(text.contains("\"defaultMode\": \"CANARY_MODE\""));
     assert_eq!(array(&env, "allow"), ["CANARY_ALLOW", READ]);
-    // The pre-existing allow array was not inserted by d-mcp.
+    // The pre-existing allow array was not inserted by dalo-mcp.
     assert_eq!(state(&env).matches("inserted_array = true").count(), 2);
     // Dropping the policy removes only the owned rules; the pre-existing
     // array stays, the inserted ones go.
@@ -338,7 +338,7 @@ fn update_moves_adds_and_removes_rules_with_an_inherited_notice() {
     );
     assert!(notice(&value, "gh").contains("fall back to Claude Code's own prompting"));
     assert_eq!(array(&env, "allow"), ["mcp__gh__list"]);
-    // The ask array d-mcp inserted is removed once empty.
+    // The ask array dalo-mcp inserted is removed once empty.
     assert!(settings_json(&env)["permissions"].get("ask").is_none());
     assert_eq!(array(&env, "deny"), [DELETE, READ]);
 }
@@ -497,7 +497,7 @@ fn collisions_wait_for_take_over() {
 #[test]
 fn identical_collisions_wait_for_take_over() {
     let env = opted_in();
-    // What d-mcp would write, written by hand.
+    // What dalo-mcp would write, written by hand.
     fs::write(
         env.claude_config(),
         json!({ "mcpServers": { "gh": { "command": "/usr/local/bin/gh-mcp", "args": [], "env": {} } } }).to_string(),
@@ -734,7 +734,7 @@ fn a_hand_made_duplicate_is_no_drift() {
             .all(|(_, _, change, _)| change == "keep")
     );
     assert_eq!((state(&env), settings_text(&env)), before);
-    // Removing the policy removes one occurrence: d-mcp owns exactly one.
+    // Removing the policy removes one occurrence: dalo-mcp owns exactly one.
     env.write_local("gh", &stdio("gh", "/usr/local/bin/gh-mcp"));
     sync_json(&env, &[]);
     assert_eq!(array(&env, "deny"), [DELETE]);
@@ -777,7 +777,7 @@ fn an_identical_manual_rule_is_a_collision_adopted_by_take_over() {
     let state_text = state(&env);
     assert_eq!(state_text.matches("kind = \"permission-rule\"").count(), 3);
     assert!(!state_text.contains("pending"));
-    // The adopted manual arrays were not inserted by d-mcp.
+    // The adopted manual arrays were not inserted by dalo-mcp.
     assert_eq!(state_text.matches("inserted_array = true").count(), 1);
     let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0);

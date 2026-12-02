@@ -4,7 +4,7 @@
 //! environment: the inherited one minus the variables the caller removes, plus
 //! the variables the caller sets (for example the resolved `CODEX_HOME`, or
 //! the Claude Code adapter's `HOME`, `CLAUDE_CONFIG_DIR` and
-//! `MCP_CLIENT_SECRET`). The child's `PATH` is always the `PATH` value d-mcp
+//! `MCP_CLIENT_SECRET`). The child's `PATH` is always the `PATH` value dalo-mcp
 //! was given (`Environment.path`), not the process's own, and an invocation
 //! can name the child's working directory.
 //! stdout and stderr are drained on reader threads with a size cap; the
@@ -57,7 +57,7 @@ pub struct Invocation {
     /// Inherited variables removed from the child environment; a variable
     /// that is also set is set.
     pub remove: Vec<OsString>,
-    /// The child's working directory; `None` inherits d-mcp's.
+    /// The child's working directory; `None` inherits dalo-mcp's.
     pub cwd: Option<PathBuf>,
     /// Whether stderr is read (capped) and classified into
     /// [`Output::stderr_class`]; otherwise it is drained and dropped.
@@ -552,7 +552,7 @@ mod tests {
         let runner = ProcessRunner::default();
         let error = runner
             .run(
-                &Invocation::new("d-mcp-no-such-program"),
+                &Invocation::new("dalo-mcp-no-such-program"),
                 Some(OsStr::new("/nonexistent")),
             )
             .unwrap_err();
@@ -562,7 +562,7 @@ mod tests {
             RunError::NotFound { .. }
         ));
         let error = runner
-            .run(&Invocation::new("/nonexistent/d-mcp-prog"), None)
+            .run(&Invocation::new("/nonexistent/dalo-mcp-prog"), None)
             .unwrap_err();
         assert!(matches!(error, RunError::NotFound { .. }));
         assert_eq!(
@@ -579,8 +579,8 @@ mod tests {
         let output = runner
             .run(
                 &Invocation::new("sh")
-                    .args(["-c", "printf \"$D_MCP_TEST_VAR\"; echo err >&2; exit 3"])
-                    .env("D_MCP_TEST_VAR", "value"),
+                    .args(["-c", "printf \"$DALO_MCP_TEST_VAR\"; echo err >&2; exit 3"])
+                    .env("DALO_MCP_TEST_VAR", "value"),
                 path.as_deref(),
             )
             .unwrap();
@@ -602,22 +602,22 @@ mod tests {
         let runner = ProcessRunner::default();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().canonicalize().unwrap();
-        let script = "printf '%s|%s|%s|%s' \"$PATH\" \"$(pwd -P)\" \"${HOME-unset}\" \"${D_MCP_KEEP-unset}\"";
+        let script = "printf '%s|%s|%s|%s' \"$PATH\" \"$(pwd -P)\" \"${HOME-unset}\" \"${DALO_MCP_KEEP-unset}\"";
         let output = runner
             .run(
                 &Invocation::new("/bin/sh")
                     .args(["-c", script])
                     .env_remove("HOME")
-                    .env_remove("D_MCP_KEEP")
-                    .env("D_MCP_KEEP", "kept")
+                    .env_remove("DALO_MCP_KEEP")
+                    .env("DALO_MCP_KEEP", "kept")
                     .current_dir(&dir),
-                Some(OsStr::new("/d-mcp/test-path")),
+                Some(OsStr::new("/dalo-mcp/test-path")),
             )
             .unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
         assert_eq!(
             text,
-            format!("/d-mcp/test-path|{}|unset|kept", dir.display())
+            format!("/dalo-mcp/test-path|{}|unset|kept", dir.display())
         );
         // A shell would set a default `PATH`; `env` shows the real one.
         let output = runner.run(&Invocation::new("/usr/bin/env"), None).unwrap();

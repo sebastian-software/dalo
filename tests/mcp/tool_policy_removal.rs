@@ -1,4 +1,4 @@
-//! CLI regressions ported from d-mcp 46505921b084081699eb9aac07eee96a402fab0e.
+//! CLI regression coverage for Dalo MCP.
 //! Internal hook tests and obsolete V1 compatibility are outside this CLI suite.
 
 use crate::common::{self, TestEnv, stdio};
@@ -503,7 +503,7 @@ fn uninstall_removes_the_rules_of_a_released_entry_and_unmanage_names_them_first
     assert_eq!(settings_text(&env), written);
     assert_eq!(rule_records(&env), 3);
 
-    // d-mcp did not write the entry, so uninstall releases it; its owned
+    // dalo-mcp did not write the entry, so uninstall releases it; its owned
     // rules are removed all the same.
     let (code, value) = run(&env, &["uninstall", "--apply"]);
     assert_eq!(code, 0, "{value:#}");
@@ -527,7 +527,7 @@ fn uninstall_removes_the_rules_of_a_released_entry_and_unmanage_names_them_first
         ]
     );
     assert!(servers(&env).contains_key("gh"));
-    // `unmanage` dropped the knowledge that d-mcp inserted the arrays, so
+    // `unmanage` dropped the knowledge that dalo-mcp inserted the arrays, so
     // they count as pre-existing and stay, empty.
     assert_eq!(
         settings_json(&env),

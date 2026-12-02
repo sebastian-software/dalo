@@ -352,7 +352,7 @@ pub struct WriteOp {
     pub kind: WriteKind,
     /// The rendering, for Add and Update.
     pub rendered: Option<Rendered>,
-    /// Whether the entry being replaced or removed was written by d-mcp
+    /// Whether the entry being replaced or removed was written by dalo-mcp
     /// (the provenance marker of its record), so a harness-CLI adapter may
     /// re-add it from memory when an Update fails halfway.
     pub rollback: bool,
@@ -463,7 +463,7 @@ pub struct ApplyResult {
     pub created: bool,
 }
 
-/// Looks up a variable of d-mcp's environment by name.
+/// Looks up a variable of dalo-mcp's environment by name.
 pub type VarLookup<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 
 /// What an adapter needs to apply a plan besides the plan itself.
@@ -475,7 +475,7 @@ pub struct ApplyContext<'a> {
     /// The preferred neutral working directory for harness CLI calls (the
     /// store root).
     pub neutral_dir: &'a Path,
-    /// Looks up a variable of d-mcp's environment by name; used only for
+    /// Looks up a variable of dalo-mcp's environment by name; used only for
     /// the value of `client_secret_env`, which goes into the child
     /// environment and nowhere else.
     pub var: VarLookup<'a>,

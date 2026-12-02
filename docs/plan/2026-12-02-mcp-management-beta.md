@@ -1,4 +1,4 @@
-# Integrate d-mcp into Dalo as beta
+# Add MCP management to Dalo as beta
 
 **Plan status:** Not implemented
 **Source:** effective-flow plan
@@ -6,11 +6,11 @@
 
 ## Requirement
 
-Ship the full behavior of d-mcp main through Dalo. Mark the new MCP management commands as beta and preserve Dalo's existing CLI, automation, public library API, stores, and default behavior. The Feature workflow fits because this adds user-facing MCP management to Dalo.
+Ship the MCP server management for Codex and Claude Code. Mark the new MCP management commands as beta and preserve Dalo's existing CLI, automation, public library API, stores, and default behavior. The Feature workflow fits because this adds user-facing MCP management to Dalo.
 
 ## Outcome checkpoint
 
-**Primary source:** User migration request. Dalo baseline `fc75de00d3d517801db39009e24d57de879a7c3e`. d-mcp origin/main fetched at `46505921b084081699eb9aac07eee96a402fab0e`.
+**Primary source:** User migration request. Dalo baseline `fc75de00d3d517801db39009e24d57de879a7c3e`.
 **Original outcome:** Complete MCP management in Dalo, labeled beta, with existing Dalo compatibility and reuse of matching infrastructure.
 **Last evaluated attempt:** Initial source comparison. No implementation attempt.
 **No-progress count:** 0
@@ -22,9 +22,9 @@ Ship the full behavior of d-mcp main through Dalo. Mark the new MCP management c
 - Add `dalo mcp` to the existing binary. Label the command group and its leaf help, generated reference and assistant guidance as beta. Define Tier 2 coverage in `docs/compatibility.md` for MCP commands, flags, JSON and persisted MCP formats. Keep the existing Tier 1 commitments intact. Add the subcommand through a binary-facing clap command builder that extends the existing command and dispatches MCP matches separately. Keep the public exhaustive `dalo::cli::Command` enum and the shapes of `Cli` and `GlobalOptions` intact. Generate CLI artifacts from the same binary-facing command tree. Keep MCP opt-in. Existing Dalo init, sync, autosync, discovery, status and updates retain their current scope.
 - Keep MCP definitions, selection, trust, ownership and recovery in a private module and a dedicated store under the reserved `mcp/` subtree of the selected Dalo store. Use Dalo’s existing scope flags to select the parent store and preserve them in rendered next commands. Refuse overlapping or aliased managed paths, with the reserved subtree as the sole allowed nesting.
 - Share Dalo primitives where their contracts match. Keep MCP trust separate from Dalo skill, hook and plugin approvals. Dalo's client registry can supply matching harness identity and shared path helpers. The MCP registry still represents explicit configuration roots, including several roots for a single harness. The Dalo plugin compatibility specification deliberately leaves MCP outside its current contract.
-- Preserve the d-mcp JSON envelope, error codes, exit statuses and flags under the new invocation, with documented differences for store selection, unsupported schemas, rendered commands, version and assistant delivery. Keep new Rust types private or crate-visible for beta. Ship with Dalo's existing release pipeline and preserve upstream MIT attribution and notices in source and packaged distributions.
+- Preserve the dalo-mcp JSON envelope, error codes, exit statuses and flags under the new invocation, with documented differences for store selection, unsupported schemas, rendered commands, version and assistant delivery. Keep new Rust types private or crate-visible for beta. Ship with Dalo's existing release pipeline under Dalo's MIT or Apache-2.0 licensing.
 
-- Discover enabled Dalo team sources in the selected Dalo store as additional MCP sources. One registration serves both workflows. The team puts standalone d-mcp TOML definitions under `servers/<name>.toml` relative to the registered source root, including its configured `--subpath`. Keep Dalo’s team manifest and both store configuration files separate. Existing MCP directory and Git sources remain supported.
+- Discover enabled Dalo team sources in the selected Dalo store as additional MCP sources. One registration serves both workflows. The team puts standalone dalo-mcp TOML definitions under `servers/<name>.toml` relative to the registered source root, including its configured `--subpath`. Keep Dalo’s team manifest and both store configuration files separate. Existing MCP directory and Git sources remain supported.
 
 ## Affected files
 
@@ -46,7 +46,7 @@ Ship the full behavior of d-mcp main through Dalo. Mark the new MCP management c
 3. **Reuse compatible infrastructure.**
    - Compare upstream `src/git.rs` and `src/source/` with Dalo `git.rs` and `source.rs`. Reuse validated Git operations and timeout/process plumbing where parity tests pass. Keep MCP-specific snapshot validation, trust, pins and rewrite handling. Confirm untrusted remotes, checkout paths, Git configuration, subprocess environments and diagnostics retain upstream protections.
    - Compare both `store.rs` modules. Share path identity and atomic-write primitives only after verifying symlink handling, safe replacement, private modes, locking, and crash behavior. Keep the state schemas and ownership journals domain-specific.
-   - Compare d-mcp `audit/` and `approval/` with Dalo `audit.rs`, `approval.rs`, `tool.rs` and `hook_dispatch.rs`. Reuse matched bounded process or filesystem utilities. Preserve MCP launcher audit, definition-hash gates and explicit risk acceptance as their own policy.
+   - Compare dalo-mcp `audit/` and `approval/` with Dalo `audit.rs`, `approval.rs`, `tool.rs` and `hook_dispatch.rs`. Reuse matched bounded process or filesystem utilities. Preserve MCP launcher audit, definition-hash gates and explicit risk acceptance as their own policy.
    - Use Dalo assistant delivery and managed skill links for a separately owned MCP skill bundled in the Dalo binary. Port the workflows for proposals and review before approval, authorization, troubleshooting and uninstall. Keep `dalo mcp assistant` install/status/uninstall entry points. Track the MCP bundle with its own receipt. MCP removal only addresses its own unmodified assets and links. Surface old source-linked and standalone bundled skills, and replace or remove them only through an explicit, ownership-checked action. Preserve edited or foreign folders and links. MCP operation remains available without skill installation.
 4. **Expose Dalo team sources to MCP.** Feed enabled team sources from the selected Dalo store into discovery, source listing, selection and resolution. Enumerate and validate regular blobs from the exact Dalo-resolved commit and scoped source root with the upstream limits. Share the existing checkout. Dalo advances the checkout through its usual source lifecycle. MCP operations leave that checkout untouched, and normal Dalo operations leave MCP stores and clients untouched.
    - Bind each inherited source to a persisted identity comprising the canonical parent Dalo store, its source registration ID, remote URL and normalized subpath. Use distinct identities for inherited and native sources, even when their display IDs match. Bind approvals, accepted risks, revocations and snapshot validation to this identity and the applicable server or definition hash. A different store, URL or subpath cannot reuse the old approval, even with identical definition bytes. A new commit in the same source keeps approval for unchanged definitions. Dalo source trust grants no MCP approval or bulk approval eligibility.
@@ -69,7 +69,7 @@ Ship the full behavior of d-mcp main through Dalo. Mark the new MCP management c
 - [ ] Fresh MCP stores use schema 2 from initialization with and without named targets. V1, mixed and unknown schemas fail before any store or client mutation. V2 retry tests preserve pins, approvals and pending ownership, and a no-op sync leaves client files unchanged.
 - [ ] Both adapters pass fixture tests for discovery, adoption, diff and ownership, drift, tool policy, auth observation, release and uninstall. Privacy fixtures verify that secret literals and captured client diagnostics do not appear in reports. Approval, alias, permission, and partial-write regression tests remain effective after reuse.
 - [ ] CI passes Dalo's existing suite and packaged CLI checks. A downstream compile fixture constructs `Cli` and exhaustively matches the public `Command` enum against both versions. CLI regression fixtures compare existing Dalo commands, state, exit codes and JSON against baseline and demonstrate that normal Dalo operations neither create MCP state nor modify MCP client entries.
-- [ ] `dalo mcp` is labeled beta at CLI and documentation entry points. Documentation checks cover the Tier 2 exception and the existing Tier 1 guarantees. Dalo packaging ships the commands and skill content with no separate d-mcp installation. Skill migration preserves unmanaged content and leaves standard Dalo skill operations working.
+- [ ] `dalo mcp` is labeled beta at CLI and documentation entry points. Documentation checks cover the Tier 2 exception and the existing Tier 1 guarantees. Dalo packaging ships the commands and skill content with no additional executable. Skill migration preserves unmanaged content and leaves standard Dalo skill operations working.
 
 - [ ] A team repo registered once in Dalo exposes a Stellara-style fixture from its separate `servers/` directory. The user can select, approve and sync it through `dalo mcp`, then authenticate in the client. A skills-only commit preserves approval. A changed URL or tool policy requires approval even for a Dalo-trusted source. Removing or disabling the team source reports the affected entries without changing client files.
 
@@ -87,7 +87,7 @@ Ship the full behavior of d-mcp main through Dalo. Mark the new MCP management c
 
 ## Assumptions and open points
 
-- The plan selects a single Dalo binary and a `dalo mcp` namespace. Existing scripts migrate the executable invocation. The standalone repository serves as the behavior reference. With no existing d-mcp users, adoption starts in a fresh Dalo-managed MCP store.
+- The plan selects a single Dalo binary and a `dalo mcp` namespace. Adoption starts in a fresh Dalo-managed MCP store.
 - Complete migration means feature parity and fixture coverage, with schema 2 as the sole MCP config and state format. Dalo's existing packaging and bundled guidance replace standalone tooling. No Dalo plugin manifest or project approval schema extension is required.
 - The worktree lacks a configured Effective Flow plan language. The plan follows Dalo's English project convention.
 

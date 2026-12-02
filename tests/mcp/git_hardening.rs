@@ -338,9 +338,9 @@ fn a_concurrent_sweep_skips_the_directory_of_a_live_refresh() {
     script(
         &git,
         &format!(
-            "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = fetch ]; then\n    '{git}' \"$@\"; rc=$?\n    (unset GIT_DIR; '{d_mcp}' mcp source add-git '{url}' --id other >/dev/null 2>&1) || : > '{nested}'\n    exit $rc\n  fi\ndone\nexec '{git}' \"$@\"\n",
+            "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = fetch ]; then\n    '{git}' \"$@\"; rc=$?\n    (unset GIT_DIR; '{dalo_mcp}' mcp source add-git '{url}' --id other >/dev/null 2>&1) || : > '{nested}'\n    exit $rc\n  fi\ndone\nexec '{git}' \"$@\"\n",
             git = common::system_git().display(),
-            d_mcp = env!("CARGO_BIN_EXE_dalo"),
+            dalo_mcp = env!("CARGO_BIN_EXE_dalo"),
             url = other.url(),
             nested = nested.display(),
         ),

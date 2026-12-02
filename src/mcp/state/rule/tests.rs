@@ -325,7 +325,7 @@ fn settling_rule_records_by_occurrence_count() {
         // A plain add: absent before; present now, or not.
         (RuleOp::Add, 0, 1, &promoted),
         (RuleOp::Add, 0, 0, &dropped),
-        // d-mcp's writer never adds a second decoded-equal element
+        // dalo-mcp's writer never adds a second decoded-equal element
         // (`EditSet::add` is a no-op when one is present), so a grown count
         // over an existing element comes only from another writer; the
         // count must still grow for a promotion.
@@ -342,8 +342,8 @@ fn settling_rule_records_by_occurrence_count() {
         // Someone else added another occurrence: still owned.
         (RuleOp::Remove, 1, 2, &reverted),
         (RuleOp::Remove, 3, 0, &dropped),
-        // Already absent before the remove: nothing of d-mcp's remains, and
-        // an equal element that appeared since is not d-mcp's.
+        // Already absent before the remove: nothing of dalo-mcp's remains, and
+        // an equal element that appeared since is not dalo-mcp's.
         (RuleOp::Remove, 0, 0, &dropped),
         (RuleOp::Remove, 0, 1, &dropped),
     ];

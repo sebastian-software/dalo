@@ -4,13 +4,13 @@
 //! Targets (verified in the WP6 spike with Claude Code 2.1.312 and Codex
 //! 0.165.0):
 //!
-//! - Claude Code: `$CLAUDE_CONFIG_DIR/skills/d-mcp` when the variable holds
-//!   an absolute path, otherwise (unset) `$HOME/.claude/skills/d-mcp`. A set
+//! - Claude Code: `$CLAUDE_CONFIG_DIR/skills/dalo-mcp` when the variable holds
+//!   an absolute path, otherwise (unset) `$HOME/.claude/skills/dalo-mcp`. A set
 //!   but empty value makes Claude Code read `skills/` relative to its own
 //!   working directory, and a relative value is resolved against Claude
 //!   Code's working directory too, which dalo mcp cannot know; in both cases the
 //!   target is unknown and nothing is written for Claude Code (fail closed).
-//! - Codex: `$HOME/.agents/skills/d-mcp`. Codex also reads
+//! - Codex: `$HOME/.agents/skills/dalo-mcp`. Codex also reads
 //!   `$CODEX_HOME/skills`; that folder and `$HOME/.codex/skills` are probed
 //!   for a dalo mcp skill dalo mcp did not write, which Codex would list twice.
 //!
@@ -62,7 +62,7 @@ impl TargetHarness {
 pub struct Target {
     /// The harness.
     pub harness: TargetHarness,
-    /// The folder, `<skills>/d-mcp`; `None` when it cannot be known (see
+    /// The folder, `<skills>/dalo-mcp`; `None` when it cannot be known (see
     /// [`Unknown`]).
     pub path: Option<PathBuf>,
     /// Why the folder is unknown, when it is.
@@ -84,7 +84,7 @@ pub enum Unknown {
 pub struct ProbePath {
     /// The harness that reads it.
     pub harness: TargetHarness,
-    /// The folder, `<skills>/d-mcp`.
+    /// The folder, `<skills>/dalo-mcp`.
     pub path: PathBuf,
 }
 
@@ -122,8 +122,8 @@ pub fn targets(env: &Environment) -> Result<Vec<Target>> {
     ])
 }
 
-/// The probed folders: `$CODEX_HOME/skills/d-mcp` and
-/// `$HOME/.codex/skills/d-mcp`, once each.
+/// The probed folders: `$CODEX_HOME/skills/dalo-mcp` and
+/// `$HOME/.codex/skills/dalo-mcp`, once each.
 ///
 /// # Errors
 ///
@@ -348,8 +348,8 @@ pub(super) fn hash_file(path: &Path) -> Option<String> {
 /// Whether a symlinked skill folder is a Dalo delivery (WP6 spike, Dalo
 /// 1.10.0): its link target `P` is absolute and lexically plain, and some
 /// ancestor `S` of `P` holds Dalo's `config.toml`, `state.toml` and
-/// `lock.toml`, with `P` below `S` at `sources/<id>/checkout/[<subpath>/]d-mcp`
-/// or `local/skills/d-mcp`. Only reads; the link is never followed for a
+/// `lock.toml`, with `P` below `S` at `sources/<id>/checkout/[<subpath>/]dalo-mcp`
+/// or `local/skills/dalo-mcp`. Only reads; the link is never followed for a
 /// write.
 #[must_use]
 pub fn is_dalo_link(path: &Path) -> bool {
@@ -391,19 +391,19 @@ mod tests {
     fn dalo_layouts() {
         for ok in [
             "local/skills/dalo-mcp",
-            "sources/d-mcp/checkout/dalo-mcp",
-            "sources/d-mcp/checkout/skills/dalo-mcp",
+            "sources/dalo-mcp/checkout/dalo-mcp",
+            "sources/dalo-mcp/checkout/skills/dalo-mcp",
             "sources/x/checkout/a/b/dalo-mcp",
         ] {
             assert!(is_dalo_layout(Path::new(ok)), "{ok}");
         }
         for bad in [
             "local/skills/other",
-            "local/d-mcp",
-            "sources/d-mcp/d-mcp",
+            "local/dalo-mcp",
+            "sources/dalo-mcp/dalo-mcp",
             "sources/x/checkout/skills/other",
-            "other/x/checkout/d-mcp",
-            "d-mcp",
+            "other/x/checkout/dalo-mcp",
+            "dalo-mcp",
         ] {
             assert!(!is_dalo_layout(Path::new(bad)), "{bad}");
         }

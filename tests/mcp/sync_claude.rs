@@ -1,4 +1,4 @@
-//! CLI regressions ported from d-mcp 46505921b084081699eb9aac07eee96a402fab0e.
+//! CLI regression coverage for Dalo MCP.
 //! Internal hook tests and obsolete V1 compatibility are outside this CLI suite.
 
 use crate::common::{self, TestEnv, snapshot};
@@ -153,7 +153,7 @@ fn add_then_unchanged_keeps_every_other_key() {
     assert_eq!(
         servers["linear"],
         json!({"type": "http", "url": "https://mcp.linear.app/mcp",
-               "oauth": {"clientId": "d-mcp-linear", "scopes": "read"}})
+               "oauth": {"clientId": "dalo-mcp-linear", "scopes": "read"}})
     );
     // Every other key is semantically unchanged.
     let mut after = config(&env);
@@ -1003,7 +1003,7 @@ fn ancestor_projects_allow_user_writes_and_preserve_foreign_state() {
 }
 
 #[test]
-fn exact_cwd_projects_and_mcp_markers_use_a_fresh_directory() {
+fn exact_cwd_projects_andalo_mcp_markers_use_a_fresh_directory() {
     for project_marker in [true, false] {
         let env = setup();
         let store = canonical(env.default_store());
@@ -1255,7 +1255,7 @@ fn an_empty_claude_config_dir_never_runs_claude_from_the_store() {
         "{}"
     );
     assert!(!store.join("backups").exists());
-    // No new paths in the store; only d-mcp's own files may change.
+    // No new paths in the store; only dalo-mcp's own files may change.
     let paths = |entries: Vec<(std::path::PathBuf, Option<Vec<u8>>)>| -> Vec<_> {
         let mut paths: Vec<_> = entries.into_iter().map(|(path, _)| path).collect();
         paths.sort();

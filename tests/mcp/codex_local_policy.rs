@@ -199,7 +199,7 @@ fn adoption_preview_binds_policy_values_absence_and_empty_tool_tables() {
         NATIVE.replace("default_tools_approval_mode = \"prompt\"\n", ""),
         NATIVE.replace("[mcp_servers.pol.tools.inherited]\n", ""),
         format!("{NATIVE}\n[mcp_servers.pol.tools.added]\n"),
-        NATIVE.replace("pol-mcp", "changed-mcp"),
+        NATIVE.replace("pol-mcp", "changedalo-mcp"),
     ] {
         let env = setup();
         let before = snapshot(env.root());

@@ -1,16 +1,16 @@
 //! Leftovers of an interrupted write: the hidden temporary directories
 //! [`super::deliver`] creates next to a skill folder
-//! (`.d-mcp-staging.*`, `.d-mcp-previous.*` and `.d-mcp-removing.*`), left
+//! (`.dalo-mcp-staging.*`, `.dalo-mcp-previous.*` and `.dalo-mcp-removing.*`), left
 //! behind when dalo mcp was killed or a cleanup failed.
 //!
-//! A leftover is d-mcp's own (and may be removed) only when it provably
-//! holds nothing but d-mcp's files:
+//! A leftover is dalo-mcp's own (and may be removed) only when it provably
+//! holds nothing but dalo-mcp's files:
 //!
 //! - a staging directory that verifies against its receipt, or, before the
 //!   receipt was written, whose files are all files of the embedded bundle
 //!   with the bundle's contents;
 //! - a `previous` or `removing` directory that holds nothing, or only the
-//!   moved folder, and that folder is d-mcp's own and unmodified.
+//!   moved folder, and that folder is dalo-mcp's own and unmodified.
 //!
 //! Anything else (another entry, a changed file, a symlink, a partly
 //! deleted folder) is reported and never touched. A leftover that is itself
@@ -44,7 +44,7 @@ pub const IN_PROGRESS: Duration = Duration::from_secs(10 * 60);
 pub struct Leftover {
     /// The directory.
     pub path: PathBuf,
-    /// Whether it provably holds only d-mcp's files.
+    /// Whether it provably holds only dalo-mcp's files.
     pub own: bool,
     /// Whether it was modified within [`IN_PROGRESS`]: another run may
     /// still be writing it.
@@ -94,7 +94,7 @@ pub fn is_recent(path: &Path) -> bool {
         .is_none_or(|age| age < IN_PROGRESS)
 }
 
-/// Whether a leftover (named with `prefix`) holds only d-mcp's files.
+/// Whether a leftover (named with `prefix`) holds only dalo-mcp's files.
 #[must_use]
 pub fn is_own(path: &Path, prefix: &str, files: &[BundleFile]) -> bool {
     if !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {

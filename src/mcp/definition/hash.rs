@@ -19,9 +19,9 @@ use crate::mcp::canonical::{tagged_sha256, write_canonical};
 use super::{Auth, Definition, EnvValue, ToolPolicy, Transport};
 
 /// Domain tag of `definition_hash`.
-pub const DEFINITION_DOMAIN_TAG: &str = "d-mcp-definition-v1";
+pub const DEFINITION_DOMAIN_TAG: &str = "dalo-mcp-definition-v1";
 /// Domain tag of `core_hash`.
-pub const CORE_DOMAIN_TAG: &str = "d-mcp-core-v1";
+pub const CORE_DOMAIN_TAG: &str = "dalo-mcp-core-v1";
 
 /// Returns the canonical JSON of a definition. With `full = false`,
 /// `description`, the override tables and `tool_policy` are left out (the
@@ -177,16 +177,15 @@ mod tests {
     #[test]
     fn hashes_of_definitions_without_a_policy_are_pinned() {
         let definition = parse_definition(GITHUB, "github").unwrap();
-        // Both values were produced before approval policies existed
-        // (commit 3f19df1): a definition without a policy must keep them, or
-        // every stored approval of such a definition would go stale.
+        // Pin both Dalo hash domains so existing approvals stay valid when
+        // the canonical model gains fields that are omitted by default.
         assert_eq!(
             definition.definition_hash(),
-            "07863e5f81f2457ba61cd63945951f36f35bf1244c99d08ce51592ede8fb6577"
+            "f322e0ac5f682b24c2b532d76a0f4ae55beb0026ed0010730eaf110d6248361d"
         );
         assert_eq!(
             definition.core_hash(),
-            "7a5ad073ea814ecd2148c855a96a631934dc1837de8af498e11347727874d11a"
+            "7f96c0b7d32ef89857cabe645c01d4259ceb2716dd68b075485306328c544423"
         );
     }
 

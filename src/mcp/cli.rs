@@ -75,7 +75,7 @@ pub struct Cli {
     /// Explicitly include every registered target, including compatibility roots.
     #[arg(long, global = true)]
     pub all_targets: bool,
-    /// Store directory. Overrides `D_MCP_STORE` and the default `~/.d-mcp`.
+    /// Store directory. Overrides `DALO_MCP_STORE` and the default `~/.dalo/mcp`.
     #[arg(long, global = true, value_name = "PATH")]
     pub store: Option<PathBuf>,
     /// Print one JSON document on stdout; warnings stay on stderr.
@@ -349,12 +349,12 @@ pub enum Command {
 /// The `assistant` subcommands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
 pub enum AssistantSubcommand {
-    /// Write the skill where no dalo mcp skill exists, or update d-mcp's own,
+    /// Write the skill where no dalo mcp skill exists, or update dalo-mcp's own,
     /// unmodified folder; never while `dalo` is on `PATH`.
     Install,
     /// Show the state of every skill folder (read-only).
     Status,
-    /// Remove d-mcp's own, unmodified skill folders; foreign, modified and
+    /// Remove dalo-mcp's own, unmodified skill folders; foreign, modified and
     /// Dalo-delivered folders are left.
     Uninstall,
 }
@@ -1301,8 +1301,8 @@ mod tests {
         }
 
         fn run(&self, args: &[&str]) -> (u8, String, String) {
-            let cli =
-                Cli::try_parse_from(std::iter::once("d-mcp").chain(args.iter().copied())).unwrap();
+            let cli = Cli::try_parse_from(std::iter::once("dalo-mcp").chain(args.iter().copied()))
+                .unwrap();
             let mut out = Vec::new();
             let mut err = Vec::new();
             let code = execute(&cli, &self.env, &mut out, &mut err);

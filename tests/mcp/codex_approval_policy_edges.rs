@@ -107,7 +107,7 @@ fn a_policy_for_a_disabled_tool_is_kept_independently_of_the_tool_filters() {
     let env = setup();
     fs::write(
         env.codex_config(),
-        "[mcp_servers.filtered]\ncommand = \"filtered-mcp\"\n\
+        "[mcp_servers.filtered]\ncommand = \"filteredalo-mcp\"\n\
          enabled_tools = [\"search\", \"web_fetch\"]\ndisabled_tools = [\"deploy\"]\n\
          default_tools_approval_mode = \"prompt\"\n\n\
          [mcp_servers.filtered.tools.deploy]\napproval_mode = \"approve\"\n\n\
@@ -294,7 +294,7 @@ fn invalid_definition_policies_are_refused_without_an_echo() {
         env.write_local(
             "bad",
             &format!(
-                "name = \"bad\"\n[transport]\ntype = \"stdio\"\ncommand = \"bad-mcp\"\n{body}"
+                "name = \"bad\"\n[transport]\ntype = \"stdio\"\ncommand = \"badalo-mcp\"\n{body}"
             ),
         );
         env.cmd().args(["select", "bad"]).assert().success();
@@ -331,7 +331,7 @@ fn invalid_definition_policies_are_refused_without_an_echo() {
         }
         // Nothing reached the Codex file.
         let config = fs::read_to_string(env.codex_config()).unwrap();
-        assert!(!config.contains("bad-mcp"), "{label}: {config}");
+        assert!(!config.contains("badalo-mcp"), "{label}: {config}");
     }
 }
 

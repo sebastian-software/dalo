@@ -81,7 +81,7 @@ pub enum Action {
     Release,
     /// The entry is gone; drop the record.
     Forget,
-    /// Changed outside d-mcp; left.
+    /// Changed outside dalo-mcp; left.
     Drifted,
     /// Recorded for another file; left.
     LocationChanged,

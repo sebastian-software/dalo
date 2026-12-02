@@ -10,7 +10,7 @@
 //! directory with a `.mcp.json` at or above its lexical or resolved path,
 //! or a `.claude.json` project entry for either exact path), with `PATH`
 //! from the environment dalo mcp was given, an explicit
-//! `HOME`, `CLAUDE_CONFIG_DIR` set (empty when d-mcp's own is set but empty)
+//! `HOME`, `CLAUDE_CONFIG_DIR` set (empty when dalo-mcp's own is set but empty)
 //! or removed, `DISABLE_AUTOUPDATER=1`, and
 //! `MCP_CLIENT_SECRET` removed unless dalo mcp sets it for `--client-secret`.
 //! Each intent is journaled right before its call. Child output is never
@@ -58,7 +58,7 @@ pub(super) struct Cli {
     cwd: PathBuf,
     home: PathBuf,
     /// The child's `CLAUDE_CONFIG_DIR`: the resolved directory, an empty
-    /// value when d-mcp's own is set but empty, or `None` to remove it.
+    /// value when dalo-mcp's own is set but empty, or `None` to remove it.
     config_dir: Option<OsString>,
     /// Keeps a temporary neutral directory alive.
     _temp: Option<TempDir>,
@@ -69,7 +69,7 @@ pub(super) struct Cli {
 /// for either exact path. An unresolved candidate is never neutral. With
 /// `cwd_config_home` (an empty `CLAUDE_CONFIG_DIR`, which makes the
 /// directory Claude Code's configuration home), it must also hold no legacy
-/// `.config.json`, which Claude Code would use instead of the file d-mcp
+/// `.config.json`, which Claude Code would use instead of the file dalo-mcp
 /// reads.
 fn is_neutral(dir: &Path, projects: &BTreeSet<String>, cwd_config_home: bool) -> bool {
     if !dir.is_absolute() {
@@ -135,7 +135,7 @@ impl Cli {
             Some(dir) => dir.to_path_buf(),
             None => {
                 let dir = tempfile::Builder::new()
-                    .prefix("d-mcp-")
+                    .prefix("dalo-mcp-")
                     .tempdir()
                     .map_err(|error| Error::io("create", std::env::temp_dir(), &error))?;
                 let path = dir.path().to_path_buf();
@@ -503,7 +503,7 @@ impl Writer<'_> {
             return Ok(EntryResult::other(&op.name, EntryOutcome::Failed(error)));
         };
         if op.rollback {
-            // Only d-mcp's own rendering is re-added, so no foreign content
+            // Only dalo-mcp's own rendering is re-added, so no foreign content
             // reaches the command line. The secret is the one of the new
             // rendering, when its variable is set.
             let planned = self

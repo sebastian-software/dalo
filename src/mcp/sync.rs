@@ -177,13 +177,13 @@ pub enum Operation {
     Update,
     /// Remove an owned entry.
     Remove,
-    /// An owned entry was changed outside d-mcp.
+    /// An owned entry was changed outside dalo-mcp.
     Drift,
     /// An unmanaged entry has the same name.
     Collision,
     /// An unmanaged entry has the same name and the same content.
     IdenticalCollision,
-    /// An owned entry was removed outside d-mcp; it is re-added.
+    /// An owned entry was removed outside dalo-mcp; it is re-added.
     Vanished,
     /// The server is held; the entry is left unchanged.
     Held,
@@ -451,7 +451,7 @@ pub fn plan_harness(input: &PlanInput<'_>) -> Planned {
                         sent: actual.hash.clone(),
                         readback: actual.hash.clone(),
                         definition_hash,
-                        // A taken-over entry was not written by d-mcp.
+                        // A taken-over entry was not written by dalo-mcp.
                         written: false,
                     },
                     meta.clone(),

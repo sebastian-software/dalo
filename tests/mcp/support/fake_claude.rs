@@ -1,9 +1,9 @@
-//! A fake `claude` for d-mcp's tests (built as the `fake_claude` test target
+//! A fake `claude` for dalo-mcp's tests (built as the `fake_claude` test target
 //! without the libtest harness, and installed by `tests/common/mod.rs` into a
 //! temporary `PATH` directory). When cargo runs it as a test, without a
 //! `mcp` or `--version` argument, it exits at once and touches nothing.
 //!
-//! It implements the part of `claude mcp` that d-mcp uses, on the same file
+//! It implements the part of `claude mcp` that dalo-mcp uses, on the same file
 //! Claude Code 2.1.310 uses: a legacy `.config.json` in the configuration
 //! home (`$CLAUDE_CONFIG_DIR`, `$HOME/.claude` when it is unset, and the
 //! working directory when it is set but empty) when it exists, otherwise
@@ -25,7 +25,7 @@
 //!
 //! It only ever changes `mcpServers` (or a project's `mcpServers`) and keeps
 //! every other key. It refuses to run (exit 97) unless `HOME` lies in a
-//! directory marked by `.d-mcp-test-root` inside the system temp directory,
+//! directory marked by `.dalo-mcp-test-root` inside the system temp directory,
 //! and, with an empty `CLAUDE_CONFIG_DIR`, unless its working directory lies
 //! inside the system temp directory, so it can never touch a real
 //! configuration.
@@ -51,7 +51,7 @@
 //!   verified version (`version fail` exits 1).
 //!
 //! `<name>` may be `*`. It prints canary strings that must never reach
-//! d-mcp's output or store, and echoes its arguments to stderr.
+//! dalo-mcp's output or store, and echoes its arguments to stderr.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -102,8 +102,8 @@ fn test_root() -> Result<PathBuf, &'static str> {
     if !root.starts_with(&temp) {
         return Err("HOME is not inside the system temp directory");
     }
-    if !root.join(".d-mcp-test-root").is_file() {
-        return Err("HOME is not inside a d-mcp test root");
+    if !root.join(".dalo-mcp-test-root").is_file() {
+        return Err("HOME is not inside a dalo-mcp test root");
     }
     match std::env::var_os("CLAUDE_CONFIG_DIR") {
         Some(dir) if dir.is_empty() => {
@@ -383,7 +383,7 @@ fn main() -> ExitCode {
     log(&root, &args);
     eprintln!("CANARY_FAKE_CLAUDE_STDERR");
     // The input, which can carry foreign entry content (the JSON of
-    // `add-json`): d-mcp must drain and drop child stderr.
+    // `add-json`): dalo-mcp must drain and drop child stderr.
     eprintln!("args: {args:?}");
     let directives = Directives::load(&root);
     if args.first().map(String::as_str) == Some("--version") {

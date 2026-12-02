@@ -16,7 +16,7 @@
 //!   (`git merge-base --is-ancestor`); a followed tag that moved at all
 //!   counts as a rewrite too, and so does a source without a pin (nothing
 //!   to compare with, so the new commit cannot be checked). A rewrite is
-//!   refused without `allow_rewrite` (`source-rewrite`); `refs/d-mcp/pin`
+//!   refused without `allow_rewrite` (`source-rewrite`); `refs/dalo-mcp/pin`
 //!   keeps the old commit reachable. A ref that no longer exists on the
 //!   remote is `source-ref-deleted`.
 //! - Under the lock, the source must still be registered unchanged with
@@ -47,7 +47,7 @@ use super::git_source::{REPO_DIR, SNAPSHOT_DIR, Staging, TEMP_PREFIX, git_spec, 
 use super::{ReadInputs, prepare_snapshots, scan, snapshot};
 
 /// The ref a refresh fetches the followed ref into.
-pub const FETCHED_REF: &str = "refs/d-mcp/fetched";
+pub const FETCHED_REF: &str = "refs/dalo-mcp/fetched";
 
 /// The arguments of `source refresh`.
 #[derive(Debug, Clone, Copy)]
@@ -125,7 +125,7 @@ pub fn refresh(
         previous.clone(),
     ));
 
-    let staging = Staging::create(paths, options.dry_run, "d-mcp-refresh-")?;
+    let staging = Staging::create(paths, options.dry_run, "dalo-mcp-refresh-")?;
     let store_git_dir = location.join(REPO_DIR).join(".git");
     let healthy = !options.dry_run && clone_healthy(&git, &store_git_dir, previous.as_ref());
     let deleted = |error: Error| match error {

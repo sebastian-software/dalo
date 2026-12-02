@@ -27,7 +27,7 @@ trap cleanup EXIT HUP INT TERM
 package_dir="$test_root/dalo-${version}-${target}"
 mkdir -p "$package_dir/completions" "$package_dir/man/man1"
 cp "$binary" "$package_dir/dalo"
-cp "$root/README.md" "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$root/LICENSE-d-mcp" "$root/NOTICE" "$package_dir/"
+cp "$root/README.md" "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$package_dir/"
 cargo run --locked --manifest-path "$root/Cargo.toml" -- completions bash > "$package_dir/completions/dalo.bash"
 cargo run --locked --manifest-path "$root/Cargo.toml" -- completions zsh > "$package_dir/completions/_dalo"
 cargo run --locked --manifest-path "$root/Cargo.toml" -- completions fish > "$package_dir/completions/dalo.fish"

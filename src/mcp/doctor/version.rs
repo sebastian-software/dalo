@@ -1,6 +1,6 @@
 //! The harness version probe of `doctor`: `<program> --version` through
 //! [`ProcessRunner`], with the normal timeout, from a fresh temporary
-//! directory (neutral: no project configuration of d-mcp's working
+//! directory (neutral: no project configuration of dalo-mcp's working
 //! directory), with `DISABLE_AUTOUPDATER=1` and the harness environment
 //! dalo mcp resolved (`HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`).
 //!
@@ -112,7 +112,7 @@ pub(super) fn probe(adapter: &dyn Adapter, env: &Environment, runner: &ProcessRu
     let Some(program) = find_program(env.path.as_deref(), adapter.program().as_ref()) else {
         return Probe::NotFound;
     };
-    let Ok(dir) = tempfile::Builder::new().prefix("d-mcp-").tempdir() else {
+    let Ok(dir) = tempfile::Builder::new().prefix("dalo-mcp-").tempdir() else {
         return Probe::Failed("no temporary directory".to_owned());
     };
     let mut invocation = Invocation::new(program)

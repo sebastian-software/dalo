@@ -1,4 +1,4 @@
-//! The receipt `.d-mcp-receipt` of a delivered skill folder: the schema
+//! The receipt `.dalo-mcp-receipt` of a delivered skill folder: the schema
 //! version, the dalo mcp version that wrote it, the skill's name and the
 //! SHA-256 of every file it delivered.
 //!
@@ -16,7 +16,7 @@ use super::bundle::{BUNDLE_VERSION, BundleFile, SKILL_NAME};
 use crate::mcp::canonical::is_digest;
 
 /// The file name of the receipt inside a delivered folder.
-pub const RECEIPT_FILE: &str = ".d-mcp-receipt";
+pub const RECEIPT_FILE: &str = ".dalo-mcp-receipt";
 
 /// The receipt's schema version.
 pub const RECEIPT_SCHEMA_VERSION: u32 = 1;
@@ -31,7 +31,7 @@ pub struct Receipt {
     /// Always [`RECEIPT_SCHEMA_VERSION`].
     pub schema_version: u32,
     /// The dalo mcp version that wrote the folder.
-    pub d_mcp_version: String,
+    pub dalo_version: String,
     /// The skill's name.
     pub skill: String,
     /// The SHA-256 of each delivered file, by its path below the folder
@@ -45,7 +45,7 @@ impl Receipt {
     pub fn for_bundle(files: &[BundleFile]) -> Self {
         Self {
             schema_version: RECEIPT_SCHEMA_VERSION,
-            d_mcp_version: BUNDLE_VERSION.to_owned(),
+            dalo_version: BUNDLE_VERSION.to_owned(),
             skill: SKILL_NAME.to_owned(),
             files: files
                 .iter()
@@ -70,7 +70,7 @@ impl Receipt {
         let receipt: Receipt = serde_json::from_slice(bytes).ok()?;
         let valid = receipt.schema_version == RECEIPT_SCHEMA_VERSION
             && receipt.skill == SKILL_NAME
-            && is_version(&receipt.d_mcp_version)
+            && is_version(&receipt.dalo_version)
             && !receipt.files.is_empty()
             && receipt
                 .files
@@ -136,7 +136,7 @@ mod tests {
         other.skill = "other".into();
         cases.push(other.to_bytes());
         let mut other = good.clone();
-        other.d_mcp_version = "CANARY version".into();
+        other.dalo_version = "CANARY version".into();
         cases.push(other.to_bytes());
         let mut other = good.clone();
         other.files.clear();
@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn an_older_receipt_does_not_match_the_bundle() {
         let mut receipt = Receipt::for_bundle(FILES);
-        receipt.d_mcp_version = "0.0.1".into();
+        receipt.dalo_version = "0.0.1".into();
         assert!(!receipt.matches_bundle(FILES));
         assert!(is_version("1.10.0-rc.1+build"));
         assert!(!is_version("v1.0"));

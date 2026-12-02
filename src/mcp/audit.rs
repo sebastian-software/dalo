@@ -71,7 +71,7 @@ use self::tables::RUNNERS;
 use self::wrapper::Unwrapped;
 
 /// Domain tag of the findings hash.
-pub const FINDINGS_DOMAIN_TAG: &str = "d-mcp-findings-v1";
+pub const FINDINGS_DOMAIN_TAG: &str = "dalo-mcp-findings-v1";
 
 /// Stable warning text for an opted-in non-loopback cleartext HTTP transport.
 pub const INSECURE_HTTP_WARNING: &str = "insecure-http: non-loopback HTTP is cleartext; traffic can be intercepted or tampered with and credentials exposed; prefer HTTPS via a TLS reverse proxy; this opt-in does not accept risk or approve a Git definition";

@@ -263,7 +263,7 @@ impl Advice {
     }
 }
 
-/// Builds commands: `d-mcp`, the user's `--store`, then the words; `None`
+/// Builds commands: `dalo-mcp`, the user's `--store`, then the words; `None`
 /// when a value does not pass the name rule, or when there is no
 /// invocation (a `--store` path that is not valid UTF-8).
 struct Commands<'a> {
@@ -319,7 +319,7 @@ fn unoffered_key(item: &Unoffered) -> (&str, usize) {
 }
 
 /// Evaluates the rules in order and returns the first match. `invocation`
-/// is `d-mcp`, with the user's `--store` when the call used it, or `None`
+/// is `dalo-mcp`, with the user's `--store` when the call used it, or `None`
 /// when that path cannot be printed (then no command, template or command
 /// pointer is given); `inventory` is called only when rule 13 is reached
 /// and returns `None` when the inventory cannot be built.
@@ -357,7 +357,7 @@ pub fn decide(
         let harness = issue.harness.as_str();
         let what = match issue.state {
             LocationState::LocationChanged => format!(
-                "d-mcp's records for {harness} belong to another file than {file} (location changed)"
+                "dalo-mcp's records for {harness} belong to another file than {file} (location changed)"
             ),
             LocationState::Unsupported => {
                 format!(
@@ -758,7 +758,7 @@ fn inventory_facts(paths: &StorePaths, env: &Environment) -> Option<InventoryFac
     Some(facts)
 }
 
-/// `d-mcp`, with the user's own `--store` shell-quoted; `None` when that
+/// `dalo-mcp`, with the user's own `--store` shell-quoted; `None` when that
 /// path is not valid UTF-8, so no command can carry it.
 fn invocation(store_flag: Option<&Path>) -> Option<String> {
     match store_flag {

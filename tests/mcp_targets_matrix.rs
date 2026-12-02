@@ -1,4 +1,4 @@
-//! Target, adoption and release regressions ported from d-mcp 46505921.
+//! Target, adoption and release regressions for Dalo MCP.
 //! All behavior runs through the public CLI; persistence assertions use V2 TOML.
 #[path = "mcp/common/mod.rs"]
 mod common;

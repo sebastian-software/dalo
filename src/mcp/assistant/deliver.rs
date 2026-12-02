@@ -1,11 +1,11 @@
 //! Writing and removing a skill folder.
 //!
 //! An install stages every file in a sibling temporary directory
-//! (`<skills>/.d-mcp-staging.<random>`), writes the receipt last, re-checks
+//! (`<skills>/.dalo-mcp-staging.<random>`), writes the receipt last, re-checks
 //! the target and renames the staging directory into place. An update first
 //! moves the old folder aside into a sibling temporary directory
-//! (`<skills>/.d-mcp-previous.<random>`), and a removal moves it into
-//! `<skills>/.d-mcp-removing.<random>` before it deletes it. A folder moved
+//! (`<skills>/.dalo-mcp-previous.<random>`), and a removal moves it into
+//! `<skills>/.dalo-mcp-removing.<random>` before it deletes it. A folder moved
 //! aside is verified again against what it was classified as, and moved
 //! back when it differs or when the following step fails. So the target is
 //! never a folder without a receipt: it is either absent, the old folder or
@@ -30,11 +30,11 @@ use super::target::{Folder, classify, classify_target};
 use crate::mcp::error::{Error, Result};
 
 /// The name prefix of a staging directory.
-pub const STAGING_PREFIX: &str = ".d-mcp-staging.";
+pub const STAGING_PREFIX: &str = ".dalo-mcp-staging.";
 /// The name prefix of the directory an update moves the old folder into.
-pub const PREVIOUS_PREFIX: &str = ".d-mcp-previous.";
+pub const PREVIOUS_PREFIX: &str = ".dalo-mcp-previous.";
 /// The name prefix of the directory a removal moves the folder into.
-pub const REMOVING_PREFIX: &str = ".d-mcp-removing.";
+pub const REMOVING_PREFIX: &str = ".dalo-mcp-removing.";
 /// The name of the moved folder inside a [`PREVIOUS_PREFIX`] or
 /// [`REMOVING_PREFIX`] directory.
 pub const ASIDE_FOLDER: &str = "folder";

@@ -50,7 +50,7 @@ pub const STAMP_FILE: &str = "commit";
 /// The `servers` directory in a snapshot and in the repository.
 const SERVERS: &str = "servers";
 /// The target of the dangling symlink that stands for a non-regular entry.
-const NOT_REGULAR_TARGET: &str = "d-mcp-not-a-regular-file";
+const NOT_REGULAR_TARGET: &str = "dalo-mcp-not-a-regular-file";
 /// The maximum size of a stamp file.
 const STAMP_MAX: u64 = 160;
 /// The maximum number of entries in the `servers` tree of a snapshot.

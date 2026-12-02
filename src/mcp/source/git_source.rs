@@ -2,7 +2,7 @@
 //! `source remove`.
 //!
 //! A Git source lives in `<store>/sources/<id>/`: `repo/` is a full clone
-//! without a checkout, with `refs/d-mcp/pin` keeping the pinned commit
+//! without a checkout, with `refs/dalo-mcp/pin` keeping the pinned commit
 //! reachable, and `snapshot/` holds the materialized definitions with a
 //! commit stamp (see [`super::snapshot`]).
 //!
@@ -326,7 +326,7 @@ pub fn add_git(
     let config = paths.load_config()?;
     check_free(&config, &id, options.priority)?;
     let git = Git::locate(env)?;
-    let staging = Staging::create(paths, options.dry_run, "d-mcp-add-git-")?;
+    let staging = Staging::create(paths, options.dry_run, "dalo-mcp-add-git-")?;
     let fetched = fetch_into(
         &git,
         staging.path(),

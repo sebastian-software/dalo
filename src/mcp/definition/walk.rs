@@ -1,4 +1,4 @@
-//! Phase two of definition parsing: d-mcp's own walker over the spanned tree.
+//! Phase two of definition parsing: dalo-mcp's own walker over the spanned tree.
 //!
 //! The walker visits fields in a fixed order and stops at the first broken
 //! rule, so every file maps to exactly one rule code. Every error carries the

@@ -74,7 +74,7 @@ pub struct SyncOptions<'a> {
     pub bound: BTreeMap<Harness, BTreeMap<String, BoundTakeOver>>,
     /// Rewrite recorded paths to the newly resolved location.
     pub relocate: bool,
-    /// Looks up a variable of d-mcp's environment (for `client_secret_env`);
+    /// Looks up a variable of dalo-mcp's environment (for `client_secret_env`);
     /// `None` reads the process environment.
     pub var: Option<VarLookup<'a>>,
     /// Test seams.
@@ -948,7 +948,7 @@ fn widening(
 }
 
 /// Promotes the record of an applied write: owned with the planned hashes
-/// and the verified read-back hash, written by d-mcp, keeping the planned
+/// and the verified read-back hash, written by dalo-mcp, keeping the planned
 /// provenance and history (a `vanished` re-add counts in it); or dropped
 /// after a Remove.
 fn promote(

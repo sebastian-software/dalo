@@ -309,10 +309,10 @@ pub(super) fn notice(
             "changed outside Dalo MCP; run `dalo mcp sync --take-over {name}` to accept the change"
         ),
         Operation::Collision => format!(
-            "an entry with this name exists and is not managed by d-mcp; run `dalo mcp sync --take-over {name}` to manage it"
+            "an entry with this name exists and is not managed by dalo-mcp; run `dalo mcp sync --take-over {name}` to manage it"
         ),
         Operation::IdenticalCollision => format!(
-            "an identical entry exists and is not managed by d-mcp; run `dalo mcp sync --take-over {name}` to manage it without a write"
+            "an identical entry exists and is not managed by dalo-mcp; run `dalo mcp sync --take-over {name}` to manage it without a write"
         ),
         Operation::Vanished => format!(
             "removed outside dalo mcp and re-added; run `dalo mcp unmanage {name} --harness {harness}` to keep it removed"

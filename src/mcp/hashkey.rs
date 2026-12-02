@@ -27,7 +27,7 @@ use crate::mcp::store::{self, CappedReadError, StoreLock, StorePaths, StoreWarni
 pub const KEY_LEN: usize = 32;
 
 /// The domain tag of display hashes, put in front of the entry hash.
-pub const DISPLAY_HASH_TAG: &str = "d-mcp-display-v1";
+pub const DISPLAY_HASH_TAG: &str = "dalo-mcp-display-v1";
 
 /// The largest `.hash-key` file dalo mcp reads: the hex key and a newline.
 const MAX_KEY_FILE_BYTES: u64 = 2 * KEY_LEN as u64 + 1;
@@ -58,7 +58,7 @@ impl HashKey {
             .transpose()?;
         let resolved = crate::mcp::target::identity(file.as_deref().unwrap_or(root))?;
         let context = format!(
-            "d-mcp-target-v1\n{}\n{}\n{}",
+            "dalo-mcp-target-v1\n{}\n{}\n{}",
             target.id,
             root.display(),
             resolved.display()
@@ -109,7 +109,7 @@ impl HashKey {
         let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&self.0)
             .unwrap_or_else(|_| unreachable!("HMAC takes keys of any length"));
         for field in [
-            b"d-mcp-adoption-origin-v1".as_slice(),
+            b"dalo-mcp-adoption-origin-v1".as_slice(),
             origin.as_bytes(),
             file.as_os_str().as_encoded_bytes(),
             entry_hash.as_bytes(),

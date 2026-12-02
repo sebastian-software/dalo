@@ -2,7 +2,7 @@
 //! skill folders when Dalo does not, check it, and remove it.
 //!
 //! The skill ships inside the binary ([`bundle`]). `assistant install`
-//! writes it only where no dalo mcp skill exists or where d-mcp's own,
+//! writes it only where no dalo mcp skill exists or where dalo-mcp's own,
 //! unmodified folder is outdated, and never while a `dalo` binary is on
 //! `PATH` ([`dalo`]); `assistant uninstall` removes only own, unmodified
 //! folders; `assistant status` reports per folder:
@@ -10,9 +10,9 @@
 //! | State | Meaning |
 //! |---|---|
 //! | `missing` | No folder exists; install writes it |
-//! | `update-available` | d-mcp's own, unmodified folder from another version; install replaces it |
-//! | `current` | d-mcp's own, unmodified folder of this version |
-//! | `modified` | d-mcp's folder, changed afterwards (a file differs, is missing or was added); never overwritten or removed |
+//! | `update-available` | dalo-mcp's own, unmodified folder from another version; install replaces it |
+//! | `current` | dalo-mcp's own, unmodified folder of this version |
+//! | `modified` | dalo-mcp's folder, changed afterwards (a file differs, is missing or was added); never overwritten or removed |
 //! | `foreign` | Something dalo mcp did not write, a symlink, or a symlinked `skills` parent; never touched |
 //! | `superseded` | Dalo delivers the skill there (a Dalo link); dalo mcp does nothing |
 //! | `dalo-present` | A `missing`, `update-available` or `current` folder while Dalo is installed: dalo mcp writes nothing and prints the Dalo commands |
@@ -21,7 +21,7 @@
 //!
 //! It also reports the leftovers of an interrupted write next to each
 //! folder ([`leftover`]); `install` (without Dalo) and `uninstall` remove
-//! those that are provably d-mcp's own and not recent (another run may
+//! those that are provably dalo-mcp's own and not recent (another run may
 //! still be writing a recent one).
 //!
 //! The module depends only on the store's [`Environment`], the process
@@ -85,13 +85,13 @@ pub struct AssistantOptions {
 pub enum State {
     /// No folder exists.
     Missing,
-    /// d-mcp's own, unmodified folder of another version.
+    /// dalo-mcp's own, unmodified folder of another version.
     UpdateAvailable,
-    /// d-mcp's own, unmodified folder of this version.
+    /// dalo-mcp's own, unmodified folder of this version.
     Current,
-    /// d-mcp's folder, changed afterwards.
+    /// dalo-mcp's folder, changed afterwards.
     Modified,
-    /// Not d-mcp's.
+    /// Not dalo-mcp's.
     Foreign,
     /// Dalo delivers the skill there.
     Superseded,
@@ -126,9 +126,9 @@ impl State {
 pub enum Action {
     /// Write a new folder.
     Install,
-    /// Replace d-mcp's own, unmodified folder.
+    /// Replace dalo-mcp's own, unmodified folder.
     Update,
-    /// Remove d-mcp's own, unmodified folder.
+    /// Remove dalo-mcp's own, unmodified folder.
     Remove,
     /// Nothing to do.
     None,
@@ -222,7 +222,7 @@ pub struct LeftoverReport {
     pub harness: TargetHarness,
     /// The directory.
     pub path: PathBuf,
-    /// Whether it provably holds only d-mcp's files.
+    /// Whether it provably holds only dalo-mcp's files.
     pub own: bool,
     /// Whether it was modified so recently that another dalo mcp run may still
     /// be writing it; such a leftover is never touched.
@@ -381,7 +381,7 @@ fn folder_state(folder: &Folder) -> (State, Option<&'static str>, bool, Option<S
             } else {
                 State::UpdateAvailable
             };
-            (state, None, true, Some(receipt.d_mcp_version.clone()))
+            (state, None, true, Some(receipt.dalo_version.clone()))
         }
         Folder::Modified(reason) => (State::Modified, Some(reason.as_str()), true, None),
         Folder::Foreign(reason) => (State::Foreign, Some(reason.as_str()), false, None),
@@ -649,7 +649,7 @@ fn general_notices(
         {
             if let Some(path) = &report.path {
                 notices.push(format!(
-                    "{} is d-mcp's folder, changed after dalo mcp wrote it, so `dalo mcp assistant \
+                    "{} is dalo-mcp's folder, changed after dalo mcp wrote it, so `dalo mcp assistant \
                      uninstall` leaves it, and Dalo cannot link over it either; review it and \
                      remove it by hand before `dalo sync`",
                     path.display()

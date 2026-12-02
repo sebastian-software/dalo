@@ -2,12 +2,12 @@
 model = "o3"
 approval_policy = "on-request"  # inline comment
 
-# A foreign stdio server; d-mcp must never touch it.
+# A foreign stdio server; dalo-mcp must never touch it.
 [mcp_servers.foreign-stdio]
 command = "foreign-cmd"
 args = ["--flag"]
 
-# Comment directly above a header d-mcp will manage after a take-over.
+# Comment directly above a header dalo-mcp will manage after a take-over.
 [mcp_servers.github]
 command = "old-command"
 

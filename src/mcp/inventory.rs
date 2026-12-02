@@ -20,7 +20,7 @@
 //!   candidates have an equal `core_hash` and the same replaced literals, a
 //!   *conflict* when they differ, *undetermined* when one cannot be imported.
 //!   Neither the hash nor a literal is ever output, only the verdict.
-//! - **Hashes**: `hash` is the plain owned hash, only for a record d-mcp
+//! - **Hashes**: `hash` is the plain owned hash, only for a record dalo-mcp
 //!   wrote itself (`written`); every other hash is a keyed `display_hash`
 //!   (see [`crate::mcp::hashkey`]), shown only when the store has a key.
 //! - **Errors** of a scope are data; the command exits 0.
@@ -54,9 +54,9 @@ use crate::mcp::sync::{Desired, Operation, PlanInput, PlanStatus, desired_for, p
 pub enum Class {
     /// Owned by dalo mcp and unchanged since it was recorded.
     Managed,
-    /// Owned, but changed outside d-mcp.
+    /// Owned, but changed outside dalo-mcp.
     Drifted,
-    /// Not owned by d-mcp.
+    /// Not owned by dalo-mcp.
     Unmanaged,
     /// Owned, but no longer in the harness file.
     Vanished,

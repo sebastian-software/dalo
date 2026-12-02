@@ -67,7 +67,7 @@ fn failures_map_to_stable_codes() {
 #[test]
 fn locate_needs_git_on_the_given_path() {
     let env = Environment {
-        path: Some(OsString::from("/nonexistent-d-mcp-bin")),
+        path: Some(OsString::from("/nonexistent-dalo-mcp-bin")),
         ..Environment::default()
     };
     assert!(matches!(Git::locate(&env), Err(Error::GitNotFound)));
@@ -115,7 +115,11 @@ fn build(git: &Git, dir: &Path, args: &[&str]) -> String {
         .args(args)
         .output()
         .unwrap();
-    assert!(output.status.success(), "{args:?}");
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     String::from_utf8(output.stdout).unwrap()
 }
 
@@ -124,7 +128,12 @@ fn build(git: &Git, dir: &Path, args: &[&str]) -> String {
 fn origin(git: &Git, temp: &Path) -> (PathBuf, CommitId, CommitId) {
     let work = temp.join("work");
     std::fs::create_dir_all(work.join("servers")).unwrap();
-    build(git, temp, &["init", "-q", "-b", "main", "work"]);
+    build(git, temp, &["init", "-q", "work"]);
+    build(
+        git,
+        &temp.join("work"),
+        &["symbolic-ref", "HEAD", "refs/heads/main"],
+    );
     std::fs::write(work.join("README"), "x").unwrap();
     build(git, &work, &["add", "-A"]);
     build(git, &work, &["commit", "-q", "-m", "one"]);
@@ -282,7 +291,12 @@ fn file_versions_with_config(config: &str) {
     std::fs::write(temp.join("gitconfig"), config).unwrap();
     let work = temp.join("work");
     std::fs::create_dir_all(work.join("servers")).unwrap();
-    build(&git, &temp, &["init", "-q", "-b", "main", "work"]);
+    build(&git, &temp, &["init", "-q", "work"]);
+    build(
+        &git,
+        &temp.join("work"),
+        &["symbolic-ref", "HEAD", "refs/heads/main"],
+    );
     let commit = |text: &str, message: &str| {
         std::fs::write(work.join("servers/x.toml"), text).unwrap();
         build(&git, &work, &["add", "-A"]);

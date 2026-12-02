@@ -26,7 +26,7 @@
 //!   `GIT_GRAFT_FILE`, `GIT_REPLACE_REF_BASE`, `GIT_QUARANTINE_PATH`) and
 //!   `GIT_CONFIG` (read by `git config` only, so it would fake the
 //!   `core.sshCommand` lookup). A repository is always named explicitly
-//!   through `GIT_DIR`, and every other call runs in a directory d-mcp
+//!   through `GIT_DIR`, and every other call runs in a directory dalo-mcp
 //!   created, with `GIT_CEILING_DIRECTORIES` stopping the repository
 //!   discovery there;
 //! - the user's git configuration is honoured on purpose (proxies, CA
@@ -70,7 +70,7 @@ pub const ALLOWED_PROTOCOLS: &str = "https:ssh:file";
 /// The SSH command used unless the user configured one.
 pub const DEFAULT_SSH_COMMAND: &str = "ssh -oBatchMode=yes -oConnectTimeout=15";
 /// The ref that keeps the pinned commit reachable in a clone.
-pub const PIN_REF: &str = "refs/d-mcp/pin";
+pub const PIN_REF: &str = "refs/dalo-mcp/pin";
 
 /// The configuration overrides of every call.
 const HARDENING: [&str; 8] = [
@@ -148,7 +148,7 @@ impl Git {
         })
     }
 
-    /// The hardened invocation of every call. `cwd` is a directory d-mcp
+    /// The hardened invocation of every call. `cwd` is a directory dalo-mcp
     /// controls; with `git_dir`, the call works on that repository.
     fn invocation(&self, cwd: &Path, git_dir: Option<&Path>) -> Invocation {
         let ceiling = cwd.parent().unwrap_or(cwd);

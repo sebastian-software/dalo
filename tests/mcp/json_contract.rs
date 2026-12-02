@@ -174,7 +174,7 @@ fn every_command_matches_the_reference() {
         "info",
         "server-github",
         "/srv/github",
-        "d-mcp-linear",
+        "dalo-mcp-linear",
         "read\"",
     ] {
         assert!(!text.contains(hidden), "resolve output shows `{hidden}`");

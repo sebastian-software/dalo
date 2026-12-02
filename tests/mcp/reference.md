@@ -1,6 +1,6 @@
-# d-mcp reference
+# dalo-mcp reference
 
-This is the reference for d-mcp: the store, the definition format, the secret rules, sources,
+This is the reference for dalo-mcp: the store, the definition format, the secret rules, sources,
 selections, resolution, override validation, sync with the Codex and Claude Code adapters, the
 write state, exit and error codes, and the JSON documents. It also covers the discovery of every
 harness scope, the inventory, the redacted view, display hashes, adoption, status, doctor and
@@ -17,11 +17,11 @@ Credentials and sessions are never copied into the store.
 
 | Command | Behavior |
 |---|---|
-| `d-mcp target add work --harness codex --config-dir /absolute/codex-work` | Register a fixed root with no selected servers or ownership; creates no client directory. |
-| `d-mcp target list` | List named and compatibility targets. |
-| `d-mcp target show work` | Inspect the resolved file, the selections and the record counts: `records` counts the entry records, `rule_records` the Claude Code permission-rule records (owned or pending). |
-| `d-mcp target set-path work --config-dir /absolute/new-root --relocate` | Change a named root explicitly; old files remain reserved while owned/pending records refer to them. |
-| `d-mcp target remove work` | Remove an empty named registration; refuses selections or owned/pending records. |
+| `dalo mcp target add work --harness codex --config-dir /absolute/codex-work` | Register a fixed root with no selected servers or ownership; creates no client directory. |
+| `dalo mcp target list` | List named and compatibility targets. |
+| `dalo mcp target show work` | Inspect the resolved file, the selections and the record counts: `records` counts the entry records, `rule_records` the Claude Code permission-rule records (owned or pending). |
+| `dalo mcp target set-path work --config-dir /absolute/new-root --relocate` | Change a named root explicitly; old files remain reserved while owned/pending records refer to them. |
+| `dalo mcp target remove work` | Remove an empty named registration; refuses selections or owned/pending records. |
 
 Repeat `--target <id>` or use `--all-targets` on select, unselect, resolve,
 inventory, adopt, sync, status, doctor, next, unmanage and uninstall. With no
@@ -107,32 +107,32 @@ not affected.
 
 | Command | Kind | Description |
 |---|---|---|
-| `d-mcp init` | mutating | Create the store, or complete a partial one. Idempotent. |
-| `d-mcp source add <path> --id <id> --priority <n>` | mutating | Register a local directory as a source. |
-| `d-mcp source add-git <url> [--id <id>] [--ref <ref>] [--commit <sha>] [--priority <n>] [--trusted]` | mutating | Clone a Git repository into the store, pin a commit and snapshot its definitions (see [Git sources](#git-sources)). |
-| `d-mcp source refresh <id> [--allow-rewrite]` | mutating | Fetch a Git source's ref, show the change set and move the pin (see [Refresh](#refresh)). |
-| `d-mcp source trust <id> --on\|--off` | mutating | Mark a Git source trusted or untrusted (see [Approval](#approval)). |
-| `d-mcp source list` | read-only | List all sources, including the built-in `local` source. |
-| `d-mcp source remove <id>` | mutating | Unregister a source; a Git source's clone, snapshot and pin are deleted. Repeating it finishes a Git source removal that failed after the source was unregistered. |
-| `d-mcp select <server> [--harness claude\|codex]...` | mutating | Select a server for harnesses. |
-| `d-mcp select --all-from <source>` | mutating | Select every server a source offers that is not selected yet, for all harnesses. |
-| `d-mcp approve <server> [--source <id>] --expect <definition_hash>` | mutating | Approve a definition from a Git source (see [Approval](#approval)). |
-| `d-mcp approve --all-from <source> --expect <commit>` | mutating | Approve every clean server of a trusted Git source. |
-| `d-mcp accept-risk <server> --reason <text> --expect <definition_hash>` | mutating | Accept the audit findings of a Git-source definition; does not approve it. |
-| `d-mcp revoke <server> [--source <id>]` | mutating | Revoke a server's approvals; the next sync removes ordinary managed entries, but preserves and disables Codex local-policy entries with a persistent reactivation block. |
-| `d-mcp unselect <server>` | mutating | Remove a selection. |
-| `d-mcp resolve` | read-only | Resolve every selection against the sources. |
-| `d-mcp inventory [--harness claude\|codex]...` | read-only | List every entry of every harness scope d-mcp can read, classified, with duplicates and conflicts (see [Inventory](#inventory)). |
-| `d-mcp adopt <harness>:<scope>:<name>... [flags]` | read-only; mutating with `--apply` | Take existing harness entries over as definitions of the `local` source, preview first (see [Adoption](#adoption)). |
-| `d-mcp sync [--harness claude\|codex]... [--take-over <server>]... [--relocate]` | mutating | Write the selected servers into the harnesses (see [Sync](#sync)). |
-| `d-mcp unmanage <server> [--harness claude\|codex]...` | mutating | Stop managing a server's harness entries (see [Unmanage](#unmanage)). |
-| `d-mcp status [--auth] [--harness claude\|codex]... [<server>...]` | read-only | Show the desired, recorded and actual state, the next sync operation, missing variables and, with `--auth`, the login state (see [Status](#status)). |
-| `d-mcp doctor [--auth]` | read-only | Check the store, the harnesses and the managed entries; exit 1 on an `error` check (see [Doctor](#doctor)). |
-| `d-mcp next` | read-only | Recommend one next step from the current state, with the command to run when one fits (see [Next](#next)). |
-| `d-mcp uninstall [--apply] [--purge [--follow-store-link] [--include-local-repo]]` | read-only; mutating with `--apply` | Remove the entries d-mcp created, release adopted ones, and optionally delete the store (see [Uninstall](#uninstall)). |
-| `d-mcp assistant install` | mutating (skill folders only) | Write the bundled skill where no d-mcp skill exists, or update d-mcp's own, unmodified folder; never while `dalo` is on `PATH` (see [Assistant](#assistant)). |
-| `d-mcp assistant status` | read-only | Show the state of every skill folder and of Dalo. |
-| `d-mcp assistant uninstall` | mutating (skill folders only) | Remove d-mcp's own, unmodified skill folders. |
+| `dalo mcp init` | mutating | Create the store, or complete a partial one. Idempotent. |
+| `dalo mcp source add <path> --id <id> --priority <n>` | mutating | Register a local directory as a source. |
+| `dalo mcp source add-git <url> [--id <id>] [--ref <ref>] [--commit <sha>] [--priority <n>] [--trusted]` | mutating | Clone a Git repository into the store, pin a commit and snapshot its definitions (see [Git sources](#git-sources)). |
+| `dalo mcp source refresh <id> [--allow-rewrite]` | mutating | Fetch a Git source's ref, show the change set and move the pin (see [Refresh](#refresh)). |
+| `dalo mcp source trust <id> --on\|--off` | mutating | Mark a Git source trusted or untrusted (see [Approval](#approval)). |
+| `dalo mcp source list` | read-only | List all sources, including the built-in `local` source. |
+| `dalo mcp source remove <id>` | mutating | Unregister a source; a Git source's clone, snapshot and pin are deleted. Repeating it finishes a Git source removal that failed after the source was unregistered. |
+| `dalo mcp select <server> [--harness claude\|codex]...` | mutating | Select a server for harnesses. |
+| `dalo mcp select --all-from <source>` | mutating | Select every server a source offers that is not selected yet, for all harnesses. |
+| `dalo mcp approve <server> [--source <id>] --expect <definition_hash>` | mutating | Approve a definition from a Git source (see [Approval](#approval)). |
+| `dalo mcp approve --all-from <source> --expect <commit>` | mutating | Approve every clean server of a trusted Git source. |
+| `dalo mcp accept-risk <server> --reason <text> --expect <definition_hash>` | mutating | Accept the audit findings of a Git-source definition; does not approve it. |
+| `dalo mcp revoke <server> [--source <id>]` | mutating | Revoke a server's approvals; the next sync removes ordinary managed entries, but preserves and disables Codex local-policy entries with a persistent reactivation block. |
+| `dalo mcp unselect <server>` | mutating | Remove a selection. |
+| `dalo mcp resolve` | read-only | Resolve every selection against the sources. |
+| `dalo mcp inventory [--harness claude\|codex]...` | read-only | List every entry of every harness scope dalo-mcp can read, classified, with duplicates and conflicts (see [Inventory](#inventory)). |
+| `dalo mcp adopt <harness>:<scope>:<name>... [flags]` | read-only; mutating with `--apply` | Take existing harness entries over as definitions of the `local` source, preview first (see [Adoption](#adoption)). |
+| `dalo mcp sync [--harness claude\|codex]... [--take-over <server>]... [--relocate]` | mutating | Write the selected servers into the harnesses (see [Sync](#sync)). |
+| `dalo mcp unmanage <server> [--harness claude\|codex]...` | mutating | Stop managing a server's harness entries (see [Unmanage](#unmanage)). |
+| `dalo mcp status [--auth] [--harness claude\|codex]... [<server>...]` | read-only | Show the desired, recorded and actual state, the next sync operation, missing variables and, with `--auth`, the login state (see [Status](#status)). |
+| `dalo mcp doctor [--auth]` | read-only | Check the store, the harnesses and the managed entries; exit 1 on an `error` check (see [Doctor](#doctor)). |
+| `dalo mcp next` | read-only | Recommend one next step from the current state, with the command to run when one fits (see [Next](#next)). |
+| `dalo mcp uninstall [--apply] [--purge [--follow-store-link] [--include-local-repo]]` | read-only; mutating with `--apply` | Remove the entries dalo-mcp created, release adopted ones, and optionally delete the store (see [Uninstall](#uninstall)). |
+| `dalo mcp assistant install` | mutating (skill folders only) | Write the bundled skill where no dalo-mcp skill exists, or update dalo-mcp's own, unmodified folder; never while `dalo` is on `PATH` (see [Assistant](#assistant)). |
+| `dalo mcp assistant status` | read-only | Show the state of every skill folder and of Dalo. |
+| `dalo mcp assistant uninstall` | mutating (skill folders only) | Remove dalo-mcp's own, unmodified skill folders. |
 
 Global options, accepted before or after the command:
 
@@ -156,11 +156,11 @@ commands take no lock, create nothing, and succeed while another process holds i
 The store path comes from the first of these that is set:
 
 1. the `--store` flag;
-2. the `D_MCP_STORE` environment variable (an empty value counts as unset);
-3. `$HOME/.d-mcp`.
+2. the `DALO_MCP_STORE` environment variable (an empty value counts as unset);
+3. `$HOME/.dalo/mcp`.
 
 A leading `~` (alone or followed by `/`) is expanded with `HOME` in the first two; `~user` is not
-expanded. Relative paths are resolved against the current directory. d-mcp reads `HOME` directly
+expanded. Relative paths are resolved against the current directory. dalo-mcp reads `HOME` directly
 and does not fall back to the password database. If `HOME` is unset or empty and is needed, the
 command fails with `home-unset` (exit 4).
 
@@ -176,7 +176,7 @@ command fails with `home-unset` (exit 4).
 ├── approvals.toml     approvals, revoked markers and accepted risks
 ├── sources/           one directory per Git source (created by `source add-git`)
 │   └── <id>/
-│       ├── repo/      clone without a checkout; `refs/d-mcp/pin` keeps the pin reachable
+│       ├── repo/      clone without a checkout; `refs/dalo-mcp/pin` keeps the pin reachable
 │       └── snapshot/  `servers/` of the pinned commit and the stamp file `commit`
 └── local/             root of the built-in local source
     └── servers/       definitions of the built-in local source
@@ -199,7 +199,7 @@ these entries (see [Uninstall](#uninstall)).
 - refuses a non-empty directory that is not a store with `foreign-directory` (exit 1);
 - never rewrites an existing `config.toml`; a corrupt one fails with exit 3;
 - follows a store root that is a symlink to a directory, as every other command does, so a
-  dotfile-managed `~/.d-mcp` works; a dangling symlink or a link to a non-directory fails with
+  dotfile-managed `~/.dalo/mcp` works; a dangling symlink or a link to a non-directory fails with
   `store-path-invalid` (exit 1);
 - warns on stderr when an existing store root is accessible by group or others (mode looser than
   `0700`) and leaves its mode unchanged;
@@ -243,10 +243,10 @@ harnesses = ["claude", "codex"]
   priorities are unique.
 - `selections`: `server` (name rule, unique) and `harnesses`, either `["all"]` or a non-empty,
   duplicate-free list of `claude` and `codex`. The scope is always `user`.
-- d-mcp writes the file atomically and in canonical form: sources sorted by id, selections sorted
+- dalo-mcp writes the file atomically and in canonical form: sources sorted by id, selections sorted
   by server.
 - Any deviation (syntax, unknown keys, wrong types, invalid or duplicate values) makes the file
-  corrupt: `config-corrupt` (exit 3), reported by line, column, field path and rule code. d-mcp
+  corrupt: `config-corrupt` (exit 3), reported by line, column, field path and rule code. dalo-mcp
   never rewrites a corrupt file; fix it by hand.
 
 ### Built-in local source
@@ -266,9 +266,9 @@ cannot be added, removed or re-prioritized (`source-id-reserved`).
   directory. An interrupted write leaves the old file intact. If only the final fsync of the
   parent directory fails, the new content is already in place: the command succeeds and prints a
   warning on stderr that the change may not survive a crash.
-- A rename-based replace creates a new file: it keeps the permission bits d-mcp sets, but not the
+- A rename-based replace creates a new file: it keeps the permission bits dalo-mcp sets, but not the
   owner, group, extended attributes or ACLs of the file it replaces. When an existing harness file
-  is owned by another user or group than the d-mcp process, the write still succeeds and prints a
+  is owned by another user or group than the dalo-mcp process, the write still succeeds and prints a
   `warning:` line that the owner and group changed.
 
 ## Definition format
@@ -298,7 +298,7 @@ type = "http"
 url = "https://mcp.linear.app/mcp"
 [auth]
 type = "oauth"
-client_id = "d-mcp-linear"
+client_id = "dalo-mcp-linear"
 scopes = ["read"]
 client_secret_env = "LINEAR_CLIENT_SECRET"
 ```
@@ -426,7 +426,7 @@ delete_repo = "deny"
 
 - The underscore case is a documented limitation (owner decision of 2026-11-11): it is not reported
   as a `note` gap and validation does not check it. The match stays within one server, and no rule
-  can tell the two tools apart after Claude Code normalizes their names. d-mcp never reads a
+  can tell the two tools apart after Claude Code normalizes their names. dalo-mcp never reads a
   server's tool list, so it cannot detect a real collision. `deny` and `ask` also match the dotted
   tool, which is stricter than requested.
 
@@ -436,7 +436,7 @@ Server names and source ids use lowercase letters, digits, `-` and `_`. A name s
 or digit, does not end with `-` or `_`, contains no `__`, and has at most 32 characters
 (`name-rule`). The limit was derived from a 64-character model tool-name limit minus `mcp__` and
 `__`. That 64-character pattern (`^[a-zA-Z0-9_-]{1,64}$`) occurs in the Claude Code binaries, but
-what it validates is unverified, so d-mcp does not apply it and the server-name limit stays at 32.
+what it validates is unverified, so dalo-mcp does not apply it and the server-name limit stays at 32.
 The neutral tool policy uses the one limit that was verified: a full Claude Code tool name
 `mcp__<server>__<tool>` has at most 128 characters.
 Reserved names are adapter-specific (see [Claude Code mapping](#claude-code-mapping)).
@@ -449,7 +449,7 @@ Reserved names are adapter-specific (see [Claude Code mapping](#claude-code-mapp
   (`host:`) is allowed, as in RFC 3986.
 - The scheme must be `https`. `http` is allowed for the loopback hosts `localhost`, `127.0.0.0/8`
   and `::1` without an opt-in. A non-loopback `http` URL requires
-  `allow_insecure_http = true` (`url-scheme`). d-mcp does not resolve DNS or classify private
+  `allow_insecure_http = true` (`url-scheme`). dalo-mcp does not resolve DNS or classify private
   networks; the opt-in is any-host and permits cleartext only.
 - The `url` field must not carry a query (`url-query`).
 - User info (`user:password@`) is rejected in any URL-shaped value, in every checked position
@@ -576,7 +576,7 @@ The value heuristic runs on these positions:
 ### Errors never echo values
 
 Parsing runs in two phases: into an untyped, spanned TOML document (`toml_edit`'s immutable
-document), then validation by d-mcp's own walker, which tracks the field path and maps every
+document), then validation by dalo-mcp's own walker, which tracks the field path and maps every
 failure to a rule code. Errors show only file, line, column, field path and rule code; no parser
 message text is ever printed. A key that itself looks like a secret is shown as `<redacted>` in the
 field path. The walker stops at the first broken rule, so every file reports exactly one rule.
@@ -586,12 +586,12 @@ field path. The walker stops at the first broken rule, so every file reports exa
 Both hashes are SHA-256 over a domain tag, a newline, and the canonical JSON of the model after
 defaults, as 64 lowercase hex characters.
 
-- `definition_hash`: tag `d-mcp-definition-v1`, the full model including `description`, the override
+- `definition_hash`: tag `dalo-mcp-definition-v1`, the full model including `description`, the override
   tables and `tool_policy`. WP5 binds approvals to it.
-- `core_hash`: tag `d-mcp-core-v1`, the model without `description`, without the override tables and
+- `core_hash`: tag `dalo-mcp-core-v1`, the model without `description`, without the override tables and
   without `tool_policy`. `inventory` and `adopt` use it to detect duplicates across harnesses.
 
-Canonical JSON has keys sorted byte-wise (d-mcp sorts them itself, independent of `serde_json`
+Canonical JSON has keys sorted byte-wise (dalo-mcp sorts them itself, independent of `serde_json`
 features) and no whitespace. Its shape mirrors the TOML: `name`, optional `description`, `transport`
 (`type`, `command`, `args` or `type`, `url`), `env` for stdio, `auth` for http (always with its
 defaults; `client_id` and `client_secret_env` only when set), `harness` when an override table is
@@ -615,7 +615,7 @@ acceptance and approval in the same way as any other definition change.
 
 Harness entries have their own hashes, used by the write state: the *sent* hash of an entry as
 rendered and the *read-back* hash of the entry as read back from the harness. For the Codex adapter
-both use the tag `d-mcp-codex-entry-v1` over the canonical JSON of the full `mcp_servers.<name>`
+both use the tag `dalo-mcp-codex-entry-v1` over the canonical JSON of the full `mcp_servers.<name>`
 subtree, sub-tables included, so the two are comparable. Before hashing, values are canonicalized:
 
 - keys with the value Codex treats as its default are removed, because Codex drops them when it
@@ -623,7 +623,7 @@ subtree, sub-tables included, so the two are comparable. Before hashing, values 
   empty `args`, `env_vars`, `env`, `env_http_headers`, `scopes` or `disabled_tools`. An empty
   `enabled_tools` is not a default (it allows no tool) and is kept. An empty `tools.<tool>` table
   and an empty `tools` table are removed too: an absent `approval_mode` inherits, so they have no
-  effect. This is d-mcp's own normalization, not a copy of Codex, which keeps an empty tool table.
+  effect. This is dalo-mcp's own normalization, not a copy of Codex, which keeps an empty tool table.
   An explicit `auto` in `default_tools_approval_mode` or `approval_mode` is kept, because it
   differs from an absent mode where it overrides a server default;
 - `env_vars` strings become `{ name = "...", source = "local" }`;
@@ -636,7 +636,7 @@ The preserved keys `oauth.client_secret`, `oauth.callback_url` and `oauth.callba
 excluded (and an `oauth` table that only held them). They are skipped while the entry is read, so
 their values never enter any model, hash or output.
 
-For the Claude Code adapter both hashes use the tag `d-mcp-claude-entry-v1` over the canonical
+For the Claude Code adapter both hashes use the tag `dalo-mcp-claude-entry-v1` over the canonical
 JSON of the whole `mcpServers.<name>` value, every key included, so they are comparable as well.
 The same canonical form is applied to the rendering and to the entry read back, and it absorbs the
 normalization Claude Code applies when it writes an entry (verified against Claude Code 2.1.310):
@@ -645,24 +645,24 @@ normalization Claude Code applies when it writes an entry (verified against Clau
 - an empty `args` (which Claude Code adds to every stdio entry), `env` or `headers` is removed;
 - integral numbers get the integer form (`30000.0` becomes `30000`); keys are sorted.
 
-Claude Code also drops keys it does not know; d-mcp never renders such keys. A normalization the
+Claude Code also drops keys it does not know; dalo-mcp never renders such keys. A normalization the
 canonical form does not absorb makes the read-back verification fail (`harness-verify-failed`)
 instead of silently losing ownership.
 
 ### Display hashes
 
-The entry hash of an entry d-mcp does not own could be used to guess a low-entropy secret in it by
+The entry hash of an entry dalo-mcp does not own could be used to guess a low-entropy secret in it by
 hashing candidates. Such hashes are therefore shown only *keyed*, as a display hash:
-HMAC-SHA-256 under a random 32-byte key over the tag `d-mcp-display-v1`, a newline and the
+HMAC-SHA-256 under a random 32-byte key over the tag `dalo-mcp-display-v1`, a newline and the
 adapter's entry hash, as 64 lowercase hex characters.
 
 - The key lives in `<store>/.hash-key` (mode `0600`) as 64 lowercase hex characters and a newline.
   `init` creates it, and every mutating command creates it under the store lock when it is
   missing. Read-only commands never create it: without a key they show no display hashes and say
-  to run `d-mcp init`. A key that is not a regular file or not 64 hex characters is
+  to run `dalo mcp init`. A key that is not a regular file or not 64 hex characters is
   `hash-key-corrupt` (exit 3) for mutating commands and is never replaced; read-only commands
   warn and show no display hashes.
-- A plain entry hash (`hash` in JSON) is shown only for an owned record that d-mcp wrote itself
+- A plain entry hash (`hash` in JSON) is shown only for an owned record that dalo-mcp wrote itself
   (`written`). A record created by `--take-over` holds the foreign entry's hash and is shown keyed
   (`display_hash`), like every unmanaged and project-scope entry. A drifted entry shows its
   recorded `hash` and the `display_hash` of its changed content.
@@ -697,7 +697,7 @@ network or harness CLI call is made for them.
   value is at most `max(1, len/3)` (`len`: characters of the typed value), or when the shorter of
   the two is at least three characters long and a prefix of the other. Candidates are ranked by
   distance, then name; at most three are named. A value equal to the typed one is never
-  suggested. `d-mcp next` ranks an unoffered selection early only for a likely typo, a narrower
+  suggested. `dalo mcp next` ranks an unoffered selection early only for a likely typo, a narrower
   test (see [Next](#next)); the suggestions it names keep this rule.
 - **Where.** An error hint appends `` (did you mean `a`, `b`?)`` (the error object keeps its
   `code` and `hint` keys); `select` adds `suggestions` to its document and names them in its
@@ -753,7 +753,7 @@ network or harness CLI call is made for them.
   one. Inherited variables that would redirect, rewrite or trace git are removed: `GIT_DIR`,
   `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`,
   `GIT_COMMON_DIR`, `GIT_NAMESPACE`, `GIT_DISCOVERY_ACROSS_FILESYSTEM`, `GIT_CEILING_DIRECTORIES`
-  (set by d-mcp instead), the ancestry and ref overrides `GIT_SHALLOW_FILE`, `GIT_GRAFT_FILE`,
+  (set by dalo-mcp instead), the ancestry and ref overrides `GIT_SHALLOW_FILE`, `GIT_GRAFT_FILE`,
   `GIT_REPLACE_REF_BASE` and `GIT_QUARANTINE_PATH`, `GIT_CONFIG`, `GIT_CURL_VERBOSE` and every
   `GIT_TRACE*`. The user's git configuration is honoured on purpose (proxies, CA bundles,
   credential helpers, `insteadOf` rewrites), including `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`,
@@ -816,7 +816,7 @@ network or harness CLI call is made for them.
 
 - `source refresh <id>` fetches the fully qualified followed ref from `lock.toml` into the store
   clone (outside the lock), then, under the lock, checks that the source is still registered
-  unchanged with the same pin (otherwise `source-changed`, exit 3), moves `refs/d-mcp/pin`,
+  unchanged with the same pin (otherwise `source-changed`, exit 3), moves `refs/dalo-mcp/pin`,
   re-materializes the snapshot and writes `lock.toml`. A pin without a recorded ref (an older
   `lock.toml`) is qualified first with `git ls-remote` (`refs/heads/<ref>` if the remote has it,
   else `refs/tags/<ref>`), and the refresh writes it, also when the commit did not change. A
@@ -922,7 +922,7 @@ need no approval.
   asking for approval". `source refresh` prints the same line for a tool that becomes `allow` pin
   to pin. The key is left out without `tool_policy`.
 - **Approving is not granting permission.** `approve` records that you trust one definition, bound
-  to its `definition_hash`: d-mcp may then sync it. It does not let the server's tools run without
+  to its `definition_hash`: dalo-mcp may then sync it. It does not let the server's tools run without
   asking. Whether a harness asks before a tool call comes from the harness's own permission
   settings, and from the definition only where the definition says so: a `tool_policy` rule
   ([Neutral tool policy](#neutral-tool-policy)), which the harnesses enforce, or a Codex tool
@@ -1042,14 +1042,14 @@ it needs a new approval and acceptance even though the findings hash stays the s
 
 Local paths (`./x`, `/x`, `file:`) are not audited. A finding names its rule, the launcher (`[env]`
 for the env table) and the matched arguments. The findings hash covers the rule ids and the
-matched arguments, so a new rule in a later d-mcp version, or a changed argument, invalidates an
+matched arguments, so a new rule in a later dalo-mcp version, or a changed argument, invalidates an
 existing acceptance (`hold(risk-not-accepted)`).
 
 **Limits.** The audit is a guard against the common unpinned launchers, not a sandbox. Not
 audited:
 
 - arbitrary binaries and scripts (`/usr/local/bin/tool`, `./run.sh`, `node server.js`): what
-  they download or run is invisible to d-mcp;
+  they download or run is invisible to dalo-mcp;
 - remote servers (`http`, `sse`): their URL is shown in the [approval view](#approval-view), but
   what the server does is not checked;
 - anything a pinned package, image or VCS commit runs itself;
@@ -1062,30 +1062,30 @@ audited:
 
 ### Several machines
 
-The personal multi-machine flow keeps the definitions in a Git repository that d-mcp reads but
+The personal multi-machine flow keeps the definitions in a Git repository that dalo-mcp reads but
 never writes:
 
 1. **First machine.** Turn the built-in `local` source into a Git repository and push it, by hand:
 
    ```sh
-   cd ~/.d-mcp/local
+   cd ~/.dalo/mcp/local
    git init -b main && git add servers && git commit -m "MCP servers"
    git remote add origin git@github.com:me/mcp.git && git push -u origin main
    ```
 
    To add more servers later, adopt them into `local` (see [Adoption](#adoption)), then
-   `git commit` and `git push` by hand. d-mcp never commits or pushes; writing back into a Git
+   `git commit` and `git push` by hand. dalo-mcp never commits or pushes; writing back into a Git
    source is not part of v1. While `local/.git` exists, `uninstall --purge` is blocked (see
    [Uninstall](#uninstall)).
 2. **Every other machine.** One scripted setup run and one sync:
 
    ```sh
-   d-mcp init
-   d-mcp source add-git git@github.com:me/mcp.git --id personal --trusted
-   d-mcp approve --all-from personal --dry-run      # review; prints the pinned commit
-   d-mcp approve --all-from personal --expect <pinned commit>
-   d-mcp select --all-from personal
-   d-mcp sync
+   dalo-mcp init
+   dalo-mcp source add-git git@github.com:me/mcp.git --id personal --trusted
+   dalo-mcp approve --all-from personal --dry-run      # review; prints the pinned commit
+   dalo-mcp approve --all-from personal --expect <pinned commit>
+   dalo-mcp select --all-from personal
+   dalo-mcp sync
    ```
 
    `source add-git` pins the current head of the followed ref; `--commit <sha>` pins the exact
@@ -1116,7 +1116,7 @@ of the approval gate last. A held
 or revoked winner shadows lower-priority definitions; nothing falls through. `config.toml` keeps selections unique; if
 the resolver is given duplicate selections of a server anyway, it keeps the one whose harness list
 sorts first, independent of the input order. `sync` turns `hold` into its *Held* operation (keep the
-existing managed entry unchanged); for an entry d-mcp does not own nothing is planned. A `revoked`
+existing managed entry unchanged); for an entry dalo-mcp does not own nothing is planned. A `revoked`
 server is not desired, so sync removes its owned entries.
 
 ## Override validation
@@ -1130,7 +1130,7 @@ not valid for the definition's transport) or `override-tool-name` (an unacceptab
 `harness.codex.tools`), reported by line, column and field path. The resolver
 then reports `invalid-definition`, and `invalid-winner` for a selected server: the server is held
 for every harness, Claude Code included (fail closed). Because `resolve` and `sync` run the same
-step, they agree, and d-mcp never writes a value that makes Codex refuse to load its whole
+step, they agree, and dalo-mcp never writes a value that makes Codex refuse to load its whole
 configuration.
 
 The type check reads the TOML kind as written, so a datetime is never accepted as a string. A key
@@ -1190,7 +1190,7 @@ Codex offers "always allow" only for a tool whose effective mode is `auto`. For 
 `prompt` into `approve`. Where it writes an "always allow" is described under [Drift and take-over
 of a policy](#drift-and-take-over-of-a-policy).
 
-An explicit `auto` is not the same as an absent mode where it overrides a server default, so d-mcp
+An explicit `auto` is not the same as an absent mode where it overrides a server default, so dalo-mcp
 keeps it, on import, in the definition, in the rendering and in previews. Removing an override
 returns the tool to the inherited mode; the tool stays enabled.
 
@@ -1205,7 +1205,7 @@ the modes (the server default first, then the tools in sorted order).
   matched exactly, a name with dots is a quoted TOML key (`[harness.codex.tools."a.b"]`), and
   protocol tool names are not normalized.
 - A `tools.<tool>` key other than `approval_mode` is `override-key`. The field is
-  `harness.codex.tools.<tool>.output_token_limit` for that key, which d-mcp does not manage (a
+  `harness.codex.tools.<tool>.output_token_limit` for that key, which dalo-mcp does not manage (a
   native `output_token_limit` is refused as well), and `harness.codex.tools.<tool>` for any other
   key, which is never echoed.
 - A `tools` or `tools.<tool>` that is not a table, a mode that is not a string, and a mode outside
@@ -1214,7 +1214,7 @@ the modes (the server default first, then the tools in sorted order).
 - The secret-name rule of the definition walker also applies under `tools`; for a tool name with a
   dot its error field keeps `<redacted>` instead of the quoted path.
 
-Codex ignores an unknown nested key at runtime (only its JSON schema denies it); d-mcp's refusal
+Codex ignores an unknown nested key at runtime (only its JSON schema denies it); dalo-mcp's refusal
 is deliberately stricter.
 
 **Trust.** The policy changes what Codex asks before it acts, but it is not a secret and not a
@@ -1226,7 +1226,7 @@ for any change ([Approval](#approval)).
 **Upgrade note.** Definitions that were held as `invalid-definition` (rule `override-key`) only
 because of `default_tools_approval_mode` or `tools` become valid with this version. A definition
 from a directory source (including `local`) needs no approval, so it is synced into Codex at the
-next `d-mcp sync`, and Codex then applies its policy, `approve` included. Run `d-mcp sync
+next `dalo mcp sync`, and Codex then applies its policy, `approve` included. Run `dalo mcp sync
 --dry-run` first: it shows the policy of every new or changed entry (`approval_policy_changes`).
 Definitions from Git sources still need `approve`.
 
@@ -1263,12 +1263,12 @@ contains.
 | `drift` | recorded, the actual hash differs from the recorded read-back hash | Reported only (exit 1). |
 | `collision` | desired, not recorded, a same-name entry exists | Reported only (exit 1). |
 | `identical-collision` | a collision whose content equals the rendering | Reported only (exit 1); `--take-over` resolves it without a write. |
-| `vanished` | recorded, desired, absent | Re-added, with the notice "removed outside d-mcp; run `d-mcp unmanage <server> --harness <harness>` to keep it removed". |
+| `vanished` | recorded, desired, absent | Re-added, with the notice "removed outside dalo-mcp; run `dalo mcp unmanage <server> --harness <harness>` to keep it removed". |
 | `held` | the resolver holds the server (`invalid-winner`, `source-unavailable`), or a recorded, still-selected server is `not-offered` | The entry is left unchanged; `reason` names why. A held server without a record plans nothing. |
 | `orphaned` | recorded, not desired, absent | The record is dropped. |
 | `location-changed` | the recorded file differs from the resolved one (for example after `CODEX_HOME` or `CLAUDE_CONFIG_DIR` changed); the notice names the variable | Reported (exit 1); nothing is planned for that harness until `sync --relocate`. |
 | `blocked` | the rendering has an `important` gap | Not written (exit 1). |
-| `unsupported` | an owned entry was rewritten in a style d-mcp does not edit (Codex: an inline or dotted-key table; Claude Code: not a JSON object) | Left untouched (exit 1). |
+| `unsupported` | an owned entry was rewritten in a style dalo-mcp does not edit (Codex: an inline or dotted-key table; Claude Code: not a JSON object) | Left untouched (exit 1). |
 | `unchanged` | nothing to do | A changed definition hash with an identical rendering only refreshes the record. |
 
 The planner never compares a rendered entry with the read-back entry directly, except to detect an
@@ -1277,8 +1277,8 @@ Without `--take-over`, a drifted entry is never modified.
 
 - A drifted entry that is still selected suggests `sync --take-over`. A drifted entry that is no
   longer selected (unselected or revoked) is kept, because drift is checked before a removal; its
-  notice reads "changed outside d-mcp and no longer selected; run `d-mcp sync --take-over <server>`
-  to remove it; `d-mcp unmanage <server> --harness <harness>` keeps it" (with ", including its
+  notice reads "changed outside dalo-mcp and no longer selected; run `dalo mcp sync --take-over <server>`
+  to remove it; `dalo mcp unmanage <server> --harness <harness>` keeps it" (with ", including its
   approval policy" when the entry carries any mode, also a hidden or invalid one), because a
   take-over plans its removal. The invariant stays: a drifted entry is never modified without
   `--take-over`.
@@ -1291,11 +1291,11 @@ Without `--take-over`, a drifted entry is never modified.
   previewed (see [Apply](#apply)).
 - `--relocate` rewrites the recorded paths of a harness to the newly resolved file, then plans
   normally, which usually re-adds the entries. It reports that the old file still contains the
-  formerly managed tables and that d-mcp no longer owns them; it never edits the old file.
+  formerly managed tables and that dalo-mcp no longer owns them; it never edits the old file.
 
 ### Drift and take-over of a policy
 
-A change of the tool approval policy of an owned Codex entry made outside d-mcp is `drift` like any
+A change of the tool approval policy of an owned Codex entry made outside dalo-mcp is `drift` like any
 other change, and so is Codex's own "always allow": when a user answers an approval prompt with
 "always allow", Codex writes `mcp_servers.<server>.tools.<tool>.approval_mode = "approve"` (Codex
 offers it only for tools whose effective mode is `auto`). It writes into the highest-precedence
@@ -1312,24 +1312,24 @@ the entry stays a standard entry and is `drift`, not `unsupported`.
   tool/mode pairs by which the actual entry differs from the rendering, as `<field>=<actual mode>`
   (for example `tools.web_fetch.approval_mode=approve`; `inherited` or `unset` where the actual
   entry has no mode; under a neutral policy `disabled_tools: <tool>: listed` or `absent`), and
-  warns that a take-over discards them: "changed outside d-mcp in its approval policy only (<pairs>); `d-mcp sync
+  warns that a take-over discards them: "changed outside dalo-mcp in its approval policy only (<pairs>); `dalo mcp sync
   --take-over <server>` discards these modes and writes the definition's policy". It does not
   claim who made the change, because `state.toml` keeps hashes only. A drift that also changes
-  another field gets the generic notice, "changed outside d-mcp; run `d-mcp sync --take-over
+  another field gets the generic notice, "changed outside dalo-mcp; run `dalo mcp sync --take-over
   <server>` to accept the change"; its `approval_policy_changes` still shows the policy part.
 - **Keeping an "always allow"** (a definition without `tool_policy`). `sync --take-over` rewrites
   the entry from the definition, so it reverts the mode. To keep it, add the mode to the definition
   first (`[harness.codex.tools.<tool>]` with `approval_mode = "approve"` in the definition file),
-  then run `d-mcp sync --take-over <server>`; the rendering then equals the entry. For a definition
+  then run `dalo mcp sync --take-over <server>`; the rendering then equals the entry. For a definition
   from a Git source this is not possible locally: the definition changes only upstream and needs a
-  new approval, so a take-over discards the mode, or `d-mcp unmanage <server> --harness codex` keeps
+  new approval, so a take-over discards the mode, or `dalo mcp unmanage <server> --harness codex` keeps
   the entry as it is.
 - **"Always allow" under a neutral `tool_policy`.** The remedy is to change `tool_policy`, never to
   add a Codex override: a native `harness.codex.tools` next to `tool_policy` is rejected
   (`tool-policy-native-conflict`). Under a neutral policy, "always allow" can occur only where the
   effective mode is `auto`: for a tool that `tool_policy` does not list, or for every tool when
   `limit_to = ["claude"]` leaves Codex without approval rules. To keep it, set the tool to `allow`
-  in `tool_policy` (with a `limit_to` that includes `codex`, or none), then run `d-mcp sync
+  in `tool_policy` (with a `limit_to` that includes `codex`, or none), then run `dalo mcp sync
   --harness codex --take-over <server>`; the rendering then equals the entry. The `allow` also
   reaches Claude Code when the policy does. To discard it, take over without a change. For a
   definition from a Git source, the change is made upstream and approved, as above.
@@ -1339,18 +1339,18 @@ the entry stays a standard entry and is `drift`, not `unsupported`.
   order, or the key is gone; canonical forms compared) is not drift: sync re-renders it as an
   `update` (fail closed), journaled and verified like any update, also in `sync --dry-run` (as
   `planned`). Its `approval_policy_changes` shows the element as `absent -> listed`, and its notice
-  reads "a denied tool was removed from `disabled_tools` outside d-mcp and is denied again; change
+  reads "a denied tool was removed from `disabled_tools` outside dalo-mcp and is denied again; change
   `tool_policy` to allow it". Every other difference, an added or reordered element, a changed
   `approval_mode` and any non-policy key included (also next to a missing element), stays entry
-  drift, resolved with `d-mcp sync --harness codex --take-over <server>`.
+  drift, resolved with `dalo mcp sync --harness codex --take-over <server>`.
 - **Not-desired servers.** A revoked or unselected server whose entry drifted gets the
   not-desired notice above and a removal preview: its `approval_policy_changes` is `drift`, with
   the actual policy as `before` and an empty `after`. `sync --take-over <server>` removes it.
 
 ### Codex local approval ownership
 
-Use `adopt --local-policy` for a Codex user-scope entry when d-mcp should manage only its
-connection. The definition records `[harness.codex] approval_policy = "local"`; this is d-mcp
+Use `adopt --local-policy` for a Codex user-scope entry when dalo-mcp should manage only its
+connection. The definition records `[harness.codex] approval_policy = "local"`; this is dalo-mcp
 ownership metadata, not a native Codex setting. The managed connection excludes
 `default_tools_approval_mode` and `tools`, while Codex keeps the machine-local approval policy.
 The option is refused for a project-scope Codex origin before any write, with no central or
@@ -1365,7 +1365,7 @@ user-layer observation is not the globally effective policy. Invalid or unsuppor
 are hidden and block connection sync; raw policy values and secrets are never output.
 
 Local ownership uses the `codex-connection-v1` hash domain. Managed entries use the complete entry
-hash domain. The observed policy uses the separate `d-mcp-codex-observation-v1` domain; these
+hash domain. The observed policy uses the separate `dalo-mcp-codex-observation-v1` domain; these
 hashes are not interchangeable. Adoption preview and apply bind the complete connection and the
 observed policy to the selected entry. A changed entry, ownership metadata, source definition, or
 effective source causes refusal instead of a silent ownership change.
@@ -1407,7 +1407,7 @@ without previous hashes is dropped, so a same-name entry with other content is r
 after a crash and a changed `CODEX_HOME`) is left pending; it is reported as `location-changed` and
 settled once its file is read again. Ownership is never lost.
 
-d-mcp checks its own edit before anything is journaled or written: the spliced text must parse,
+dalo-mcp checks its own edit before anything is journaled or written: the spliced text must parse,
 keep the `mcp_servers` root editable, keep every entry outside the plan with its hash, and contain
 exactly the planned entries. Otherwise the harness fails with `harness-edit-failed` (exit 3) and
 nothing is written.
@@ -1421,7 +1421,7 @@ take effect, promoted), `rolled-back` or `lost` (see
 with a failed entry has the status `failed` and carries the most severe entry error; the other
 entries keep their own outcomes.
 
-Every record carries a provenance marker (`written` in `state.toml`): it is set when d-mcp's own
+Every record carries a provenance marker (`written` in `state.toml`): it is set when dalo-mcp's own
 write is promoted and cleared by `--take-over` (and by adoption). The Claude Code adapter rolls
 back only entries with the marker, so foreign content never reaches a command line.
 
@@ -1442,7 +1442,7 @@ creates no file or directory, and treats a settled `pending` record as owned for
 
 Sync output (text, JSON and errors) names only the harness, scope, file path, entry name,
 operation, outcome, hold reason, gaps and positions, plus the hashes of owned entries: plain
-(`hash`) only for an entry d-mcp wrote itself (`written`), keyed (`display_hash`) for a taken-over
+(`hash`) only for an entry dalo-mcp wrote itself (`written`), keyed (`display_hash`) for a taken-over
 one (see [Display hashes](#display-hashes)). It never contains field values, plain hashes of
 foreign or unowned entries, child process output, or `toml_edit` or `serde_json` error text.
 Shadowing notices name the entry and the project path only.
@@ -1460,7 +1460,7 @@ names of Codex's `disabled_tools` (`disabled_tools` and `deny_changes` of `appro
 
 The second documented exception is the Claude Code permission rules of an entry
 (`permission_rule_changes`, see [`permission_rule_changes`](#permission_rule_changes)): only the
-forms d-mcp derives for a managed server, `mcp__<server>__<tool>` for a tool of its policy and, in
+forms dalo-mcp derives for a managed server, `mcp__<server>__<tool>` for a tool of its policy and, in
 a conflict, `mcp__<server>` and `mcp__<server>__*`, plus the user settings path and a refusal code.
 Every other element of a settings file appears only as a count. `widening` names only a harness and
 a target id. The `note` gaps of a `tool_policy` name accepted tool names and the Claude Code rules
@@ -1505,7 +1505,7 @@ selection. The harness entries are left as they are, so the next sync reports no
 
 ## Discovery
 
-d-mcp writes user scope only, but it reads every scope a harness loads, so it can show what is
+dalo-mcp writes user scope only, but it reads every scope a harness loads, so it can show what is
 already configured. Discovery is read-only: it opens no file for writing, runs no harness CLI and
 creates nothing. Each scope is read on its own; a file that cannot be read is that scope's error
 (by path and position only) and never hides the other scopes.
@@ -1534,14 +1534,14 @@ creates nothing. Each scope is read on its own; a file that cannot be read is th
 through `codex mcp list --json`): Codex loads the `.codex/config.toml` layers only when the user
 configuration trusts the repository root, `[projects."<root>"] trust_level = "trusted"`, keyed by
 the root, not by a subdirectory. Without the key, or with `"untrusted"`, they are ignored. One
-unparsable layer makes Codex fail as a whole. d-mcp reports the trust as `trusted`, `untrusted`
+unparsable layer makes Codex fail as a whole. dalo-mcp reports the trust as `trusted`, `untrusted`
 (also for an absent key) or `unknown-trust` (any other value, or an unreadable user
 configuration).
 
 **Codex layers are deep-merged** (verified against Codex 0.166.0 with a trusted project, through
 `config/read` of `codex app-server` in isolated homes; the earlier statement that a project entry
 replaces a user entry of the same name was wrong). A project entry of the same name merges into
-the user entry key by key, `tools` tables included. d-mcp reads each layer as its own scope and
+the user entry key by key, `tools` tables included. dalo-mcp reads each layer as its own scope and
 does not merge them, which has these consequences for the [tool approval
 policy](#tool-approval-policy):
 
@@ -1550,7 +1550,7 @@ policy](#tool-approval-policy):
 - A user policy, including `approve`, also applies to a same-name project server that has another
   URL or command: a user `tools.<tool>.approval_mode` applies to the project server's URL.
 - When the project layer defines the server, Codex writes an "always allow" answer into the project
-  layer, not into the user `config.toml`; d-mcp does not see it there. d-mcp reports these cases
+  layer, not into the user `config.toml`; dalo-mcp does not see it there. dalo-mcp reports these cases
   only through `shadowed_in` (see [Inventory](#inventory)); they are not drift.
 - A user `url` next to a project `command` of the same name makes Codex refuse to load the whole
   configuration (`url is not supported for stdio`), so `codex mcp list` fails.
@@ -1571,13 +1571,13 @@ are `enabledMcpjsonServers`, `disabledMcpjsonServers` (arrays of names) and
 project's `.claude/settings.json`, `.claude/settings.local.json` and the legacy keys of the project
 entry in the configuration file only once the workspace is trusted (`hasTrustDialogAccepted =
 true` in `projects.<path>`); Claude Code moves the legacy keys into `.claude/settings.local.json`
-on its next run. The project is Claude Code's working directory, so d-mcp uses its own. A
-disabled name wins; an entry that is neither enabled nor disabled is pending. d-mcp reports each
+on its next run. The project is Claude Code's working directory, so dalo-mcp uses its own. A
+disabled name wins; an entry that is neither enabled nor disabled is pending. dalo-mcp reports each
 entry's `approval` as `approved`, `disabled`, `pending` or `unknown` (a settings file that cannot
 be read, an empty `CLAUDE_CONFIG_DIR`, or an unreadable configuration file), and the scope's trust
 as `trusted`, `untrusted` or `unknown-trust`. Only these keys are deserialized; every other key of
 a settings file, such as `env`, is skipped unread. Managed settings are not read; they can change
-the outcome without d-mcp seeing it. The user settings file is read through the permissions
+the outcome without dalo-mcp seeing it. The user settings file is read through the permissions
 writer's own read (ADR 0009, question 10): a symlinked `settings.json` is followed one hop, with the
 writer's refusals (a dangling link, a chain, a `settings.local.json` or another `.claude` directory
 as the target) and its 1 MiB cap, so a dotfile-managed user settings file no longer makes every
@@ -1617,7 +1617,7 @@ candidate is not validated yet; [adoption](#adoption) validates it.
 - The Codex tool approval policy (`default_tools_approval_mode`, `tools`) is imported through the
   same validator as a definition's ([Tool approval policy](#tool-approval-policy)). A nested key
   other than `approval_mode` is an `unknown-key` gap, `tools.<tool>.output_token_limit` included
-  (d-mcp does not manage it; adoption refuses the entry); a wrong shape or a mode outside the four
+  (dalo-mcp does not manage it; adoption refuses the entry); a wrong shape or a mode outside the four
   is an `invalid-value` gap; a tool name that is not 1 to 128 characters from `[A-Za-z0-9_.-]` or
   looks like a secret is an `unsafe-tool-name` gap on `tools`. The gap field names the known path
   (`tools.<tool>.approval_mode`, a name with dots quoted) and never echoes an unknown key or an
@@ -1636,7 +1636,7 @@ candidate is not validated yet; [adoption](#adoption) validates it.
 
 ## Inventory
 
-`d-mcp inventory [--harness claude|codex]...` lists every discovered scope of every harness (or the
+`dalo mcp inventory [--harness claude|codex]...` lists every discovered scope of every harness (or the
 given ones) with its entries. It is read-only (no lock, no writes, no `.hash-key`, no harness CLI)
 and exits 0, also when a scope cannot be read; global errors (a corrupt `config.toml`,
 `state.toml`, `lock.toml` or `approvals.toml`) fail as usual. On a store that is not initialized everything is `unmanaged`, with a
@@ -1651,11 +1651,11 @@ next operation (`held` or `remove`).
 
 | Class | Meaning |
 |---|---|
-| `managed` | Owned by d-mcp and unchanged since it was recorded. |
-| `drifted` | Owned, but changed outside d-mcp. |
-| `unmanaged` | Not owned by d-mcp; every project-scope entry. |
+| `managed` | Owned by dalo-mcp and unchanged since it was recorded. |
+| `drifted` | Owned, but changed outside dalo-mcp. |
+| `unmanaged` | Not owned by dalo-mcp; every project-scope entry. |
 | `vanished` | Owned, but no longer in the harness file. |
-| `pending` | A write of d-mcp was interrupted; the next sync settles it. |
+| `pending` | A write of dalo-mcp was interrupted; the next sync settles it. |
 | `location-changed` | Owned at another file (after `CODEX_HOME` or `CLAUDE_CONFIG_DIR` changed). |
 | `local` | A Claude Code local-scope entry, by name only: never hashed, compared or adopted. |
 
@@ -1677,7 +1677,7 @@ policies across scopes: a user and a project entry that differ only in their pol
 
 ## Adoption
 
-`d-mcp adopt <harness>:<scope>:<name>...` takes existing harness entries over as d-mcp
+`dalo mcp adopt <harness>:<scope>:<name>...` takes existing harness entries over as dalo-mcp
 definitions. Entries with the same name become one definition, written to
 `local/servers/<name>.toml` of the built-in `local` source and selected for exactly the harnesses
 whose entries are adopted. The scope is `user` or `project` (`local` is always refused). Several
@@ -1719,7 +1719,7 @@ with `--oauth-supported`, is a usage error (exit 2).
 Without `--apply` (or with `--apply --dry-run`) `adopt` is read-only: no lock, no write, no
 `.hash-key`. It shows, per server:
 
-- the definition d-mcp would write, as a redacted view (see [Redaction](#redaction)), including
+- the definition dalo-mcp would write, as a redacted view (see [Redaction](#redaction)), including
   the complete Codex `approval_policy` (server default and tool/mode pairs) and, in text, the
   `approve` warning; an opted-in non-loopback HTTP definition also shows
   `allow_insecure_http=true` and the cleartext warning;
@@ -1749,7 +1749,7 @@ automatic partial adoption. Ordinary refusal is `adopt-refused` (exit 1); existi
 still applies: a changed entry is exit 3, and a missing required harness CLI is exit 4. Refused
 apply can still initialize the store's `.hash-key`; this is not a promise of zero filesystem writes.
 
-With no command-level refusals, d-mcp excludes whole server groups with server-wide refusals,
+With no command-level refusals, dalo-mcp excludes whole server groups with server-wide refusals,
 then removes individually refused origins. It offers the remaining nonempty, strictly smaller
 selection only after independently planning that entire selection with the same options and
 context. That read-only validation must have no refusals, no normal preview error (including a
@@ -1758,11 +1758,11 @@ for other subsets or resolve conflicts for you. A display hash alone does not pr
 
 The JSON adoption document adds `retry` (`data.retry` in the unchanged shared envelope): `null`
 when no safe retry is available, otherwise an object with exactly `entries` (ordered selectors)
-and `argv` (the complete fresh-preview argument vector, starting with `d-mcp`). For example:
+and `argv` (the complete fresh-preview argument vector, starting with `dalo-mcp`). For example:
 
 ```json
 { "entries": ["codex:user:tasks"],
-  "argv": ["d-mcp", "--store", "/home/me/.d-mcp", "adopt", "codex:user:tasks"] }
+  "argv": ["dalo-mcp", "--store", "/home/me/.dalo/mcp", "adopt", "codex:user:tasks"] }
 ```
 
 Run `argv` in the **same working directory and environment**. It preserves the resolved `--store`
@@ -1818,7 +1818,7 @@ A selected entry changed since that preview still fails with `adopt-entry-change
 ### Scope widening
 
 A project-scope origin needs `--to-user-scope` (`project-origin` otherwise). Its entry is left
-where it is, because d-mcp writes user scope only; the adopted entry is added to the harness's
+where it is, because dalo-mcp writes user scope only; the adopted entry is added to the harness's
 user scope (`write: add`), and the notice says that the project entry keeps its literals and
 shadows the user entry in that project. A project-scope policy that contains `approve` is not
 widened this way: it is refused with `policy-origin`, because a project policy would then apply
@@ -1836,8 +1836,8 @@ refused (`relative-path`), and so is a user entry of the same name in that harne
   with `write: update` removes and re-adds it, which clears Claude Code's stored tokens and client
   secret. It is refused unless `--accept-relogin` is given (`relogin-required`). When the entry has
   `oauth.clientId` and the definition keeps OAuth with a client id, `--client-secret-env <NAME>` is
-  also required (`client-secret-env-required`); the variable must be set and non-empty, and d-mcp
-  passes it to `claude mcp add-json --client-secret`. d-mcp never proposes a `client_secret_env`
+  also required (`client-secret-env-required`); the variable must be set and non-empty, and dalo-mcp
+  passes it to `claude mcp add-json --client-secret`. dalo-mcp never proposes a `client_secret_env`
   itself. `--client-secret-env` on a definition without an OAuth client id, or with a name that is
   not a valid variable name or does not look like a name, is `client-secret-env-invalid`.
 
@@ -1877,7 +1877,7 @@ lists up to three similar entry references of the same harness and scope that pa
 - `local-exists` (`local/servers/<name>.toml` exists), `local-unavailable`, `not-winning` (with the
   candidate in memory, another source wins the name or the resolution holds it),
   `selection-differs` (the server is selected for another harness set, `all` included),
-  `already-managed` (d-mcp already has a record for the entry);
+  `already-managed` (dalo-mcp already has a record for the entry);
 - `keep-literal-secret`, `keep-literal-unknown`, `var-unknown-field`, `proposal-invalid`,
   `proposal-credential-name`, `variable-name`, `credential-name`, `prefer-oauth-invalid`,
   `oauth-supported-invalid`, `relogin-required`, `client-secret-env-required`,
@@ -1912,7 +1912,7 @@ take-over record of a failed write stays, so the next `sync` completes the adopt
 The adopted records carry `adopted_from` and `replaced_fields` (see [`state.toml`](#statetoml)).
 
 **Variable gate.** Every variable that replaces a literal must be set, non-empty and equal to the
-replaced literal in d-mcp's environment (the current shell), so the harness keeps working. This
+replaced literal in dalo-mcp's environment (the current shell), so the harness keeps working. This
 holds for the literals of every origin, not only the `--from` one: with a conflict, a variable
 that replaces different literals in two origins fails for one of them. The comparison happens in
 memory; neither value is ever printed. A failed check is refused (`variable-missing`,
@@ -1928,8 +1928,8 @@ present on every exit after planning.
 
 ## Status
 
-`d-mcp status [--auth] [--harness claude|codex]... [<server>...]` shows, per harness location
-(user scope) and server, what d-mcp wants, what it recorded and what is there. It is read-only (no
+`dalo mcp status [--auth] [--harness claude|codex]... [<server>...]` shows, per harness location
+(user scope) and server, what dalo-mcp wants, what it recorded and what is there. It is read-only (no
 lock, no writes, no `.hash-key`) and exits 0, also when a harness file cannot be read (that
 harness's `status` is `failed`, with its error). Global errors (a corrupt `config.toml`,
 `state.toml`, `lock.toml` or `approvals.toml`) fail as usual; on a store that is not initialized
@@ -1951,7 +1951,7 @@ nothing is selected or managed, with a notice.
 - **Operation**: what the next sync would do for the entry, from the same read-only plan a dry-run
   sync makes (pending records settled in memory); see [Operations](#operations). `null` when the
   harness was not planned.
-- **Hashes** follow [Display hashes](#display-hashes): `hash` only for a record d-mcp wrote itself.
+- **Hashes** follow [Display hashes](#display-hashes): `hash` only for a record dalo-mcp wrote itself.
 - **Missing variables**: the variables a resolved definition reads (`Definition::forwarded_env`:
   stdio forwards, `bearer_env`, `header_env` and `client_secret_env`) that are unset or empty in
   the current shell; a set but empty variable counts as missing. Only names are shown. The output
@@ -1963,7 +1963,7 @@ nothing is selected or managed, with a notice.
   credentials or header values.
 - **Permission rules** (Claude Code): `permission_rules` reports, read-only, whether the owned
   `deny` and `ask` rules of the entry's server are still in the target's user `settings.json`
-  (following a symlinked file one hop, as the writer does). A file d-mcp refuses is
+  (following a symlinked file one hop, as the writer does). A file dalo-mcp refuses is
   `cannot-verify`, never `missing`. It is not a blocking gap and does not change the next
   operation. The next sync re-adds a missing owned `deny` or `ask` in every entry state (fail
   closed), also at a recorded settings path the target no longer resolves to, and reports it in
@@ -1976,7 +1976,7 @@ nothing is selected or managed, with a notice.
 
 ## Doctor
 
-`d-mcp doctor [--auth]` runs health checks. It is read-only (no lock, no writes, no `.hash-key`).
+`dalo mcp doctor [--auth]` runs health checks. It is read-only (no lock, no writes, no `.hash-key`).
 
 An opted-in non-loopback HTTP definition produces the `insecure-http` check at severity `warn`.
 It remains warning-only: this check alone does not make doctor fail, including after a successful
@@ -2001,23 +2001,23 @@ nothing reports one `ok`.
 | `hash-key` | `warn`: `.hash-key` is missing (no display hashes); `error`: it is corrupt. |
 | `lock` | `error`: `lock.toml` is corrupt or has another schema version (`lock-corrupt`). |
 | `approvals` | `error`: `approvals.toml` is corrupt or has another schema version (`approvals-corrupt`); `warn`, per (source, server) and kind, with `code` `orphaned-approval`: an approval or accepted risk whose source is no longer a registered Git source with the approved URL (it applies to nothing), or a revoked marker whose source is no longer a registered Git source with the revoked URL (it still blocks the server from that source id, and while the id is not a registered Git source it still revokes the server when no source offers it). `ok` means every approval, accepted risk and revoked marker belongs to a registered Git source with its recorded URL; when `config.toml` cannot be read, the sources are unknown, and `ok` only means the file is valid (the message says the orphan check did not run). |
-| `source-leftover` | Only when `config.toml`, `state.toml`, `lock.toml` and `approvals.toml` all loaded. `warn`, per id, with `code` `source-leftover`: a pin in `lock.toml` or a `sources/<id>` entry whose name passes the name rule, while no Git source with that id is registered (a `source remove` that failed after unregistering the source). The hint is `d-mcp source remove <id>`, which finishes the cleanup; when `<id>` is registered as a directory source, the hint says to remove it with `d-mcp source remove <id>`, run `d-mcp source remove <id>` again to clean the Git leftover (and register the directory source again with `d-mcp source add <path> --id <id> --priority <n>` to keep it), or replace it with `d-mcp source add-git`. `local` and every entry failing the name rule (such as `.tmp-*`) are ignored, and a missing `sources/` holds no leftover. One `warn` with `code` `store-path-invalid` when `sources` is a symlink or not a directory, or `io-error` when it cannot be read, naming the path; nothing is scanned then. |
-| `harness-version` | Per harness. `warn`: the harness CLI is not on `PATH` although the harness file exists or d-mcp records or selects entries for it; its `--version` is not one of the verified versions (`2.1.292 (Claude Code)`, `2.1.310 (Claude Code)`, `2.1.312 (Claude Code)`, `2.1.316 (Claude Code)`, `codex-cli 0.165.0`, `codex-cli 0.166.0`, compared exactly) and not a newer patch release (below); or the probe failed or printed no recognizable version. `ok` when the CLI is missing and nothing of the harness exists, for a verified version (`verified: true`), and for a newer patch release of the newest verified version (`verified: false`, with a note that it is not verified yet): a version of exactly three numeric parts without a suffix, with the same major and minor number as the newest verified version of that harness and a higher patch number (`2.1.317` after `2.1.316`, `codex-cli 0.166.1` after `0.166.0`; a part that overflows is no match). `verified` is `true` or `false` when a version was read, `false` also for every unverified `warn`, and `null` when none was read. |
+| `source-leftover` | Only when `config.toml`, `state.toml`, `lock.toml` and `approvals.toml` all loaded. `warn`, per id, with `code` `source-leftover`: a pin in `lock.toml` or a `sources/<id>` entry whose name passes the name rule, while no Git source with that id is registered (a `source remove` that failed after unregistering the source). The hint is `dalo mcp source remove <id>`, which finishes the cleanup; when `<id>` is registered as a directory source, the hint says to remove it with `dalo mcp source remove <id>`, run `dalo mcp source remove <id>` again to clean the Git leftover (and register the directory source again with `dalo mcp source add <path> --id <id> --priority <n>` to keep it), or replace it with `dalo mcp source add-git`. `local` and every entry failing the name rule (such as `.tmp-*`) are ignored, and a missing `sources/` holds no leftover. One `warn` with `code` `store-path-invalid` when `sources` is a symlink or not a directory, or `io-error` when it cannot be read, naming the path; nothing is scanned then. |
+| `harness-version` | Per harness. `warn`: the harness CLI is not on `PATH` although the harness file exists or dalo-mcp records or selects entries for it; its `--version` is not one of the verified versions (`2.1.292 (Claude Code)`, `2.1.310 (Claude Code)`, `2.1.312 (Claude Code)`, `2.1.316 (Claude Code)`, `codex-cli 0.165.0`, `codex-cli 0.166.0`, compared exactly) and not a newer patch release (below); or the probe failed or printed no recognizable version. `ok` when the CLI is missing and nothing of the harness exists, for a verified version (`verified: true`), and for a newer patch release of the newest verified version (`verified: false`, with a note that it is not verified yet): a version of exactly three numeric parts without a suffix, with the same major and minor number as the newest verified version of that harness and a higher patch number (`2.1.317` after `2.1.316`, `codex-cli 0.166.1` after `0.166.0`; a part that overflows is no match). `verified` is `true` or `false` when a version was read, `false` also for every unverified `warn`, and `null` when none was read. |
 | `git` | `warn` (`git-not-found`): a Git source is registered and `git` is not on `PATH`; read-only commands and `sync` still work from the snapshots, but `source add-git` and `source refresh` need it. |
 | `discovery` | Only when it fails. `error`: the harness files could not be discovered at all (such as an unknown current directory). |
 | `harness-config` | A discovered harness file cannot be read: `error` for the user scope (sync cannot plan it), `warn` for other scopes. |
-| `drift` | `warn`: a managed entry was changed outside d-mcp. |
+| `drift` | `warn`: a managed entry was changed outside dalo-mcp. |
 | `location-changed` | `warn`: a record is for another harness file. |
 | `pending` | `warn`: a write was interrupted; the next sync settles it. |
-| `recurring-vanish` | `warn`: a managed entry was removed outside d-mcp and re-added (`vanish_count`) at least twice. |
+| `recurring-vanish` | `warn`: a managed entry was removed outside dalo-mcp and re-added (`vanish_count`) at least twice. |
 | `shadowing` | `warn`: a managed entry is shadowed by a narrower scope (see `shadowed_in` in [Inventory](#inventory)), including an adopted entry whose project-scope origin still holds its literals. |
 | `static-token` | `warn`: a selected definition uses `bearer_env` with `oauth_supported = true`. |
 | `insecure-http` | `warn`: a selected definition opts into non-loopback cleartext HTTP. The warning does not change doctor’s success exit status. |
 | `pending-approval` | `warn`, per server: a selected server is `hold(pending-approval)` (its Git-source definition is not approved) or `hold(risk-not-accepted)` (its audit findings are not accepted); the hint names `approve` or `accept-risk` with `--dry-run`. |
-| `name-length` | `warn`: an unmanaged or local-scope entry name is longer than 32 characters, so d-mcp cannot adopt or manage it. |
-| `permission-rules` | Only when the store holds owned `deny` or `ask` rule records. Per Claude Code server, `warn`: an owned `deny` or `ask` is missing from the target's user `settings.json` (the hint: the next `d-mcp sync` re-adds it, and only drops the record of a rule the server's `tool_policy` no longer sets for an entry that syncs normally), or the file cannot be verified (`code`: the refusal code, such as `invalid-json`, or `location-changed`: the rules are recorded for another settings file, which `status` and `doctor` do not read; the next sync still re-adds a missing owned `deny` or `ask` there, and `sync --relocate` leaves them there unowned), never reported as missing. The hint points to the `Invalid settings` section of `claude doctor`: Claude Code ignores the whole user settings file when a key fails its schema, so owned rules then have no effect. |
+| `name-length` | `warn`: an unmanaged or local-scope entry name is longer than 32 characters, so dalo-mcp cannot adopt or manage it. |
+| `permission-rules` | Only when the store holds owned `deny` or `ask` rule records. Per Claude Code server, `warn`: an owned `deny` or `ask` is missing from the target's user `settings.json` (the hint: the next `dalo mcp sync` re-adds it, and only drops the record of a rule the server's `tool_policy` no longer sets for an entry that syncs normally), or the file cannot be verified (`code`: the refusal code, such as `invalid-json`, or `location-changed`: the rules are recorded for another settings file, which `status` and `doctor` do not read; the next sync still re-adds a missing owned `deny` or `ask` there, and `sync --relocate` leaves them there unowned), never reported as missing. The hint points to the `Invalid settings` section of `claude doctor`: Claude Code ignores the whole user settings file when a key fails its schema, so owned rules then have no effect. |
 | `credential-names` | Never; informational: the [credential-name list](#credential-names) can be incomplete. |
-| `managed-policy` | Never; informational: managed-policy deny lists can block user servers, and d-mcp cannot see them. |
+| `managed-policy` | Never; informational: managed-policy deny lists can block user servers, and dalo-mcp cannot see them. |
 | `login` | Only with `--auth`, per managed entry: `warn` for `needs-login` (the hint names `<cli> mcp login <name>`) and `unknown`; one `warn` when the store cannot be read or the harness files could not be discovered, so nothing was queried. |
 
 **Version probe.** `doctor` runs `<cli> --version` (`claude`, `codex`) through the same runner as
@@ -2031,7 +2031,7 @@ read a version, so a tool that needs a verified harness reads `verified`, not th
 
 ## Next
 
-`d-mcp next` recommends one next step: one action, one reason and at most one command. It reads
+`dalo mcp next` recommends one next step: one action, one reason and at most one command. It reads
 what `status` reads, once: the store, the source snapshots and the harness files. Only when the
 adoption rule (13) is reached is the inventory read separately, which loads the store and the
 resolution again. It is read-only (no lock, no writes, no `.hash-key`), never runs a harness CLI
@@ -2042,21 +2042,21 @@ The first matching rule wins; with several matching servers in one rule, the fir
 
 | # | When | `action` | `command` |
 |---:|---|---|---|
-| 1 | The store is not initialized. | `init` | `d-mcp init --dry-run` |
-| 2 | A record is `pending` (an interrupted write). | `sync` | `d-mcp sync --dry-run` |
-| 3 | A harness location is `failed`, `location-changed` or `unsupported`, or an entry would be `drift`. The reason names the file or the server. | `doctor` | `d-mcp doctor` |
-| 4 | An entry would be `collision`, `identical-collision`, `blocked` or `unsupported`. | `inspect-sync` | `d-mcp sync --dry-run` |
-| 5 | A selection is held as `invalid-winner` or `source-unavailable`. | `resolve` | `d-mcp resolve` |
-| 6 | A selection is `not-offered` and looks like a typo of an offered name: within the edit limit of [Suggestions](#suggestions), and not a name that only extends or shortens it (a prefix-only match does not count). The reason names the suggestions. | `check-name` | `d-mcp unselect <server> --dry-run` |
-| 7 | A selected server waits for approval. | `approve` | `d-mcp approve <server> --source <id> --dry-run` |
-| 8 | A selected server's audit findings are not accepted. | `accept-risk` | none; the reason holds `d-mcp accept-risk <server> --reason "<why>" --dry-run` |
-| 9 | The next sync would `add`, `update` or `remove` an entry, re-add a `vanished` one or drop an `orphaned` record. | `sync` | `d-mcp sync --dry-run` |
+| 1 | The store is not initialized. | `init` | `dalo mcp init --dry-run` |
+| 2 | A record is `pending` (an interrupted write). | `sync` | `dalo mcp sync --dry-run` |
+| 3 | A harness location is `failed`, `location-changed` or `unsupported`, or an entry would be `drift`. The reason names the file or the server. | `doctor` | `dalo mcp doctor` |
+| 4 | An entry would be `collision`, `identical-collision`, `blocked` or `unsupported`. | `inspect-sync` | `dalo mcp sync --dry-run` |
+| 5 | A selection is held as `invalid-winner` or `source-unavailable`. | `resolve` | `dalo mcp resolve` |
+| 6 | A selection is `not-offered` and looks like a typo of an offered name: within the edit limit of [Suggestions](#suggestions), and not a name that only extends or shortens it (a prefix-only match does not count). The reason names the suggestions. | `check-name` | `dalo mcp unselect <server> --dry-run` |
+| 7 | A selected server waits for approval. | `approve` | `dalo mcp approve <server> --source <id> --dry-run` |
+| 8 | A selected server's audit findings are not accepted. | `accept-risk` | none; the reason holds `dalo mcp accept-risk <server> --reason "<why>" --dry-run` |
+| 9 | The next sync would `add`, `update` or `remove` an entry, re-add a `vanished` one or drop an `orphaned` record. | `sync` | `dalo mcp sync --dry-run` |
 | 10 | A selected server reads variables that are unset or empty in this shell. The reason names them (never values) and says that only this shell was checked. | `set-variables` | none |
-| 11 | A selection is `not-offered` and is no likely typo (rule 6): a deliberate early selection such as `linear2` next to an offered `linear`, or `github-enterprise` next to `github`, does not block the rules before this one. | `not-offered` | `d-mcp source list` |
-| 12 | Nothing is selected, but a source offers servers. | `select` | `d-mcp select --all-from <id> --dry-run` when one source offers servers, else `d-mcp source list` |
-| 13 | Nothing is selected or offered, and an unmanaged user-scope entry's name passes the name rule. | `adopt` | `d-mcp adopt <harness>:user:<name>` |
-| 14 | Nothing is selected, offered or adoptable. The reason points to "Start fresh" and "Subscribe to a team repository" in the getting-started guide, and to `d-mcp inventory` when a project scope has entries. | `add-source` | none |
-| 15 | Something is selected, and every harness a resolved selection targets (within its `--harness` choice) is `not-present`. The reason names those harnesses and says to check that the harness is installed and on `PATH`. | `doctor` | `d-mcp doctor` |
+| 11 | A selection is `not-offered` and is no likely typo (rule 6): a deliberate early selection such as `linear2` next to an offered `linear`, or `github-enterprise` next to `github`, does not block the rules before this one. | `not-offered` | `dalo mcp source list` |
+| 12 | Nothing is selected, but a source offers servers. | `select` | `dalo mcp select --all-from <id> --dry-run` when one source offers servers, else `dalo mcp source list` |
+| 13 | Nothing is selected or offered, and an unmanaged user-scope entry's name passes the name rule. | `adopt` | `dalo mcp adopt <harness>:user:<name>` |
+| 14 | Nothing is selected, offered or adoptable. The reason points to "Start fresh" and "Subscribe to a team repository" in the getting-started guide, and to `dalo mcp inventory` when a project scope has entries. | `add-source` | none |
+| 15 | Something is selected, and every harness a resolved selection targets (within its `--harness` choice) is `not-present`. The reason names those harnesses and says to check that the harness is installed and on `PATH`. | `doctor` | `dalo mcp doctor` |
 | 16 | Otherwise. | `none` | none; the reason is "nothing to do" |
 
 - A printed command holds only values that pass the [name rule](#name-rule); a command that would
@@ -2073,34 +2073,34 @@ The first matching rule wins; with several matching servers in one rule, the fir
 
 ## Uninstall
 
-`d-mcp uninstall [--apply] [--purge [--follow-store-link] [--include-local-repo]]` stops managing every harness entry.
+`dalo mcp uninstall [--apply] [--purge [--follow-store-link] [--include-local-repo]]` stops managing every harness entry.
 Without `--apply` it is a read-only preview (no lock, no writes); `--apply --dry-run` equals the
 preview. Under the store lock, `--apply` first settles `pending` records as sync does, then plans
 every record as no longer desired and gives it one action:
 
 | Action | When | Effect |
 |---|---|---|
-| `remove` | d-mcp created the entry (`written`, not adopted) and it is unchanged | removed through a scoped sync (Remove), limited to these entries |
-| `release` | the entry was adopted (`adopted_from`) or taken over without a write | ownership dropped as by [`unmanage`](#unmanage); nothing is written, the entry keeps d-mcp's last rendering, and the output lists the variables it reads instead of the replaced literals |
+| `remove` | dalo-mcp created the entry (`written`, not adopted) and it is unchanged | removed through a scoped sync (Remove), limited to these entries |
+| `release` | the entry was adopted (`adopted_from`) or taken over without a write | ownership dropped as by [`unmanage`](#unmanage); nothing is written, the entry keeps dalo-mcp's last rendering, and the output lists the variables it reads instead of the replaced literals |
 | `forget` | the entry is gone (or the harness is not present) | the record is dropped |
-| `drifted` | changed outside d-mcp | left, record kept unless `--purge`; exit 1 |
+| `drifted` | changed outside dalo-mcp | left, record kept unless `--purge`; exit 1 |
 | `location-changed` | recorded for another file | left, record kept; exit 1; blocks `--purge` |
-| `unsupported` | written in a style d-mcp does not edit | left, record kept unless `--purge`; exit 1 |
+| `unsupported` | written in a style dalo-mcp does not edit | left, record kept unless `--purge`; exit 1 |
 
 - The harnesses of removed, released and forgotten entries leave their selections (an `all`
   selection becomes an explicit list, as for `unmanage`); selections of entries that are left stay.
   Records are released before the selections are written, and a removal's selection is dropped
-  before its scoped sync, so a crash in between never removes an entry d-mcp did not create.
+  before its scoped sync, so a crash in between never removes an entry dalo-mcp did not create.
 - A Claude Code harness with a `remove` and no `claude` on `PATH` fails with
   `harness-cli-not-found` (exit 4): nothing is removed there, and `--purge` is blocked. A harness
   whose file cannot be read keeps its records and blocks `--purge`.
 - **Permission rules** ([`tool_policy`](#neutral-tool-policy)): uninstall removes only the Claude
-  Code rules d-mcp owns, never manual rules (an identical manual rule or a hand-made duplicate of
+  Code rules dalo-mcp owns, never manual rules (an identical manual rule or a hand-made duplicate of
   an owned one stays). It removes the owned rules of every server whose Claude Code entry is
   removed, released or forgotten, and of every server that holds rule records without an entry
   record, through the same scoped sync as the removals and in its write order (an owned `allow`
   before the entry step, `deny` and `ask` after the removal verified); such a server also leaves its
-  Claude Code selection. An array d-mcp inserted and that becomes empty is removed; the file, the
+  Claude Code selection. An array dalo-mcp inserted and that becomes empty is removed; the file, the
   `permissions` object and a pre-existing array are kept. The rules of an entry that is left
   (`drifted`, `location-changed`, `unsupported`, or a removal without `claude` on `PATH`) stay with
   it. The entry notice states it (`its owned permission rules are removed (removed permission rules
@@ -2111,14 +2111,14 @@ every record as no longer desired and gives it one action:
   at a settings path other than the target's current one (after a moved `CLAUDE_CONFIG_DIR`) are
   not removed: they stay frozen at the recorded path, recorded, and keep `--purge` blocked. The
   notice says so instead of "removed": `its owned permission rules recorded at <path> are kept:
-  they stay frozen at the recorded path and block `uninstall --purge` until `d-mcp unmanage
+  they stay frozen at the recorded path and block `uninstall --purge` until `dalo mcp unmanage
   <server> --harness claude` releases them` (for a server without an entry record as a harness
   notice, prefixed with `` `<server>` (no entry record): ``).
 - **Rule records block `--purge`**: while any target holds permission-rule records (the default
   targets of a v2 store and a v1 store included), or a named target holds selections or records,
   `--purge` is refused with `target-invalid` (`target-purge-blocked`, exit 3) before anything is
-  written, in the preview and the apply alike; the purge would delete the only record that d-mcp
-  owns those rules. The check runs under the store lock. Run `d-mcp uninstall --apply` first,
+  written, in the preview and the apply alike; the purge would delete the only record that dalo-mcp
+  owns those rules. The check runs under the store lock. Run `dalo mcp uninstall --apply` first,
   which removes the owned rules; records that remain, for example behind a refused settings file,
   keep blocking the purge.
 - **`--purge`** runs last and only when nothing blocks it (`purge.blocked`: `location-changed`,
@@ -2137,7 +2137,7 @@ every record as no longer desired and gives it one action:
   `false`, and a warning names the target that stays.
 - **Skill folders are not part of the uninstall.** `uninstall` and `uninstall --purge` never
   touch the skill folders of the [Assistant](#assistant) commands (and `--purge` does not remove the
-  skill). Removing d-mcp's own skill folders is the separate step `d-mcp assistant uninstall`.
+  skill). Removing dalo-mcp's own skill folders is the separate step `dalo mcp assistant uninstall`.
 - **A symlinked store root** is purged only with `--follow-store-link`: without it `--purge` is
   blocked (`store-root-symlink`, exit 1) with a warning naming the link target; with it a warning
   names the target, the known entries inside the target are deleted, and the link and the target
@@ -2160,28 +2160,28 @@ and the harness files unchanged.
 
 ## Assistant
 
-The d-mcp agent skill (`skills/d-mcp/` in the repository: `SKILL.md`, `agents/openai.yaml` and
+The dalo-mcp agent skill (`skills/dalo-mcp/` in the repository: `SKILL.md`, `agents/openai.yaml` and
 `references/*.md`) is embedded in the binary through an explicit file list and stamped with the
 crate version. The preferred delivery is Dalo, which links the skill from this repository; the
 `assistant` commands are the fallback when Dalo does not deliver it. They never read or write MCP
 harness configuration or the store. The skill's commands, flags, JSON field paths and values are
 checked against the CLI, its real output and this reference by `tests/skill_lint.rs`.
 
-**Folders.** d-mcp writes the skill into one folder per harness (verified with Claude Code 2.1.312
+**Folders.** dalo-mcp writes the skill into one folder per harness (verified with Claude Code 2.1.312
 and Codex 0.165.0):
 
-- Claude Code: `$CLAUDE_CONFIG_DIR/skills/d-mcp` when `CLAUDE_CONFIG_DIR` is an absolute path,
-  otherwise (unset) `$HOME/.claude/skills/d-mcp`. Claude Code does not read `~/.claude/skills`
+- Claude Code: `$CLAUDE_CONFIG_DIR/skills/dalo-mcp` when `CLAUDE_CONFIG_DIR` is an absolute path,
+  otherwise (unset) `$HOME/.claude/skills/dalo-mcp`. Claude Code does not read `~/.claude/skills`
   while `CLAUDE_CONFIG_DIR` is set. A set but empty value makes Claude Code read `skills/` relative
   to its working directory, and Claude Code resolves a relative value against its own working
-  directory, which d-mcp cannot know. Both make the folder unknown: `target-unknown`, and nothing
-  is done for Claude Code (`claude-target-unknown`). d-mcp does not expand `~` here: a value
+  directory, which dalo-mcp cannot know. Both make the folder unknown: `target-unknown`, and nothing
+  is done for Claude Code (`claude-target-unknown`). dalo-mcp does not expand `~` here: a value
   starting with `~` is relative, so it is `target-unknown` too. This fails closed on purpose and
   differs from the [Claude Code configuration file](#location-and-presence-1), which expands a
-  leading `~` to `HOME` and resolves a relative value against d-mcp's current directory.
-- Codex: `$HOME/.agents/skills/d-mcp`. Codex also reads `$CODEX_HOME/skills` (and lists a copy
-  there next to one in `~/.agents/skills`, by the same name), so `$CODEX_HOME/skills/d-mcp` and
-  `$HOME/.codex/skills/d-mcp` are probed. A probe that holds anything blocks an install or update
+  leading `~` to `HOME` and resolves a relative value against dalo-mcp's current directory.
+- Codex: `$HOME/.agents/skills/dalo-mcp`. Codex also reads `$CODEX_HOME/skills` (and lists a copy
+  there next to one in `~/.agents/skills`, by the same name), so `$CODEX_HOME/skills/dalo-mcp` and
+  `$HOME/.codex/skills/dalo-mcp` are probed. A probe that holds anything blocks an install or update
   of the Codex folder (`assistant-target-foreign`), unless it is a Dalo link, which counts as
   delivered. Probes are only read.
 
@@ -2190,12 +2190,12 @@ and Codex 0.165.0):
 | State | Meaning | `install` | `uninstall` |
 |---|---|---|---|
 | `missing` | Nothing exists at the folder. | `install` | `none` |
-| `update-available` | d-mcp's own, unmodified folder of another version or content. | `update` | `remove` |
-| `current` | d-mcp's own, unmodified folder of this version. | `none` | `remove` |
-| `modified` | d-mcp's folder (it has a receipt), changed afterwards. | `refuse` (`assistant-target-modified`) | `refuse` (`assistant-target-modified`) |
-| `foreign` | A folder without a d-mcp receipt, a symlink that is not a Dalo link, a file, or a folder in a symlinked `skills` folder. | `refuse` (`assistant-target-foreign`) | `none` |
+| `update-available` | dalo-mcp's own, unmodified folder of another version or content. | `update` | `remove` |
+| `current` | dalo-mcp's own, unmodified folder of this version. | `none` | `remove` |
+| `modified` | dalo-mcp's folder (it has a receipt), changed afterwards. | `refuse` (`assistant-target-modified`) | `refuse` (`assistant-target-modified`) |
+| `foreign` | A folder without a dalo-mcp receipt, a symlink that is not a Dalo link, a file, or a folder in a symlinked `skills` folder. | `refuse` (`assistant-target-foreign`) | `none` |
 | `superseded` | A Dalo link: Dalo delivers the skill there. | `none` | `none` |
-| `dalo-present` | `missing`, `update-available` or `current` while `dalo` is on `PATH`. | `refuse` (`dalo-present`) | `remove` when the folder is d-mcp's own (`own`), otherwise `none` |
+| `dalo-present` | `missing`, `update-available` or `current` while `dalo` is on `PATH`. | `refuse` (`dalo-present`) | `remove` when the folder is dalo-mcp's own (`own`), otherwise `none` |
 | `dalo-unknown` | The same while `dalo --version` fails, times out or prints no version. | `refuse` (`dalo-unknown`) | as for `dalo-present` |
 | `target-unknown` | `CLAUDE_CONFIG_DIR` is set but empty, or a relative path. | `refuse` (`claude-target-unknown`) | `refuse` (`claude-target-unknown`) |
 
@@ -2204,21 +2204,21 @@ The `reason` of a `foreign` folder is `no-receipt`, `symlink`, `symlinked-parent
 `extra-file` or `special-entry` (a symlink, a special file, a name that is not UTF-8, more than
 1000 files or more than 8 levels).
 
-**Receipt.** Every folder d-mcp writes holds `.d-mcp-receipt`, a JSON object with
-`schema_version` (1), `d_mcp_version`, `skill` (`d-mcp`) and `files` (the SHA-256 of every file it
-wrote, by its path below the folder). A folder is d-mcp's own and unmodified when its files equal
+**Receipt.** Every folder dalo-mcp writes holds `.dalo-mcp-receipt`, a JSON object with
+`schema_version` (1), `dalo_version`, `skill` (`dalo-mcp`) and `files` (the SHA-256 of every file it
+wrote, by its path below the folder). A folder is dalo-mcp's own and unmodified when its files equal
 the receipt's hashes and no other file exists; it is `current` when the receipt equals the receipt
 of the embedded bundle. A receipt that cannot be read, is larger than 64 KiB, is not version 1,
 names another skill or lists an unsafe path makes the folder `modified`.
 
 **Writes.** `install` stages every file in a sibling temporary directory
-(`<skills>/.d-mcp-staging.<random>`), writes the receipt last, checks that the folder is still
+(`<skills>/.dalo-mcp-staging.<random>`), writes the receipt last, checks that the folder is still
 what it classified, and renames the staging directory into place. An update moves the old folder
-aside into a sibling temporary directory (`<skills>/.d-mcp-previous.<random>/folder`) first and
+aside into a sibling temporary directory (`<skills>/.dalo-mcp-previous.<random>/folder`) first and
 moves it back when the rename fails; a removal moves the folder aside
-(`<skills>/.d-mcp-removing.<random>/folder`), then deletes it. A folder moved aside is verified
+(`<skills>/.dalo-mcp-removing.<random>/folder`), then deletes it. A folder moved aside is verified
 again against the classification and moved back when it differs (an edit between the check and the
-move): `assistant-target-modified`, or `assistant-target-foreign`. A folder that another d-mcp run
+move): `assistant-target-modified`, or `assistant-target-foreign`. A folder that another dalo-mcp run
 created, removed or replaced during the command is `assistant-target-changed`: nothing is changed
 there, and running the command again settles it. A staging directory is never recreated when it
 vanishes during the write, and the staged folder is verified against the embedded skill's receipt
@@ -2230,46 +2230,46 @@ the `io-error` names the temporary directory left. A missing `skills` folder (an
 created. A symlinked folder or `skills` folder is never followed for a write. The folders are
 independent: a refusal or failure of one does not stop the other.
 
-**Leftovers.** Such temporary directories (`.d-mcp-staging.*`, `.d-mcp-previous.*`,
-`.d-mcp-removing.*`) left in a target's real `skills` folder by a killed or failed write are
-reported in `leftovers`. One is d-mcp's own (`own`) only when it provably holds only d-mcp's files:
+**Leftovers.** Such temporary directories (`.dalo-mcp-staging.*`, `.dalo-mcp-previous.*`,
+`.dalo-mcp-removing.*`) left in a target's real `skills` folder by a killed or failed write are
+reported in `leftovers`. One is dalo-mcp's own (`own`) only when it provably holds only dalo-mcp's files:
 a staging directory that verifies against its receipt, or, without a receipt, whose files are all
 files of the embedded skill with the same contents; a `previous` or `removing` directory that is
-empty or holds only `folder`, which is d-mcp's own, unmodified folder. A leftover whose directory
+empty or holds only `folder`, which is dalo-mcp's own, unmodified folder. A leftover whose directory
 was modified in the last 10 minutes (or whose modification time cannot be read or lies in the
-future) may belong to another d-mcp run that is still writing: it is `in_progress`, reported with a
+future) may belong to another dalo-mcp run that is still writing: it is `in_progress`, reported with a
 notice and never touched (`none`), own or not; running the command again later settles it.
 `uninstall`, and `install` without Dalo on `PATH`, remove own leftovers that are not in progress
 (`remove`) before they write the folders; anything else is reported with a notice and never
 touched (`none`). A symlink is never followed.
 
-**Dalo.** d-mcp runs only `dalo --version` (from a fresh temporary directory; the output is parsed
+**Dalo.** dalo-mcp runs only `dalo --version` (from a fresh temporary directory; the output is parsed
 and never shown).
 
-- While a `dalo` binary is on `PATH`, d-mcp writes no skill folder: `install` refuses with
+- While a `dalo` binary is on `PATH`, dalo-mcp writes no skill folder: `install` refuses with
   `dalo-present` (exit 1), or with `dalo-unknown` (exit 4) when `dalo --version` does not print
-  exactly `dalo <version>` (fail closed). `uninstall` still removes d-mcp's own, unmodified
+  exactly `dalo <version>` (fail closed). `uninstall` still removes dalo-mcp's own, unmodified
   folders, because Dalo does not replace a real folder at its link target (it reports the slot as
   blocked and still exits 0).
 - With Dalo present and at least one folder `dalo-present`, `dalo_commands` lists the commands
   that let Dalo deliver the skill, and a notice says to review Dalo's audit; when Dalo already
   delivers every folder it can (`superseded`), both are left out:
-  `dalo source add d-mcp https://github.com/fastner/d-mcp --subpath skills` (with `--ref <tag>`
-  only when the binary was built from a release tag, set through `D_MCP_RELEASE_TAG` at build
+  `dalo source add dalo-mcp https://github.com/sebastian-software/dalo --subpath skills` (with `--ref <tag>`
+  only when the binary was built from a release tag, set through `DALO_MCP_RELEASE_TAG` at build
   time; otherwise Dalo follows the default branch and the skill's minimum-version check covers the
   gap), then `dalo target link claude '<CLAUDE_CONFIG_DIR>/skills'` when `CLAUDE_CONFIG_DIR` is set
   and the Claude Code folder is not `superseded`, `foreign`, `modified` or `target-unknown` (Dalo's
   own Claude Code target is `~/.claude/skills`; the path is the resolved one, quoted for a POSIX
   shell when needed), then `dalo sync`. A `foreign` or `modified` Claude Code folder blocks Dalo's
   link, so the line is left out and a notice names the folder to review and remove by hand.
-  `dalo source add` shows Dalo's audit of the source; the user reviews it. When d-mcp's own,
-  unmodified folders exist, a notice says to run `d-mcp assistant uninstall` before `dalo sync`;
+  `dalo source add` shows Dalo's audit of the source; the user reviews it. When dalo-mcp's own,
+  unmodified folders exist, a notice says to run `dalo mcp assistant uninstall` before `dalo sync`;
   a `modified` folder, which `uninstall` leaves, gets a notice to review it and remove it by hand
   before `dalo sync`.
 - Dalo delivery is detected from the filesystem only: a folder is `superseded` when it is a symlink
   in a real `skills` folder, its link target `P` is absolute without `.` or `..`, and an ancestor
   `S` of `P` holds `config.toml`, `state.toml` and `lock.toml` (a Dalo store) with `P` below `S`
-  at `sources/<id>/checkout/[<subpath>/]d-mcp` or `local/skills/d-mcp`. Any other symlink is
+  at `sources/<id>/checkout/[<subpath>/]dalo-mcp` or `local/skills/dalo-mcp`. Any other symlink is
   `foreign`. A Dalo slot with a `--namespace` prefix has another name and is not recognized.
 
 **Exit codes.** `status` exits 0 (or with a global error such as `home-unset`). `install` and
@@ -2323,7 +2323,7 @@ The view is a JSON object with these keys (`view` in `inventory`, `definition`, 
 |---|---|
 | `transport` | `stdio`, `http`, `sse` or `unknown`. |
 | `url` | `null`, or `{ "scheme", "host", "port", "hidden" }`; `port` is a number or `null`, and `hidden` lists the redacted parts of the URL (`userinfo`, `path`, `query`, `fragment`, or `url` as a whole when it is not URL-shaped). |
-| `allow_insecure_http` | Boolean: whether the definition or candidate has the HTTP opt-in set. `false` for native entry views, which do not carry d-mcp metadata. Always present in JSON. |
+| `allow_insecure_http` | Boolean: whether the definition or candidate has the HTTP opt-in set. `false` for native entry views, which do not carry dalo-mcp metadata. Always present in JSON. |
 | `insecure_http_warning` | The cleartext warning string beginning with `insecure-http:` for an opted-in non-loopback HTTP definition or candidate; `null` otherwise, including native entry views. Always present in JSON. |
 | `env`, `headers` | Sorted names. |
 | `variables` | Sorted names of the variables the entry reads. |
@@ -2340,7 +2340,7 @@ The text form is one line, `transport=... url=... env=... ...`, with the URL par
 For an opted-in non-loopback HTTP definition, the text view includes
 `allow_insecure_http=true` and the `insecure-http` warning; JSON exposes the same metadata in
 `allow_insecure_http` and `insecure_http_warning`. A redundant opt-in on HTTPS or loopback HTTP
-still appears as `true`, but its warning is `null`. This is d-mcp metadata only; Claude
+still appears as `true`, but its warning is `null`. This is dalo-mcp metadata only; Claude
 Code and Codex receive their supported native HTTP URL and auth fields, never an invented native
 `allow_insecure_http` key.
 
@@ -2404,7 +2404,7 @@ Written-file acceptance of the [neutral tool policy](#neutral-tool-policy)
 | `harness.codex.tools.<tool>.approval_mode` | `[mcp_servers.<name>.tools.<tool>]` `approval_mode`, one header sub-table per tool, sorted by tool, a dotted name quoted (`[mcp_servers.<name>.tools."a.b"]`) |
 
 - `client_secret_env`: Codex has no environment form for the OAuth client secret (verified against
-  Codex 0.165.0). d-mcp treats `oauth.client_secret` as a harness-local preserved key: it never
+  Codex 0.165.0). dalo-mcp treats `oauth.client_secret` as a harness-local preserved key: it never
   writes, reads, hashes or shows it, and keeps it on Update. While it is missing, sync reports a
   manual step (`note` gap): enter it once into the Codex table. `oauth.callback_url` (which Codex
   writes itself next to a client secret given to `codex mcp add`) and `oauth.callback_port` are
@@ -2421,13 +2421,13 @@ Written-file acceptance of the [neutral tool policy](#neutral-tool-policy)
   fixtures of `tests/fixtures/codex-rewrite/approval-policies/`): Codex keeps an explicit `auto`
   (server default and per tool), keeps an empty `[mcp_servers.<name>.tools.<tool>]` table, drops an
   empty `tools` table, and re-saves tools as sorted header tables, converting an inline `tools =
-  {...}` and dotted keys (`tools.a.approval_mode = ...`) to them. d-mcp writes that form, so a
+  {...}` and dotted keys (`tools.a.approval_mode = ...`) to them. dalo-mcp writes that form, so a
   Codex re-save is byte-stable and no drift. In the canonical entry an empty `tools.<tool>` or
   `tools` table is dropped (an absent `approval_mode` inherits), and inline and header-table forms
   hash equally. The entry stays contiguous, a standard entry, also after Codex's "always allow"
   write (see [Drift and take-over of a policy](#drift-and-take-over-of-a-policy)). `codex mcp list
   --json` does not show the policy.
-- d-mcp never writes a value Codex treats as its default. Codex drops such keys when it re-saves
+- dalo-mcp never writes a value Codex treats as its default. Codex drops such keys when it re-saves
   its file (for example for `codex mcp add` of another server), and the entry hash ignores them,
   so such a re-save is no drift.
 - `auth = none`: Codex then falls back to OAuth discovery; reported as a `note` gap.
@@ -2436,14 +2436,14 @@ Written-file acceptance of the [neutral tool policy](#neutral-tool-policy)
 
 1. A symlinked `config.toml` is resolved to its target. The target is opened without following
    further links and without blocking; it must be a regular UTF-8 file. Its bytes stay in memory.
-2. Only the managed `mcp_servers.<name>` subtrees are touched. d-mcp splices new text into the
+2. Only the managed `mcp_servers.<name>` subtrees are touched. dalo-mcp splices new text into the
    original bytes, so every byte outside the managed subtrees stays unchanged, including comments,
    CRLF line endings and a missing trailing newline. An entry's region starts at its header and
    ends where the next foreign header's prefix begins, or, for the last table of the file, where
    the file's trailing blank lines and comments begin; comments above a managed header and after
    the last table stay in place on Update and Remove. Add appends standard tables, separated by a
-   blank line, using the file's line ending. d-mcp writes no marker comments.
-3. Right before the persist, d-mcp re-resolves the link and re-reads the target. If the link target
+   blank line, using the file's line ending. dalo-mcp writes no marker comments.
+3. Right before the persist, dalo-mcp re-resolves the link and re-reads the target. If the link target
    or the bytes changed, it aborts that harness with `harness-file-changed` (exit 3); nothing is
    written.
 4. The new content is persisted atomically into the target's directory; the link is kept, and the
@@ -2452,10 +2452,10 @@ Written-file acceptance of the [neutral tool policy](#neutral-tool-policy)
    file owned by another user or group gets a `warning:` line (see
    [Locking and atomic writes](#locking-and-atomic-writes)).
 5. The file is read back and the expected hashes are verified. If that fails and the file still
-   holds what d-mcp wrote, the original bytes are restored atomically, with
+   holds what dalo-mcp wrote, the original bytes are restored atomically, with
    `harness-verify-failed` (exit 3); a failed restore is reported with the same code.
 
-d-mcp keeps no backup copy of harness files anywhere, so no file it writes can contain foreign
+dalo-mcp keeps no backup copy of harness files anywhere, so no file it writes can contain foreign
 secrets. An owned entry rewritten in an inline or dotted-key style is `unsupported`. An
 `mcp_servers` root defined as an inline table or through dotted keys makes the whole harness
 unsupported for writing (exit 1). Invalid TOML, non-UTF-8 content or a non-regular file is
@@ -2467,7 +2467,7 @@ The adapter can read the login state of its entries from `codex mcp list --json`
 run without a shell, with a timeout and an output cap, with the resolved `CODEX_HOME`, and from a
 neutral working directory: the store root when no `.codex/config.toml` lies in it or above it up to
 its project root, otherwise a fresh temporary directory (removed afterwards), so no project
-configuration of d-mcp's own working directory is listed:
+configuration of dalo-mcp's own working directory is listed:
 
 | `auth_status` | State |
 |---|---|
@@ -2476,7 +2476,7 @@ configuration of d-mcp's own working directory is listed:
 | `unsupported`, `bearer_token` | `not-applicable` |
 | anything else, a missing binary, a failure, a timeout or oversized output | `unknown` |
 
-`sync` never calls it; `status --auth` and `doctor --auth` use it. d-mcp never reads Codex token
+`sync` never calls it; `status --auth` and `doctor --auth` use it. dalo-mcp never reads Codex token
 storage, and child output is never printed: it is parsed in memory only, because a harness CLI can
 echo foreign secrets. On a timeout only the direct child is killed; a grandchild (such as the native
 binary behind the npm shim) may outlive it.
@@ -2484,10 +2484,10 @@ binary behind the npm shim) may outlive it.
 ## Claude Code mapping
 
 The Claude Code adapter writes its entries through the `claude` CLI and only reads Claude Code's
-configuration file (`~/.claude.json`, or the file resolved below); d-mcp never opens that file for
+configuration file (`~/.claude.json`, or the file resolved below); dalo-mcp never opens that file for
 writing. A definition with a [neutral tool policy](#neutral-tool-policy) that reaches Claude Code
 also has its owned permission rules written into the user `settings.json` of the target
-(`$CLAUDE_CONFIG_DIR/settings.json`, otherwise `$HOME/.claude/settings.json`), by d-mcp's own
+(`$CLAUDE_CONFIG_DIR/settings.json`, otherwise `$HOME/.claude/settings.json`), by dalo-mcp's own
 splice writer, not through the CLI (see [Permission rules](#permission-rules)). Project settings
 (`.claude/settings.json`) and project-local settings (`.claude/settings.local.json`) are never
 written. Its declarations: apply mode `harness-cli` (one CLI
@@ -2524,11 +2524,11 @@ written by `sync`, `linux-x64` npm tarballs pinned in ADR 0009, run without netw
   `CLAUDE_CONFIG_DIR` that is exported but empty is not the same as unset: Claude Code 2.1.310 then
   resolves its configuration home relative to its working directory, so it ignores
   `$HOME/.claude/.config.json`, would prefer a legacy `<cwd>/.config.json`, and writes a full
-  backup of the configuration file to `<cwd>/backups/` on every change. d-mcp passes the empty
+  backup of the configuration file to `<cwd>/backups/` on every change. dalo-mcp passes the empty
   value on to `claude`, but always runs it from a fresh, empty temporary directory, never the store
   root, and removes that directory with its `backups/` afterwards; there the legacy file cannot
   exist, so both use `$HOME/.claude.json`. With `CLAUDE_CONFIG_DIR` set or unset, Claude Code keeps
-  its backups in `$CLAUDE_CONFIG_DIR/backups/` or `$HOME/.claude/backups/`, which d-mcp does not
+  its backups in `$CLAUDE_CONFIG_DIR/backups/` or `$HOME/.claude/backups/`, which dalo-mcp does not
   manage. A relative one is resolved against the current directory, after a leading `~` is
   expanded to `HOME`.
   The recorded path is the file as resolved before following symlinks; a path that is not valid
@@ -2538,7 +2538,7 @@ written by `sync`, `linux-x64` npm tarballs pinned in ADR 0009, run without netw
   neither exists, it is `not-present` (exit 0) and nothing is created.
 - File present, `claude` missing: planning runs as usual, dry runs included. With operations, the
   harness fails with `harness-cli-not-found` (exit 4) before anything is journaled; without
-  operations, it is `synced` with the notice "the harness CLI is not on PATH; d-mcp writes this harness only
+  operations, it is `synced` with the notice "the harness CLI is not on PATH; dalo-mcp writes this harness only
   through it". Codex proceeds in
   both cases.
 - `claude` present, file missing: the first `add-json` creates it (`created: true`).
@@ -2548,7 +2548,7 @@ written by `sync`, `linux-x64` npm tarballs pinned in ADR 0009, run without netw
 
 ### Reading
 
-d-mcp deserializes only the user-scope `mcpServers.<name>` values (every key of each entry, for the
+dalo-mcp deserializes only the user-scope `mcpServers.<name>` values (every key of each entry, for the
 hash), the names of each project's local-scope `mcpServers`, and, for discovery, each project's
 `hasTrustDialogAccepted` and legacy approval keys (names and booleans only); every other key, such
 as account data, caches and history, is skipped unread, and no file bytes are kept. Invalid JSON (also a top
@@ -2580,19 +2580,19 @@ JSON object makes the harness `unsupported` (exit 1); an owned entry that is not
   all. Claude Code passes its own environment to stdio servers as well. Headers use `${VAR}`, so
   Claude Code's own diagnostics name a missing variable. The `variable-syntax` rule keeps `$` and
   `${` out of literals.
-- `client_secret_env`: on Add and Update, d-mcp calls `add-json --client-secret` and puts the
+- `client_secret_env`: on Add and Update, dalo-mcp calls `add-json --client-secret` and puts the
   variable's value into `MCP_CLIENT_SECRET` of the child environment only; it never appears in
-  arguments, output, logs or files written by d-mcp. Setting or rotating the variable later does
+  arguments, output, logs or files written by dalo-mcp. Setting or rotating the variable later does
   not cause a write. When it is unset, the entry is added without a secret and that write reports a
   manual step (`note` gap on `auth.client_secret_env`): set the variable, run `claude mcp remove -s
-  user <name>`, and the next `d-mcp sync` re-adds the entry with the secret.
+  user <name>`, and the next `dalo mcp sync` re-adds the entry with the secret.
 - `note` gaps: `auth = none` (Claude Code falls back to OAuth discovery), `oauth_supported` on
   `bearer_env` (Claude Code sends the bearer token), `harness.codex.cwd` (Claude Code has no
   working-directory setting), an ignored `oauth_callback_port`, and a Codex tool approval policy
   (`harness.codex.default_tools_approval_mode`, and `harness.codex.tools` when a tool carries a
   mode): "Codex tool approval policy is not applied in Claude Code; Claude Code's own permission
   settings govern these tools." The Claude Code entry is still written, the policy is not rendered
-  into it, and Claude Code's permissions stay unchanged: d-mcp writes Claude Code permission rules
+  into it, and Claude Code's permissions stay unchanged: dalo-mcp writes Claude Code permission rules
   only from an opted-in neutral `tool_policy` ([Neutral tool policy](#neutral-tool-policy)), never
   from a native Codex policy. The gap differs on purpose from `enabled_tools` and `disabled_tools` below: those
   decide which tools exist, so losing them would make tools reachable, which is why they block the
@@ -2643,8 +2643,8 @@ by the CLI stays a per-entry failure.
    the `backups/` Claude Code writes into it (see the Claude Code location rules above).
    When the temporary directory is not neutral either, the harness fails with
    `harness-no-neutral-dir` (exit 1) before any call. Claude Code therefore never creates or
-   touches a project entry for d-mcp's working directory. The child gets `PATH` from d-mcp's
-   environment, `HOME`, `CLAUDE_CONFIG_DIR` set (empty when d-mcp's is set but empty, removed when
+   touches a project entry for dalo-mcp's working directory. The child gets `PATH` from dalo-mcp's
+   environment, `HOME`, `CLAUDE_CONFIG_DIR` set (empty when dalo-mcp's is set but empty, removed when
    unset), `DISABLE_AUTOUPDATER=1`, and no inherited `MCP_CLIENT_SECRET`. stdin is
    null; there is no TTY. Child output is never printed or stored.
 3. Right before every removal, including the first step of an Update, the file is re-read and the
@@ -2657,7 +2657,7 @@ by the CLI stays a per-entry failure.
    same-name entry is a `collision`); for an Update the record reverts to its previous hashes and
    stays owned, so the next sync reports the entry as `drift` (or `vanished` when it is gone).
 5. If the add of an Update fails, the old entry, kept in memory from the drift check, is re-added
-   (`rolled-back`), but only when its record carries the provenance marker (a d-mcp rendering) and
+   (`rolled-back`), but only when its record carries the provenance marker (a dalo-mcp rendering) and
    with `--client-secret` when the variable is set. Otherwise, or when the rollback fails too, the
    entry is `lost`: the notice names the removed entry's fields (names only), the record reverts to
    its previous hashes, and the next sync re-adds the entry as `vanished`. The record is never
@@ -2668,7 +2668,7 @@ by the CLI stays a per-entry failure.
    instead.
 6. A CLI write that exits unsuccessfully is `harness-cli-failed` for that entry (exit 1; the hint
    names program, subcommand and exit status only). A write that does not finish within 30 s is
-   stopped (`harness-cli-timeout`, exit 4); the outcome is unknown, so d-mcp re-reads the file and
+   stopped (`harness-cli-timeout`, exit 4); the outcome is unknown, so dalo-mcp re-reads the file and
    settles the pending record from it and never rolls back blindly: an Update whose entry is gone
    after the timeout is `lost`.
 7. `claude mcp remove` clears Claude Code's stored OAuth tokens and client secret for the entry
@@ -2685,9 +2685,9 @@ and `ask` rules read-only. The rules are written in one module, `src/adapter/cla
 and not through the CLI, because no checked Claude Code version offers a documented permissions
 subcommand (see the evidence below).
 
-- Only the elements d-mcp owns change. Every byte outside the changed array regions stays as it
+- Only the elements dalo-mcp owns change. Every byte outside the changed array regions stays as it
   is, and foreign elements keep their text and order. A missing `permissions` object or array is
-  inserted; an array d-mcp inserted is removed again once it is empty, while the file and the
+  inserted; an array dalo-mcp inserted is removed again once it is empty, while the file and the
   `permissions` object stay. A missing file is created with mode `0600`. A missing configuration
   directory (`$CLAUDE_CONFIG_DIR` or `$HOME/.claude`) is created with mode `0700`, one level only:
   when its parent is missing too, the write is refused.
@@ -2702,9 +2702,9 @@ subcommand (see the evidence below).
   blocks the Claude Code entries of that target that have a `tool_policy` or rule records
   (`claude-settings-refused`, exit 3; see `refused` in
   [`permission_rule_changes`](#permission_rule_changes)). Fix the file, then sync again.
-- Right before the persist, d-mcp re-reads the file and compares it with the bytes it edited; a
+- Right before the persist, dalo-mcp re-reads the file and compares it with the bytes it edited; a
   change aborts the write as `stale`, and nothing is written. After the persist it reads the file
-  back and restores the original bytes on a mismatch, as long as the file still holds what d-mcp
+  back and restores the original bytes on a mismatch, as long as the file still holds what dalo-mcp
   wrote. No hash of the whole file is kept.
 - **Accepted write race.** A Claude Code write that lands between that recheck and the atomic
   rename is not detected and is overwritten. The Codex adapter accepts the same window (its write
@@ -2716,18 +2716,18 @@ lists the byte offsets of every finding). The findings are the same for all four
 
 - **Rule format.** A rule `mcp__<server>__<tool>` matches one tool by exact string equality with
   the tool's normalized full name. `mcp__<server>` and `mcp__<server>__*` match every tool of the
-  server; d-mcp never writes them.
+  server; dalo-mcp never writes them.
 - **Name normalization.** Every character outside `[A-Za-z0-9_-]` becomes `_`, one for one,
-  including `.`; case is kept, and nothing is truncated. A d-mcp server name never changes, and a
+  including `.`; case is kept, and nothing is truncated. A dalo-mcp server name never changes, and a
   tool name changes only at `.` (see [Client differences](#client-differences)). A tool whose full
-  name is longer than 128 characters is not sent to the model, so d-mcp allows at most 128
+  name is longer than 128 characters is not sent to the model, so dalo-mcp allows at most 128
   characters for the full rule.
 - **Precedence.** Deny, then ask, then allow, over the rules of every settings source, so an owned
   `deny` in the user settings beats an `allow` from any other source.
 - **Permissions subcommand.** No checked version offers a documented one. Each has the hidden
-  `claude edit-permission-rules --json`, which Claude Code's VS Code extension uses. d-mcp never
+  `claude edit-permission-rules --json`, which Claude Code's VS Code extension uses. dalo-mcp never
   calls it; [release-gate step (e)](release-gate.md#e-harness-re-verification) uses it only to
-  check that a version accepts a settings file `d-mcp sync` wrote.
+  check that a version accepts a settings file `dalo mcp sync` wrote.
 - **Reload after an external write.** A running session watches the user `settings.json` on its
   default watcher path and reloads it once a change settles. But its settings writer merges each
   change onto its cached view and does not re-read the file first, and some windows and modes have
@@ -2762,7 +2762,7 @@ and more). A session whose view is stale can therefore:
 - silently drop owned `deny` and `ask` rules again, even after the next `sync` re-added them;
 - drop owned `allow` rules.
 
-The window lasts until the session restarts and the next `d-mcp sync` runs. This is an accepted
+The window lasts until the session restarts and the next `dalo mcp sync` runs. This is an accepted
 limitation. Restart running Claude Code sessions after every change of a `tool_policy` that reaches
 Claude Code. The sync report says so: the Claude Code harness report carries the notice "restart
 running Claude Code sessions: a running session may not enforce tightened permission rules and can
@@ -2772,10 +2772,10 @@ does not exclude a stale view. The next sync re-adds a lost owned `deny` or `ask
 and until then `status` (`permission_rules`) and `doctor` (`permission-rules`) report it as missing.
 A lost owned `allow` is not re-added: it is per-rule `drift`, because losing it only removes a
 permission and may be a deliberate removal through `/permissions`. It can also come from a stale
-rewrite in a running session. The remedy is to restart the running sessions, then run `d-mcp sync
+rewrite in a running session. The remedy is to restart the running sessions, then run `dalo mcp sync
 --harness claude --take-over <server>`, which writes it again.
 
-**Limitations.** d-mcp writes the rules but cannot guarantee how Claude Code applies them:
+**Limitations.** dalo-mcp writes the rules but cannot guarantee how Claude Code applies them:
 
 - `ask` is not a guaranteed prompt: a noninteractive Claude Code mode may deny the call instead of
   asking.
@@ -2785,7 +2785,7 @@ rewrite in a running session. The remedy is to restart the running sessions, the
   change is applied or planned, the Claude Code report says so in a harness notice. Only the working
   directory's trusted project settings are read, for conflicts.
 - Claude Code ignores the whole user `settings.json` when any key fails its schema, and the owned
-  `deny` and `ask` rules then have no effect. d-mcp does not check the keys it does not own. The
+  `deny` and `ask` rules then have no effect. dalo-mcp does not check the keys it does not own. The
   `permission-rules` check of `doctor` points to the `Invalid settings` section of `claude doctor`.
 - "Yes, and don't ask again" on a prompt of the Claude Code CLI saves an `allow` rule in the local
   settings (`.claude/settings.local.json`), never in the user settings, so it does not change an
@@ -2809,18 +2809,18 @@ from a neutral working directory with the child environment above. Every other e
 
 `sync` never calls it and never runs `--version`; `status --auth` and `doctor --auth` use it, and
 warn that `claude mcp get` connects to the server to check its health. Only `doctor` runs
-`--version` (see [Doctor](#doctor)). d-mcp never reads Claude Code's token storage.
+`--version` (see [Doctor](#doctor)). dalo-mcp never reads Claude Code's token storage.
 
 ### Limits
 
-- A running Claude Code session rewrites the file from memory, so it can undo a d-mcp add (the
-  entry is `vanished` on the next sync and re-added) or bring back an entry d-mcp removed (it is
+- A running Claude Code session rewrites the file from memory, so it can undo a dalo-mcp add (the
+  entry is `vanished` on the next sync and re-added) or bring back an entry dalo-mcp removed (it is
   then unowned and a `collision` if still selected). It rewrites the user `settings.json` the same
   way, which can drop owned permission rules; see [Permission rules](#permission-rules).
 - A same-name local-scope entry shadows the managed user entry in that project. `sync` reports it
   as a notice per project path. `add-json -s user` accepts a name that exists in local scope
   (verified against 2.1.310).
-- Managed-policy deny lists can block user servers; d-mcp does not see them. `doctor` states this
+- Managed-policy deny lists can block user servers; dalo-mcp does not see them. `doctor` states this
   as its informational `managed-policy` check.
 
 ## `state.toml`
@@ -2849,27 +2849,27 @@ version = "0.1.0"
 - A record is keyed by `harness`, `scope` and `name`. `file` is the harness file as resolved before
   following symlinks, always valid UTF-8. `sent` is the hash of the entry as rendered, `readback`
   the semantic hash of the entry as read back, `definition_hash` the source definition hash (the
-  hash an approval in `approvals.toml` binds to). `time` is in Unix epoch seconds; `version` is the d-mcp version that
+  hash an approval in `approvals.toml` binds to). `time` is in Unix epoch seconds; `version` is the dalo-mcp version that
   wrote the record.
 - `status` is `owned` or `pending`. A `pending` record has `op` (`add`, `update` or `remove`), the
   expected `sent`, `readback` and `definition_hash` (not for `remove`), and the previous owned
   `prev_sent`, `prev_readback` and `prev_definition_hash` (not for an `add` of a new entry).
 - `written = true` (and `prev_written = true` for the previous hashes) is the provenance marker:
-  d-mcp itself wrote the entry with these hashes. It is absent after `--take-over`; `false` is
+  dalo-mcp itself wrote the entry with these hashes. It is absent after `--take-over`; `false` is
   never written. Records written before the marker existed have none.
-- `adopted_from` (only on records created by `d-mcp adopt`): the origin's `harness`, `scope`
+- `adopted_from` (only on records created by `dalo mcp adopt`): the origin's `harness`, `scope`
   (`user` or `project`) and, for `project`, the absolute repository `root`. `replaced_fields` (only
   with `adopted_from`, non-empty, sorted): the native fields whose literals adoption replaced, each
   with the variable the entry reads instead; never a value.
 - `vanish_count` (at least 1) and `last_vanish` (Unix epoch seconds), always together: how often a
   `vanished` re-add of the entry was promoted, and when last. Absent until the first one.
 - There is no downgrade path before 1.0: `schema_version` stays 1 when keys are added, and an older
-  d-mcp refuses a file with keys it does not know as `state-corrupt` (exit 3); for example, d-mcp
+  dalo-mcp refuses a file with keys it does not know as `state-corrupt` (exit 3); for example, dalo-mcp
   builds before the Claude Code adapter reject `written` and `prev_written`. Downgrading means
   removing `state.toml` by hand, which forgets every record.
-- d-mcp writes the file atomically and in canonical form, records sorted by harness, scope and
+- dalo-mcp writes the file atomically and in canonical form, records sorted by harness, scope and
   name. Any deviation makes it corrupt: `state-corrupt` (exit 3), reported by line, column and
-  field path; another schema version fails with `schema-unsupported` (exit 3). d-mcp never
+  field path; another schema version fails with `schema-unsupported` (exit 3). dalo-mcp never
   rewrites a corrupt file.
 
 ## `lock.toml`
@@ -2929,7 +2929,7 @@ accepted_at = 1793462400
   [`orphaned-approval`](#problems)).
 - Stored URLs (here and in `config.toml`) are parsed with the syntax and transport checks only;
   the secret rules run when a URL is entered (`source add-git`), so a later, stricter secret
-  heuristic never turns a stored file corrupt. d-mcp never writes content its own parser would
+  heuristic never turns a stored file corrupt. dalo-mcp never writes content its own parser would
   reject: a write that would not read back is refused (`approvals-corrupt`) with nothing
   written.
 
@@ -2959,7 +2959,7 @@ the server) ends with `` (did you mean `a`, `b`?)`` when similar names exist (se
 | `release-cleanup-incomplete` | 3 | Selections persisted; the release intent still needs cleanup; retry the scoped command in the hint. |
 | `release-conflict` | 3 | An overlapping command or changed selection cannot advance a pending release; the hint gives recovery guidance. |
 | `target-invalid` | 3 | A target registry, filter, origin or destination failed validation; the hint contains the specific target failure reason. |
-| `store-not-initialized` | 1 | The store directory has no `config.toml`; run `d-mcp init`. |
+| `store-not-initialized` | 1 | The store directory has no `config.toml`; run `dalo mcp init`. |
 | `store-path-invalid` | 1 | The store path exists but is not a directory (a dangling symlink or a link to a non-directory included), or `local/` or `sources/` inside it is not a real directory (a symlink is refused). |
 | `foreign-directory` | 1 | `init` into a non-empty directory that is not a store. |
 | `invalid-name` | 1 | A source id or server name breaks the name rule, also as an argument of `approve`, `accept-risk`, `revoke`, `source trust` or `select --all-from`. |
@@ -2980,12 +2980,12 @@ the server) ends with `` (did you mean `a`, `b`?)`` when similar names exist (se
 | `harness-file-changed` | 3 | A harness file or its link target changed between read and persist; nothing was written. |
 | `harness-config-invalid` | 3 | A harness file is not valid TOML, not UTF-8 or not a regular file; reported by position only. |
 | `harness-verify-failed` | 3 | A harness file did not read back as written; the original was restored (or the restore failed, as the hint says). For a harness written through its CLI (Claude Code) nothing is restored: after an Add the entry is not owned; after an Update the record keeps its previous hashes and the next sync reports `drift`. |
-| `harness-edit-failed` | 3 | d-mcp could not produce a valid edit of a harness file (the spliced text did not parse, or it changed something outside the plan); nothing was written. |
+| `harness-edit-failed` | 3 | dalo-mcp could not produce a valid edit of a harness file (the spliced text did not parse, or it changed something outside the plan); nothing was written. |
 | `harness-path-not-utf8` | 4 | A harness configuration path (such as `$CODEX_HOME/config.toml`) is not valid UTF-8, so the write state cannot record it; that harness is skipped. |
-| `harness-cli-not-found` | 4 | A harness that d-mcp writes through its CLI (Claude Code: `claude`) has operations, but the CLI is not on `PATH`; nothing was journaled or written for that harness. |
+| `harness-cli-not-found` | 4 | A harness that dalo-mcp writes through its CLI (Claude Code: `claude`) has operations, but the CLI is not on `PATH`; nothing was journaled or written for that harness. |
 | `harness-cli-failed` | 1 | A harness CLI call exited unsuccessfully (per entry); the hint names only the program, the subcommand and the exit status, never the output. |
 | `harness-no-neutral-dir` | 1 | No neutral working directory exists for a harness CLI (Claude Code: `claude`): the store root and a fresh temporary directory are both disqualified by a `.mcp.json` at or above them or an exact working-directory `projects` entry of the harness configuration; nothing was run for that harness. Remove the marker or point `TMPDIR` elsewhere. |
-| `harness-cli-timeout` | 4 | A harness CLI call did not finish in time (Claude Code writes: 30 s); d-mcp re-read the file and settled the write. |
+| `harness-cli-timeout` | 4 | A harness CLI call did not finish in time (Claude Code writes: 30 s); dalo-mcp re-read the file and settled the write. |
 | `state-corrupt` | 3 | `state.toml` breaks a rule; it is never rewritten. |
 | `sync-blocked` | 1 | At least one sync entry is blocked (drift, collision, location change, unsupported style, important gap). |
 | `not-managed` | 1 | `unmanage` of a server without a write-state record. |
@@ -2997,14 +2997,14 @@ the server) ends with `` (did you mean `a`, `b`?)`` when similar names exist (se
 | `uninstall-incomplete` | 1 | `uninstall` left entries in the harnesses (drifted, location changed or unsupported); their records are kept unless `--purge`. |
 | `purge-blocked` | 1 | `uninstall --purge` was blocked (a location-changed record, a missing harness CLI, a failed harness or removal, a symlinked store root without `--follow-store-link`, or a `local/` that is a Git repository without `--include-local-repo`); nothing was purged. |
 | `claude-target-unknown` | 1 | `assistant install` or `assistant uninstall` with `CLAUDE_CONFIG_DIR` set but empty, or a relative path: Claude Code then resolves its skills folder against its own working directory, so nothing is done for Claude Code (see [Assistant](#assistant)). |
-| `assistant-target-foreign` | 1 | A skill folder holds something d-mcp did not write (no receipt), is a symlink that is not a Dalo link, lies in a symlinked `skills` folder, or a probed Codex folder holds a d-mcp skill d-mcp did not write; it is never touched. |
-| `assistant-target-modified` | 1 | d-mcp's skill folder was changed after d-mcp wrote it (a file differs, is missing or was added, or the receipt is invalid); it is never overwritten or removed. |
-| `assistant-target-changed` | 1 | A skill folder appeared, disappeared or was replaced by another d-mcp run while `assistant install` or `assistant uninstall` was writing it; nothing was changed there; run the command again. |
-| `dalo-present` | 1 | `assistant install` while `dalo` is on `PATH`: d-mcp writes no skill folder and lists the Dalo commands. |
-| `dalo-unknown` | 4 | `dalo` is on `PATH`, but `dalo --version` failed, timed out or printed no version; d-mcp writes no skill folder (fail closed). |
+| `assistant-target-foreign` | 1 | A skill folder holds something dalo-mcp did not write (no receipt), is a symlink that is not a Dalo link, lies in a symlinked `skills` folder, or a probed Codex folder holds a dalo-mcp skill dalo-mcp did not write; it is never touched. |
+| `assistant-target-modified` | 1 | dalo-mcp's skill folder was changed after dalo-mcp wrote it (a file differs, is missing or was added, or the receipt is invalid); it is never overwritten or removed. |
+| `assistant-target-changed` | 1 | A skill folder appeared, disappeared or was replaced by another dalo-mcp run while `assistant install` or `assistant uninstall` was writing it; nothing was changed there; run the command again. |
+| `dalo-present` | 1 | `assistant install` while `dalo` is on `PATH`: dalo-mcp writes no skill folder and lists the Dalo commands. |
+| `dalo-unknown` | 4 | `dalo` is on `PATH`, but `dalo --version` failed, timed out or printed no version; dalo-mcp writes no skill folder (fail closed). |
 | `home-unset` | 4 | `HOME` is unset or empty but needed. |
 | `cwd-unavailable` | 4 | The current directory cannot be determined. |
-| `hash-key-corrupt` | 3 | `<store>/.hash-key` is not a regular file or does not hold a key; it is never replaced. Remove it and run `d-mcp init`. Read-only commands show no display hashes instead. |
+| `hash-key-corrupt` | 3 | `<store>/.hash-key` is not a regular file or does not hold a key; it is never replaced. Remove it and run `dalo mcp init`. Read-only commands show no display hashes instead. |
 | `hash-key-unavailable` | 4 | The system random source is unavailable, so no display-hash key can be created. |
 | `source-url-invalid` | 1 | `source add-git` got a URL that is not accepted (another scheme, a password, user info on `https`/`file`, a query or fragment, a leading `-`, a secret-looking path segment); the hint names the rule, never the URL. |
 | `source-ref-invalid` | 1 | A ref fails `git check-ref-format` or starts with `-`, or a commit id is not 40 or 64 hex characters. |
@@ -3019,7 +3019,7 @@ the server) ends with `` (did you mean `a`, `b`?)`` when similar names exist (se
 | `source-changed` | 3 | A Git source was removed or re-pinned while a command worked on it; nothing was written. |
 | `lock-corrupt` | 3 | `lock.toml` breaks a rule; it is never rewritten. |
 | `approvals-corrupt` | 3 | `approvals.toml` breaks a rule; it is never rewritten. Also a write whose content would not read back (refused, nothing written). |
-| `git-auth-failed` | 4 | `git` reported failed authentication; d-mcp never prompts. Its output is never shown. |
+| `git-auth-failed` | 4 | `git` reported failed authentication; dalo-mcp never prompts. Its output is never shown. |
 | `git-host-unknown` | 4 | `git` refused an unknown or changed SSH host key. |
 | `git-unreachable` | 4 | `git` could not reach the host or the repository. |
 | `git-ref-not-found` | 4 | The requested ref does not exist on the remote. |
@@ -3158,7 +3158,7 @@ above. Messages are built from codes, names and paths only.
 ### `init`
 
 ```json
-{ "store": "/home/me/.d-mcp", "created": ["/home/me/.d-mcp", "/home/me/.d-mcp/.lock", "/home/me/.d-mcp/config.toml", "/home/me/.d-mcp/local", "/home/me/.d-mcp/local/servers", "/home/me/.d-mcp/.hash-key"], "dry_run": false }
+{ "store": "/home/me/.dalo/mcp", "created": ["/home/me/.dalo/mcp", "/home/me/.dalo/mcp/.lock", "/home/me/.dalo/mcp/config.toml", "/home/me/.dalo/mcp/local", "/home/me/.dalo/mcp/local/servers", "/home/me/.dalo/mcp/.hash-key"], "dry_run": false }
 ```
 
 `created` lists absolute paths in creation order: root, `.lock`, `config.toml`, `local`,
@@ -3186,7 +3186,7 @@ recorded), and `available` is `false` unless the snapshot is stamped with the pi
 ### `source add-git`
 
 ```json
-{ "source": { "id": "personal", "kind": "git", "path": "/home/me/.d-mcp/sources/personal", "priority": 11, "builtin": false, "available": true, "url": "git@github.com:me/mcp.git", "ref": "main", "commit": "4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39", "trusted": true }, "offered": ["github", "linear"], "dry_run": false }
+{ "source": { "id": "personal", "kind": "git", "path": "/home/me/.dalo/mcp/sources/personal", "priority": 11, "builtin": false, "available": true, "url": "git@github.com:me/mcp.git", "ref": "main", "commit": "4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39", "trusted": true }, "offered": ["github", "linear"], "dry_run": false }
 ```
 
 `offered` lists the names the new snapshot offers (valid or not), sorted. A dry run reports the
@@ -3195,7 +3195,7 @@ same document from a clone under `TMPDIR`, which is deleted afterwards.
 ### `source refresh`
 
 ```json
-{ "source": { "id": "personal", "kind": "git", "path": "/home/me/.d-mcp/sources/personal", "priority": 11, "builtin": false, "available": true, "url": "git@github.com:me/mcp.git", "ref": "main", "commit": "<new commit>", "trusted": true },
+{ "source": { "id": "personal", "kind": "git", "path": "/home/me/.dalo/mcp/sources/personal", "priority": 11, "builtin": false, "available": true, "url": "git@github.com:me/mcp.git", "ref": "main", "commit": "<new commit>", "trusted": true },
   "previous_commit": "<old commit>", "commit": "<new commit>", "rewrite": false, "recloned": false,
   "changes": [
     { "server": "github", "change": "changed", "file": "servers/github.toml", "definition_hash": "<64 hex>", "previous_hash": "<64 hex>",
@@ -3236,7 +3236,7 @@ On a directory source, `previous_commit` and `commit` are `null` and `changes` i
 ### `source trust`
 
 ```json
-{ "source": { "id": "personal", "kind": "git", "path": "/home/me/.d-mcp/sources/personal", "priority": 11, "builtin": false, "available": true, "url": "git@github.com:me/mcp.git", "ref": "main", "commit": "<commit>", "trusted": true }, "changed": true, "dry_run": false }
+{ "source": { "id": "personal", "kind": "git", "path": "/home/me/.dalo/mcp/sources/personal", "priority": 11, "builtin": false, "available": true, "url": "git@github.com:me/mcp.git", "ref": "main", "commit": "<commit>", "trusted": true }, "changed": true, "dry_run": false }
 ```
 
 ### `source list`
@@ -3244,7 +3244,7 @@ On a directory source, `previous_commit` and `commit` are `null` and `changes` i
 ```json
 { "sources": [
   { "id": "team", "kind": "directory", "path": "/home/me/team-mcp", "priority": 10, "builtin": false, "available": true, "url": null, "ref": null, "commit": null, "trusted": null },
-  { "id": "local", "kind": "directory", "path": "/home/me/.d-mcp/local", "priority": 0, "builtin": true, "available": true, "url": null, "ref": null, "commit": null, "trusted": null }
+  { "id": "local", "kind": "directory", "path": "/home/me/.dalo/mcp/local", "priority": 0, "builtin": true, "available": true, "url": null, "ref": null, "commit": null, "trusted": null }
 ] }
 ```
 
@@ -3313,7 +3313,7 @@ approved), `newly_approved` whether it was (or would be) added.
 ### `approve --all-from`
 
 ```json
-{ "source": { "id": "personal", "kind": "git", "path": "/home/me/.d-mcp/sources/personal", "priority": 11, "builtin": false, "available": true, "url": "git@github.com:me/mcp.git", "ref": "main", "commit": "<commit>", "trusted": true },
+{ "source": { "id": "personal", "kind": "git", "path": "/home/me/.dalo/mcp/sources/personal", "priority": 11, "builtin": false, "available": true, "url": "git@github.com:me/mcp.git", "ref": "main", "commit": "<commit>", "trusted": true },
   "commit": "<commit>",
   "approved": [{ "server": "github", "file": "servers/github.toml", "definition_hash": "<64 hex>", "newly_approved": true,
     "approval_policy": { "default_mode": "prompt", "tools": [{ "tool": "web_fetch", "mode": "approve" }], "hidden": [] },
@@ -3347,7 +3347,7 @@ approved for its current definition after the acceptance.
 ### `resolve`
 
 ```json
-{ "store": "/home/me/.d-mcp", "servers": [
+{ "store": "/home/me/.dalo/mcp", "servers": [
   { "name": "github", "status": "resolved", "reason": null, "source": "team", "file": "servers/github.toml",
     "harnesses": ["all"], "transport": "stdio", "auth": null, "forwarded_env": ["GITHUB_TOKEN"],
     "definition_hash": "<64 hex>", "core_hash": "<64 hex>", "findings": [], "audited": false },
@@ -3387,12 +3387,12 @@ problems, not as server gate findings.
 ### `sync`
 
 ```json
-{ "store": "/home/me/.d-mcp", "dry_run": false, "harnesses": [
+{ "store": "/home/me/.dalo/mcp", "dry_run": false, "harnesses": [
   { "harness": "codex", "scope": "user", "file": "/home/me/.codex/config.toml", "status": "synced",
     "created": false, "error": null, "notices": ["harness not present"],
     "entries": [
       { "name": "linear", "operation": "add", "outcome": "applied", "reason": null, "notice": null,
-        "policy_ownership": "managed", "hash_domain": "d-mcp-entry-v1",
+        "policy_ownership": "managed", "hash_domain": "dalo-mcp-entry-v1",
         "local_policy": null, "revocation_blocked": false,
         "hash": "<64 hex>", "display_hash": null, "error": null,
         "gaps": [ { "field": "auth.client_secret_env", "severity": "note", "reason": "manual step: ..." } ],
@@ -3420,8 +3420,8 @@ problems, not as server gate findings.
   `harness-cli-timeout`, `harness-verify-failed`, ...).
 - `reason`: the hold reason for `held`: `invalid-winner`, `source-unavailable` or `not-offered`.
 - `notice`: a hint such as how to resolve drift, or `null`.
-- `hash`: the read-back hash of an owned entry that d-mcp wrote itself (`written`), `null`
-  otherwise. `display_hash`: the keyed display hash of an owned entry d-mcp did not write (a
+- `hash`: the read-back hash of an owned entry that dalo-mcp wrote itself (`written`), `null`
+  otherwise. `display_hash`: the keyed display hash of an owned entry dalo-mcp did not write (a
   take-over), `null` otherwise or without a `.hash-key` (see [Display hashes](#display-hashes)).
   Never the plain hash of a foreign entry.
 - `gaps`: `field`, `severity` (`note` or `important`) and `reason`.
@@ -3439,12 +3439,12 @@ problems, not as server gate findings.
   Text: `approval policy (<kind>): disabled_tools: <tool>: absent -> listed` (or `listed ->
   absent`). A Codex `deny` removed by hand is re-added as an `update` (fail closed), not reported
   as drift, when it is the only difference; its notice reads "a denied tool was removed from
-  `disabled_tools` outside d-mcp and is denied again; change `tool_policy` to allow it" (see
+  `disabled_tools` outside dalo-mcp and is denied again; change `tool_policy` to allow it" (see
   [Drift and take-over of a policy](#drift-and-take-over-of-a-policy)). The policy keys come from
   the current definition: when `tool_policy` is dropped from it, or its server is no longer
   desired, the `update` or `remove` is shown in the native scope, so the modes that leave are
   `changes` but the `disabled_tools` elements that leave with the policy are not listed in
-  `deny_changes` (d-mcp keeps no record of the scope an entry was written under, and a native
+  `deny_changes` (dalo-mcp keeps no record of the scope an entry was written under, and a native
   `disabled_tools` override is never a deny change); the write removes them all the same.
 - `permission_rule_changes`: the owned Claude Code permission rules of the entry's server, see
   [`permission_rule_changes`](#permission_rule_changes); `null` for a Codex entry and for a Claude
@@ -3452,7 +3452,7 @@ problems, not as server gate findings.
   target holds no rule records for it (a held server that was never synced included).
 - `widening`: `null`, or `{ "harness", "target" }`, see [`widening`](#widening).
 - `policy_ownership`: `managed` or `local` for a recorded Codex entry, otherwise `null`.
-- `hash_domain`: `d-mcp-entry-v1` for managed ownership or `codex-connection-v1` for local
+- `hash_domain`: `dalo-mcp-entry-v1` for managed ownership or `codex-connection-v1` for local
   ownership, otherwise `null`; domains are not interchangeable.
 - `local_policy`: the safe user-layer observation, or `null`; it includes scope, machine-local and
   effective-scope disclosures, validation, inherited defaults, and safe tool observations.
@@ -3491,10 +3491,10 @@ and so has no rule records:
   (`allow`, `ask`, `deny`) and rule. A rule that moves to another array appears twice: a `remove`
   and an `add`.
 - `rules[].array`: `allow`, `ask` or `deny`. `rules[].rule`: `mcp__<server>__<tool>`.
-- `rules[].change`: `add` (a rule of the definition that d-mcp writes and then owns), `re-add` (an
+- `rules[].change`: `add` (a rule of the definition that dalo-mcp writes and then owns), `re-add` (an
   owned rule missing from its array, written again: a lost `deny` or `ask` always, fail closed; a
   lost `allow` only with `sync --harness claude --take-over <server>`), `remove` (an owned rule
-  that d-mcp removes), `keep` (an owned rule that is present and still wanted) or `take-over` (an
+  that dalo-mcp removes), `keep` (an owned rule that is present and still wanted) or `take-over` (an
   identical manual rule adopted as owned without a write, with `--take-over`).
 - `rules[].phase`: `tightening` (an added or re-added `deny` or `ask`, a removed `allow`; written
   before the entry step) or `loosening` (a removed `deny` or `ask`, an added or re-added `allow`;
@@ -3532,15 +3532,15 @@ and so has no rule records:
   directory that no longer exists is never created again: the rules stay `frozen` without a write
   (a lost `deny` or `ask` included), and a harness notice reads "the recorded Claude Code settings
   location <directory> no longer exists; its permission rules stay frozen and are not written
-  there; run `d-mcp sync --relocate` or `d-mcp unmanage <server> --harness claude` to resolve it".
+  there; run `dalo mcp sync --relocate` or `dalo mcp unmanage <server> --harness claude` to resolve it".
   A missing `settings.json` in an existing recorded directory is still created for the re-add.
   The recorded path stays reserved as a destination of its target.
 - **`sync --relocate`** releases the rule records of the old settings path, as it releases
   relocated entries, and plans the rules fresh at the current path (an `add` each, written in the
   write order). It never edits the old file. A harness notice names every rule left behind there:
-  `relocated permission rules from <old path>: d-mcp no longer owns `<rule>` (<array>), ...; any of
+  `relocated permission rules from <old path>: dalo-mcp no longer owns `<rule>` (<array>), ...; any of
   them still in that file stays there as a manual rule`. A dry run releases nothing and says what
-  it would do: `would relocate permission rules from <old path>: d-mcp would no longer own
+  it would do: `would relocate permission rules from <old path>: dalo-mcp would no longer own
   `<rule>` (<array>), ...; any of them still in that file would stay there as a manual rule`.
 - `conflicts`: manual rules that conflict with the policy. They are reported only and never block.
   Sorted by source (`user-settings` first), array and rule.
@@ -3558,7 +3558,7 @@ and so has no rule records:
   twice. A project file that exists but cannot be read (a symlink, invalid JSON, a
   `permissions` that is not an object) is named in a harness notice, "the project settings file
   <path> cannot be read; its permission rules are not checked for conflicts", and not inspected.
-  A rule d-mcp owns in another array of the user settings (a rule moving arrays) is not a
+  A rule dalo-mcp owns in another array of the user settings (a rule moving arrays) is not a
   conflict. `conflicts[].array`: `allow`, `ask` or `deny`.
 - `other_rules`: the number of further distinct manual rules (per array and file) in the inspected
   settings files whose identifier starts with `mcp__<server>__` and that no shown form covers, such
@@ -3569,7 +3569,7 @@ and so has no rule records:
   entry `error` `{ "code": "claude-settings-refused", "hint" }`, whose hint names the refused
   settings path and the refusal code. The command exits 3. Other entries proceed. A `take-over` in
   a refused write is not recorded (`blocked`). A refusal in the loosening half, after the entry
-  step ran (a file changed while d-mcp was editing it, `stale`), keeps the entry's own `operation`
+  step ran (a file changed while dalo-mcp was editing it, `stale`), keeps the entry's own `operation`
   and `outcome` (for example `add` and `applied`): only the rules that write did not write are
   `blocked`, the rules already settled keep their outcome, and the entry still carries the error
   `claude-settings-refused` (exit 3) and the notice part "the Claude Code user settings file was
@@ -3580,12 +3580,12 @@ and so has no rule records:
   its entry until the next sync, which re-adds the entry first (as `vanished`).
 - Entry notices: the entry `notice` gains these parts, joined with `; ` after the operation notice
   and in this order:
-  - a re-added `deny` or `ask`: "a managed `deny` or `ask` rule was removed outside d-mcp and
-    re-added; run `d-mcp unmanage <server> --harness claude` to stop managing its rules";
-  - a `drift` rule: "a managed `allow` rule was removed outside d-mcp; run `d-mcp sync --harness
+  - a re-added `deny` or `ask`: "a managed `deny` or `ask` rule was removed outside dalo-mcp and
+    re-added; run `dalo mcp unmanage <server> --harness claude` to stop managing its rules";
+  - a `drift` rule: "a managed `allow` rule was removed outside dalo-mcp; run `dalo mcp sync --harness
     claude --take-over <server>` to restore it";
-  - a `collision` rule: "an identical permission rule exists and is not managed by d-mcp; run
-    `d-mcp sync --harness claude --take-over <server>` to manage it";
+  - a `collision` rule: "an identical permission rule exists and is not managed by dalo-mcp; run
+    `dalo mcp sync --harness claude --take-over <server>` to manage it";
   - a tool that loses its last owned rule: "removed permission rules fall back to Claude Code's own
     prompting". A Codex entry whose tool loses its `tool_policy` mode or `disabled_tools` element
     gets "removed approval rules fall back to the server default mode or the tool annotations".
@@ -3634,11 +3634,11 @@ The `data` of a preview, also on exit 1 (refusals) and 3 or 4; after `--apply` i
 and the `sync` document of the scoped sync.
 
 ```json
-{ "store": "/home/me/.d-mcp", "repository": "/home/me/work/app", "apply": false,
+{ "store": "/home/me/.dalo/mcp", "repository": "/home/me/work/app", "apply": false,
   "display_hashes": true,
   "servers": [
     { "name": "tasks", "harnesses": ["claude", "codex"], "verdict": "duplicate", "from": null,
-      "file": "/home/me/.d-mcp/local/servers/tasks.toml",
+      "file": "/home/me/.dalo/mcp/local/servers/tasks.toml",
       "definition": { "transport": "stdio", "url": null, "allow_insecure_http": false,
                       "insecure_http_warning": null, "env": ["TASKS_TOKEN"], "headers": [],
                       "variables": ["TASKS_TOKEN"], "auth": null, "override_keys": [],
@@ -3739,13 +3739,13 @@ release left the complete native entry and machine-local approvals unchanged.
 Claude Code rule as `{"settings", "array", "rule"}` (the recorded user settings path, `allow`, `ask`
 or `deny`, and the rule `mcp__<server>__<tool>`), sorted by settings path, array and rule. Nothing
 is written to the settings file: the rules stay there as manual rules. In text mode each rule adds
-a line `Left behind the permission rule `<rule>` (<array>) in <settings>: d-mcp no longer owns it`
+a line `Left behind the permission rule `<rule>` (<array>) in <settings>: dalo-mcp no longer owns it`
 (`Would leave behind ...` in a dry run).
 
 ### `inventory`
 
 ```json
-{ "store": "/home/me/.d-mcp", "initialized": true, "repository": "/home/me/work/app",
+{ "store": "/home/me/.dalo/mcp", "initialized": true, "repository": "/home/me/work/app",
   "display_hashes": true, "notices": [],
   "harnesses": [
     { "harness": "codex", "notices": [], "scopes": [
@@ -3806,7 +3806,7 @@ approval, view, import gaps, shadowing), then the same-name groups and the notic
 ### `status`
 
 ```json
-{ "store": "/home/me/.d-mcp", "initialized": true, "display_hashes": true, "auth": true,
+{ "store": "/home/me/.dalo/mcp", "initialized": true, "display_hashes": true, "auth": true,
   "missing_variables": ["GITHUB_TOKEN"],
   "notices": ["variables are checked in this shell only; a harness launched from a GUI (a desktop app, a dock or a launcher) can see a different environment"],
   "harnesses": [
@@ -3815,7 +3815,7 @@ approval, view, import gaps, shadowing), then the same-name groups and the notic
       "entries": [
         { "name": "github", "desired": "resolved", "reason": null, "source": "team",
           "recorded": "owned", "adopted_from": null, "vanish_count": 0, "actual": "present",
-          "policy_ownership": "managed", "hash_domain": "d-mcp-entry-v1",
+          "policy_ownership": "managed", "hash_domain": "dalo-mcp-entry-v1",
           "local_policy": null, "revocation_blocked": false, "management_notices": [],
           "hash": "<64 hex>", "display_hash": null, "operation": "unchanged",
           "missing_variables": ["GITHUB_TOKEN"], "login": "not-applicable",
@@ -3862,12 +3862,12 @@ then the missing variables and the notes.
 The `data` of every run, also on exit 1 (`doctor-failed`).
 
 ```json
-{ "store": "/home/me/.d-mcp", "repository": "/home/me/work/app", "auth": false,
+{ "store": "/home/me/.dalo/mcp", "repository": "/home/me/work/app", "auth": false,
   "summary": { "ok": 15, "warn": 0, "error": 0 },
   "checks": [
     { "check": "harness-version", "severity": "ok", "harness": "claude", "server": null, "code": null,
       "message": "`claude --version` reports 2.1.317 (Claude Code), which is newer than the newest verified version 2.1.316; it is not verified yet",
-      "hint": "d-mcp may still work; check `d-mcp sync --dry-run` before writing",
+      "hint": "dalo-mcp may still work; check `dalo mcp sync --dry-run` before writing",
       "verified": false }
   ] }
 ```
@@ -3892,7 +3892,7 @@ code) and its hint indented below, then the summary.
 ### `next`
 
 ```json
-{ "action": "select", "command": "d-mcp select --all-from examples --dry-run",
+{ "action": "select", "command": "dalo-mcp select --all-from examples --dry-run",
   "reason": "nothing is selected yet, and source `examples` offers servers", "server": null }
 ```
 
@@ -3907,20 +3907,20 @@ code) and its hint indented below, then the summary.
 The `data` of every run after planning, also on exit 1, 3 and 4.
 
 ```json
-{ "store": "/home/me/.d-mcp", "apply": true, "dry_run": false,
+{ "store": "/home/me/.dalo/mcp", "apply": true, "dry_run": false,
   "harnesses": [
     { "harness": "claude", "scope": "user", "file": "/home/me/.claude.json", "status": "ready",
       "error": null, "notices": [],
       "entries": [
         { "name": "notes", "action": "release", "outcome": "applied", "adopted_from": "claude:project",
           "replaced_fields": [ { "field": "env.NOTES_TOKEN", "var": "NOTES_TOKEN" } ],
-          "notice": "d-mcp drops its ownership and writes nothing; the entry stays as it is; it reads these variables instead of the literals adoption replaced: NOTES_TOKEN (env.NOTES_TOKEN)" }
+          "notice": "dalo-mcp drops its ownership and writes nothing; the entry stays as it is; it reads these variables instead of the literals adoption replaced: NOTES_TOKEN (env.NOTES_TOKEN)" }
       ] }
   ],
   "purge": { "requested": true, "follow_store_link": false, "include_local_repo": false,
              "local_is_git": false, "store_root_symlink": false,
-             "target": "/home/me/.d-mcp",
-             "entries": ["/home/me/.d-mcp/config.toml", "/home/me/.d-mcp/local", "/home/me/.d-mcp/.lock"],
+             "target": "/home/me/.dalo/mcp",
+             "entries": ["/home/me/.dalo/mcp/config.toml", "/home/me/.dalo/mcp/local", "/home/me/.dalo/mcp/.lock"],
              "blocked": [ { "reason": "location-changed", "harness": "codex" } ], "deleted": false },
   "sync": null, "notices": [] }
 ```
@@ -3958,17 +3958,17 @@ except a global error.
 { "command": "install", "version": "0.1.0", "dry_run": false,
   "dalo": { "state": "absent", "version": null },
   "targets": [
-    { "harness": "claude", "path": "/home/me/.claude/skills/d-mcp", "state": "missing", "reason": null,
+    { "harness": "claude", "path": "/home/me/.claude/skills/dalo-mcp", "state": "missing", "reason": null,
       "own": false, "installed_version": null, "action": "install", "outcome": "applied", "error": null },
-    { "harness": "codex", "path": "/home/me/.agents/skills/d-mcp", "state": "modified", "reason": "extra-file",
+    { "harness": "codex", "path": "/home/me/.agents/skills/dalo-mcp", "state": "modified", "reason": "extra-file",
       "own": true, "installed_version": null, "action": "refuse", "outcome": null,
-      "error": { "code": "assistant-target-modified", "hint": "/home/me/.agents/skills/d-mcp was changed after d-mcp wrote it; d-mcp leaves it as it is (review it and remove it by hand)" } }
+      "error": { "code": "assistant-target-modified", "hint": "/home/me/.agents/skills/dalo-mcp was changed after dalo-mcp wrote it; dalo-mcp leaves it as it is (review it and remove it by hand)" } }
   ],
   "probes": [
-    { "harness": "codex", "path": "/home/me/.codex/skills/d-mcp", "state": "missing", "reason": null }
+    { "harness": "codex", "path": "/home/me/.codex/skills/dalo-mcp", "state": "missing", "reason": null }
   ],
   "leftovers": [
-    { "harness": "claude", "path": "/home/me/.claude/skills/.d-mcp-staging.x1Yz9Q", "own": true,
+    { "harness": "claude", "path": "/home/me/.claude/skills/.dalo-mcp-staging.x1Yz9Q", "own": true,
       "in_progress": false, "action": "remove", "outcome": "applied", "error": null }
   ],
   "dalo_commands": [],
@@ -3982,7 +3982,7 @@ except a global error.
   `state`: `missing`, `update-available`, `current`, `modified`, `foreign`, `superseded`,
   `dalo-present`, `dalo-unknown` or `target-unknown`, before the command ran (see
   [Assistant](#assistant)). `reason`: why a folder is `foreign` or `modified`, otherwise `null`.
-  `own`: whether the folder carries a d-mcp receipt. `installed_version`: the `d_mcp_version` of
+  `own`: whether the folder carries a dalo-mcp receipt. `installed_version`: the `dalo_version` of
   an own, unmodified folder, otherwise `null`. `action`: `install`, `update`, `remove`, `none` or
   `refuse`; for `status` it is the action `install` would take, and an install refusal shows as
   `none` with its `error`. `outcome`: `planned`, `applied` or `failed` for `install`, `update` and
@@ -3992,8 +3992,8 @@ except a global error.
   `modified`, `foreign` or `superseded`, and `reason`.
 - `leftovers`: the leftovers of interrupted writes in the targets' `skills` folders (see
   [Assistant](#assistant)), as found before the command ran. `own`: whether it provably holds
-  only d-mcp's files. `in_progress`: whether it was modified in the last 10 minutes, so that
-  another d-mcp run may still be writing it; it is then never touched. `leftovers[].action`:
+  only dalo-mcp's files. `in_progress`: whether it was modified in the last 10 minutes, so that
+  another dalo-mcp run may still be writing it; it is then never touched. `leftovers[].action`:
   `remove` or `none`; for `status` the action `install` would take. `leftovers[].outcome`:
   `planned`, `applied` or `failed` for `remove`, otherwise `null`. `leftovers[].error`:
   `{ "code", "hint" }` of a failed removal (`io-error`), or `null`.

@@ -120,7 +120,7 @@ fn every_fixture_entry_is_classified() {
         setup.repo.to_str().unwrap().to_owned(),
         setup.cwd.to_str().unwrap().to_owned(),
     );
-    let gone = "/nonexistent-d-mcp-fixture/project".to_owned();
+    let gone = "/nonexistent-dalo-mcp-fixture/project".to_owned();
     let mut expected: Vec<(String, String, String, String, String)> = [
         ("claude", "local", cwd.as_str(), "notes", "local"),
         ("claude", "local", gone.as_str(), "scratch", "local"),
@@ -166,7 +166,7 @@ fn every_fixture_entry_is_classified() {
     assert_eq!(codex["error"], Value::Null);
     let fetch = entry(codex, "fetch");
     assert_eq!(fetch["class"], "managed");
-    // Written by d-mcp: the plain owned hash only.
+    // Written by dalo-mcp: the plain owned hash only.
     assert!(is_hex64(&fetch["hash"]));
     assert_eq!(fetch["display_hash"], Value::Null);
     let time = entry(codex, "time");
@@ -247,7 +247,7 @@ fn every_fixture_entry_is_classified() {
         &data,
         "claude",
         "local",
-        Some(Path::new("/nonexistent-d-mcp-fixture/project")),
+        Some(Path::new("/nonexistent-dalo-mcp-fixture/project")),
     );
     assert_eq!(gone["orphaned"], true);
     assert_eq!(entry(gone, "scratch")["class"], "local");

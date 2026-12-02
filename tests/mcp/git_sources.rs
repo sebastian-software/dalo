@@ -52,7 +52,7 @@ fn sources_entries(env: &TestEnv) -> Vec<String> {
     names
 }
 
-/// Replaces the `git` on d-mcp's `PATH` with a shell script.
+/// Replaces the `git` on dalo-mcp's `PATH` with a shell script.
 #[cfg(unix)]
 fn replace_git(env: &TestEnv, script: &str) {
     use std::os::unix::fs::PermissionsExt;
@@ -122,7 +122,7 @@ fn add_git_clones_pins_and_snapshots() {
     assert!(!location.join("repo/servers").exists());
     let pin = remote
         .command(&location.join("repo"))
-        .args(["rev-parse", "refs/d-mcp/pin"])
+        .args(["rev-parse", "refs/dalo-mcp/pin"])
         .output()
         .unwrap();
     assert_eq!(String::from_utf8(pin.stdout).unwrap().trim(), head);
@@ -658,7 +658,7 @@ fn hostile_repository_entries_are_neutralized() {
     assert!(link.file_type().is_symlink());
     assert_eq!(
         fs::read_link(snapshot_dir.join("link.toml")).unwrap(),
-        PathBuf::from("d-mcp-not-a-regular-file")
+        PathBuf::from("dalo-mcp-not-a-regular-file")
     );
     assert!(
         fs::symlink_metadata(snapshot_dir.join("vendor.toml"))
@@ -752,7 +752,10 @@ fn canary_hooks_from_git_config_and_template_do_not_run() {
         .status()
         .unwrap();
     assert!(status.success());
-    assert!(marker.exists(), "the canary hooks must work outside d-mcp");
+    assert!(
+        marker.exists(),
+        "the canary hooks must work outside dalo-mcp"
+    );
     fs::remove_file(&marker).unwrap();
 
     let (code, _, err) = add_git(&env, &[&remote.url()]);
@@ -831,7 +834,12 @@ fn refresh_refuses_a_rewrite_and_keeps_the_old_pin_reachable() {
     // The old pin survives a gc in the clone.
     let gc = in_clone(&env, &remote, "personal", &["gc", "-q", "--prune=now"]);
     assert!(gc.status.success());
-    let pin = in_clone(&env, &remote, "personal", &["rev-parse", "refs/d-mcp/pin"]);
+    let pin = in_clone(
+        &env,
+        &remote,
+        "personal",
+        &["rev-parse", "refs/dalo-mcp/pin"],
+    );
     assert_eq!(String::from_utf8(pin.stdout).unwrap().trim(), first);
     let exists = in_clone(
         &env,
@@ -849,7 +857,12 @@ fn refresh_refuses_a_rewrite_and_keeps_the_old_pin_reachable() {
     assert_eq!(value["data"]["changes"][0]["change"], "changed");
     let (_, text, _) = env.text(&["source", "list"]);
     assert!(text.contains("personal\t1\tgit\tavailable"), "{text}");
-    let pin = in_clone(&env, &remote, "personal", &["rev-parse", "refs/d-mcp/pin"]);
+    let pin = in_clone(
+        &env,
+        &remote,
+        "personal",
+        &["rev-parse", "refs/dalo-mcp/pin"],
+    );
     assert_eq!(String::from_utf8(pin.stdout).unwrap().trim(), rewritten);
 }
 

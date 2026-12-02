@@ -84,7 +84,7 @@ pub fn connection(value: &Value) -> Option<Value> {
 pub fn connection_hash(value: &Value) -> Option<String> {
     let mut text = String::new();
     write_canonical(&connection(value)?, &mut text);
-    Some(tagged_sha256("d-mcp-codex-connection-v1", &text))
+    Some(tagged_sha256("dalo-mcp-codex-connection-v1", &text))
 }
 
 /// Copies the validated native policy without resolving inheritance or empty tables.
@@ -105,7 +105,7 @@ pub fn observation_hash(value: &Value) -> Option<String> {
     let observed = with_local_policy(connection(value)?, value)?;
     let mut text = String::new();
     write_canonical(&observed, &mut text);
-    Some(tagged_sha256("d-mcp-codex-observation-v1", &text))
+    Some(tagged_sha256("dalo-mcp-codex-observation-v1", &text))
 }
 
 #[cfg(test)]

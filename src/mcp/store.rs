@@ -1,4 +1,4 @@
-//! The store in `~/.d-mcp`: path resolution, layout, permissions, the lock,
+//! The store in `~/.dalo/mcp`: path resolution, layout, permissions, the lock,
 //! atomic writes and schema checks.
 //!
 //! This module owns every write dalo mcp makes and the advisory lock. Mutating
@@ -65,7 +65,7 @@ pub enum StoreWarning {
         /// The I/O error kind (the OS message is not kept).
         kind: io::ErrorKind,
     },
-    /// An existing store root is accessible by group or others. d-mcp
+    /// An existing store root is accessible by group or others. dalo-mcp
     /// creates it with mode `0700` but never changes an existing one.
     LoosePermissions {
         /// The store root.
@@ -74,7 +74,7 @@ pub enum StoreWarning {
         mode: u32,
     },
     /// An atomic replace of a harness file owned by another user or group:
-    /// the new file has d-mcp's owner and group. The write still succeeded.
+    /// the new file has dalo-mcp's owner and group. The write still succeeded.
     OwnerNotKept {
         /// The harness file.
         path: PathBuf,
@@ -98,7 +98,7 @@ impl std::fmt::Display for StoreWarning {
             ),
             StoreWarning::OwnerNotKept { path } => write!(
                 f,
-                "{} was owned by another user or group; the atomic replace gave it d-mcp's owner \
+                "{} was owned by another user or group; the atomic replace gave it dalo-mcp's owner \
                  and group (extended attributes and ACLs are not kept either)",
                 path.display()
             ),
@@ -111,7 +111,7 @@ impl std::fmt::Display for StoreWarning {
 pub struct Environment {
     /// `HOME`.
     pub home: Option<OsString>,
-    /// `D_MCP_STORE`.
+    /// `DALO_MCP_STORE`.
     pub store: Option<OsString>,
     /// The current directory.
     pub cwd: Option<PathBuf>,
@@ -133,7 +133,7 @@ impl Environment {
     pub fn from_process() -> Self {
         Self {
             home: std::env::var_os("HOME"),
-            store: std::env::var_os("D_MCP_STORE"),
+            store: std::env::var_os("DALO_MCP_STORE"),
             cwd: std::env::current_dir().ok(),
             codex_home: std::env::var_os("CODEX_HOME"),
             path: std::env::var_os("PATH"),
@@ -251,8 +251,8 @@ impl Environment {
         Ok(normalize(&absolute))
     }
 
-    /// Resolves the store root: `--store`, then `D_MCP_STORE` (an empty
-    /// value counts as unset), then `$HOME/.d-mcp`.
+    /// Resolves the store root: `--store`, then `DALO_MCP_STORE` (an empty
+    /// value counts as unset), then `$HOME/.dalo/mcp`.
     ///
     /// # Errors
     ///
@@ -265,7 +265,7 @@ impl Environment {
         if let Some(store) = self.store.as_ref().filter(|store| !store.is_empty()) {
             return self.absolute(Path::new(store));
         }
-        Ok(self.home()?.join(".d-mcp"))
+        Ok(self.home()?.join(".dalo/mcp"))
     }
 }
 
@@ -801,7 +801,7 @@ pub struct InitReport {
 /// Initializes or completes a store. Idempotent.
 ///
 /// A store root that is a symlink to a directory is followed, as by every
-/// other command, so a dotfile-managed `~/.d-mcp` works. A dangling symlink
+/// other command, so a dotfile-managed `~/.dalo/mcp` works. A dangling symlink
 /// is a [`Error::StorePathInvalid`]. An existing root that is accessible by
 /// group or others yields a [`StoreWarning::LoosePermissions`]; its mode is
 /// never changed.
@@ -1105,7 +1105,7 @@ mod tests {
         let empty_store = env(Some("/home/u"), Some(""));
         assert_eq!(
             empty_store.store_root(None).unwrap(),
-            PathBuf::from("/home/u/.d-mcp")
+            PathBuf::from("/home/u/.dalo/mcp")
         );
         assert!(matches!(
             env(None, None).store_root(None),
@@ -1370,7 +1370,7 @@ mod tests {
         let real = temp.path().join("dotfiles-store");
         fs::create_dir(&real).unwrap();
         fs::set_permissions(&real, fs::Permissions::from_mode(0o755)).unwrap();
-        let link = temp.path().join(".d-mcp");
+        let link = temp.path().join("mcp-link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         let paths = StorePaths::new(link.clone());
         let dry = init(&paths, true).unwrap();

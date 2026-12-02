@@ -235,14 +235,14 @@ impl Definition {
         names
     }
 
-    /// `definition_hash`: SHA-256 over the domain tag `d-mcp-definition-v1`,
+    /// `definition_hash`: SHA-256 over the domain tag `dalo-mcp-definition-v1`,
     /// a newline and the canonical JSON of the full model, as lowercase hex.
     #[must_use]
     pub fn definition_hash(&self) -> String {
         hash::definition_hash(self)
     }
 
-    /// `core_hash`: SHA-256 over the domain tag `d-mcp-core-v1`, a newline
+    /// `core_hash`: SHA-256 over the domain tag `dalo-mcp-core-v1`, a newline
     /// and the canonical JSON of the model without `description`, without
     /// the override tables and without `tool_policy`, as lowercase hex.
     #[must_use]

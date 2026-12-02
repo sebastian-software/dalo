@@ -1,5 +1,5 @@
 # A Codex user configuration like a real one. Every CANARY string stands for
-# a secret that must never reach d-mcp's output or store. `@REPO@` is
+# a secret that must never reach dalo-mcp's output or store. `@REPO@` is
 # replaced by the test repository root.
 model = "o3"
 
@@ -48,7 +48,7 @@ env_vars = ["TASKS_HOME"]
 [mcp_servers.tasks.env]
 TASKS_TOKEN = "CANARY_ENV"
 
-# An inline entry, a style d-mcp does not edit.
+# An inline entry, a style dalo-mcp does not edit.
 [mcp_servers]
 inline = { command = "/opt/CANARY_COMMAND/run", args = ["CANARY_ARGS"] }
 

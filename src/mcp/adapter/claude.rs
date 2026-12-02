@@ -18,7 +18,7 @@
 //!   only, on Add and Update.
 //! - `harness.claude.timeout` becomes `timeout` (milliseconds).
 //!
-//! The entry hash (`d-mcp-claude-entry-v1`) is semantic and applied alike to
+//! The entry hash (`dalo-mcp-claude-entry-v1`) is semantic and applied alike to
 //! the rendering and the read-back entry (see [`file::canonical_entry`]), so
 //! the two are comparable.
 

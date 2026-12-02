@@ -43,7 +43,7 @@
       "history": [{"display": "CANARY_HISTORY"}],
       "mcpServers": {"notes": {"command": "/opt/notes", "env": {"NOTES_TOKEN": "CANARY_ENV"}}}
     },
-    "/nonexistent-d-mcp-fixture/project": {
+    "/nonexistent-dalo-mcp-fixture/project": {
       "mcpServers": {"scratch": {"command": "CANARY_COMMAND", "args": ["CANARY_ARGS"]}}
     }
   }
