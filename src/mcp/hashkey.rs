@@ -69,6 +69,7 @@ impl HashKey {
         Ok(Self(mac.finalize().into_bytes().into()))
     }
     /// A key from raw bytes (tests and fixtures).
+    #[cfg(test)]
     #[must_use]
     pub fn from_bytes(bytes: [u8; KEY_LEN]) -> Self {
         Self(bytes)

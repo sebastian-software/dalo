@@ -33,14 +33,13 @@ pub mod receipt;
 pub mod render;
 pub mod target;
 
-use std::io;
 use std::path::PathBuf;
 
 use crate::mcp::error::{EXIT_ENVIRONMENT, EXIT_UNSAFE, Error, Result};
 use crate::mcp::store::Environment;
 
 use bundle::FILES;
-use deliver::{Seam, Step};
+use deliver::Seam;
 use target::{Folder, TargetHarness, Unknown};
 
 /// The assistant subcommand.
@@ -570,15 +569,4 @@ fn aggregate<'a>(errors: impl Iterator<Item = &'a Error>) -> Option<Error> {
         }
     }
     best.cloned()
-}
-
-/// A seam that fails at the given step, for tests of interrupted writes.
-pub fn fail_at(step: Step) -> impl FnMut(&Step) -> io::Result<()> {
-    move |current| {
-        if *current == step {
-            Err(io::Error::other("interrupted by the test seam"))
-        } else {
-            Ok(())
-        }
-    }
 }

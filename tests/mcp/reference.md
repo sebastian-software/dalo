@@ -2195,8 +2195,6 @@ and Codex 0.165.0):
 | `modified` | dalo-mcp's folder (it has a receipt), changed afterwards. | `refuse` (`assistant-target-modified`) | `refuse` (`assistant-target-modified`) |
 | `foreign` | A folder without a dalo-mcp receipt, a symlink that is not a Dalo link, a file, or a folder in a symlinked `skills` folder. | `refuse` (`assistant-target-foreign`) | `none` |
 | `superseded` | A Dalo link: Dalo delivers the skill there. | `none` | `none` |
-| `dalo-present` | `missing`, `update-available` or `current` while `dalo` is on `PATH`. | `refuse` (`dalo-present`) | `remove` when the folder is dalo-mcp's own (`own`), otherwise `none` |
-| `dalo-unknown` | The same while `dalo --version` fails, times out or prints no version. | `refuse` (`dalo-unknown`) | as for `dalo-present` |
 | `target-unknown` | `CLAUDE_CONFIG_DIR` is set but empty, or a relative path. | `refuse` (`claude-target-unknown`) | `refuse` (`claude-target-unknown`) |
 
 The `reason` of a `foreign` folder is `no-receipt`, `symlink`, `symlinked-parent` or
@@ -2243,41 +2241,18 @@ notice and never touched (`none`), own or not; running the command again later s
 (`remove`) before they write the folders; anything else is reported with a notice and never
 touched (`none`). A symlink is never followed.
 
-**Dalo.** dalo-mcp runs only `dalo --version` (from a fresh temporary directory; the output is parsed
-and never shown).
-
-- While a `dalo` binary is on `PATH`, dalo-mcp writes no skill folder: `install` refuses with
-  `dalo-present` (exit 1), or with `dalo-unknown` (exit 4) when `dalo --version` does not print
-  exactly `dalo <version>` (fail closed). `uninstall` still removes dalo-mcp's own, unmodified
-  folders, because Dalo does not replace a real folder at its link target (it reports the slot as
-  blocked and still exits 0).
-- With Dalo present and at least one folder `dalo-present`, `dalo_commands` lists the commands
-  that let Dalo deliver the skill, and a notice says to review Dalo's audit; when Dalo already
-  delivers every folder it can (`superseded`), both are left out:
-  `dalo source add dalo-mcp https://github.com/sebastian-software/dalo --subpath skills` (with `--ref <tag>`
-  only when the binary was built from a release tag, set through `DALO_MCP_RELEASE_TAG` at build
-  time; otherwise Dalo follows the default branch and the skill's minimum-version check covers the
-  gap), then `dalo target link claude '<CLAUDE_CONFIG_DIR>/skills'` when `CLAUDE_CONFIG_DIR` is set
-  and the Claude Code folder is not `superseded`, `foreign`, `modified` or `target-unknown` (Dalo's
-  own Claude Code target is `~/.claude/skills`; the path is the resolved one, quoted for a POSIX
-  shell when needed), then `dalo sync`. A `foreign` or `modified` Claude Code folder blocks Dalo's
-  link, so the line is left out and a notice names the folder to review and remove by hand.
-  `dalo source add` shows Dalo's audit of the source; the user reviews it. When dalo-mcp's own,
-  unmodified folders exist, a notice says to run `dalo mcp assistant uninstall` before `dalo sync`;
-  a `modified` folder, which `uninstall` leaves, gets a notice to review it and remove it by hand
-  before `dalo sync`.
-- Dalo delivery is detected from the filesystem only: a folder is `superseded` when it is a symlink
-  in a real `skills` folder, its link target `P` is absolute without `.` or `..`, and an ancestor
-  `S` of `P` holds `config.toml`, `state.toml` and `lock.toml` (a Dalo store) with `P` below `S`
-  at `sources/<id>/checkout/[<subpath>/]dalo-mcp` or `local/skills/dalo-mcp`. Any other symlink is
-  `foreign`. A Dalo slot with a `--namespace` prefix has another name and is not recognized.
+**Dalo delivery.** A folder is `superseded` when it is a symlink
+in a real `skills` folder, its link target `P` is absolute without `.` or `..`, and an ancestor
+`S` of `P` holds `config.toml`, `state.toml` and `lock.toml` (a Dalo store) with `P` below `S`
+at `sources/<id>/checkout/[<subpath>/]dalo-mcp` or `local/skills/dalo-mcp`. Any other symlink is
+`foreign`. A Dalo slot with a `--namespace` prefix has another name and is not recognized.
 
 **Exit codes.** `status` exits 0 (or with a global error such as `home-unset`). `install` and
 `uninstall` exit with the aggregate error of their folders, the first with the highest precedence
 (3, then 4, then 1): `assistant-target-foreign`, `assistant-target-modified`,
-`assistant-target-changed`, `claude-target-unknown` and `dalo-present` exit 1, `dalo-unknown` and
-a failed write or leftover removal (`io-error`) exit 4. `data` is present on every exit except a global error. `--dry-run` plans the same actions
-and exit code and writes nothing; `uninstall --purge` never touches skill folders.
+`assistant-target-changed` and `claude-target-unknown` exit 1. A failed write or leftover removal
+(`io-error`) exits 4. `data` is present on every exit except a global error. `--dry-run` plans the
+same actions and exit code and writes nothing. `uninstall --purge` never touches skill folders.
 
 ## Redaction
 
@@ -2938,10 +2913,10 @@ accepted_at = 1793462400
 | Code | Meaning | Cases |
 |---|---|---|
 | 0 | Success | Including resolution problems, holds, `note` gaps and warnings |
-| 1 | Expected failure | Store not initialized; invalid arguments; rejected `source add`; `init` into a non-empty directory that is not a store; a blocked sync entry; a failed harness CLI call; `unmanage` of an unmanaged server; a refused adoption (`adopt-refused`); an uninstall that left entries (`uninstall-incomplete`) or could not purge (`purge-blocked`, also `local-is-git`); a doctor check at `error` (`doctor-failed`); a rejected `source add-git` URL or ref (`source-url-invalid`, `source-ref-invalid`); a commit that is not reachable (`source-commit-unreachable`); a refused rewrite or a deleted ref on refresh (`source-rewrite`, `source-ref-deleted`); a blocked or unnecessary approval (`approval-blocked`, `approval-not-needed`); `approve` or `accept-risk` without `--expect` (`expect-required`); an invalid risk reason (`reason-invalid`); a refused skill folder (`assistant-target-foreign`, `assistant-target-modified`, `assistant-target-changed`, `claude-target-unknown`) or `assistant install` with Dalo on `PATH` (`dalo-present`) |
+| 1 | Expected failure | Store not initialized; invalid arguments; rejected `source add`; `init` into a non-empty directory that is not a store; a blocked sync entry; a failed harness CLI call; `unmanage` of an unmanaged server; a refused adoption (`adopt-refused`); an uninstall that left entries (`uninstall-incomplete`) or could not purge (`purge-blocked`, also `local-is-git`); a doctor check at `error` (`doctor-failed`); a rejected `source add-git` URL or ref (`source-url-invalid`, `source-ref-invalid`); a commit that is not reachable (`source-commit-unreachable`); a refused rewrite or a deleted ref on refresh (`source-rewrite`, `source-ref-deleted`); a blocked or unnecessary approval (`approval-blocked`, `approval-not-needed`); `approve` or `accept-risk` without `--expect` (`expect-required`); an invalid risk reason (`reason-invalid`); a refused skill folder (`assistant-target-foreign`, `assistant-target-modified`, `assistant-target-changed`, `claude-target-unknown`) |
 | 2 | Usage error | clap usage errors (unknown flags, missing arguments, non-integer priority, an unknown `--harness` value, a malformed `adopt` argument, `--follow-store-link` without `--purge`); clap prints them as text on stderr, also with `--json` |
 | 3 | Unsafe state | Corrupt or hand-broken `config.toml`, `state.toml`, `lock.toml` (`lock-corrupt`) or `approvals.toml` (`approvals-corrupt`); unsupported schema version; `store-locked`; a harness file that changed, is invalid, could not be edited or did not verify; an entry that changed after the adoption preview (`adopt-entry-changed`); a definition or pin that changed after the approval preview (`approval-changed`); a Git source removed or re-pinned during a command (`source-changed`) |
-| 4 | Environment problem | A missing `HOME`; an unknown current directory; a harness path that is not UTF-8; a harness CLI that is missing or timed out; a failed file-system operation; a missing `git` (`git-not-found`), a `git` call that timed out (`git-timeout`) or failed (`git-auth-failed`, `git-host-unknown`, `git-unreachable`, `git-ref-not-found`, `git-failed`); a `dalo` whose `--version` fails (`dalo-unknown`) |
+| 4 | Environment problem | A missing `HOME`; an unknown current directory; a harness path that is not UTF-8; a harness CLI that is missing or timed out; a failed file-system operation; a missing `git` (`git-not-found`), a `git` call that timed out (`git-timeout`) or failed (`git-auth-failed`, `git-host-unknown`, `git-unreachable`, `git-ref-not-found`, `git-failed`) |
 
 ## Error codes
 
@@ -3000,8 +2975,6 @@ the server) ends with `` (did you mean `a`, `b`?)`` when similar names exist (se
 | `assistant-target-foreign` | 1 | A skill folder holds something dalo-mcp did not write (no receipt), is a symlink that is not a Dalo link, lies in a symlinked `skills` folder, or a probed Codex folder holds a dalo-mcp skill dalo-mcp did not write; it is never touched. |
 | `assistant-target-modified` | 1 | dalo-mcp's skill folder was changed after dalo-mcp wrote it (a file differs, is missing or was added, or the receipt is invalid); it is never overwritten or removed. |
 | `assistant-target-changed` | 1 | A skill folder appeared, disappeared or was replaced by another dalo-mcp run while `assistant install` or `assistant uninstall` was writing it; nothing was changed there; run the command again. |
-| `dalo-present` | 1 | `assistant install` while `dalo` is on `PATH`: dalo-mcp writes no skill folder and lists the Dalo commands. |
-| `dalo-unknown` | 4 | `dalo` is on `PATH`, but `dalo --version` failed, timed out or printed no version; dalo-mcp writes no skill folder (fail closed). |
 | `home-unset` | 4 | `HOME` is unset or empty but needed. |
 | `cwd-unavailable` | 4 | The current directory cannot be determined. |
 | `hash-key-corrupt` | 3 | `<store>/.hash-key` is not a regular file or does not hold a key; it is never replaced. Remove it and run `dalo mcp init`. Read-only commands show no display hashes instead. |
@@ -3956,7 +3929,7 @@ except a global error.
 
 ```json
 { "command": "install", "version": "0.1.0", "dry_run": false,
-  "dalo": { "state": "absent", "version": null },
+  "dalo": { "state": "present", "version": "1.11.1" },
   "targets": [
     { "harness": "claude", "path": "/home/me/.claude/skills/dalo-mcp", "state": "missing", "reason": null,
       "own": false, "installed_version": null, "action": "install", "outcome": "applied", "error": null },
@@ -3977,10 +3950,10 @@ except a global error.
 
 - `command`: `install`, `status` or `uninstall`. `version`: the version the embedded skill is
   stamped with. `dry_run`: whether nothing was written (`status`, or `--dry-run`).
-- `dalo.state`: `absent`, `present` or `unknown`; `dalo.version`: the reported version, or `null`.
+- `dalo.state`: always `present`. `dalo.version`: the running Dalo version.
 - `targets`: the Claude Code folder, then the Codex folder. `path`: `null` for `target-unknown`.
   `state`: `missing`, `update-available`, `current`, `modified`, `foreign`, `superseded`,
-  `dalo-present`, `dalo-unknown` or `target-unknown`, before the command ran (see
+  or `target-unknown`, before the command ran (see
   [Assistant](#assistant)). `reason`: why a folder is `foreign` or `modified`, otherwise `null`.
   `own`: whether the folder carries a dalo-mcp receipt. `installed_version`: the `dalo_version` of
   an own, unmodified folder, otherwise `null`. `action`: `install`, `update`, `remove`, `none` or
@@ -3997,10 +3970,9 @@ except a global error.
   `remove` or `none`; for `status` the action `install` would take. `leftovers[].outcome`:
   `planned`, `applied` or `failed` for `remove`, otherwise `null`. `leftovers[].error`:
   `{ "code", "hint" }` of a failed removal (`io-error`), or `null`.
-- `dalo_commands`: the Dalo commands when Dalo is present and some folder is `dalo-present`,
-  otherwise empty. `notices`: plain sentences for the user.
+- `dalo_commands`: always empty. `notices`: plain sentences for the user.
 
-In text mode the first line names the skill version and Dalo's state; each folder prints one
+In text mode the first line names the skill version; each folder prints one
 tab-separated line (harness, state with reason, action with outcome, path) with its error below;
 then each probe that holds something, each leftover (`<harness> leftover`, `in-progress`, `own`
-or `changed`, action with outcome, path), the Dalo commands and the notices.
+or `changed`, action with outcome, path) and the notices.

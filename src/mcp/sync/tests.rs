@@ -28,9 +28,6 @@ impl Adapter for TestAdapter {
     fn apply_mode(&self) -> ApplyMode {
         ApplyMode::HarnessCli
     }
-    fn discover_scopes(&self) -> &'static [Scope] {
-        &[Scope::User]
-    }
     fn write_scopes(&self) -> &'static [Scope] {
         &[Scope::User]
     }
@@ -48,9 +45,6 @@ impl Adapter for TestAdapter {
     }
     fn reserved_names(&self) -> &'static [&'static str] {
         &[]
-    }
-    fn entries_can_vanish(&self) -> bool {
-        false
     }
     fn verified_versions(&self) -> &'static [&'static str] {
         &[]
@@ -547,7 +541,6 @@ fn an_important_gap_blocks_the_entry() {
             .is_empty()
     );
     let scope = ScopeRead::new(
-        Harness::Claude,
         crate::mcp::adapter::DiscoveredScope::User,
         read.location.file,
     );

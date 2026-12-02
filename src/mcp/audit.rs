@@ -104,6 +104,7 @@ pub enum AuditRule {
 
 impl AuditRule {
     /// Every rule, in id order of the reference table.
+    #[cfg(test)]
     pub const ALL: [AuditRule; 8] = [
         AuditRule::InsecureHttp,
         AuditRule::UnpinnedNpmPackage,
@@ -185,6 +186,7 @@ pub fn audit(definition: &Definition) -> Vec<Finding> {
 }
 
 /// Audits a command line.
+#[cfg(test)]
 #[must_use]
 pub fn audit_command(command: &str, args: &[String]) -> Vec<Finding> {
     let mut findings = Vec::new();

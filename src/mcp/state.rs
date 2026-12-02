@@ -850,6 +850,7 @@ impl State {
     }
 
     /// The records of one harness.
+    #[cfg(test)]
     pub fn of(&self, harness: Harness) -> impl Iterator<Item = (&RecordKey, &Record)> {
         self.records
             .iter()

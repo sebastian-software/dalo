@@ -372,10 +372,6 @@ impl Adapter for ClaudeAdapter {
         ApplyMode::HarnessCli
     }
 
-    fn discover_scopes(&self) -> &'static [Scope] {
-        &[Scope::User]
-    }
-
     fn write_scopes(&self) -> &'static [Scope] {
         &[Scope::User]
     }
@@ -403,11 +399,6 @@ impl Adapter for ClaudeAdapter {
 
     fn reserved_names(&self) -> &'static [&'static str] {
         RESERVED_NAMES
-    }
-
-    fn entries_can_vanish(&self) -> bool {
-        // A concurrent Claude Code session rewrites the file from memory.
-        true
     }
 
     fn verified_versions(&self) -> &'static [&'static str] {

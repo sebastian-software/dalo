@@ -572,7 +572,7 @@ mod tests {
     /// A scope read of one parsed Codex document.
     fn read_of(text: &str) -> ScopeRead {
         let parsed = super::super::document::parse(text).unwrap();
-        let mut read = ScopeRead::new(Harness::Codex, DiscoveredScope::User, PathBuf::from("/c"));
+        let mut read = ScopeRead::new(DiscoveredScope::User, PathBuf::from("/c"));
         read.entries = parsed
             .entries
             .into_iter()

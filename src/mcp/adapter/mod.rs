@@ -174,28 +174,6 @@ pub const MIN_PORT: i64 = 1_024;
 /// The largest port override.
 pub const MAX_PORT: i64 = 65_535;
 
-impl OverrideType {
-    /// A short description for messages and docs.
-    #[must_use]
-    pub fn describe(self) -> &'static str {
-        match self {
-            OverrideType::AbsolutePath => "absolute path string",
-            OverrideType::Boolean => "boolean",
-            OverrideType::Seconds => "non-negative number of seconds, at most 31536000",
-            OverrideType::StringArray => "array of strings",
-            OverrideType::NonEmptyStringArray => "non-empty array of strings",
-            OverrideType::Milliseconds => "integer milliseconds, 1000 to 31536000000",
-            OverrideType::Port => "integer port, 1024 to 65535",
-            OverrideType::ApprovalMode => {
-                "approval mode string: `auto`, `prompt`, `writes` or `approve`"
-            }
-            OverrideType::ToolPolicies => {
-                "table of non-empty tool tables, each with an `approval_mode`"
-            }
-        }
-    }
-}
-
 /// An allowed override key and its type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OverrideKey {
@@ -523,10 +501,6 @@ pub trait Adapter: Sync {
     fn harness(&self) -> Harness;
     /// The apply mode.
     fn apply_mode(&self) -> ApplyMode;
-    /// The scopes it can discover as write-state scopes (sync reads them);
-    /// [`Adapter::discover`] reads further, read-only scopes
-    /// ([`DiscoveredScope`]).
-    fn discover_scopes(&self) -> &'static [Scope];
     /// The scopes it can write.
     fn write_scopes(&self) -> &'static [Scope];
     /// Whether the rendered (sent) hash and the read-back hash of the same
@@ -542,8 +516,6 @@ pub trait Adapter: Sync {
     fn foreign_security_keys(&self) -> &'static [(Harness, &'static str)];
     /// Entry names the harness reserves.
     fn reserved_names(&self) -> &'static [&'static str];
-    /// Whether entries can disappear without anyone removing them.
-    fn entries_can_vanish(&self) -> bool;
     /// The harness versions this adapter was verified against, as the
     /// harness CLI prints them for `--version`.
     fn verified_versions(&self) -> &'static [&'static str];
@@ -719,32 +691,10 @@ mod tests {
         assert_eq!(registry()[1].harness(), Harness::Claude);
         assert!(adapter_for(Harness::Codex).is_some());
         assert!(adapter_for(Harness::Claude).is_some());
-        assert!(
-            OverrideType::Milliseconds
-                .describe()
-                .contains("31536000000")
-        );
-        assert!(OverrideType::Port.describe().contains("65535"));
-        assert!(OverrideType::ApprovalMode.describe().contains("`writes`"));
-        assert!(
-            OverrideType::ToolPolicies
-                .describe()
-                .contains("`approval_mode`")
-        );
         assert_eq!(Scope::from_code("user"), Some(Scope::User));
         assert_eq!(Scope::from_code("project"), None);
         assert_eq!(Scope::User.as_str(), "user");
         assert_eq!(WriteKind::Remove.as_str(), "remove");
-        assert_eq!(OverrideType::StringArray.describe(), "array of strings");
-        assert_eq!(
-            OverrideType::NonEmptyStringArray.describe(),
-            "non-empty array of strings"
-        );
-        assert!(OverrideType::Seconds.describe().contains("31536000"));
-        assert_eq!(
-            OverrideType::Seconds.describe(),
-            format!("non-negative number of seconds, at most {MAX_TIMEOUT_SECONDS}")
-        );
         let location = Location {
             scope: Scope::User,
             file: PathBuf::from("/c"),
@@ -770,7 +720,7 @@ mod tests {
     #[test]
     fn imports_from_unusable_scopes_are_gaps() {
         let adapter = adapter_for(Harness::Codex).unwrap();
-        let read = ScopeRead::new(Harness::Codex, DiscoveredScope::User, PathBuf::from("/c"));
+        let read = ScopeRead::new(DiscoveredScope::User, PathBuf::from("/c"));
         let gaps = adapter.import(&read, "x").unwrap_err();
         assert_eq!(gaps[0].reason, ImportGapReason::NotFound);
         let failed = read.failed(Error::HomeUnset);
@@ -779,7 +729,6 @@ mod tests {
             ImportGapReason::ScopeUnreadable
         );
         let local = ScopeRead::new(
-            Harness::Claude,
             DiscoveredScope::Local {
                 project: PathBuf::from("/p"),
             },

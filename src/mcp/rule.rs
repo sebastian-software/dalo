@@ -22,6 +22,7 @@ macro_rules! rules {
 
         impl Rule {
             /// Every rule, in declaration order.
+            #[cfg(test)]
             pub const ALL: &'static [Rule] = &[$(Rule::$variant,)*];
 
             /// The stable code of this rule.

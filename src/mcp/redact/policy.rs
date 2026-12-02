@@ -252,16 +252,6 @@ pub fn native_policy_view_in(
         .and_then(|check| view_of(entry, scope, &check))
 }
 
-/// The policy of a raw native Codex entry: its valid parts only; empty
-/// without a policy.
-#[must_use]
-pub fn native_policy(entry: &Value) -> ApprovalPolicy {
-    entry
-        .as_object()
-        .map(|entry| policy::check_native(entry).policy)
-        .unwrap_or_default()
-}
-
 /// The policy view of a definition's `harness.codex` override table; `None`
 /// when the definition sets no policy. A definition with `tool_policy`
 /// shows the Codex rendering of it ([`policy::neutral_overrides`]); `None`

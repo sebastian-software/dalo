@@ -375,6 +375,7 @@ struct Candidate<'a> {
 }
 
 /// Resolves the selections against the source snapshots.
+#[cfg(test)]
 #[must_use]
 pub fn resolve(sources: &[SourceSnapshot], selections: &[Selection]) -> Resolution {
     resolve_with_detached(sources, selections, &BTreeSet::new())

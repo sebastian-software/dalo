@@ -515,10 +515,6 @@ impl Adapter for CodexAdapter {
         ApplyMode::DirectEdit
     }
 
-    fn discover_scopes(&self) -> &'static [Scope] {
-        &[Scope::User]
-    }
-
     fn write_scopes(&self) -> &'static [Scope] {
         &[Scope::User]
     }
@@ -543,10 +539,6 @@ impl Adapter for CodexAdapter {
 
     fn reserved_names(&self) -> &'static [&'static str] {
         &[]
-    }
-
-    fn entries_can_vanish(&self) -> bool {
-        false
     }
 
     fn verified_versions(&self) -> &'static [&'static str] {
@@ -1041,11 +1033,9 @@ mod tests {
         let adapter = CodexAdapter;
         assert_eq!(adapter.harness(), Harness::Codex);
         assert_eq!(adapter.apply_mode(), ApplyMode::DirectEdit);
-        assert_eq!(adapter.discover_scopes(), [Scope::User]);
         assert_eq!(adapter.write_scopes(), [Scope::User]);
         assert!(adapter.hashes_comparable());
         assert!(adapter.reserved_names().is_empty());
-        assert!(!adapter.entries_can_vanish());
         assert!(adapter.foreign_security_keys().is_empty());
         assert_eq!(
             adapter.verified_versions(),

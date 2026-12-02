@@ -22,7 +22,7 @@
 //! when the new hash denies a tool, on either client, that it does not deny.
 //! Both are compared only when the new hash *uses denies*: it has
 //! `tool_policy`, a non-empty native `disabled_tools` or a native
-//! `enabled_tools` ([`GuardPolicy::uses_denies`]). Otherwise the Codex side
+//! `enabled_tools`. Otherwise the Codex side
 //! is the mode comparison the guard always made
 //! ([`ApprovalPolicy::grants_approve_beyond`]), so approval behavior is
 //! unchanged without these keys. The `approves_every_tool` shortcut
@@ -254,6 +254,7 @@ impl GuardPolicy {
     /// `disabled_tools` or a native `enabled_tools`: only then does the
     /// guard compare Codex denies, and only then is the
     /// `approves_every_tool` shortcut bypassed.
+    #[cfg(test)]
     #[must_use]
     pub fn uses_denies(&self) -> bool {
         self.uses_denies
@@ -270,6 +271,7 @@ impl GuardPolicy {
     }
 
     /// Whether a neutral `allow` is part of the policy.
+    #[cfg(test)]
     #[must_use]
     pub fn has_neutral_allow(&self) -> bool {
         !self.neutral_allows.is_empty()

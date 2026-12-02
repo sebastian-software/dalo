@@ -237,44 +237,6 @@ impl TestEnv {
         bin
     }
 
-    /// Installs `tests/support/fake-dalo.sh` as `<root>/dalo-bin/dalo`
-    /// (mode 0755) and returns the directory. It answers only `--version`,
-    /// as set by [`TestEnv::dalo_mode`], and refuses to run outside a test
-    /// root, so no test ever runs the real `dalo`.
-    pub fn fake_dalo_dir(&self) -> PathBuf {
-        let bin = self.root().join("dalo-bin");
-        fs::create_dir_all(&bin).expect("create dalo bin dir");
-        let target = bin.join("dalo");
-        // Avoid copy_file_range on ZFS-backed container mounts.
-        fs::write(
-            &target,
-            fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mcp/support/fake-dalo.sh"))
-                .expect("read fake dalo"),
-        )
-        .expect("install fake dalo");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&target, fs::Permissions::from_mode(0o755))
-                .expect("make fake dalo executable");
-        }
-        bin
-    }
-
-    /// Sets the fake `dalo`'s mode: `ok` (the default), `fail` or `garbage`.
-    pub fn dalo_mode(&self, mode: &str) {
-        fs::write(self.root().join("fake-dalo-mode"), mode).expect("write fake dalo mode");
-    }
-
-    /// The fake `dalo`'s calls, one argument line per call.
-    pub fn dalo_calls(&self) -> Vec<String> {
-        fs::read_to_string(self.root().join("fake-dalo.log"))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
-            .collect()
-    }
-
     /// The Claude Code skill folder: `$CLAUDE_CONFIG_DIR/skills/dalo-mcp`, or
     /// `$HOME/.claude/skills/dalo-mcp` without `CLAUDE_CONFIG_DIR`.
     pub fn claude_skill(&self) -> PathBuf {

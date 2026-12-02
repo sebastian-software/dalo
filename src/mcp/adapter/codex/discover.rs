@@ -24,7 +24,6 @@ use super::{CodexAdapter, document, invalid};
 use crate::mcp::adapter::{
     Adapter, DiscoveredEntry, DiscoveredScope, Scope, ScopeRead, Trust, read_repository_file,
 };
-use crate::mcp::config::Harness;
 use crate::mcp::error::Error;
 use crate::mcp::store::Environment;
 
@@ -62,7 +61,7 @@ fn read_layer(file: &Path, repo_root: &Path, trust: Trust) -> Option<ScopeRead> 
     let scope = DiscoveredScope::Project {
         root: repo_root.to_path_buf(),
     };
-    let mut read = ScopeRead::new(Harness::Codex, scope, file.to_path_buf());
+    let mut read = ScopeRead::new(scope, file.to_path_buf());
     read.trust = Some(trust);
     let bytes = match read_repository_file(file) {
         Ok(Some(bytes)) => bytes,
@@ -113,7 +112,7 @@ pub(super) fn discover(
     env: &Environment,
     repo_root: &Path,
 ) -> Vec<ScopeRead> {
-    let mut user = ScopeRead::new(Harness::Codex, DiscoveredScope::User, PathBuf::new());
+    let mut user = ScopeRead::new(DiscoveredScope::User, PathBuf::new());
     let mut user_text: Option<String> = None;
     let location = adapter.locate(env, Scope::User);
     match location {

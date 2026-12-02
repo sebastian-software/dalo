@@ -27,10 +27,8 @@ fn declarations() {
     let adapter = ClaudeAdapter;
     assert_eq!(adapter.harness(), Harness::Claude);
     assert_eq!(adapter.apply_mode(), ApplyMode::HarnessCli);
-    assert_eq!(adapter.discover_scopes(), [Scope::User]);
     assert_eq!(adapter.write_scopes(), [Scope::User]);
     assert!(adapter.hashes_comparable());
-    assert!(adapter.entries_can_vanish());
     assert!(adapter.reserved_names().contains(&"workspace"));
     assert_eq!(
         adapter.verified_versions(),
@@ -52,7 +50,6 @@ fn declarations() {
     );
     assert_eq!(adapter.texts().location_variable, "CLAUDE_CONFIG_DIR");
     let read = ScopeRead::new(
-        Harness::Claude,
         crate::mcp::adapter::DiscoveredScope::User,
         "/c/.claude.json".into(),
     );

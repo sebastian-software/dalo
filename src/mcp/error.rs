@@ -20,8 +20,6 @@ use crate::mcp::suggest::did_you_mean;
 
 /// Exit code for an expected failure.
 pub const EXIT_FAILURE: u8 = 1;
-/// Exit code for a clap usage error.
-pub const EXIT_USAGE: u8 = 2;
 /// Exit code for an unsafe store state.
 pub const EXIT_UNSAFE: u8 = 3;
 /// Exit code for an environment problem.
@@ -443,16 +441,6 @@ pub enum Error {
         /// The folder.
         path: PathBuf,
     },
-    /// `dalo` is on `PATH`, so dalo mcp writes no skill folder.
-    #[error(
-        "Dalo is on PATH, so dalo mcp writes no skill folder; let Dalo deliver the skill with the listed commands"
-    )]
-    DaloPresent,
-    /// `dalo --version` failed or printed no version.
-    #[error(
-        "`dalo` is on PATH, but `dalo --version` failed or printed no version, so dalo mcp writes no skill folder"
-    )]
-    DaloUnknown,
     /// `<store>/.hash-key` is not a regular file or does not hold a key.
     #[error(
         "the display-hash key {} is corrupt; remove it and run `dalo mcp init` to create a new one",
@@ -743,8 +731,6 @@ impl Error {
             Error::AssistantTargetForeign { .. } => "assistant-target-foreign",
             Error::AssistantTargetModified { .. } => "assistant-target-modified",
             Error::AssistantTargetChanged { .. } => "assistant-target-changed",
-            Error::DaloPresent => "dalo-present",
-            Error::DaloUnknown => "dalo-unknown",
             Error::HomeUnset => "home-unset",
             Error::CurrentDirUnavailable => "cwd-unavailable",
             Error::HashKeyCorrupt { .. } => "hash-key-corrupt",
@@ -805,7 +791,6 @@ impl Error {
             | Error::AssistantTargetForeign { .. }
             | Error::AssistantTargetModified { .. }
             | Error::AssistantTargetChanged { .. }
-            | Error::DaloPresent
             | Error::HarnessCliFailed { .. }
             | Error::HarnessNoNeutralDir { .. }
             | Error::SourceUrlInvalid { .. }
@@ -838,7 +823,6 @@ impl Error {
             | Error::HarnessCliNotFound { .. }
             | Error::HarnessCliTimeout { .. }
             | Error::HashKeyUnavailable
-            | Error::DaloUnknown
             | Error::GitNotFound
             | Error::GitTimeout { .. }
             | Error::GitAuthFailed { .. }
@@ -858,6 +842,7 @@ impl Error {
 
     /// One sample of every error code, for contract tests. The exhaustive match
     /// makes adding a variant without a sample a compile error.
+    #[cfg(test)]
     #[must_use]
     pub fn samples() -> Vec<Error> {
         let path = PathBuf::from("/store");
@@ -980,8 +965,6 @@ impl Error {
             Error::AssistantTargetForeign { path: path.clone() },
             Error::AssistantTargetModified { path: path.clone() },
             Error::AssistantTargetChanged { path: path.clone() },
-            Error::DaloPresent,
-            Error::DaloUnknown,
             Error::HomeUnset,
             Error::CurrentDirUnavailable,
             Error::HashKeyCorrupt { path: path.clone() },
@@ -1099,8 +1082,6 @@ impl Error {
                 | Error::AssistantTargetForeign { .. }
                 | Error::AssistantTargetModified { .. }
                 | Error::AssistantTargetChanged { .. }
-                | Error::DaloPresent
-                | Error::DaloUnknown
                 | Error::HomeUnset
                 | Error::CurrentDirUnavailable
                 | Error::HashKeyCorrupt { .. }
@@ -1188,7 +1169,6 @@ mod tests {
                 EXIT_FAILURE | EXIT_UNSAFE | EXIT_ENVIRONMENT
             ));
         }
-        assert_eq!(EXIT_USAGE, 2);
     }
 
     #[test]

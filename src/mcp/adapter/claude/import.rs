@@ -502,7 +502,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn read_of(entries: Value) -> ScopeRead {
-        let mut read = ScopeRead::new(Harness::Claude, DiscoveredScope::User, PathBuf::from("/c"));
+        let mut read = ScopeRead::new(DiscoveredScope::User, PathBuf::from("/c"));
         read.entries = entries
             .as_object()
             .unwrap()

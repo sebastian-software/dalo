@@ -144,16 +144,6 @@ pub enum DropReason {
 }
 
 impl DropReason {
-    /// The stable code: `broader-approve`, `unresolved` or `lost-deny`.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            DropReason::BroaderApprove => "broader-approve",
-            DropReason::Unresolved => "unresolved",
-            DropReason::LostDeny => "lost-deny",
-        }
-    }
-
     /// The explanation in text output.
     #[must_use]
     pub fn describe(self) -> &'static str {
@@ -930,12 +920,18 @@ mod tests {
             approvals.approve_guarded(&key, URL, &hash('q'), &policy(Some(Auto), &[]), &earlier);
         assert!(dropped.is_empty());
         assert_eq!(approvals.approval(&key).unwrap().hashes.len(), 2);
-        assert_eq!(DropReason::Unresolved.as_str(), "unresolved");
+        assert_eq!(
+            serde_json::to_value(DropReason::Unresolved).unwrap(),
+            "unresolved"
+        );
         assert_eq!(
             serde_json::to_value(DropReason::BroaderApprove).unwrap(),
             "broader-approve"
         );
-        assert_eq!(DropReason::LostDeny.as_str(), "lost-deny");
+        assert_eq!(
+            serde_json::to_value(DropReason::LostDeny).unwrap(),
+            "lost-deny"
+        );
         assert_eq!(
             serde_json::to_value(DropReason::LostDeny).unwrap(),
             "lost-deny"

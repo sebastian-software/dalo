@@ -43,6 +43,7 @@ macro_rules! bundle_files {
 pub const SKILL_NAME: &str = skill_name!();
 
 /// The repository directory of the skill, relative to the crate root.
+#[cfg(test)]
 pub const SKILL_DIR: &str = concat!("skills/", skill_name!());
 
 /// The version the bundle is stamped with: the crate version.

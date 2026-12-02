@@ -143,6 +143,7 @@ pub fn claude_rule_name(server: &str, tool: &str) -> String {
 }
 
 /// The length of [`claude_rule_name`], in characters.
+#[cfg(test)]
 #[must_use]
 pub fn claude_full_name_len(server: &str, tool: &str) -> usize {
     claude_rule_name(server, tool).chars().count()

@@ -38,6 +38,7 @@ impl GitUrl {
     }
 
     /// Whether the URL uses SSH (`ssh://` or the scp-like form).
+    #[cfg(test)]
     #[must_use]
     pub fn is_ssh(&self) -> bool {
         self.ssh

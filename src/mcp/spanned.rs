@@ -77,6 +77,7 @@ impl Node {
     }
 
     /// The name of this node's kind, for diagnostics.
+    #[cfg(test)]
     #[must_use]
     pub fn kind_name(&self) -> &'static str {
         match self.kind {

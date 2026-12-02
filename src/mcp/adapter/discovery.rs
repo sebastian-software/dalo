@@ -21,7 +21,6 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::HarnessRead;
-use crate::mcp::config::Harness;
 use crate::mcp::definition::{Definition, is_valid_variable_name};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::store::{CappedReadError, read_regular_capped};
@@ -195,8 +194,6 @@ impl DiscoveredEntry {
 /// What an adapter read from one discovered scope.
 #[derive(Debug, Clone)]
 pub struct ScopeRead {
-    /// The harness.
-    pub harness: Harness,
     /// The scope.
     pub scope: DiscoveredScope,
     /// The file the scope lives in, as resolved before following symlinks.
@@ -219,9 +216,8 @@ pub struct ScopeRead {
 impl ScopeRead {
     /// An empty scope read.
     #[must_use]
-    pub fn new(harness: Harness, scope: DiscoveredScope, file: PathBuf) -> Self {
+    pub fn new(scope: DiscoveredScope, file: PathBuf) -> Self {
         Self {
-            harness,
             scope,
             file,
             present: false,

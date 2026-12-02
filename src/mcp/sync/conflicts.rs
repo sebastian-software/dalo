@@ -178,12 +178,6 @@ impl PreviewConflicts {
         }
         lines
     }
-
-    /// Whether the preview shows nothing.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.conflicts.is_empty() && self.other_rules == 0 && self.refused.is_none()
-    }
 }
 
 /// The [`PreviewConflicts`] of `definition`; `None` when its `tool_policy`

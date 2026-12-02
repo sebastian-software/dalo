@@ -15,7 +15,6 @@ use crate::mcp::adapter::{
     Adapter, DiscoveredEntry, DiscoveredScope, RawEntry, Scope, ScopeRead, path_exists,
     read_repository_file,
 };
-use crate::mcp::config::Harness;
 use crate::mcp::error::Result;
 use crate::mcp::store::Environment;
 
@@ -63,7 +62,7 @@ fn local_scopes(file: &Path, parsed: &Parsed) -> Vec<ScopeRead> {
             let scope = DiscoveredScope::Local {
                 project: PathBuf::from(project),
             };
-            let mut read = ScopeRead::new(Harness::Claude, scope, file.to_path_buf());
+            let mut read = ScopeRead::new(scope, file.to_path_buf());
             read.present = true;
             read.orphaned = std::fs::symlink_metadata(project)
                 .is_err_and(|error| crate::mcp::adapter::is_absent(&error));
@@ -88,7 +87,7 @@ fn project_scope(
     let scope = DiscoveredScope::Project {
         root: repo_root.to_path_buf(),
     };
-    let mut read = ScopeRead::new(Harness::Claude, scope, path.clone());
+    let mut read = ScopeRead::new(scope, path.clone());
     match path_exists(&path) {
         Ok(true) => {}
         Ok(false) => return None,
@@ -127,7 +126,7 @@ pub(super) fn discover(
     env: &Environment,
     repo_root: &Path,
 ) -> Vec<ScopeRead> {
-    let mut user = ScopeRead::new(Harness::Claude, DiscoveredScope::User, PathBuf::new());
+    let mut user = ScopeRead::new(DiscoveredScope::User, PathBuf::new());
     let mut parsed = None;
     match adapter.locate(env, Scope::User) {
         Err(error) => user = user.failed(error),
