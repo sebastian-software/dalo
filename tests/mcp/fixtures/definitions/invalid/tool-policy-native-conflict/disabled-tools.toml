@@ -1,0 +1,8 @@
+name = "disabled-tools"
+[transport]
+type = "stdio"
+command = "npx"
+[harness.codex]
+disabled_tools = ["zap"]
+[tool_policy.tools]
+read = "allow"

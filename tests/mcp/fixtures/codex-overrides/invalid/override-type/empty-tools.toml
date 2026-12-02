@@ -1,0 +1,5 @@
+name = "empty-tools"
+[transport]
+type = "stdio"
+command = "npx"
+[harness.codex.tools]

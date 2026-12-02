@@ -211,6 +211,8 @@ pub fn apply_sidecar(
     if dry_run {
         return Ok(plan);
     }
+    reject_sidecar_symlink(&plan.path)?;
+    let _destination_lock = crate::destination_lock::acquire(&plan.path)?;
     fs::create_dir_all(&paths.hooks_dir)?;
     let manifest_path = paths
         .hooks_dir

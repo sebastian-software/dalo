@@ -40,7 +40,7 @@ cp "$3/DEBIAN/control" "$DALO_TEST_CONTROL"
 : > "$4"
 EOF
 chmod +x "$test_root/bin/readelf" "$test_root/bin/dpkg-deb"
-for file in dalo README.md LICENSE-MIT LICENSE-APACHE completions/dalo.bash completions/_dalo completions/dalo.fish man/man1/dalo.1; do
+for file in dalo README.md LICENSE-MIT LICENSE-APACHE LICENSE-d-mcp NOTICE completions/dalo.bash completions/_dalo completions/dalo.fish man/man1/dalo.1; do
   mkdir -p "$test_root/source/$(dirname -- "$file")"
   : > "$test_root/source/$file"
 done

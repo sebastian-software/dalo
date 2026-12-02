@@ -115,8 +115,9 @@ period (see <a href="#change-policy">Change policy</a>).</p>
 <h3 id="commands-and-flags"><a class="doc-anchor" href="#commands-and-flags">Commands and flags</a></h3>
 <p>Every command and flag documented in the <a href="/docs/reference.html">command reference</a>
 under &quot;Command Reference&quot; and &quot;Global Flags&quot;, with the meaning documented
-there. New commands, new subcommands, and new optional flags are additive and
-may arrive in any minor release.</p>
+there. Commands and flags explicitly labeled beta or experimental belong to
+<a href="#tier-2-experimental">Tier 2</a>. New commands, new subcommands, and new optional
+flags are additive and may arrive in any minor release.</p>
 <p>The global flags are <code>--store &lt;PATH&gt;</code>, <code>--json</code>, <code>--dry-run</code>, <code>--color &lt;WHEN&gt;</code>,
 <code>-h</code>/<code>--help</code>, and <code>-V</code>/<code>--version</code>.</p>
 <h3 id="exit-codes"><a class="doc-anchor" href="#exit-codes">Exit codes</a></h3>
@@ -442,6 +443,10 @@ appear.</p>
 </tr>
 </thead>
 <tbody><tr>
+<td>MCP management (beta), including its flags, exit codes, JSON output, and persisted MCP formats</td>
+<td><a href="/docs/reference.html#dalo-mcp-beta">MCP management</a></td>
+</tr>
+<tr>
 <td>The Portable Agent Packages specification, draft 0.1</td>
 <td><a href="/spec/0.1/"><code>docs/spec/README.md</code></a> — &quot;experimental author-facing profile&quot;, a proposal for interoperability, not an adopted standard</td>
 </tr>

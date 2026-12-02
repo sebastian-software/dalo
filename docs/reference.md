@@ -1676,6 +1676,45 @@ dalo manpage > dalo.1
 
 Release archives include the generated man page. This command is also available for Cargo installs and local documentation setup.
 
+## `dalo mcp` (beta)
+
+Manage Model Context Protocol (MCP) server definitions for Claude Code and Codex.
+Use `dalo mcp --help` for the MCP commands and flags. The MCP interface and its
+files are [Tier 2](compatibility.md#tier-2-experimental).
+
+MCP configuration, selections, approvals and ownership records live in the
+`mcp/` directory of the selected Dalo store. A new MCP store uses schema 2
+for both `config.toml` and `state.toml`, including when you use only the default
+Claude Code and Codex configuration roots. MCP stores with schema 1, mixed
+versions or unknown schemas report an error before writing store state or
+client configuration.
+
+In the schema 2 selection record, `source` pins an explicit source choice.
+The optional `native_source` records the native offer selected before an
+inherited offer appeared. It preserves that choice during a collision while
+allowing native priority resolution when only native sources offer the server.
+
+A Dalo team repository can supply MCP definitions alongside its skills or
+contain only MCP definitions. Register the repository with Dalo once. Put one
+definition per file under `servers/<name>.toml` relative to the registered
+source root. Each definition describes its transport and can also declare
+authentication, client overrides and tool permissions.
+
+Run `dalo mcp init` once for the selected Dalo store. Use `dalo mcp source list`
+to find the inherited source ID. If multiple sources offer the same server,
+select the intended source explicitly with `dalo mcp select <server> --source
+<id>`. Preview its approval with `dalo mcp approve <server> --source <id>
+--dry-run` and use the exact hash it reports with `--expect`.
+
+Run `dalo mcp sync` to apply the selected definitions, then complete any login
+in the client. Ordinary `dalo sync` can advance a tracking team repository.
+Applying its MCP definitions remains an explicit MCP operation. A definition
+that stays identical across commits keeps its approval for the same source.
+Changes to the endpoint, launcher or tool permissions require review again.
+If the selected team source becomes unavailable, MCP reports the affected
+servers and holds their existing entries in the client.
+
+
 ## Exit Codes
 
 Dalo uses a small scripting contract:

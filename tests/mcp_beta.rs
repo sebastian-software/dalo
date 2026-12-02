@@ -1,0 +1,156 @@
+//! The opt-in binary boundary leaves the public exhaustive CLI API unchanged.
+use assert_cmd::cargo::cargo_bin_cmd;
+use std::fs;
+
+fn command(home: &std::path::Path) -> assert_cmd::Command {
+    let mut cmd = cargo_bin_cmd!("dalo");
+    cmd.env_clear().env("HOME", home).current_dir(home);
+    cmd
+}
+
+#[test]
+fn fresh_default_store_is_v2_and_opt_in() {
+    let home = tempfile::tempdir().unwrap();
+    command(home.path()).arg("init").assert().success();
+    assert!(!home.path().join(".dalo/mcp").exists());
+    command(home.path())
+        .args(["mcp", "init"])
+        .assert()
+        .success();
+    for file in ["config.toml", "state.toml"] {
+        let text = fs::read_to_string(home.path().join(".dalo/mcp").join(file)).unwrap();
+        assert!(text.starts_with("schema_version = 2\n"), "{text}");
+    }
+    command(home.path())
+        .args(["mcp", "target", "list", "--json"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn unsupported_and_mixed_pairs_are_untouched() {
+    for (config, state) in [(1, 1), (1, 2), (2, 1), (99, 2), (2, 99)] {
+        let home = tempfile::tempdir().unwrap();
+        let store = home.path().join(".dalo/mcp");
+        fs::create_dir_all(&store).unwrap();
+        let config = format!("schema_version = {config}\n");
+        let state = format!("schema_version = {state}\n");
+        fs::write(store.join("config.toml"), &config).unwrap();
+        fs::write(store.join("state.toml"), &state).unwrap();
+        for args in [
+            vec!["mcp", "init"],
+            vec!["mcp", "select", "server"],
+            vec![
+                "mcp",
+                "target",
+                "add",
+                "sandbox",
+                "--harness",
+                "codex",
+                "--config-dir",
+                "/sandbox",
+            ],
+        ] {
+            command(home.path()).args(args).assert().code(3);
+        }
+        assert_eq!(
+            fs::read_to_string(store.join("config.toml")).unwrap(),
+            config
+        );
+        assert_eq!(fs::read_to_string(store.join("state.toml")).unwrap(), state);
+        assert_eq!(fs::read_dir(store).unwrap().count(), 2);
+    }
+}
+
+#[test]
+fn dry_run_and_help_do_not_create_stores() {
+    let home = tempfile::tempdir().unwrap();
+    command(home.path())
+        .args(["mcp", "init", "--dry-run", "--json"])
+        .assert()
+        .success();
+    let output = command(home.path())
+        .args(["mcp", "sync", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("beta"));
+    assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn explicit_parent_store_works_on_both_sides_of_namespace() {
+    for before in [true, false] {
+        let home = tempfile::tempdir().unwrap();
+        let store = home.path().join("custom");
+        let mut cmd = command(home.path());
+        if before {
+            cmd.arg("--store").arg(&store).arg("mcp");
+        } else {
+            cmd.arg("mcp").arg("--store").arg(&store);
+        }
+        cmd.arg("init").assert().success();
+        assert!(store.join("mcp/config.toml").exists());
+        assert!(!store.join("config.toml").exists());
+    }
+}
+
+#[test]
+fn unsupported_orphan_state_is_untouched() {
+    let home = tempfile::tempdir().unwrap();
+    let store = home.path().join(".dalo/mcp");
+    fs::create_dir_all(&store).unwrap();
+    fs::write(store.join("state.toml"), "schema_version = 1\n").unwrap();
+    command(home.path()).args(["mcp", "init"]).assert().code(3);
+    assert_eq!(fs::read_dir(store).unwrap().count(), 1);
+}
+
+#[test]
+fn bundled_assistant_preserves_edited_content() {
+    let home = tempfile::tempdir().unwrap();
+    command(home.path())
+        .args(["mcp", "assistant", "install"])
+        .assert()
+        .success();
+    let status = command(home.path())
+        .args(["mcp", "assistant", "status", "--json"])
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(report["data"]["dalo"]["state"], "present");
+    assert_eq!(report["data"]["dalo"]["version"], env!("CARGO_PKG_VERSION"));
+    let skill = home.path().join(".agents/skills/dalo-mcp/SKILL.md");
+    assert!(skill.is_file());
+    fs::write(&skill, "user-authored content\n").unwrap();
+    command(home.path())
+        .args(["mcp", "assistant", "uninstall"])
+        .assert()
+        .failure();
+    assert_eq!(
+        fs::read_to_string(skill).unwrap(),
+        "user-authored content\n"
+    );
+}
+
+#[test]
+fn nested_store_alias_cannot_escape_its_reserved_subtree() {
+    for alias_parent in [true, false] {
+        let home = tempfile::tempdir().unwrap();
+        let parent = home.path().join(".dalo");
+        let other = home.path().join("other");
+        fs::create_dir_all(&parent).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        std::os::unix::fs::symlink(
+            if alias_parent { &parent } else { &other },
+            parent.join("mcp"),
+        )
+        .unwrap();
+        command(home.path())
+            .args(["mcp", "init", "--json"])
+            .assert()
+            .code(3);
+        assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
+    }
+}

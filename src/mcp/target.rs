@@ -1,0 +1,772 @@
+//! Target registry and the persistence boundary for independent client roots.
+//!
+//! The existing resolver and per-harness journal operate on a scoped view.
+//! This boundary validates the complete persisted store before projecting that
+//! view and merges its writes under the existing store lock. Other targets'
+//! pending records are never exposed to settlement by the scoped executor.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use serde::Serialize;
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
+
+use crate::mcp::adapter::adapter_for;
+use crate::mcp::config::{Config, Harness, HarnessSet, Selection};
+use crate::mcp::definition::is_valid_name;
+use crate::mcp::error::{Error, Result};
+use crate::mcp::state::State;
+use crate::mcp::store::{Environment, StorePaths, StoreWarning};
+
+/// A registered configuration-root target. Compatibility roots remain ambient.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Target {
+    /// Stable identity, independent of location.
+    pub id: String,
+    /// Immutable adapter association.
+    pub harness: Harness,
+    /// An absolute pinned root, or the legacy environment-based root.
+    pub config_dir: Option<PathBuf>,
+}
+
+/// The stable compatibility identity for a harness.
+pub fn default_id(harness: Harness) -> &'static str {
+    match harness {
+        Harness::Claude => "default-claude",
+        Harness::Codex => "default-codex",
+    }
+}
+
+impl Target {
+    /// Bind a named root without changing any other process environment.
+    pub fn environment(&self, ambient: &Environment) -> Environment {
+        let mut env = ambient.clone();
+        if let Some(root) = &self.config_dir {
+            match self.harness {
+                Harness::Claude => env.claude_config_dir = Some(root.as_os_str().to_owned()),
+                Harness::Codex => env.codex_home = Some(root.as_os_str().to_owned()),
+            }
+        }
+        env
+    }
+
+    /// Resolve the actual adapter file, including Claude's legacy precedence.
+    pub fn file(&self, ambient: &Environment) -> Result<PathBuf> {
+        let env = self.environment(ambient);
+        let adapter = adapter_for(self.harness).expect("registered harness has an adapter");
+        Ok(adapter.locate(&env, crate::mcp::adapter::Scope::User)?.file)
+    }
+}
+
+fn invalid(code: &'static str) -> Error {
+    Error::TargetInvalid { code }
+}
+
+fn document(text: &str) -> Result<DocumentMut> {
+    text.parse().map_err(|_| invalid("target-store-corrupt"))
+}
+
+fn version(doc: &DocumentMut) -> Result<i64> {
+    match doc.get("schema_version").and_then(Item::as_integer) {
+        Some(v @ 2) => Ok(v),
+        Some(found) => Err(Error::SchemaUnsupported {
+            path: PathBuf::from("MCP store"),
+            found,
+        }),
+        _ => Err(invalid("target-schema-unsupported")),
+    }
+}
+
+fn exact_keys(table: &Table, keys: &[&str]) -> Result<()> {
+    if table.iter().any(|(key, _)| !keys.contains(&key)) {
+        return Err(invalid("target-store-corrupt"));
+    }
+    Ok(())
+}
+
+fn string<'a>(table: &'a Table, key: &str) -> Result<&'a str> {
+    table
+        .get(key)
+        .and_then(Item::as_str)
+        .ok_or_else(|| invalid("target-store-corrupt"))
+}
+
+fn tables(doc: &DocumentMut, key: &str) -> Result<Vec<Table>> {
+    match doc.get(key) {
+        None => Ok(Vec::new()),
+        Some(item) => item
+            .as_array_of_tables()
+            .map(|a| a.iter().cloned().collect())
+            .ok_or_else(|| invalid("target-store-corrupt")),
+    }
+}
+
+fn array_tables(doc: &mut DocumentMut, key: &str, tables: impl IntoIterator<Item = Table>) {
+    let mut array = ArrayOfTables::new();
+    for table in tables {
+        array.push(table);
+    }
+    doc.remove(key);
+    if !array.is_empty() {
+        doc[key] = Item::ArrayOfTables(array);
+    }
+}
+
+fn harness(text: &str) -> Result<Harness> {
+    match text {
+        "claude" => Ok(Harness::Claude),
+        "codex" => Ok(Harness::Codex),
+        _ => Err(invalid("target-harness-invalid")),
+    }
+}
+
+type SourceAffiliation = (Option<String>, Option<String>);
+
+/// The complete normalized config, with selections keyed by target and name.
+pub struct Registry {
+    /// Shared sources and the compatibility view.
+    pub config: Config,
+    /// Every target, sorted by stable ID.
+    pub targets: BTreeMap<String, Target>,
+    selections: BTreeMap<(String, String), SourceAffiliation>,
+}
+
+impl Registry {
+    /// Strictly validate either schema without mutating it.
+    pub fn parse(text: &str) -> Result<Self> {
+        let mut doc = document(text)?;
+        version(&doc)?;
+        let mut targets: BTreeMap<String, Target> = Harness::ALL
+            .into_iter()
+            .map(|h| {
+                let id = default_id(h).to_owned();
+                (
+                    id.clone(),
+                    Target {
+                        id,
+                        harness: h,
+                        config_dir: None,
+                    },
+                )
+            })
+            .collect();
+        let mut selections = BTreeMap::new();
+        {
+            for table in tables(&doc, "targets")? {
+                exact_keys(&table, &["id", "harness", "config_dir"])?;
+                let id = string(&table, "id")?.to_owned();
+                if !is_valid_name(&id) || targets.contains_key(&id) {
+                    return Err(invalid("target-id-invalid"));
+                }
+                let h = harness(string(&table, "harness")?)?;
+                let root = PathBuf::from(string(&table, "config_dir")?);
+                if !root.is_absolute()
+                    || root.components().any(|c| matches!(c, Component::ParentDir))
+                {
+                    return Err(invalid("target-path-invalid"));
+                }
+                targets.insert(
+                    id.clone(),
+                    Target {
+                        id,
+                        harness: h,
+                        config_dir: Some(root),
+                    },
+                );
+            }
+            for table in tables(&doc, "selections")? {
+                exact_keys(&table, &["server", "targets", "source", "native_source"])?;
+                if ["source", "native_source"].iter().any(|key| {
+                    table
+                        .get(key)
+                        .is_some_and(|source| !source.as_str().is_some_and(is_valid_name))
+                }) {
+                    return Err(invalid("selection-source-invalid"));
+                }
+                let server = string(&table, "server")?;
+                if !is_valid_name(server) {
+                    return Err(invalid("target-selection-invalid"));
+                }
+                let ids = table
+                    .get("targets")
+                    .and_then(Item::as_array)
+                    .ok_or_else(|| invalid("target-selection-invalid"))?;
+                if ids.is_empty() {
+                    return Err(invalid("target-selection-invalid"));
+                }
+                for id in ids {
+                    let id = id
+                        .as_str()
+                        .filter(|id| targets.contains_key(*id))
+                        .ok_or_else(|| invalid("target-reference-unknown"))?;
+                    if selections
+                        .insert(
+                            (id.to_owned(), server.to_owned()),
+                            (
+                                table
+                                    .get("source")
+                                    .and_then(Item::as_str)
+                                    .map(str::to_owned),
+                                table
+                                    .get("native_source")
+                                    .and_then(Item::as_str)
+                                    .map(str::to_owned),
+                            ),
+                        )
+                        .is_some()
+                    {
+                        return Err(invalid("target-selection-duplicate"));
+                    }
+                }
+            }
+            doc.remove("targets");
+            doc.remove("selections");
+            doc["schema_version"] = value(2);
+        }
+        let config =
+            Config::parse(&doc.to_string()).map_err(|_| invalid("target-store-corrupt"))?;
+        Ok(Self {
+            config,
+            targets,
+            selections,
+        })
+    }
+
+    /// Validate the complete store, including mixed-version references.
+    pub fn load(paths: &StorePaths) -> Result<Self> {
+        paths.require_initialized()?;
+        let bytes = fs::read(&paths.config).map_err(|e| Error::io("read", &paths.config, &e))?;
+        let text = String::from_utf8(bytes).map_err(|_| Error::ConfigCorrupt {
+            path: paths.config.clone(),
+            line: 1,
+            column: 1,
+            field: String::new(),
+            rule: crate::mcp::rule::Rule::NotUtf8,
+        })?;
+        let registry = Self::parse(&text)?;
+        if let Some(target) = &paths.target
+            && registry.targets.get(&target.id) != Some(target)
+        {
+            return Err(invalid("target-context-changed"));
+        }
+        Ok(registry)
+    }
+
+    fn selected(&self, id: Option<&str>) -> BTreeSet<String> {
+        match id {
+            Some(id) => [id.to_owned()].into(),
+            None => Harness::ALL
+                .into_iter()
+                .map(|h| default_id(h).to_owned())
+                .collect(),
+        }
+    }
+
+    /// Project only a target's selections into the existing pure resolver.
+    pub fn view(&self, id: Option<&str>) -> Result<Config> {
+        let selected = self.selected(id);
+        let mut by_name: BTreeMap<String, BTreeSet<Harness>> = BTreeMap::new();
+        for (target, name) in self.selections.keys() {
+            if selected.contains(target) {
+                let target = self
+                    .targets
+                    .get(target)
+                    .ok_or_else(|| invalid("target-reference-unknown"))?;
+                by_name
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(target.harness);
+            }
+        }
+        let mut config = self.config.clone();
+        config.selections = by_name
+            .into_iter()
+            .map(|(server, h)| Selection {
+                native_source: self
+                    .selections
+                    .iter()
+                    .find(|((target, name), _)| selected.contains(target) && name == &server)
+                    .and_then(|(_, sources)| sources.1.clone()),
+                source: self
+                    .selections
+                    .iter()
+                    .find(|((target, name), _)| selected.contains(target) && name == &server)
+                    .and_then(|(_, sources)| sources.0.clone()),
+                server,
+                harnesses: if h.len() == Harness::ALL.len() {
+                    HarnessSet::All
+                } else {
+                    HarnessSet::Only(h)
+                },
+            })
+            .collect();
+        Ok(config)
+    }
+
+    /// Merge a scoped mutation while preserving every other logical selection.
+    pub fn update(&mut self, id: Option<&str>, config: &Config) -> Result<()> {
+        let selected = self.selected(id);
+        self.selections
+            .retain(|(target, _), _| !selected.contains(target));
+        for s in &config.selections {
+            for target in &selected {
+                let t = self
+                    .targets
+                    .get(target)
+                    .ok_or_else(|| invalid("target-reference-unknown"))?;
+                if s.harnesses.contains(t.harness) {
+                    self.selections.insert(
+                        (target.clone(), s.server.clone()),
+                        (s.source.clone(), s.native_source.clone()),
+                    );
+                }
+            }
+        }
+        self.config.sources = config.sources.clone();
+        // A removed native registration must not leave a remembered fallback
+        // that could silently bind a later reuse of its id in another target.
+        for (_, native) in self.selections.values_mut() {
+            if native.as_deref().is_some_and(|id| {
+                id != crate::mcp::config::LOCAL_SOURCE_ID && config.source(id).is_none()
+            }) {
+                *native = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// Canonical schema 2; independent approval and lock schemas stay unchanged.
+    pub fn render(&self) -> String {
+        let mut base = self.config.clone();
+        base.selections.clear();
+        let mut doc: DocumentMut = base.render().parse().expect("canonical config");
+        doc["schema_version"] = value(2);
+        array_tables(
+            &mut doc,
+            "targets",
+            self.targets.values().filter_map(|t| {
+                let root = t.config_dir.as_ref()?;
+                let mut table = Table::new();
+                table["id"] = value(&t.id);
+                table["harness"] = value(t.harness.as_str());
+                table["config_dir"] = value(root.to_str().expect("validated UTF-8 target root"));
+                Some(table)
+            }),
+        );
+        let mut by_name: BTreeMap<(&str, &SourceAffiliation), Array> = BTreeMap::new();
+        for ((id, name), source) in &self.selections {
+            by_name.entry((name, source)).or_default().push(id.as_str());
+        }
+        array_tables(
+            &mut doc,
+            "selections",
+            by_name.into_iter().map(|((name, source), ids)| {
+                let mut table = Table::new();
+                table["server"] = value(name);
+                if let Some(source) = &source.0 {
+                    table["source"] = value(source);
+                }
+                if let Some(source) = &source.1 {
+                    table["native_source"] = value(source);
+                }
+                table["targets"] = value(ids);
+                table
+            }),
+        );
+        doc.to_string()
+    }
+}
+
+/// Full persisted state, grouped before projecting into the legacy journal.
+pub struct TargetState {
+    releases: Vec<crate::mcp::state::release::Release>,
+    states: BTreeMap<String, State>,
+}
+
+impl TargetState {
+    /// Validate every record, even records outside the command filter.
+    pub fn load(paths: &StorePaths, registry: &Registry) -> Result<Self> {
+        let text = match fs::read_to_string(&paths.state) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => "schema_version = 2\n".to_owned(),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return Err(Error::StateCorrupt {
+                    path: paths.state.clone(),
+                    line: 1,
+                    column: 1,
+                    field: String::new(),
+                });
+            }
+            Err(e) => return Err(Error::io("read", &paths.state, &e)),
+        };
+        Self::parse(&text, paths, registry)
+    }
+
+    /// Parses `state.toml` text exactly as [`TargetState::load`] does; `save`
+    /// checks its rendered text with it before writing.
+    pub(crate) fn parse(text: &str, paths: &StorePaths, registry: &Registry) -> Result<Self> {
+        let doc = document(text)?;
+        version(&doc)?;
+        exact_keys(
+            doc.as_table(),
+            &["schema_version", "records", "pending_releases"],
+        )?;
+        let mut grouped: BTreeMap<String, Vec<Table>> = BTreeMap::new();
+        for mut record in tables(&doc, "records")? {
+            let h = harness(string(&record, "harness")?)?;
+            let id = string(&record, "target")?.to_owned();
+            registry
+                .targets
+                .get(&id)
+                .filter(|t| t.harness == h)
+                .ok_or_else(|| invalid("target-reference-unknown"))?;
+            record.remove("target");
+            grouped.entry(id).or_default().push(record);
+        }
+        let mut states = BTreeMap::new();
+        for (id, records) in grouped {
+            let mut legacy = DocumentMut::new();
+            legacy["schema_version"] = value(2);
+            array_tables(&mut legacy, "records", records);
+            states.insert(id, State::parse(&legacy.to_string(), &paths.state)?);
+        }
+        let mut legacy = DocumentMut::new();
+        legacy["schema_version"] = value(2);
+        if let Some(releases) = doc.get("pending_releases") {
+            legacy["pending_releases"] = releases.clone();
+        }
+        let releases = State::parse(&legacy.to_string(), &paths.state)?.releases;
+        if releases.iter().any(|release| {
+            release
+                .scope
+                .iter()
+                .any(|id| !registry.targets.contains_key(id))
+        }) {
+            return Err(invalid("target-reference-unknown"));
+        }
+        Ok(Self { states, releases })
+    }
+
+    /// Every target's journal, by target id (read-only; the `widening`
+    /// baseline of sync compares a pair with every other target).
+    pub(crate) fn targets(&self) -> impl Iterator<Item = (&str, &State)> {
+        self.states.iter().map(|(id, state)| (id.as_str(), state))
+    }
+
+    /// Only selected ownership is visible to settlement and relocation.
+    pub fn view(&self, id: Option<&str>) -> State {
+        let mut state = State {
+            releases: self.releases.clone(),
+            ..State::default()
+        };
+        for (target, records) in &self.states {
+            if id.map_or_else(
+                || {
+                    Harness::ALL
+                        .into_iter()
+                        .any(|harness| target == default_id(harness))
+                },
+                |id| id == target,
+            ) {
+                state.records.extend(records.records.clone());
+                state.rules.extend(records.rules.clone());
+            }
+        }
+        state
+    }
+
+    /// Replace only the scoped target's journal records. Without a target,
+    /// entry records go to their harness's compatibility target and rule
+    /// records (Claude Code only) to `default-claude`.
+    pub fn update(&mut self, id: Option<&str>, state: &State) {
+        self.releases = state.releases.clone();
+        let selected: Vec<String> = id.map_or_else(
+            || {
+                Harness::ALL
+                    .into_iter()
+                    .map(|h| default_id(h).to_owned())
+                    .collect()
+            },
+            |id| vec![id.to_owned()],
+        );
+        for target in &selected {
+            self.states.remove(target);
+        }
+        if let Some(id) = id {
+            self.states.insert(id.to_owned(), state.clone());
+        } else {
+            for (key, record) in &state.records {
+                self.states
+                    .entry(default_id(key.harness).to_owned())
+                    .or_default()
+                    .records
+                    .insert(key.clone(), record.clone());
+            }
+            if !state.rules.is_empty() {
+                self.states
+                    .entry(default_id(Harness::Claude).to_owned())
+                    .or_default()
+                    .rules
+                    .extend(state.rules.clone());
+            }
+        }
+    }
+
+    /// Canonical schema 2 records carry target, harness, scope and name.
+    pub fn render(&self) -> String {
+        let mut doc = DocumentMut::new();
+        doc["schema_version"] = value(2);
+        if !self.releases.is_empty() {
+            doc["pending_releases"] = value(
+                serde_json::to_string(&self.releases).expect("release metadata is serializable"),
+            );
+        }
+        let mut all = Vec::new();
+        for (id, state) in &self.states {
+            let legacy: DocumentMut = state.render().parse().expect("canonical state");
+            for mut record in tables(&legacy, "records").expect("canonical records") {
+                record["target"] = value(id);
+                all.push(record);
+            }
+        }
+        array_tables(&mut doc, "records", all);
+        doc.to_string()
+    }
+}
+
+/// Whether a store has opted into target-aware persistence.
+pub fn enabled(_paths: &StorePaths) -> bool {
+    true
+}
+
+/// Validate the v2 pair before any mutation. No legacy conversion is supported.
+pub fn migrate(paths: &StorePaths) -> Result<Vec<StoreWarning>> {
+    let registry = Registry::load(paths)?;
+    TargetState::load(paths, &registry)?;
+    Ok(Vec::new())
+}
+
+/// Resolve missing paths through their nearest existing ancestor; symlink and
+/// hard-link aliases are compared separately. No directories are created.
+pub(crate) fn identity(path: &Path) -> Result<PathBuf> {
+    let mut missing = Vec::new();
+    let mut ancestor = path;
+    loop {
+        match fs::symlink_metadata(ancestor) {
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                missing.push(
+                    ancestor
+                        .file_name()
+                        .ok_or_else(|| invalid("target-path-unresolved"))?
+                        .to_owned(),
+                );
+                ancestor = ancestor
+                    .parent()
+                    .ok_or_else(|| invalid("target-path-unresolved"))?;
+            }
+            Err(_) => return Err(invalid("target-path-unresolved")),
+        }
+    }
+    let mut result = fs::canonicalize(ancestor).map_err(|_| invalid("target-path-unresolved"))?;
+    for component in missing.into_iter().rev() {
+        result.push(component);
+    }
+    Ok(result)
+}
+
+fn same_file(a: &Path, b: &Path) -> Result<bool> {
+    if identity(a)? == identity(b)? {
+        return Ok(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(a), Ok(b)) = (fs::metadata(a), fs::metadata(b)) {
+            return Ok(a.dev() == b.dev() && a.ino() == b.ino());
+        }
+    }
+    Ok(false)
+}
+
+/// Refuse conflicting current and still-reserved old destinations across the
+/// whole registry, including unselected targets and pending records.
+pub fn preflight(paths: &StorePaths, env: &Environment) -> Result<()> {
+    if !enabled(paths) {
+        return Ok(());
+    }
+    let registry = Registry::load(paths)?;
+    let state = TargetState::load(paths, &registry)?;
+    check_destinations(
+        paths,
+        &registry,
+        &state,
+        env,
+        paths.target.as_ref().map(|t| t.id.as_str()),
+    )
+}
+
+/// Validate a prospective registration or path change before saving it.
+pub fn preflight_registry(
+    paths: &StorePaths,
+    registry: &Registry,
+    state: &TargetState,
+    env: &Environment,
+) -> Result<()> {
+    check_destinations(paths, registry, state, env, None)
+}
+
+/// A recorded user settings path after the one-hop symlink rule of the
+/// permissions writer: a symlink resolves to its target (a relative target
+/// against the link's directory), anything else, also a missing file, to
+/// itself. A dangling target stays a destination, so it is still reserved.
+fn settings_destination(file: &Path) -> Result<PathBuf> {
+    match fs::symlink_metadata(file) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            let target = fs::read_link(file).map_err(|_| invalid("target-path-unresolved"))?;
+            Ok(match file.parent() {
+                Some(parent) if target.is_relative() => parent.join(target),
+                _ => target,
+            })
+        }
+        Ok(_) => Ok(file.to_path_buf()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(file.to_path_buf()),
+        Err(_) => Err(invalid("target-path-unresolved")),
+    }
+}
+
+/// The user settings file of a Claude Code environment after the writer's
+/// one-hop symlink rule; `None` when its location is unknown (the writer
+/// refuses it).
+fn claude_settings(env: &Environment) -> Result<Option<PathBuf>> {
+    match crate::mcp::adapter::claude::SettingsLocation::resolve(env) {
+        Ok(location) => settings_destination(location.file()).map(Some),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Refuses the user settings file of the Claude Code target that `paths`
+/// scopes (the default one without a target) as the destination of
+/// permission-rule records, before sync writes anything (ADR 0009, "Target
+/// guards"). Sync calls it only when the target receives or holds rule
+/// records, so setups that have not opted in are not affected. The file, as
+/// the writer resolves it (one hop), must not lie in the store or be one of
+/// its files (`target-store-overlap`), and in a target-aware store no other
+/// Claude Code target may resolve to the same file, nor may another target
+/// hold rule records for it (`target-destination-collision`).
+///
+/// # Errors
+///
+/// [`Error::TargetInvalid`] with the codes above, or a failed read of the
+/// registry and state.
+pub(crate) fn check_settings_destination(paths: &StorePaths, env: &Environment) -> Result<()> {
+    let Some(file) = claude_settings(env)? else {
+        return Ok(());
+    };
+    check_store_destination(paths, &file)?;
+    if !enabled(paths) && paths.target.is_none() {
+        return Ok(());
+    }
+    let current = paths
+        .target
+        .as_ref()
+        .map_or(default_id(Harness::Claude), |target| target.id.as_str());
+    let ambient = paths.target_environment.as_ref().unwrap_or(env);
+    let registry = Registry::load(paths)?;
+    let state = TargetState::load(paths, &registry)?;
+    let mut others = Vec::new();
+    for target in registry.targets.values() {
+        if target.id != current && target.harness == Harness::Claude {
+            others.extend(claude_settings(&target.environment(ambient))?);
+        }
+    }
+    for (id, state) in state.targets() {
+        if id != current {
+            for settings in state.rule_settings() {
+                others.push(settings_destination(settings)?);
+            }
+        }
+    }
+    for other in &others {
+        if same_file(&file, other)? {
+            return Err(invalid("target-destination-collision"));
+        }
+    }
+    Ok(())
+}
+
+/// Protect the MCP store and its owning Dalo store, including aliases of
+/// managed files and directories that resolve outside the lexical store.
+fn check_store_destination(paths: &StorePaths, file: &Path) -> Result<()> {
+    let mut roots = vec![paths.root.clone()];
+    if let Some(parent) = paths
+        .root
+        .parent()
+        .filter(|_| paths.root.file_name().is_some_and(|n| n == "mcp"))
+        && parent.join("config.toml").exists()
+    {
+        roots.push(parent.to_path_buf());
+    }
+    let destination = identity(file)?;
+    for root in roots {
+        if destination.starts_with(identity(&root)?) {
+            return Err(invalid("target-store-overlap"));
+        }
+        // Immediate managed entries cover hard-linked control files as well
+        // as managed directory roots redirected through a symlink.
+        for entry in fs::read_dir(&root).map_err(|_| invalid("target-path-unresolved"))? {
+            let entry = entry.map_err(|_| invalid("target-path-unresolved"))?;
+            let path = entry.path();
+            if same_file(file, &path)?
+                || (path.is_dir() && destination.starts_with(identity(&path)?))
+            {
+                return Err(invalid("target-store-overlap"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_destinations(
+    paths: &StorePaths,
+    registry: &Registry,
+    state: &TargetState,
+    env: &Environment,
+    selected: Option<&str>,
+) -> Result<()> {
+    let mut destinations = Vec::new();
+    for target in registry.targets.values() {
+        destinations.push((target.id.clone(), target.file(env)?));
+    }
+    for (id, state) in &state.states {
+        for record in state.records.values() {
+            destinations.push((id.clone(), record.file.clone()));
+        }
+        // A settings file that holds owned rules stays this target's
+        // destination, checked as the file the writer would write. Targets
+        // without rule records add none.
+        for settings in state.rule_settings() {
+            destinations.push((id.clone(), settings_destination(settings)?));
+        }
+    }
+    for (id, file) in &destinations {
+        if selected.is_none_or(|selected| selected == id) {
+            check_store_destination(paths, file)?;
+        }
+    }
+    for (index, (id, path)) in destinations.iter().enumerate() {
+        for (other, file) in &destinations[..index] {
+            if selected.is_some_and(|selected| selected != id && selected != other) {
+                continue;
+            }
+            if id != other && same_file(path, file)? {
+                return Err(invalid("target-destination-collision"));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

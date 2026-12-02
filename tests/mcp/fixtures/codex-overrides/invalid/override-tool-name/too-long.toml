@@ -1,0 +1,6 @@
+name = "too-long"
+[transport]
+type = "stdio"
+command = "npx"
+[harness.codex.tools.ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt]
+approval_mode = "prompt"

@@ -35,7 +35,7 @@ case "$target" in
     ;;
 esac
 
-for file in dalo README.md LICENSE-MIT LICENSE-APACHE completions/dalo.bash completions/_dalo completions/dalo.fish man/man1/dalo.1; do
+for file in dalo README.md LICENSE-MIT LICENSE-APACHE LICENSE-d-mcp NOTICE completions/dalo.bash completions/_dalo completions/dalo.fish man/man1/dalo.1; do
   if [ ! -f "$source_dir/$file" ]; then
     echo "release package is missing $file" >&2
     exit 1
@@ -134,6 +134,8 @@ printf '%s\n' debian > "$package_root/usr/share/dalo/.dalo-install-channel"
 install -m 0644 "$source_dir/README.md" "$package_root/usr/share/doc/dalo/README.md"
 install -m 0644 "$source_dir/LICENSE-MIT" "$package_root/usr/share/doc/dalo/LICENSE-MIT"
 install -m 0644 "$source_dir/LICENSE-APACHE" "$package_root/usr/share/doc/dalo/LICENSE-APACHE"
+install -m 0644 "$source_dir/LICENSE-d-mcp" "$package_root/usr/share/doc/dalo/LICENSE-d-mcp"
+install -m 0644 "$source_dir/NOTICE" "$package_root/usr/share/doc/dalo/NOTICE"
 cat > "$package_root/usr/share/doc/dalo/copyright" <<'EOF'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: dalo
@@ -144,6 +146,9 @@ Copyright: 2026 Sebastian Software GmbH
 License: MIT or Apache-2.0
  The complete license texts are available in /usr/share/doc/dalo/LICENSE-MIT
  and /usr/share/doc/dalo/LICENSE-APACHE.
+ .
+ The bundled d-mcp-derived code is covered by the original notice in
+ /usr/share/doc/dalo/LICENSE-d-mcp.
 EOF
 
 cat > "$package_root/DEBIAN/control" <<EOF

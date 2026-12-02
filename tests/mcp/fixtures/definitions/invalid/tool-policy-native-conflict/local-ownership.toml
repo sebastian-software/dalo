@@ -1,0 +1,10 @@
+name = "local-ownership"
+[transport]
+type = "stdio"
+command = "npx"
+[harness.codex]
+approval_policy = "local"
+[tool_policy]
+limit_to = ["claude"]
+[tool_policy.tools]
+read = "allow"

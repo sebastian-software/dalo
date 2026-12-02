@@ -1,0 +1,8 @@
+name = "claude-only"
+[transport]
+type = "stdio"
+command = "npx"
+[tool_policy]
+limit_to = ["claude"]
+[tool_policy.tools]
+read = "ask"

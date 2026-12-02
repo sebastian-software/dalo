@@ -1481,6 +1481,35 @@ dalo completions fish &gt; dalo.fish
 <pre><code class="language-sh">dalo manpage &gt; dalo.1
 </code></pre>
 <p>Release archives include the generated man page. This command is also available for Cargo installs and local documentation setup.</p>
+<h2 id="dalo-mcp-beta"><a class="doc-anchor" href="#dalo-mcp-beta"><code>dalo mcp</code> (beta)</a></h2>
+<p>Manage Model Context Protocol (MCP) server definitions for Claude Code and Codex.
+Use <code>dalo mcp --help</code> for the MCP commands and flags. The MCP interface and its
+files are <a href="/docs/compatibility.html#tier-2-experimental">Tier 2</a>.</p>
+<p>MCP configuration, selections, approvals and ownership records live in the
+<code>mcp/</code> directory of the selected Dalo store. A new MCP store uses schema 2
+for both <code>config.toml</code> and <code>state.toml</code>, including when you use only the default
+Claude Code and Codex configuration roots. MCP stores with schema 1, mixed
+versions or unknown schemas report an error before writing store state or
+client configuration.</p>
+<p>In the schema 2 selection record, <code>source</code> pins an explicit source choice.
+The optional <code>native_source</code> records the native offer selected before an
+inherited offer appeared. It preserves that choice during a collision while
+allowing native priority resolution when only native sources offer the server.</p>
+<p>A Dalo team repository can supply MCP definitions alongside its skills or
+contain only MCP definitions. Register the repository with Dalo once. Put one
+definition per file under <code>servers/&lt;name&gt;.toml</code> relative to the registered
+source root. Each definition describes its transport and can also declare
+authentication, client overrides and tool permissions.</p>
+<p>Run <code>dalo mcp init</code> once for the selected Dalo store. Use <code>dalo mcp source list</code>
+to find the inherited source ID. If multiple sources offer the same server,
+select the intended source explicitly with <code>dalo mcp select &lt;server&gt; --source &lt;id&gt;</code>. Preview its approval with <code>dalo mcp approve &lt;server&gt; --source &lt;id&gt; --dry-run</code> and use the exact hash it reports with <code>--expect</code>.</p>
+<p>Run <code>dalo mcp sync</code> to apply the selected definitions, then complete any login
+in the client. Ordinary <code>dalo sync</code> can advance a tracking team repository.
+Applying its MCP definitions remains an explicit MCP operation. A definition
+that stays identical across commits keeps its approval for the same source.
+Changes to the endpoint, launcher or tool permissions require review again.
+If the selected team source becomes unavailable, MCP reports the affected
+servers and holds their existing entries in the client.</p>
 <h2 id="exit-codes"><a class="doc-anchor" href="#exit-codes">Exit Codes</a></h2>
 <p>Dalo uses a small scripting contract:</p>
 <div class="doc-table"><table>
@@ -3216,6 +3245,7 @@ PR URL when created.</p>
       <li><a href="#global-flags">Global Flags</a></li>
       <li><a href="#update-notices">Update Notices</a></li>
       <li><a href="#command-reference">Command Reference</a></li>
+      <li><a href="#dalo-mcp-beta"><code>dalo mcp</code> (beta)</a></li>
       <li><a href="#exit-codes">Exit Codes</a></li>
       <li><a href="#json-output-shapes">JSON Output Shapes</a></li>
       <li><a href="#store-layout">Store Layout</a></li>

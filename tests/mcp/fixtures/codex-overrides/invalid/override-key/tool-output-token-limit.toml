@@ -1,0 +1,7 @@
+name = "tool-output-token-limit"
+[transport]
+type = "stdio"
+command = "npx"
+[harness.codex.tools.search]
+approval_mode = "prompt"
+output_token_limit = 1000

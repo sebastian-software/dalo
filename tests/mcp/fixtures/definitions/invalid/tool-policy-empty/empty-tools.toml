@@ -1,0 +1,7 @@
+name = "empty-tools"
+[transport]
+type = "stdio"
+command = "npx"
+[tool_policy]
+limit_to = ["codex"]
+[tool_policy.tools]

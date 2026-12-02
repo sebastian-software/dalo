@@ -1,0 +1,4 @@
+Dalo includes code derived from d-mcp (https://github.com/fastner/d-mcp),
+snapshot 46505921b084081699eb9aac07eee96a402fab0e, under the MIT license.
+See LICENSE-d-mcp for the original copyright and permission notice.
+The derived code is contained in src/mcp/ and tests/mcp/.

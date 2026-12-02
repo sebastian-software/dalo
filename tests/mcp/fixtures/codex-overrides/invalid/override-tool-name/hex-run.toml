@@ -1,0 +1,6 @@
+name = "hex-run"
+[transport]
+type = "stdio"
+command = "npx"
+[harness.codex.tools.tool_0123456789abcdef0123456789abcdef]
+approval_mode = "prompt"

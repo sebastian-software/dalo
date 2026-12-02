@@ -1,0 +1,7 @@
+name = "policy-explicit-auto"
+[transport]
+type = "stdio"
+command = "npx"
+[harness.codex]
+default_tools_approval_mode = "auto"
+tools = { search = { approval_mode = "auto" } }

@@ -73,6 +73,7 @@ const COMMAND_GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     ("Automation", &["autosync", "completions"]),
+    ("Beta", &["mcp"]),
 ];
 
 /// Render the top-level command list from the live subcommands, grouped by `COMMAND_GROUPS`.
@@ -319,14 +320,93 @@ impl GlobalOptions {
     }
 }
 
+/// Binary command tree, including the opt-in MCP beta namespace.
+#[doc(hidden)]
+pub fn binary_command() -> clap::Command {
+    fn beta(command: clap::Command) -> clap::Command {
+        let about = command
+            .get_about()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        command
+            .about(format!("{about} (beta)"))
+            .mut_subcommands(beta)
+    }
+    let upstream = crate::mcp::Cli::command();
+    let mcp = clap::Command::new("mcp")
+        .version(env!("CARGO_PKG_VERSION"))
+        .about("Manage MCP server definitions")
+        .arg_required_else_help(true)
+        .args(
+            upstream
+                .get_arguments()
+                .filter(|arg| matches!(arg.get_id().as_str(), "targets" | "all_targets"))
+                .cloned(),
+        )
+        .subcommands(upstream.get_subcommands().cloned())
+        .after_help(upstream.get_after_help().cloned().unwrap_or_default());
+    let mut command = Cli::command().subcommand(beta(mcp));
+    let commands = grouped_commands_help(&command);
+    command = command.help_template(help_template(&commands));
+    command
+}
+
 impl Cli {
     /// Parse command-line arguments from the current process.
     #[must_use]
     pub fn parse_args() -> Self {
-        let mut command = Self::command();
-        let commands = grouped_commands_help(&command);
-        command = command.help_template(help_template(&commands));
-        let matches = command.get_matches();
+        let matches = binary_command().get_matches();
+        if let Some(("mcp", submatches)) = matches.subcommand() {
+            let mut parent_matches = matches.clone();
+            parent_matches.remove_subcommand();
+            let parent =
+                Self::from_arg_matches(&parent_matches).unwrap_or_else(|error| error.exit());
+            let mut mcp =
+                crate::mcp::Cli::from_arg_matches(submatches).unwrap_or_else(|error| error.exit());
+            let parent_store = parent.resolved_store().unwrap_or_else(|_| {
+                let error = if std::env::var_os("HOME").is_none_or(|value| value.is_empty()) {
+                    crate::mcp::error::Error::HomeUnset
+                } else {
+                    crate::mcp::error::Error::StorePathInvalid {
+                        path: parent.store.clone().unwrap_or_default(),
+                    }
+                };
+                let code = crate::mcp::output::Ui::new(
+                    mcp.json,
+                    &mut io::stdout().lock(),
+                    &mut io::stderr().lock(),
+                )
+                .failure(&error);
+                std::process::exit(i32::from(code));
+            });
+            mcp.store = Some(parent_store.join("mcp"));
+            let boundary = crate::mcp::target::identity(&parent_store).and_then(|parent| {
+                let root = crate::mcp::target::identity(&parent_store.join("mcp"))?;
+                if root != parent.join("mcp") {
+                    return Err(crate::mcp::error::Error::TargetInvalid {
+                        code: "target-store-overlap",
+                    });
+                }
+                Ok(())
+            });
+            if let Err(error) = boundary {
+                let code = crate::mcp::output::Ui::new(
+                    mcp.json,
+                    &mut io::stdout().lock(),
+                    &mut io::stderr().lock(),
+                )
+                .failure(&error);
+                std::process::exit(i32::from(code));
+            }
+            let env = crate::mcp::store::Environment::from_process();
+            let code = crate::mcp::cli::execute(
+                &mcp,
+                &env,
+                &mut io::stdout().lock(),
+                &mut io::stderr().lock(),
+            );
+            std::process::exit(i32::from(code));
+        }
         let cli = Self::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
         cli.reject_json_for_plain_text_command();
         cli
@@ -1994,14 +2074,14 @@ fn command_ignores_dry_run(command: &Command) -> bool {
 }
 
 fn run_completions(command: CompletionsCommand) -> DaloResult<()> {
-    let mut clap_command = Cli::command();
+    let mut clap_command = binary_command();
     generate(command.shell, &mut clap_command, "dalo", &mut io::stdout());
     Ok(())
 }
 
 fn run_manpage() -> DaloResult<()> {
     let mut buffer = Vec::new();
-    Man::new(Cli::command()).render(&mut buffer)?;
+    Man::new(binary_command()).render(&mut buffer)?;
     io::copy(&mut buffer.as_slice(), &mut io::stdout())?;
     Ok(())
 }
@@ -6809,12 +6889,10 @@ mod tests {
 mod help_tests {
     use std::collections::BTreeSet;
 
-    use clap::CommandFactory;
-
-    use super::{COMMAND_GROUPS, Cli, grouped_commands_help, one_line_about};
+    use super::{COMMAND_GROUPS, binary_command, grouped_commands_help, one_line_about};
 
     fn visible_commands() -> BTreeSet<String> {
-        Cli::command()
+        binary_command()
             .get_subcommands()
             .filter(|subcommand| !subcommand.is_hide_set())
             .map(|subcommand| subcommand.get_name().to_owned())
@@ -6850,7 +6928,7 @@ mod help_tests {
 
     #[test]
     fn grouped_help_should_list_every_command_and_no_other_bucket() {
-        let command = Cli::command();
+        let command = binary_command();
         let help = grouped_commands_help(&command);
 
         for subcommand in command

@@ -50,6 +50,8 @@ pub mod instructions;
 pub mod inventory;
 pub mod lockfile;
 pub mod materialize;
+#[allow(dead_code)]
+mod mcp;
 pub mod migration;
 pub mod package_validation;
 pub mod plan;
@@ -73,3 +75,5 @@ pub mod tool;
 pub mod update;
 
 pub use error::{DaloError, DaloResult};
+
+mod destination_lock;

@@ -1,0 +1,7 @@
+name = "local-default"
+[transport]
+type = "stdio"
+command = "mcp-server"
+[harness.codex]
+approval_policy = "local"
+default_tools_approval_mode = "prompt"
