@@ -4,20 +4,19 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::IsTerminal;
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
-#[cfg(unix)]
-use rustix::process::{Pid, Signal, kill_process_group};
 use tempfile::NamedTempFile;
 
 use crate::error::{DaloError, DaloResult};
+use crate::process::KillScope;
 
 const GIT_LOCAL_TIMEOUT: Duration = Duration::from_secs(60);
 const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
@@ -26,6 +25,7 @@ const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 const GIT_POLL_INTERVAL: Duration = Duration::from_millis(1);
 const GIT_TIMEOUT_ENV: &str = "DALO_GIT_TIMEOUT_SECS";
 const MAX_CONCURRENT_FETCHES: usize = 4;
+pub(crate) const SSH_CONFIG_ARGS: [&str; 3] = ["config", "--get", "core.sshCommand"];
 const GIT_ALLOWED_PROTOCOLS: &str = "https:ssh:git:file";
 
 type SshPreflightCache = Mutex<BTreeMap<(String, PathBuf), Arc<OnceLock<bool>>>>;
@@ -958,16 +958,10 @@ fn run_git_program_with_options(
     let stdout = NamedTempFile::new()?;
     let stderr = NamedTempFile::new()?;
     let mut command = Command::new(program);
+    configure_command(&mut command, GIT_ALLOWED_PROTOCOLS);
     command
         .args(args)
         .current_dir(path)
-        // Do not let a configured remote select arbitrary Git transport
-        // helpers. `GIT_PROTOCOL_FROM_USER=0` also prevents Git from treating
-        // URLs supplied on the command line as user-approved protocols.
-        .env("GIT_ALLOW_PROTOCOL", GIT_ALLOWED_PROTOCOLS)
-        .env("GIT_PROTOCOL_FROM_USER", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
         .stdout(Stdio::from(stdout.reopen()?))
         .stderr(Stdio::from(stderr.reopen()?));
     // Unit tests invoke this production path in-process rather than through
@@ -984,34 +978,15 @@ fn run_git_program_with_options(
         ssh_command_env.as_ref(),
         core_ssh_command_configured,
     );
-    #[cfg(unix)]
-    command.process_group(0);
-    let mut child = command.spawn()?;
-
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(error) => {
-                terminate_git_process(&mut child);
-                return Err(DaloError::Io(error));
-            }
-        }
-
-        let elapsed = start.elapsed();
-        if elapsed >= timeout {
-            terminate_git_process(&mut child);
-            return Err(DaloError::CommandFailed {
-                program: program.to_owned(),
-                args: display_git_args(args),
-                cwd: path.to_path_buf(),
-                status: format!("timed out after {}", format_duration(timeout)),
-                stderr: humanize_git_failure(args, &timeout_stderr(&stderr)),
-            });
-        }
-
-        thread::sleep(GIT_POLL_INTERVAL.min(timeout - elapsed));
+    let mut child = KillScope::Group.spawn(&mut command)?;
+    let Some(status) = KillScope::Group.wait(&mut child, timeout, GIT_POLL_INTERVAL)? else {
+        return Err(DaloError::CommandFailed {
+            program: program.to_owned(),
+            args: display_git_args(args),
+            cwd: path.to_path_buf(),
+            status: format!("timed out after {}", format_duration(timeout)),
+            stderr: humanize_git_failure(args, &timeout_stderr(&stderr)),
+        });
     };
     let stdout_text = read_tempfile_lossy(&stdout);
     let stderr_text = read_tempfile_lossy(&stderr).trim().to_owned();
@@ -1031,19 +1006,13 @@ fn run_git_program_with_options(
     })
 }
 
-/// Terminate Git and any remote helpers it spawned, then reap the direct child.
-fn terminate_git_process(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        let process_group = Pid::from_child(child);
-        if kill_process_group(process_group, Signal::KILL).is_ok() {
-            let _ = child.wait();
-            return;
-        }
-    }
-
-    let _ = child.kill();
-    let _ = child.wait();
+pub(crate) fn configure_command(command: &mut Command, protocols: &str) {
+    // Refuse arbitrary transport helpers and interactive terminal prompts.
+    command
+        .env("GIT_ALLOW_PROTOCOL", protocols)
+        .env("GIT_PROTOCOL_FROM_USER", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null());
 }
 
 fn print_network_progress(message: &str) {
@@ -1282,7 +1251,7 @@ fn has_core_ssh_command(program: &str, path: &Path, timeout: Duration) -> bool {
     run_git_program_with_options(
         program,
         path,
-        &["config", "--get", "core.sshCommand"],
+        &SSH_CONFIG_ARGS,
         timeout,
         Option::<&str>::None,
         true,

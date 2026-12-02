@@ -8,16 +8,15 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::thread;
 use std::time::Duration;
 
 use serde::Serialize;
-use tempfile::NamedTempFile;
 
 use crate::mcp::config::{Config, ConfigError};
 use crate::mcp::error::{Error, Result};
+use crate::store_io::{self, Persist};
 
 /// Directory mode of every store directory.
 pub const DIR_MODE: u32 = 0o700;
@@ -489,21 +488,16 @@ impl StoreLock {
         let file = options
             .open(&paths.lock)
             .map_err(|error| Error::io("open", &paths.lock, &error))?;
-        for delay in delays {
-            if !delay.is_zero() {
-                thread::sleep(*delay);
-            }
-            match file.try_lock() {
-                Ok(()) => return Ok(Self { _file: file }),
-                Err(fs::TryLockError::WouldBlock) => {}
-                Err(fs::TryLockError::Error(error)) => {
-                    return Err(Error::io("lock", &paths.lock, &error));
-                }
-            }
-        }
-        Err(Error::StoreLocked {
-            path: paths.lock.clone(),
-        })
+        let acquired = store_io::retry_lock(delays, || {
+            store_io::try_lock(&file)
+                .map(|acquired| acquired.then_some(()))
+                .map_err(|error| Error::io("lock", &paths.lock, &error))
+        })?;
+        acquired
+            .map(|()| Self { _file: file })
+            .ok_or_else(|| Error::StoreLocked {
+                path: paths.lock.clone(),
+            })
     }
 }
 
@@ -738,15 +732,6 @@ pub(crate) fn write_atomic_new_file(
     write_atomic_impl(path, bytes, mode, before_persist, Persist::NoClobber)
 }
 
-/// How the temp file of an atomic write replaces its target.
-#[derive(Clone, Copy)]
-enum Persist {
-    /// Rename over an existing target.
-    Replace,
-    /// Fail when the target exists.
-    NoClobber,
-}
-
 fn write_atomic_impl(
     path: &Path,
     bytes: &[u8],
@@ -754,28 +739,15 @@ fn write_atomic_impl(
     before_persist: impl FnOnce(&Path) -> Result<()>,
     persist: Persist,
 ) -> Result<Option<StoreWarning>> {
-    let parent = path.parent().unwrap_or(Path::new("."));
-    let io_error = |error: io::Error| Error::io("write", path, &error);
-    let mut temp = NamedTempFile::new_in(parent).map_err(io_error)?;
-    temp.write_all(bytes).map_err(io_error)?;
-    temp.flush().map_err(io_error)?;
-    temp.as_file().sync_all().map_err(io_error)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = mode.unwrap_or(FILE_MODE) & 0o7777;
-        fs::set_permissions(temp.path(), fs::Permissions::from_mode(mode)).map_err(io_error)?;
-    }
-    #[cfg(not(unix))]
-    let _ = mode;
-    before_persist(temp.path())?;
-    match persist {
-        Persist::Replace => temp.persist(path).map(drop),
-        Persist::NoClobber => temp.persist_noclobber(path).map(drop),
-    }
-    .map_err(|error| io_error(error.error))?;
-    Ok(File::open(parent)
-        .and_then(|directory| directory.sync_all())
+    let directory_sync = store_io::write_atomic(
+        path,
+        bytes,
+        Some(mode.unwrap_or(FILE_MODE)),
+        persist,
+        before_persist,
+        |error| Error::io("write", path, &error),
+    )?;
+    Ok(directory_sync
         .err()
         .map(|error| StoreWarning::ParentSyncFailed {
             path: path.to_path_buf(),

@@ -22,10 +22,9 @@
 //! invocation can also carry its own timeout ([`Invocation::timeout`]), which
 //! the network `git` calls use.
 //!
-//! Known limit: on timeout only the direct child is killed, and the reader
-//! threads are not joined afterwards. A grandchild (for example the native
-//! binary behind the npm `codex` shim) may outlive the kill and keep the pipes
-//! open; killing the whole process group would need `unsafe` or `libc`.
+//! Git runs in a separate process group, which is terminated on timeout.
+//! Other invocations terminate only the direct child on a process timeout;
+//! a descendant that keeps a pipe open can outlive the deadline.
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -35,6 +34,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
+
+use crate::process::KillScope;
 
 /// Default timeout of a run.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -352,6 +353,24 @@ impl ProcessRunner {
     /// [`RunError::NotFound`], [`RunError::Timeout`] (also when a grandchild
     /// keeps the output open after the child exited) and [`RunError::Spawn`].
     pub fn run(&self, invocation: &Invocation, path: Option<&OsStr>) -> Result<Output, RunError> {
+        self.run_inner(invocation, path, None)
+    }
+
+    pub(crate) fn run_git(
+        &self,
+        invocation: &Invocation,
+        path: Option<&OsStr>,
+        protocols: &str,
+    ) -> Result<Output, RunError> {
+        self.run_inner(invocation, path, Some(protocols))
+    }
+
+    fn run_inner(
+        &self,
+        invocation: &Invocation,
+        path: Option<&OsStr>,
+        git_protocols: Option<&str>,
+    ) -> Result<Output, RunError> {
         let program = if invocation.program.is_absolute() {
             invocation.program.clone()
         } else {
@@ -380,7 +399,13 @@ impl ProcessRunner {
         if let Some(cwd) = &invocation.cwd {
             command.current_dir(cwd);
         }
-        let mut child = command.spawn().map_err(|error| {
+        let scope = if let Some(protocols) = git_protocols {
+            crate::git::configure_command(&mut command, protocols);
+            KillScope::Group
+        } else {
+            KillScope::Child
+        };
+        let mut child = scope.spawn(&mut command).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 RunError::NotFound {
                     program: program.clone(),
@@ -395,7 +420,6 @@ impl ProcessRunner {
         let deadline = Instant::now() + invocation.timeout.unwrap_or(self.timeout);
         let (sender, receiver) = mpsc::channel();
         if let Some(stdout) = child.stdout.take() {
-            let sender = sender.clone();
             let cap = self.max_output;
             thread::spawn(move || {
                 let _ = sender.send(drain(stdout, cap));
@@ -403,53 +427,66 @@ impl ProcessRunner {
         }
         let (stderr_sender, stderr_receiver) = mpsc::channel();
         if let Some(stderr) = child.stderr.take() {
-            // stderr is drained so the child never blocks on it. Unless the
-            // invocation classifies it, it is dropped unread; otherwise only
-            // its class leaves the reader thread.
             let classify = invocation.classify_stderr;
             thread::spawn(move || {
                 let (bytes, _) = drain(stderr, if classify { STDERR_CAP } else { 0 });
-                if classify {
-                    let _ = stderr_sender.send(classify_git_stderr(&bytes));
-                }
+                let _ = stderr_sender.send(classify.then(|| classify_git_stderr(&bytes)));
             });
         }
-        drop(sender);
         let timeout = || RunError::Timeout {
             program: program.clone(),
         };
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if Instant::now() >= deadline => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(timeout());
-                }
-                Ok(None) => thread::sleep(POLL_INTERVAL),
+        let read_stdout = || {
+            receiver
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .map_err(|_| timeout())
+        };
+        let read_stderr = || {
+            stderr_receiver
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .map_err(|_| timeout())
+        };
+        // For Git, collect both pipes before reaping the child. If a helper
+        // keeps a pipe open, the group can still be signalled safely.
+        let git_output = if git_protocols.is_some() {
+            match read_stdout().and_then(|stdout| Ok((stdout, read_stderr()?))) {
+                Ok(output) => Some(output),
                 Err(error) => {
-                    let _ = child.kill();
-                    return Err(RunError::Spawn {
-                        program: program.clone(),
-                        kind: error.kind(),
-                    });
+                    scope.terminate(&mut child);
+                    return Err(error);
                 }
             }
-        };
-        // A grandchild that holds stdout open keeps the reader from seeing
-        // EOF; the remaining time bounds the wait.
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let (stdout, truncated) = receiver.recv_timeout(remaining).map_err(|_| timeout())?;
-        let exit = exit_of(status);
-        let stderr_class = if invocation.classify_stderr && exit != Exit::Code(0) {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            Some(
-                stderr_receiver
-                    .recv_timeout(remaining)
-                    .map_err(|_| timeout())?,
-            )
         } else {
             None
+        };
+        let status = scope
+            .wait(
+                &mut child,
+                deadline.saturating_duration_since(Instant::now()),
+                POLL_INTERVAL,
+            )
+            .map_err(|error| RunError::Spawn {
+                program: program.clone(),
+                kind: error.kind(),
+            })?
+            .ok_or_else(timeout)?;
+        let exit = exit_of(status);
+        let ((stdout, truncated), stderr_class) = match git_output {
+            Some(output) => output,
+            None => {
+                let stdout = read_stdout()?;
+                let stderr_class = if invocation.classify_stderr && exit != Exit::Code(0) {
+                    read_stderr()?
+                } else {
+                    None
+                };
+                (stdout, stderr_class)
+            }
+        };
+        let stderr_class = if exit == Exit::Code(0) {
+            None
+        } else {
+            stderr_class
         };
         Ok(Output {
             exit,
@@ -665,6 +702,24 @@ mod tests {
         for (stderr, class) in cases {
             assert_eq!(classify_git_stderr(stderr), class, "{stderr:?}");
         }
+    }
+
+    #[test]
+    fn git_timeout_terminates_a_helper_that_keeps_stderr_open() {
+        let temp = tempfile::tempdir().unwrap();
+        let invocation = Invocation::new("/bin/sh")
+            .current_dir(temp.path())
+            .args([
+                "-c",
+                "(: > started; /bin/sleep 2; : > survived) >/dev/null & exit 0",
+            ])
+            .timeout(Duration::from_secs(1));
+        let result = ProcessRunner::default().run_git(&invocation, None, "file");
+
+        assert!(matches!(result, Err(RunError::Timeout { .. })));
+        assert!(temp.path().join("started").is_file());
+        thread::sleep(Duration::from_millis(1_250));
+        assert!(!temp.path().join("survived").exists());
     }
 
     #[cfg(unix)]

@@ -9,16 +9,17 @@ use std::fs;
 use std::fs::OpenOptions;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tempfile::NamedTempFile;
 
 use crate::config::{CONFIG_VERSION, UserConfig};
 use crate::error::{DaloError, DaloResult, shell_quote_path};
 use crate::git;
 use crate::lockfile::{USER_LOCK_SCHEMA_VERSION, UserLock};
+use crate::store_io::{self, Persist, sync_directory};
 
 /// Environment variable used to override the default store path.
 pub const STORE_ENV_VAR: &str = "DALO_STORE";
@@ -1130,18 +1131,10 @@ impl StoreLock {
     }
 
     fn acquire_with_delays(paths: &StorePaths, delays: &[Duration]) -> DaloResult<Self> {
-        for delay in delays {
-            if !delay.is_zero() {
-                thread::sleep(*delay);
+        store_io::retry_lock(delays, || Self::try_acquire_once(paths))?.ok_or_else(|| {
+            DaloError::StoreLocked {
+                path: paths.lock_guard_file.clone(),
             }
-
-            if let Some(lock) = Self::try_acquire_once(paths)? {
-                return Ok(lock);
-            }
-        }
-
-        Err(DaloError::StoreLocked {
-            path: paths.lock_guard_file.clone(),
         })
     }
 
@@ -1155,17 +1148,14 @@ impl StoreLock {
             .create(true)
             .truncate(false)
             .open(&paths.lock_guard_file)?;
-        match file.try_lock() {
-            Ok(()) => {
-                file.set_len(0)?;
-                file.seek(SeekFrom::Start(0))?;
-                writeln!(file, "pid={}", std::process::id())?;
-                file.flush()?;
-                Ok(Some(Self { _file: file }))
-            }
-            Err(fs::TryLockError::WouldBlock) => Ok(None),
-            Err(fs::TryLockError::Error(error)) => Err(error.into()),
+        if !store_io::try_lock(&file)? {
+            return Ok(None);
         }
+        file.set_len(0)?;
+        file.seek(SeekFrom::Start(0))?;
+        writeln!(file, "pid={}", std::process::id())?;
+        file.flush()?;
+        Ok(Some(Self { _file: file }))
     }
 }
 
@@ -1309,25 +1299,22 @@ pub(crate) fn write_toml_atomic<T>(path: &Path, value: &T) -> DaloResult<()>
 where
     T: Serialize,
 {
-    let Some(parent) = path.parent() else {
+    if path.parent().is_none() {
         return Err(DaloError::InvalidStorePath {
             path: path.to_path_buf(),
             reason: "file has no parent directory".to_owned(),
         });
-    };
+    }
 
     let content = toml::to_string_pretty(value)?;
-    let mut temp_file = NamedTempFile::new_in(parent)?;
-    temp_file.write_all(content.as_bytes())?;
-    temp_file.flush()?;
-    temp_file.as_file().sync_all()?;
-    temp_file.persist(path).map_err(|error| error.error)?;
-    sync_directory(parent)?;
-    Ok(())
-}
-
-fn sync_directory(path: &Path) -> DaloResult<()> {
-    fs::File::open(path)?.sync_all()?;
+    store_io::write_atomic(
+        path,
+        content.as_bytes(),
+        None,
+        Persist::Replace,
+        |_| Ok(()),
+        DaloError::Io,
+    )??;
     Ok(())
 }
 

@@ -41,8 +41,7 @@
 //!
 //! Network calls (`clone`, `fetch`, `ls-remote`) have their own 120 s timeout
 //! and classify stderr into stable error codes; git's output is never printed
-//! or persisted. On a timeout only the direct child is killed: a surviving
-//! `ssh` or `git-remote-https` grandchild is a known limit of the runner.
+//! or persisted. On a timeout the runner terminates Git and its process group.
 
 mod validate;
 
@@ -54,6 +53,7 @@ pub use validate::{
     CommitId, GitUrl, is_object_id, validate_ref_syntax, validate_url, validate_url_syntax,
 };
 
+use crate::git::SSH_CONFIG_ARGS;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::process::{
     DEFAULT_MAX_OUTPUT, Exit, Invocation, Output, ProcessRunner, RunError, StderrClass,
@@ -169,9 +169,6 @@ impl Git {
         }
         invocation = invocation
             .env("GIT_CEILING_DIRECTORIES", ceiling)
-            .env("GIT_ALLOW_PROTOCOL", ALLOWED_PROTOCOLS)
-            .env("GIT_PROTOCOL_FROM_USER", "0")
-            .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_ASKPASS", "")
             .env("SSH_ASKPASS", "")
             .env_remove("SSH_ASKPASS_REQUIRE")
@@ -219,8 +216,7 @@ impl Git {
         }
         let output = self.run(
             "config",
-            self.invocation(cwd, None)
-                .args(["config", "--get", "core.sshCommand"]),
+            self.invocation(cwd, None).args(SSH_CONFIG_ARGS),
             DEFAULT_MAX_OUTPUT,
         )?;
         match output.exit {
@@ -236,7 +232,7 @@ impl Git {
             max_output: cap,
         };
         runner
-            .run(&invocation, self.path.as_deref())
+            .run_git(&invocation, self.path.as_deref(), ALLOWED_PROTOCOLS)
             .map_err(|error| match error {
                 RunError::NotFound { .. } => Error::GitNotFound,
                 RunError::Timeout { .. } => Error::GitTimeout { operation },

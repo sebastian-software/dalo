@@ -57,12 +57,14 @@ pub mod plan;
 pub mod plugin;
 pub mod plugin_projection;
 pub mod plugin_review;
+mod process;
 pub mod project;
 pub mod promote;
 pub mod resolver;
 pub mod source;
 pub mod status;
 pub mod store;
+mod store_io;
 pub mod target;
 pub mod team_manifest;
 // CLI plumbing: hidden from the rendered docs, not part of any contract.
