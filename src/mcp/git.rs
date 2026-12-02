@@ -328,7 +328,8 @@ impl Git {
     }
 
     /// Fetches `refspecs` from `url` into the repository at `git_dir`,
-    /// without submodules.
+    /// without submodules. Git may also update `FETCH_HEAD`; callers use
+    /// the named destination ref for verification.
     ///
     /// # Errors
     ///
@@ -342,13 +343,7 @@ impl Git {
     ) -> Result<()> {
         let invocation = self
             .network(cwd, Some(git_dir))?
-            .args([
-                "fetch",
-                "--quiet",
-                "--no-recurse-submodules",
-                "--no-write-fetch-head",
-                "--",
-            ])
+            .args(["fetch", "--quiet", "--no-recurse-submodules", "--"])
             .arg(url.as_str())
             .args(refspecs);
         self.run_ok("fetch", invocation).map(|_| ())
