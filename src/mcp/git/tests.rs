@@ -1,8 +1,6 @@
 //! Unit tests of the guarded git runner. The tests that run git use the
-//! system `git` with an isolated configuration (`GIT_CONFIG_GLOBAL` pointing
-//! to an empty file, `GIT_CONFIG_NOSYSTEM=1`, `HOME` in a temporary
-//! directory) and local repositories only; they are skipped when no `git`
-//! is on `PATH`.
+//! system `git` with an isolated home and local repositories only. They are
+//! skipped when no `git` is on `PATH`.
 
 use super::*;
 
@@ -84,15 +82,20 @@ fn isolated_git(temp: &Path) -> Option<Git> {
         ..Environment::default()
     };
     let mut git = Git::locate(&env).ok()?;
-    let config = temp.join("gitconfig");
-    std::fs::write(&config, "").unwrap();
-    std::fs::create_dir_all(temp.join("home")).unwrap();
+    let home = temp.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join(".gitconfig"), "").unwrap();
+    // Older Git versions discover the global configuration via HOME.
     // The same isolation as `tests/common`: nothing of the developer's or
     // the CI runner's git configuration or SSH command reaches the calls.
     git.extra_env = vec![
-        ("GIT_CONFIG_GLOBAL".into(), Some(config.into_os_string())),
+        ("GIT_CONFIG_GLOBAL".into(), None),
+        (
+            "XDG_CONFIG_HOME".into(),
+            Some(home.join(".config").into_os_string()),
+        ),
         ("GIT_CONFIG_NOSYSTEM".into(), Some("1".into())),
-        ("HOME".into(), Some(temp.join("home").into_os_string())),
+        ("HOME".into(), Some(home.into_os_string())),
         ("GIT_CONFIG_COUNT".into(), None),
         ("GIT_CONFIG_PARAMETERS".into(), None),
         ("GIT_SSH_COMMAND".into(), None),
@@ -243,7 +246,7 @@ fn guarded_operations_on_a_local_repository() {
         .extra_env
         .push(("GIT_SSH".into(), Some("/usr/bin/ssh".into())));
     assert!(with_env.ssh_command_configured(&staging).unwrap());
-    let config = temp.join("gitconfig");
+    let config = temp.join("home/.gitconfig");
     std::fs::write(&config, "[core]\n\tsshCommand = ssh -i /dev/null\n").unwrap();
     assert!(git.ssh_command_configured(&staging).unwrap());
 }
@@ -288,7 +291,7 @@ fn file_versions_with_config(config: &str) {
     let Some(git) = isolated_git(&temp) else {
         return;
     };
-    std::fs::write(temp.join("gitconfig"), config).unwrap();
+    std::fs::write(temp.join("home/.gitconfig"), config).unwrap();
     let work = temp.join("work");
     std::fs::create_dir_all(work.join("servers")).unwrap();
     build(&git, &temp, &["init", "-q", "work"]);
