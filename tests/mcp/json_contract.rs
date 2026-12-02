@@ -940,11 +940,7 @@ fn adopt_matches_the_contract() {
                 assert_in(&kinds, &replaced["kind"], "kind");
             }
             for normalization in server["normalizations"].as_array().unwrap() {
-                assert_in(
-                    &normalizations,
-                    &normalization["kind"],
-                    "normalization",
-                );
+                assert_in(&normalizations, &normalization["kind"], "normalization");
             }
             for variable in server["variables"].as_array().unwrap() {
                 assert_in(&statuses, &variable["status"], "variable");
