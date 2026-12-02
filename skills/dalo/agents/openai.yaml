@@ -1,4 +1,4 @@
 interface:
   display_name: "Dalo"
-  short_description: "Set up and maintain agent skills and MCP servers"
+  short_description: "Set up, migrate, and maintain skills and MCP servers"
   default_prompt: "Use $dalo to inspect my skills and MCP setup and suggest the next useful step."
