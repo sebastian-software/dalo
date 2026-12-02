@@ -15,17 +15,14 @@
 //! | `modified` | dalo-mcp's folder, changed afterwards (a file differs, is missing or was added); never overwritten or removed |
 //! | `foreign` | Something dalo mcp did not write, a symlink, or a symlinked `skills` parent; never touched |
 //! | `superseded` | Dalo delivers the skill there (a Dalo link); dalo mcp does nothing |
-//! | `dalo-present` | A `missing`, `update-available` or `current` folder while Dalo is installed: dalo mcp writes nothing and prints the Dalo commands |
-//! | `dalo-unknown` | The same while `dalo --version` fails: dalo mcp writes nothing (fail closed) |
 //! | `target-unknown` | `CLAUDE_CONFIG_DIR` is set but empty, or relative, so the Claude Code folder is unknown |
 //!
 //! It also reports the leftovers of an interrupted write next to each
-//! folder ([`leftover`]); `install` (without Dalo) and `uninstall` remove
+//! folder ([`leftover`]); `install` and `uninstall` remove
 //! those that are provably dalo-mcp's own and not recent (another run may
 //! still be writing a recent one).
 //!
-//! The module depends only on the store's [`Environment`], the process
-//! runner and the embedded files. It never reads or writes MCP harness
+//! The module depends only on the store's [`Environment`] and the embedded files. It never reads or writes MCP harness
 //! configuration or the store.
 
 pub mod bundle;
@@ -40,11 +37,9 @@ use std::io;
 use std::path::PathBuf;
 
 use crate::mcp::error::{EXIT_ENVIRONMENT, EXIT_UNSAFE, Error, Result};
-use crate::mcp::process::ProcessRunner;
 use crate::mcp::store::Environment;
 
 use bundle::FILES;
-use dalo::Dalo;
 use deliver::{Seam, Step};
 use target::{Folder, TargetHarness, Unknown};
 
@@ -95,10 +90,6 @@ pub enum State {
     Foreign,
     /// Dalo delivers the skill there.
     Superseded,
-    /// Dalo is installed; dalo mcp writes nothing.
-    DaloPresent,
-    /// `dalo --version` failed; dalo mcp writes nothing.
-    DaloUnknown,
     /// The folder cannot be known.
     TargetUnknown,
 }
@@ -114,8 +105,6 @@ impl State {
             State::Modified => "modified",
             State::Foreign => "foreign",
             State::Superseded => "superseded",
-            State::DaloPresent => "dalo-present",
-            State::DaloUnknown => "dalo-unknown",
             State::TargetUnknown => "target-unknown",
         }
     }
@@ -242,17 +231,12 @@ pub struct Assistant {
     pub command: AssistantCommand,
     /// Whether nothing was written (`status`, or `--dry-run`).
     pub dry_run: bool,
-    /// What dalo mcp knows about Dalo.
-    pub dalo: Dalo,
     /// The write targets.
     pub targets: Vec<TargetReport>,
     /// The probed folders.
     pub probes: Vec<ProbeReport>,
     /// The leftovers of interrupted writes next to the write targets.
     pub leftovers: Vec<LeftoverReport>,
-    /// The commands that make Dalo deliver the skill (with Dalo present and
-    /// a folder that Dalo does not deliver yet).
-    pub dalo_commands: Vec<String>,
     /// Notices for the user.
     pub notices: Vec<String>,
 }
@@ -267,9 +251,8 @@ pub struct Assistant {
 pub fn assistant(
     env: &Environment,
     options: &AssistantOptions,
-    runner: &ProcessRunner,
 ) -> Result<(Assistant, Option<Error>)> {
-    assistant_with(env, options, runner, &mut |_| Ok(()))
+    assistant_with(env, options, &mut |_| Ok(()))
 }
 
 /// [`assistant`] with a test seam that runs at every write step; an error
@@ -281,13 +264,10 @@ pub fn assistant(
 pub fn assistant_with(
     env: &Environment,
     options: &AssistantOptions,
-    _runner: &ProcessRunner,
     seam: Seam<'_>,
 ) -> Result<(Assistant, Option<Error>)> {
     let targets = target::targets(env)?;
     let probe_paths = target::probes(env)?;
-    // This separately owned bundle is delivered by Dalo itself.
-    let dalo = Dalo::Bundled;
     let probes: Vec<ProbeReport> = probe_paths
         .into_iter()
         .map(|probe| {
@@ -304,11 +284,11 @@ pub fn assistant_with(
     let mut notices = Vec::new();
     let mut reports: Vec<TargetReport> = targets
         .into_iter()
-        .map(|target| plan(target, options.command, &dalo, &probes, &mut notices))
+        .map(|target| plan(target, options.command, &probes, &mut notices))
         .collect();
     let dry_run = options.dry_run || options.command == AssistantCommand::Status;
     // Before the writes, so that what this run leaves is reported next time.
-    let leftovers = clean_leftovers(&reports, options.command, &dalo, dry_run, &mut notices);
+    let leftovers = clean_leftovers(&reports, dry_run, &mut notices);
     for report in &mut reports {
         if !report.action.writes() {
             continue;
@@ -330,22 +310,7 @@ pub fn assistant_with(
             }
         }
     }
-    // Dalo is asked to deliver only where it does not yet: some folder is
-    // `dalo-present`.
-    let awaiting_dalo = reports
-        .iter()
-        .any(|report| report.state == State::DaloPresent);
-    notices.extend(general_notices(
-        &reports,
-        &dalo,
-        awaiting_dalo,
-        options.command,
-    ));
-    let dalo_commands = if awaiting_dalo {
-        dalo::commands(claude_link(env, &reports, &mut notices).as_deref())
-    } else {
-        Vec::new()
-    };
+    notices.extend(general_notices(&reports, options.command));
     let error = match options.command {
         AssistantCommand::Status => None,
         AssistantCommand::Install | AssistantCommand::Uninstall => aggregate(
@@ -359,11 +324,9 @@ pub fn assistant_with(
         Assistant {
             command: options.command,
             dry_run,
-            dalo,
             targets: reports,
             probes,
             leftovers,
-            dalo_commands,
             notices,
         },
         error,
@@ -393,7 +356,6 @@ fn folder_state(folder: &Folder) -> (State, Option<&'static str>, bool, Option<S
 fn plan(
     target: target::Target,
     command: AssistantCommand,
-    dalo: &Dalo,
     probes: &[ProbeReport],
     notices: &mut Vec<String>,
 ) -> TargetReport {
@@ -427,18 +389,9 @@ fn plan(
         };
     };
     let folder = target::classify_target(&path);
-    let (plain, reason, own, installed_version) = folder_state(&folder);
-    let state = match (plain, dalo) {
-        (State::Missing | State::UpdateAvailable | State::Current, Dalo::Present(_)) => {
-            State::DaloPresent
-        }
-        (State::Missing | State::UpdateAvailable | State::Current, Dalo::Unknown) => {
-            State::DaloUnknown
-        }
-        (plain, _) => plain,
-    };
+    let (state, reason, own, installed_version) = folder_state(&folder);
     let refuse = |error: Error| (Action::Refuse, Some(error));
-    let (mut action, mut error) = match (command, plain) {
+    let (mut action, mut error) = match (command, state) {
         (AssistantCommand::Uninstall, State::Current | State::UpdateAvailable) => {
             (Action::Remove, None)
         }
@@ -449,8 +402,6 @@ fn plan(
         (_, State::Foreign) => refuse(Error::AssistantTargetForeign { path: path.clone() }),
         (_, State::Modified) => refuse(Error::AssistantTargetModified { path: path.clone() }),
         (_, State::Superseded) => (Action::None, None),
-        _ if *dalo == Dalo::Unknown => refuse(Error::DaloUnknown),
-        _ if matches!(dalo, Dalo::Present(_)) => refuse(Error::DaloPresent),
         (_, State::Missing) => (Action::Install, None),
         (_, State::UpdateAvailable) => (Action::Update, None),
         _ => (Action::None, None),
@@ -499,51 +450,9 @@ fn plan(
     }
 }
 
-/// The `dalo target link claude` folder: the Claude Code `skills` folder
-/// when `CLAUDE_CONFIG_DIR` points to it (Dalo's own Claude Code target is
-/// `~/.claude/skills`) and Dalo can deliver there but does not yet. A
-/// `foreign` or `modified` folder blocks Dalo's link, so the command is left
-/// out and a notice says why.
-fn claude_link(
-    env: &Environment,
-    reports: &[TargetReport],
-    notices: &mut Vec<String>,
-) -> Option<PathBuf> {
-    let set = env
-        .claude_config_dir
-        .as_ref()
-        .is_some_and(|dir| !dir.is_empty());
-    let claude = reports
-        .iter()
-        .find(|report| report.harness == TargetHarness::Claude)?;
-    let path = claude.path.as_deref()?;
-    if !set {
-        return None;
-    }
-    match claude.state {
-        State::Superseded => None,
-        State::Foreign | State::Modified => {
-            notices.push(format!(
-                "{} is {}, and Dalo does not link over a real folder, so the \
-                 `dalo target link claude` command is left out; review it and remove it by hand, \
-                 then run `dalo mcp assistant status` again",
-                path.display(),
-                claude.state.as_str()
-            ));
-            None
-        }
-        _ => Some(path.parent()?.to_path_buf()),
-    }
-}
-
-/// Finds the leftovers next to the write targets and removes the own ones
-/// that are not in progress where the command may write: `uninstall`
-/// always, `install` only without Dalo (`status` shows what `install` would
-/// do).
+/// Reports interrupted writes and removes only proven owned leftovers.
 fn clean_leftovers(
     reports: &[TargetReport],
-    command: AssistantCommand,
-    dalo: &Dalo,
     dry_run: bool,
     notices: &mut Vec<String>,
 ) -> Vec<LeftoverReport> {
@@ -558,10 +467,7 @@ fn clean_leftovers(
         }
         seen.push(skills);
         for found in leftover::find(skills, FILES) {
-            let removes = found.own
-                && !found.in_progress
-                && (command == AssistantCommand::Uninstall
-                    || matches!(dalo, Dalo::Bundled | Dalo::Absent));
+            let removes = found.own && !found.in_progress;
             let mut left = LeftoverReport {
                 harness: report.harness,
                 path: found.path,
@@ -606,27 +512,8 @@ fn clean_leftovers(
 }
 
 /// The notices about Dalo and the ordering of a switch to Dalo.
-fn general_notices(
-    reports: &[TargetReport],
-    dalo: &Dalo,
-    awaiting_dalo: bool,
-    command: AssistantCommand,
-) -> Vec<String> {
+fn general_notices(reports: &[TargetReport], command: AssistantCommand) -> Vec<String> {
     let mut notices = Vec::new();
-    match dalo {
-        Dalo::Present(_) if !awaiting_dalo => {}
-        Dalo::Present(version) => notices.push(format!(
-            "Dalo {version} is on PATH, so dalo mcp writes no skill folder; let Dalo deliver the \
-             skill with the commands listed (`dalo source add` shows Dalo's audit of the source; \
-             review it before `dalo sync`)"
-        )),
-        Dalo::Unknown => notices.push(
-            "`dalo` is on PATH, but `dalo --version` failed or printed no version, so dalo mcp \
-             writes no skill folder"
-                .to_owned(),
-        ),
-        Dalo::Bundled | Dalo::Absent => {}
-    }
     let superseded = reports
         .iter()
         .any(|report| report.state == State::Superseded);
@@ -635,14 +522,14 @@ fn general_notices(
             && report.state != State::Modified
             && !(command == AssistantCommand::Uninstall && report.action == Action::Remove)
     });
-    if own_left && (superseded || matches!(dalo, Dalo::Present(_) | Dalo::Unknown)) {
+    if own_left && superseded {
         notices.push(
             "run `dalo mcp assistant uninstall` before `dalo sync`: Dalo does not replace a real \
              folder at its link target (it reports it as blocked and still exits 0)"
                 .to_owned(),
         );
     }
-    if superseded || matches!(dalo, Dalo::Present(_) | Dalo::Unknown) {
+    if superseded {
         for report in reports
             .iter()
             .filter(|report| report.state == State::Modified)

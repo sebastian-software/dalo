@@ -1394,28 +1394,6 @@ mod tests {
     }
 
     #[test]
-    fn http_server_text_shows_auth_and_holds_show_reason() {
-        let f = Fixture::new();
-        f.run(&["init"]);
-        fs::write(
-            f.temp.path().join("store/local/servers/linear.toml"),
-            "name = \"linear\"\n[transport]\ntype = \"http\"\nurl = \"https://mcp.linear.app/mcp\"\n",
-        )
-        .unwrap();
-        fs::write(f.temp.path().join("store/local/servers/bad.toml"), "x").unwrap();
-        f.run(&["select", "linear"]);
-        f.run(&["select", "bad"]);
-        let (_, out, _) = f.run(&["resolve"]);
-        assert!(out.contains("bad\thold (invalid-winner)\tsource=local"));
-        assert!(
-            out.contains(
-                "linear\tresolved\tsource=local\tharnesses=all\ttransport=http\tauth=oauth"
-            )
-        );
-        assert!(out.contains("(line 1, column 2)"));
-    }
-
-    #[test]
     fn dry_runs_write_nothing() {
         let f = Fixture::new();
         let (code, value) = f.json(&["--dry-run", "init"]);

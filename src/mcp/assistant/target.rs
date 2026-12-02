@@ -407,10 +407,7 @@ mod tests {
         ] {
             assert!(!is_dalo_layout(Path::new(bad)), "{bad}");
         }
-    }
 
-    #[test]
-    fn reasons_have_stable_names() {
         assert_eq!(ForeignReason::NoReceipt.as_str(), "no-receipt");
         assert_eq!(ModifiedReason::SpecialEntry.as_str(), "special-entry");
         assert_eq!(TargetHarness::Codex.as_str(), "codex");

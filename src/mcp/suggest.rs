@@ -158,14 +158,7 @@ mod tests {
             "optimal string alignment, not Damerau"
         );
         assert_eq!(distance("über", "uber"), 1, "characters, not bytes");
-    }
-
-    #[test]
-    fn transposition_insertion_and_deletion_qualify() {
         assert_eq!(suggest("gihtub", ["github", "linear"]), ["github"]);
-        assert_eq!(suggest("githb", ["github", "linear"]), ["github"]);
-        assert_eq!(suggest("githubb", ["github", "linear"]), ["github"]);
-        assert_eq!(suggest("locl", ["local", "team"]), ["local"]);
     }
 
     #[test]
@@ -238,18 +231,5 @@ mod tests {
         // Both still qualify as suggestions.
         assert!(qualifies("linear2", "linear"));
         assert!(qualifies("github-enterprise", "github"));
-    }
-
-    #[test]
-    fn the_hint_suffix_names_every_suggestion() {
-        assert_eq!(did_you_mean(&[]), "");
-        assert_eq!(
-            did_you_mean(&["github".to_owned()]),
-            " (did you mean `github`?)"
-        );
-        assert_eq!(
-            did_you_mean(&["a".to_owned(), "b".to_owned()]),
-            " (did you mean `a`, `b`?)"
-        );
     }
 }

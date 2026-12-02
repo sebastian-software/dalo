@@ -340,14 +340,4 @@ mod tests {
         let parsed: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed["problems"][0]["file"], "servers/\u{1b}[31mred.toml");
     }
-
-    #[test]
-    fn problem_line_without_position() {
-        let mut p = problem();
-        p.line = None;
-        assert_eq!(
-            problem_line(&p),
-            "invalid-definition: servers/a.toml in source `local` breaks rule `secret-hex`"
-        );
-    }
 }

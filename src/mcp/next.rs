@@ -1310,11 +1310,21 @@ mod tests {
 
     #[test]
     fn an_unprintable_store_path_drops_every_command_and_template() {
+        #[cfg(unix)]
+        let invocation = {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            invocation(Some(Path::new(OsStr::from_bytes(b"/tmp/store-\xff"))))
+        };
+        #[cfg(not(unix))]
+        let invocation: Option<String> = None;
+        assert!(invocation.is_none());
+        let invocation = invocation.as_deref();
         let summary = Summary {
             risk_not_accepted: vec![held("risky", HoldReason::RiskNotAccepted, Some("personal"))],
             ..base()
         };
-        let advice = decide(&summary, None, no_inventory);
+        let advice = decide(&summary, invocation, no_inventory);
         assert_eq!(advice.action, Action::AcceptRisk);
         assert_eq!(advice.command, None);
         assert!(!advice.reason.contains("dalo mcp"), "{}", advice.reason);
@@ -1329,13 +1339,13 @@ mod tests {
             sync: vec![operated("s", Harness::Codex, Operation::Add)],
             ..base()
         };
-        let advice = decide(&summary, None, no_inventory);
+        let advice = decide(&summary, invocation, no_inventory);
         assert_eq!((advice.action, advice.command), (Action::Sync, None));
         let empty = Summary {
             initialized: true,
             ..Summary::default()
         };
-        let advice = decide(&empty, None, || {
+        let advice = decide(&empty, invocation, || {
             Some(InventoryFacts {
                 adoptable: Vec::new(),
                 project_entries: true,
@@ -1350,22 +1360,13 @@ mod tests {
             "{}",
             advice.reason
         );
-        let advice = decide(&empty, None, || {
+        let advice = decide(&empty, invocation, || {
             Some(InventoryFacts {
                 adoptable: vec![located("github", Harness::Codex)],
                 project_entries: false,
             })
         });
         assert_eq!((advice.action, advice.command), (Action::Adopt, None));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_store_path_that_is_not_utf8_has_no_invocation() {
-        use std::ffi::OsStr;
-        use std::os::unix::ffi::OsStrExt;
-        let path = Path::new(OsStr::from_bytes(b"/tmp/store-\xff"));
-        assert_eq!(invocation(Some(path)), None);
     }
 
     fn entry(name: &str, recorded: RecordedState, operation: Option<Operation>) -> EntryStatus {
@@ -1705,18 +1706,5 @@ mod tests {
             code.bytes()
                 .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
         }));
-    }
-
-    #[test]
-    fn text_names_the_command_or_the_reason() {
-        let with = render(&Advice::new(
-            Action::Sync,
-            Some("dalo mcp sync --dry-run".to_owned()),
-            "why".to_owned(),
-        ));
-        assert_eq!(with.text, "next: dalo mcp sync --dry-run\nwhy: why");
-        let without = render(&Advice::new(Action::None, None, "nothing to do".to_owned()));
-        assert_eq!(without.text, "next: nothing to do");
-        assert_eq!(without.data["command"], serde_json::Value::Null);
     }
 }

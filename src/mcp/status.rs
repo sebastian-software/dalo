@@ -744,10 +744,7 @@ mod tests {
             _ => None,
         };
         assert_eq!(missing_variables(&definition, &lookup), ["B", "C"]);
-    }
 
-    #[test]
-    fn state_names_are_stable() {
         assert_eq!(DesiredState::NotSelected.as_str(), "not-selected");
         assert_eq!(RecordedState::Pending.as_str(), "pending");
         assert_eq!(ActualState::Unknown.as_str(), "unknown");

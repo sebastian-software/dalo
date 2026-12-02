@@ -4,7 +4,6 @@
 use crate::mcp::assistant::{AssistantCommand, AssistantOptions, assistant, render};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::output::Report;
-use crate::mcp::process::ProcessRunner;
 use crate::mcp::store::Environment;
 
 use super::AssistantSubcommand;
@@ -30,7 +29,7 @@ pub(super) fn run(
         command: command.into(),
         dry_run,
     };
-    let (result, error) = assistant(env, &options, &ProcessRunner::default())?;
+    let (result, error) = assistant(env, &options)?;
     Ok((
         Report::new(render::json(&result), render::text(&result)),
         error,

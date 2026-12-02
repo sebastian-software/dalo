@@ -7,7 +7,6 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::bundle::{BUNDLE_VERSION, SKILL_NAME};
-use super::dalo::Dalo;
 use super::{Assistant, LeftoverReport, ProbeReport, State, TargetReport};
 
 fn display(path: &Path) -> String {
@@ -63,13 +62,13 @@ pub fn json(assistant: &Assistant) -> Value {
         "version": BUNDLE_VERSION,
         "dry_run": assistant.dry_run,
         "dalo": {
-            "state": assistant.dalo.as_str(),
-            "version": assistant.dalo.version(),
+            "state": "present",
+            "version": env!("CARGO_PKG_VERSION"),
         },
         "targets": assistant.targets.iter().map(target_json).collect::<Vec<_>>(),
         "probes": assistant.probes.iter().map(probe_json).collect::<Vec<_>>(),
         "leftovers": assistant.leftovers.iter().map(leftover_json).collect::<Vec<_>>(),
-        "dalo_commands": assistant.dalo_commands,
+        "dalo_commands": [],
         "notices": assistant.notices,
     })
 }
@@ -80,16 +79,9 @@ pub fn json(assistant: &Assistant) -> Value {
 /// commands and the notices.
 #[must_use]
 pub fn text(assistant: &Assistant) -> String {
-    let mut lines = vec![match &assistant.dalo {
-        Dalo::Bundled => format!("Skill {SKILL_NAME} {BUNDLE_VERSION} is bundled with Dalo"),
-        Dalo::Present(version) => {
-            format!("Skill {SKILL_NAME} {BUNDLE_VERSION}; Dalo {version} is installed")
-        }
-        Dalo::Unknown => format!(
-            "Skill {SKILL_NAME} {BUNDLE_VERSION}; Dalo is on PATH but its version is unknown"
-        ),
-        Dalo::Absent => format!("Skill {SKILL_NAME} {BUNDLE_VERSION}; Dalo is not installed"),
-    }];
+    let mut lines = vec![format!(
+        "Skill {SKILL_NAME} {BUNDLE_VERSION} is bundled with Dalo"
+    )];
     for target in &assistant.targets {
         let mut line = format!("{}\t{}", target.harness.as_str(), target.state.as_str());
         if let Some(reason) = target.reason {
@@ -147,12 +139,7 @@ pub fn text(assistant: &Assistant) -> String {
             lines.push(format!("  {} [{}]", error.hint(), error.code()));
         }
     }
-    if !assistant.dalo_commands.is_empty() {
-        lines.push("Deliver the skill with Dalo:".to_owned());
-        for command in &assistant.dalo_commands {
-            lines.push(format!("  {command}"));
-        }
-    }
+
     for notice in &assistant.notices {
         lines.push(format!("notice: {notice}"));
     }

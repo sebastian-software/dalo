@@ -903,15 +903,6 @@ pub fn doctor(
 mod tests {
     use super::*;
 
-    #[test]
-    fn names_are_stable() {
-        assert_eq!(Severity::Warn.as_str(), "warn");
-        assert_eq!(CheckId::RecurringVanish.as_str(), "recurring-vanish");
-        assert_eq!(CheckId::HashKey.as_str(), "hash-key");
-        assert_eq!(CheckId::SourceLeftover.as_str(), "source-leftover");
-        assert!(Severity::Error > Severity::Warn && Severity::Warn > Severity::Ok);
-    }
-
     /// A discovery that fails is an `error` check with its code; the checks
     /// that need the store only still run, and `--auth` says why nothing
     /// was queried.
@@ -957,5 +948,11 @@ mod tests {
             login.message
         );
         assert_eq!(doctor.count(Severity::Error), 1);
+
+        assert_eq!(Severity::Warn.as_str(), "warn");
+        assert_eq!(CheckId::RecurringVanish.as_str(), "recurring-vanish");
+        assert_eq!(CheckId::HashKey.as_str(), "hash-key");
+        assert_eq!(CheckId::SourceLeftover.as_str(), "source-leftover");
+        assert!(Severity::Error > Severity::Warn && Severity::Warn > Severity::Ok);
     }
 }

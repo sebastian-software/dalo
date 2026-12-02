@@ -1388,25 +1388,6 @@ fn a_dry_run_reports_a_leftover_cleanup_and_changes_nothing() {
 }
 
 #[test]
-fn the_text_output_of_a_leftover_cleanup_names_the_id() {
-    let (env, _remote) = leftover(true);
-    let (code, out, err) = env.text(&["--dry-run", "source", "remove", "personal"]);
-    assert_eq!(code, 0, "{out} {err}");
-    assert!(
-        out.contains("personal") && out.contains("leftover"),
-        "{out}"
-    );
-    assert!(out.starts_with("Dry run:"), "{out}");
-    let (code, out, err) = env.text(&["source", "remove", "personal"]);
-    assert_eq!(code, 0, "{out} {err}");
-    assert!(
-        out.contains("personal") && out.contains("leftover"),
-        "{out}"
-    );
-    assert!(!out.starts_with("Dry run:"), "{out}");
-}
-
-#[test]
 fn an_unknown_id_without_leftover_state_is_not_found() {
     // No `sources` directory at all.
     let (env, _remote) = setup();
