@@ -71,6 +71,41 @@ option; a previous preview does not bind the subsequent candidate. Report these
 limits when the task requires review of a fixed revision before application;
 do not substitute raw Git pulls or edits to Dalo's state files.
 
+## Whole-setup updates
+
+Treat “update everything” as a request to update existing Dalo-managed skills
+and MCP servers in the selected store. A request limited to skills or to MCP
+stays within that area. Keep the same scope flags for both sets of commands.
+Check whether the installed CLI supports `dalo mcp`. Where it does, inspect
+`dalo mcp status --all-targets --json` and `dalo mcp source list --json` in
+that scope. A `store-not-initialized` result means there is no MCP setup to
+update. Report it and continue the skill update. A different failure needs
+diagnosis. Leave unrelated stores, unmanaged entries, and logins alone.
+
+For a check-only request, preview the available updates without advancing
+pins or syncing client files. For an update request, use this order:
+
+1. Update skills and team sources according to the rules above. MCP definitions
+   inherited from team sources follow the resulting Dalo checkout commit. An
+   inherited MCP source does not need a separate Git fetch. Report any team
+   source that could not advance.
+2. Where an existing selection uses a standalone MCP Git source, use
+   `dalo mcp source refresh <id> --dry-run --json` to review the available
+   update. It can fetch upstream data. Apply the ordinary refresh within the
+   requested scope after following the `dalo-mcp` review flow. Local directory
+   sources are read in place. A rewrite or a new trust decision requires
+   explicit authorization.
+3. Preview `dalo mcp sync --all-targets --dry-run --json` after the source
+   updates. For a request to apply updates, run the real MCP sync for eligible
+   selections and verify with `dalo mcp status --all-targets --json`. Report changed Git definitions that still need review and approval.
+   Report held or failed entries and the affected targets. Use an explicit
+   target filter when the user requested fewer targets.
+
+An update request does not grant new MCP approvals, accept audit findings, take over drifted
+entries, change selections, or authorize login. MCP launcher packages and
+remote services have their own update cycles. Report the definitions and
+client entries Dalo checked or applied.
+
 ## Agent-run updates
 
 Use the agent or host's automation facility when the user requests recurring
