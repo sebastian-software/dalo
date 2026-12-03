@@ -12,11 +12,16 @@
 //! | Mode | Entry operations | Rules |
 //! | --- | --- | --- |
 //! | [`RuleMode::Write`] | add, update, unchanged, vanished, remove, orphaned | written or kept; an owned rule no longer wanted is removed |
-//! | [`RuleMode::Waiting`] | collision, identical-collision, blocked | owned rules kept, a lost `deny` / `ask` re-added, everything else `waiting` |
-//! | [`RuleMode::Frozen`] | drift, held, unsupported, location-changed | owned rules kept, a lost `deny` / `ask` re-added, everything else `frozen` |
+//! | [`RuleMode::Waiting`] | collision, identical-collision, blocked | owned rules kept, an owned `allow` no longer wanted removed, a lost `deny` / `ask` re-added, everything else `waiting` |
+//! | [`RuleMode::Frozen`] | drift, held, unsupported, location-changed | owned rules kept, an owned `allow` no longer wanted removed, a lost `deny` / `ask` re-added, everything else `frozen` |
 //!
 //! The managed-rule table: a lost owned `deny` / `ask` (removed, or moved
-//! to another array) is re-added in every mode (fail closed); a lost owned
+//! to another array) is re-added in every mode (fail closed); an owned
+//! `allow` the policy no longer wants (its server revoked, deselected,
+//! removed, or the tool dropped from the policy) is removed in every mode,
+//! also while the entry itself is frozen or waiting (fail closed: a
+//! hand-edited entry is preserved, but dalo mcp never keeps granting a tool
+//! it no longer approves; a held server's rules count as wanted); a lost owned
 //! `allow` is per-rule drift, re-added only under `--take-over <server>`; a
 //! hand-made duplicate is present, so no drift; an identical manual rule is
 //! a rule-level collision, left unowned and adopted without a write only
@@ -36,10 +41,12 @@ use crate::mcp::adapter::claude::RuleArray;
 pub(super) enum RuleMode {
     /// The rules are written or kept.
     Write,
-    /// Frozen: only a lost owned `deny` / `ask` is re-added.
+    /// Frozen: only a lost owned `deny` / `ask` is re-added and an owned
+    /// `allow` no longer wanted is removed.
     Frozen,
     /// Waiting for `--take-over` or for the cause of a block to be fixed:
-    /// only a lost owned `deny` / `ask` is re-added.
+    /// only a lost owned `deny` / `ask` is re-added and an owned `allow` no
+    /// longer wanted is removed.
     Waiting,
 }
 
@@ -189,6 +196,11 @@ pub(super) fn plan_rules(input: &RuleInput<'_>) -> Vec<PlannedRule> {
                 (true, true, true, _) => fixed(Keep, RuleOutcome::Unchanged),
                 // Removed from the policy (or its server is gone).
                 (true, false, _, None) => act(Remove, RuleAction::Remove),
+                // An owned `allow` no longer wanted is removed in every mode
+                // (fail closed), even while the entry is frozen or waiting.
+                (true, false, _, Some(_)) if array == RuleArray::Allow => {
+                    act(Remove, RuleAction::Remove)
+                }
                 (true, false, true, Some(outcome)) => fixed(Remove, outcome),
                 // A lost owned `deny` / `ask` is always re-added.
                 (true, _, false, _) if array != RuleArray::Allow => act(ReAdd, RuleAction::Add),

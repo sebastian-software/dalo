@@ -161,7 +161,9 @@ before the sync is applied. An `allow` means Claude Code calls that tool without
   dalo mcp does not show.
 - The outcomes `frozen` and `waiting`: the rules follow their entry (drift, held, unsupported,
   location changed, collision, blocked); resolve the entry first. A lost `deny` or `ask` is still
-  re-added.
+  re-added, and an owned `allow` the policy no longer wants (server revoked, deselected or
+  removed, or the tool dropped from `tool_policy`) is still removed with the change `remove`; the
+  hand-edited entry itself stays.
 - `widening` (on a Codex or a Claude Code entry): the policy reaches a harness or target for the
   first time while the definition is unchanged, for example after `select` or a new target. It
   needs no new approval; name `widening.harness` and `widening.target` in the preview.

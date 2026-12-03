@@ -293,6 +293,30 @@ fn frozen_and_waiting_keep_owned_rules_and_re_add_only_a_lost_deny_or_ask() {
 }
 
 #[test]
+fn frozen_and_waiting_remove_an_owned_allow_that_is_no_longer_wanted() {
+    // A revoked or deselected server whose entry was hand-edited (drift) or
+    // waits on a collision: nothing is wanted any more.
+    let none = desired(&[]);
+    let own = owned(&[(Allow, READ), (Allow, "mcp__gh__gone"), (Deny, DELETE)]);
+    for (mode, outcome) in [
+        (RuleMode::Frozen, RuleOutcome::Frozen),
+        (RuleMode::Waiting, RuleOutcome::Waiting),
+    ] {
+        let rules = plan(Some(&none), &own, &[(Allow, READ), (Deny, DELETE)], mode, false);
+        expect(
+            &rules,
+            &[
+                (Allow, "mcp__gh__gone", Remove, RuleAction::Remove, PLANNED),
+                (Allow, READ, Remove, RuleAction::Remove, PLANNED),
+                (Deny, DELETE, Remove, RuleAction::None, outcome),
+            ],
+        );
+        // The removal tightens: it runs before the entry step.
+        assert!(rules.iter().filter(|rule| rule.array == Allow).all(PlannedRule::tightening));
+    }
+}
+
+#[test]
 fn a_lost_entry_removes_its_owned_allow_and_skips_new_allows() {
     let want = desired(&[(READ, Allow), ("mcp__gh__list", Allow), (DELETE, Deny)]);
     let own = owned(&[(Allow, READ), (Deny, DELETE)]);
