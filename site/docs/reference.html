@@ -2081,7 +2081,7 @@ and binary paths are created lazily, not by <code>dalo init</code>:</p>
 </tr>
 <tr>
 <td><code>destination-locks/</code></td>
-<td>A native settings write (hook sidecar, or a Claude permission rule from <code>dalo mcp sync</code> in the MCP store) needs a destination lock and <code>XDG_RUNTIME_DIR</code> is not a private directory of the current user; with one, the locks live in <code>$XDG_RUNTIME_DIR/dalo/destination-locks/</code> and every store shares them. The directory must be a real directory owned by the current user with mode 0700; anything else blocks the write.</td>
+<td>A native settings write (hook sidecar, or a Claude permission rule from <code>dalo mcp sync</code> in the MCP store) needs a destination lock while neither <code>XDG_RUNTIME_DIR</code> nor <code>XDG_CACHE_HOME</code>/<code>HOME</code> is usable. Normally the locks live in <code>$XDG_RUNTIME_DIR/dalo/destination-locks/</code> when that is a private directory of the current user, otherwise in <code>${XDG_CACHE_HOME:-~/.cache}/dalo/destination-locks/</code>, and every store shares them. The directory must be a real directory owned by the current user with mode 0700; anything else blocks the write.</td>
 </tr>
 <tr>
 <td><code>binaries/&lt;sha256&gt;/&lt;id&gt;</code></td>
