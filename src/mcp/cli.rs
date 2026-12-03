@@ -76,7 +76,7 @@ pub struct Cli {
     /// Explicitly include every registered target, including compatibility roots.
     #[arg(long, global = true)]
     pub all_targets: bool,
-    /// Store directory. Overrides `DALO_MCP_STORE` and the default `~/.dalo/mcp`.
+    /// Store directory. Overrides the default `~/.dalo/mcp`.
     #[arg(long, global = true, value_name = "PATH")]
     pub store: Option<PathBuf>,
     /// Print one JSON document on stdout; warnings stay on stderr.
@@ -1312,7 +1312,6 @@ mod tests {
             fs::create_dir_all(&work).unwrap();
             let env = Environment {
                 home: Some(OsString::from(&home)),
-                store: Some(OsString::from(temp.path().join("store"))),
                 cwd: Some(work),
                 ..Environment::default()
             };
@@ -1320,8 +1319,14 @@ mod tests {
         }
 
         fn run(&self, args: &[&str]) -> (u8, String, String) {
-            let cli = Cli::try_parse_from(std::iter::once("dalo-mcp").chain(args.iter().copied()))
-                .unwrap();
+            let store = self.temp.path().join("store");
+            let store = store.to_str().unwrap();
+            let cli = Cli::try_parse_from(
+                ["dalo-mcp", "--store", store]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+            .unwrap();
             let mut out = Vec::new();
             let mut err = Vec::new();
             let code = execute(&cli, &self.env, &mut out, &mut err);

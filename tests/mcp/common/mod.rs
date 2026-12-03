@@ -2,7 +2,7 @@
 //!
 //! Every command runs with an otherwise empty environment: `HOME`,
 //! `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the `XDG_*` directories point into
-//! a fresh temporary directory, `DALO_MCP_STORE` is unset and the current
+//! a fresh temporary directory, `DALO_STORE` is unset and the current
 //! directory is inside the temporary directory. No test touches the real `~/.dalo-mcp` or real harness
 //! configuration.
 //!
@@ -274,7 +274,7 @@ impl TestEnv {
         self.root().join("work")
     }
 
-    /// A `dalo-mcp` command with the isolated environment and no `DALO_MCP_STORE`.
+    /// A `dalo mcp` command with the isolated environment and no `DALO_STORE`.
     ///
     /// The environment starts empty, so no variable of the developer's shell
     /// (such as a `GITHUB_TOKEN` a test expects to be unset) reaches dalo-mcp.
@@ -302,7 +302,6 @@ impl TestEnv {
             .env("XDG_STATE_HOME", self.root().join("xdg/state"))
             .env("XDG_CACHE_HOME", self.root().join("xdg/cache"))
             .env("XDG_RUNTIME_DIR", self.root().join("xdg"))
-            .env_remove("DALO_MCP_STORE")
             .env_remove("MCP_CLIENT_SECRET")
             .current_dir(self.work());
         if self.claude_config_dir {

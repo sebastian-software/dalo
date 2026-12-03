@@ -110,8 +110,6 @@ impl std::fmt::Display for StoreWarning {
 pub struct Environment {
     /// `HOME`.
     pub home: Option<OsString>,
-    /// `DALO_MCP_STORE`.
-    pub store: Option<OsString>,
     /// The current directory.
     pub cwd: Option<PathBuf>,
     /// `CODEX_HOME`.
@@ -132,7 +130,6 @@ impl Environment {
     pub fn from_process() -> Self {
         Self {
             home: std::env::var_os("HOME"),
-            store: std::env::var_os("DALO_MCP_STORE"),
             cwd: std::env::current_dir().ok(),
             codex_home: std::env::var_os("CODEX_HOME"),
             path: std::env::var_os("PATH"),
@@ -250,8 +247,9 @@ impl Environment {
         Ok(normalize(&absolute))
     }
 
-    /// Resolves the store root: `--store`, then `DALO_MCP_STORE` (an empty
-    /// value counts as unset), then `$HOME/.dalo/mcp`.
+    /// Resolves the store root: `--store`, then `$HOME/.dalo/mcp`. The
+    /// `dalo` binary always passes the reserved `mcp/` subtree of the
+    /// resolved parent store as `--store`.
     ///
     /// # Errors
     ///
@@ -260,9 +258,6 @@ impl Environment {
     pub fn store_root(&self, flag: Option<&Path>) -> Result<PathBuf> {
         if let Some(flag) = flag {
             return self.absolute(flag);
-        }
-        if let Some(store) = self.store.as_ref().filter(|store| !store.is_empty()) {
-            return self.absolute(Path::new(store));
         }
         Ok(self.home()?.join(".dalo/mcp"))
     }
@@ -916,10 +911,9 @@ fn check_store_directory(paths: &StorePaths) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn env(home: Option<&str>, store: Option<&str>) -> Environment {
+    fn env(home: Option<&str>) -> Environment {
         Environment {
             home: home.map(OsString::from),
-            store: store.map(OsString::from),
             cwd: Some(PathBuf::from("/work")),
             ..Environment::default()
         }
@@ -927,7 +921,7 @@ mod tests {
 
     #[test]
     fn codex_home_resolution() {
-        let mut e = env(Some("/home/u"), None);
+        let mut e = env(Some("/home/u"));
         assert_eq!(e.codex_home().unwrap(), PathBuf::from("/home/u/.codex"));
         e.codex_home = Some(OsString::new());
         assert_eq!(e.codex_home().unwrap(), PathBuf::from("/home/u/.codex"));
@@ -935,10 +929,7 @@ mod tests {
         assert_eq!(e.codex_home().unwrap(), PathBuf::from("/work/rel/codex"));
         e.codex_home = Some(OsString::from("/abs/codex"));
         assert_eq!(e.codex_home().unwrap(), PathBuf::from("/abs/codex"));
-        assert!(matches!(
-            env(None, None).codex_home(),
-            Err(Error::HomeUnset)
-        ));
+        assert!(matches!(env(None).codex_home(), Err(Error::HomeUnset)));
     }
 
     #[test]
@@ -1031,37 +1022,32 @@ mod tests {
 
     #[test]
     fn store_root_precedence() {
-        let all = env(Some("/home/u"), Some("/env/store"));
+        let all = env(Some("/home/u"));
         assert_eq!(
             all.store_root(Some(Path::new("/flag"))).unwrap(),
             PathBuf::from("/flag")
         );
-        assert_eq!(all.store_root(None).unwrap(), PathBuf::from("/env/store"));
-        let empty_store = env(Some("/home/u"), Some(""));
         assert_eq!(
-            empty_store.store_root(None).unwrap(),
+            all.store_root(None).unwrap(),
             PathBuf::from("/home/u/.dalo/mcp")
         );
+        assert!(matches!(env(None).store_root(None), Err(Error::HomeUnset)));
         assert!(matches!(
-            env(None, None).store_root(None),
-            Err(Error::HomeUnset)
-        ));
-        assert!(matches!(
-            env(Some(""), Some("")).store_root(None),
+            env(Some("")).store_root(None),
             Err(Error::HomeUnset)
         ));
         // An explicit store does not need HOME.
         assert_eq!(
-            env(None, Some("/env/store")).store_root(None).unwrap(),
-            PathBuf::from("/env/store")
+            env(None).store_root(Some(Path::new("/flag"))).unwrap(),
+            PathBuf::from("/flag")
         );
     }
 
     #[test]
     fn tilde_and_relative_paths() {
-        let e = env(Some("/home/u"), Some("~/stores/d"));
+        let e = env(Some("/home/u"));
         assert_eq!(
-            e.store_root(None).unwrap(),
+            e.store_root(Some(Path::new("~/stores/d"))).unwrap(),
             PathBuf::from("/home/u/stores/d")
         );
         assert_eq!(
@@ -1073,12 +1059,12 @@ mod tests {
             PathBuf::from("/work/b")
         );
         assert!(matches!(
-            env(None, None).absolute(Path::new("~/x")),
+            env(None).absolute(Path::new("~/x")),
             Err(Error::HomeUnset)
         ));
         let no_cwd = Environment {
             cwd: None,
-            ..env(None, None)
+            ..env(None)
         };
         assert!(matches!(
             no_cwd.absolute(Path::new("rel")),

@@ -767,7 +767,6 @@ mod tests {
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let mut env = Environment {
             home: Some(root.join("home").into_os_string()),
-            store: None,
             cwd: Some(root.clone()),
             codex_home: None,
             path: Some(bin.into_os_string()),
