@@ -1,6 +1,0 @@
-name = "pipx-run"
-
-[transport]
-type = "stdio"
-command = "pipx"
-args = ["run", "--spec", "mcp-proxy==0.8.0", "mcp-proxy"]

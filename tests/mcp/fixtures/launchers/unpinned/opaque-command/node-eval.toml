@@ -1,6 +1,0 @@
-name = "node-eval"
-
-[transport]
-type = "stdio"
-command = "node"
-args = ["--eval", "require('./server')"]

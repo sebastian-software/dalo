@@ -1,6 +1,0 @@
-name = "python-c"
-
-[transport]
-type = "stdio"
-command = "python3"
-args = ["-c", "import runpy; runpy.run_module('server')"]

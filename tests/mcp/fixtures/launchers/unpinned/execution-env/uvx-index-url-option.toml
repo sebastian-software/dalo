@@ -1,6 +1,0 @@
-name = "uvx-index-url-option"
-
-[transport]
-type = "stdio"
-command = "uvx"
-args = ["--index-url", "https://index.example.test/simple", "pkg==1.2.3"]

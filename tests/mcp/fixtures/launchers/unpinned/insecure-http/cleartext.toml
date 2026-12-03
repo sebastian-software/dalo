@@ -1,7 +1,0 @@
-name = "cleartext"
-[transport]
-type = "http"
-url = "http://homeassistant:8123/mcp"
-allow_insecure_http = true
-[auth]
-type = "none"

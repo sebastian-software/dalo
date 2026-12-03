@@ -1,9 +1,0 @@
-name = "env-forward-node-options"
-
-[transport]
-type = "stdio"
-command = "npx"
-args = ["-y", "pkg@1.2.3"]
-
-[env]
-NODE_OPTIONS = { forward = true }

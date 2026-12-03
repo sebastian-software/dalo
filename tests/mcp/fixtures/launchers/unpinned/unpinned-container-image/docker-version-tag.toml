@@ -1,6 +1,0 @@
-name = "docker-version-tag"
-
-[transport]
-type = "stdio"
-command = "docker"
-args = ["run", "-i", "--rm", "ghcr.io/github/github-mcp-server:0.4.0"]

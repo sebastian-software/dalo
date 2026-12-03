@@ -1,6 +1,3 @@
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use super::*;
 use crate::mcp::definition::parse_definition;
 
@@ -263,105 +260,324 @@ fn https_definitions_have_no_transport_finding() {
     assert!(audit(&http).is_empty());
 }
 
-fn fixtures(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = fs::read_dir(dir)
-        .unwrap_or_else(|_| panic!("fixture dir {}", dir.display()))
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    files.sort();
-    files
-}
+/// The launcher fixtures: the expected rule (empty for a pinned launcher),
+/// the command and its arguments.
+#[rustfmt::skip]
+const LAUNCHERS: &[(&str, &str, &[&str])] = &[
+    ("", "bun", &["x", "mcp-server@1.2.3"]),
+    ("", "bunx", &["mcp-server@1.2.3+build.5"]),
+    ("", "corepack", &["pnpm@9.1.0", "dlx", "pkg@1.2.3"]),
+    ("", "docker", &["run", "-it", "--rm", "--publish=127.0.0.1:3000:3000", "mcp/fetch:1.2@sha256:3c5e1b7d9f0a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e"]),
+    ("", "docker", &["container", "run", "-i", "mcp/fetch@sha256:3c5e1b7d9f0a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e"]),
+    ("", "docker", &["run", "-i", "--rm", "-e", "GITHUB_TOKEN", "ghcr.io/github/github-mcp-server:0.4.0@sha256:3c5e1b7d9f0a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e"]),
+    ("", "env", &["--", "LANG=C", "npx", "-y", "pkg@1.2.3"]),
+    ("", "env", &["NODE_ENV=production", "npx", "-y", "mcp-server@1.2.3"]),
+    ("", "npx", &["./packages/mcp-server"]),
+    ("", "node", &["./server.js"]),
+    ("", "nerdctl", &["container", "run", "-i", "--rm", "mcp/fetch:1.2@sha256:3c5e1b7d9f0a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e"]),
+    ("", "nerdctl", &["run", "-i", "mcp/fetch:2025-04-07@sha256:3c5e1b7d9f0a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e"]),
+    ("", "npm", &["exec", "--yes", "mcp-server@1.2.3"]),
+    ("", "npx", &["github:org/mcp-server#4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39"]),
+    ("", "npm", &["x", "mcp-server@1.0.0-beta.2"]),
+    ("", "npx", &["--yes", "--package=mcp-remote@0.1.29", "mcp-remote", "https://mcp.example.test"]),
+    ("", "npx", &["-y", "@modelcontextprotocol/server-github@2025.4.8"]),
+    ("", "uvx", &["--from", "git+https://github.com/org/mcp-server@4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39", "mcp-server"]),
+    ("", "pipx", &["run", "--spec", "mcp-proxy==0.8.0", "mcp-proxy"]),
+    ("", "pnpm", &["dlx", "mcp-server@1.2.3"]),
+    ("", "pnpx", &["mcp-server@1.2.3"]),
+    ("", "podman", &["container", "run", "-i", "--rm", "mcp/fetch:1.2@sha256:3c5e1b7d9f0a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e"]),
+    ("", "podman", &["run", "-i", "--rm", "localhost:5000/mcp/fetch:1.2@sha256:3c5e1b7d9f0a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e"]),
+    ("", "timeout", &["--signal=KILL", "30", "npx", "-y", "pkg@1.2.3"]),
+    ("", "uv", &["tool", "run", "--python", "3.12", "mcp-server-fetch===2025.4.7"]),
+    ("", "uvx", &["mcp-server-time@0.6.2"]),
+    ("", "uvx", &["--from", "mcp-server-git==0.6.2", "mcp-server-git"]),
+    ("", "uvx", &["--with", "dep==1.0,rich[cli]==2.0", "tool==1.0"]),
+    ("", "uvx", &["mcp-server-fetch==2025.4.7"]),
+    ("", "yarn", &["dlx", "-p", "mcp-server@1.2.3", "mcp-server"]),
+    ("execution-env", "env", &["--", "LD_PRELOAD=/tmp/hook.so", "npx", "-y", "pkg@1.2.3"]),
+    ("execution-env", "env", &["NODE_OPTIONS=--require=./hook.js", "npx", "-y", "pkg@1.2.3"]),
+    ("execution-env", "npx", &["-y", "--registry=https://registry.example.test", "pkg@1.2.3"]),
+    ("execution-env", "uvx", &["--index-url", "https://index.example.test/simple", "pkg==1.2.3"]),
+    ("opaque-command", "/bin/bash", &["-lc", "exec mcp-server"]),
+    ("opaque-command", "bash", &["-o", "pipefail", "-c", "npx evil"]),
+    ("opaque-command", "bash", &["+x", "-c", "npx evil"]),
+    ("opaque-command", "bash", &["--rcfile", "rc", "-c", "npx evil"]),
+    ("opaque-command", "bash", &["--frobnicate", "value", "-c", "mcp-server"]),
+    ("opaque-command", "dash", &["-c", "npx evil"]),
+    ("opaque-command", "deno", &["eval", "import './server.ts'"]),
+    ("opaque-command", "env", &["FOO=1", "env", "npx", "mcp-server@1.2.3"]),
+    ("opaque-command", "/usr/bin/env", &["-i", "LANG=C", "sh", "-c", "mcp-server"]),
+    ("opaque-command", "env", &["-S", "npx mcp-server"]),
+    ("opaque-command", "env", &["--frobnicate", "npx", "pkg@1.0.0"]),
+    ("opaque-command", "fish", &["--command=npx evil"]),
+    ("opaque-command", "ksh", &["-c", "npx evil"]),
+    ("opaque-command", "mksh", &["-c", "npx evil"]),
+    ("opaque-command", "node", &["--eval", "require('./server')"]),
+    ("opaque-command", "npx", &["-c", "mcp-server --stdio"]),
+    ("opaque-command", "python3", &["-c", "import runpy; runpy.run_module('server')"]),
+    ("opaque-command", "sh", &["-c", "npx -y mcp-server@1.2.3"]),
+    ("opaque-command", "timeout", &["5", "env", "npx", "pkg@1.0.0"]),
+    ("opaque-command", "zsh", &["-c", "mcp-server"]),
+    ("opaque-command", "zsh", &["--emulate", "sh", "-c", "mcp-server"]),
+    ("unparsed-launcher", "docker", &["run", "-dp", "127.0.0.1:3000:3000", "evil"]),
+    ("unparsed-launcher", "docker", &["run", "-ip", "127.0.0.1:3000:3000", "evil"]),
+    ("unparsed-launcher", "docker", &["run", "--frobnicate", "x:1", "evil"]),
+    ("unparsed-launcher", "npm", &["--frobnicate", "x", "exec", "evil"]),
+    ("unparsed-launcher", "npx", &["--frobnicate", "x@1.0.0", "evil"]),
+    ("unparsed-launcher", "uvx", &["-qp", "3.12", "evil"]),
+    ("unpinned-container-image", "docker", &["run", "--blkio-weight-device", "/dev/sda:200", "evil"]),
+    ("unpinned-container-image", "docker", &["container", "run", "-i", "mcp/fetch"]),
+    ("unpinned-container-image", "docker", &["run", "--device-read-bps", "/dev/sda:1mb", "evil"]),
+    ("unpinned-container-image", "docker", &["run", "-i", "mcp/fetch:latest"]),
+    ("unpinned-container-image", "docker", &["run", "localhost:5000/mcp/fetch"]),
+    ("unpinned-container-image", "docker", &["run", "-i", "--rm", "-e", "GITHUB_TOKEN", "ghcr.io/github/github-mcp-server"]),
+    ("unpinned-container-image", "docker", &["run", "-i", "--rm", "ghcr.io/github/github-mcp-server:0.4.0"]),
+    ("unpinned-container-image", "nerdctl", &["container", "run", "-i", "evil"]),
+    ("unpinned-container-image", "nerdctl", &["run", "-i", "mcp/fetch:latest"]),
+    ("unpinned-container-image", "podman", &["container", "run", "-i", "evil"]),
+    ("unpinned-container-image", "podman", &["run", "-i", "--rm", "mcp/fetch"]),
+    ("unpinned-container-image", "podman", &["run", "--uidmap", "0:1:1", "evil"]),
+    ("unpinned-npm-package", "bun", &["x", "mcp-server@>=1.0.0"]),
+    ("unpinned-npm-package", "bunx", &["@scope/mcp-server"]),
+    ("unpinned-npm-package", "corepack", &["pnpm@9.1.0", "dlx", "evil"]),
+    ("unpinned-npm-package", "env", &["-P", "/opt/bin", "npx", "evil"]),
+    ("unpinned-npm-package", "env", &["--", "LANG=C", "npx", "-y", "evil"]),
+    ("unpinned-npm-package", "env", &["-iu", "X", "npx", "evil"]),
+    ("unpinned-npm-package", "nice", &["-n", "5", "npx", "evil"]),
+    ("unpinned-npm-package", "nohup", &["npx", "evil"]),
+    ("unpinned-npm-package", "npm", &["exec", "--", "mcp-server@next"]),
+    ("unpinned-npm-package", "npm", &["x", "mcp-server@~1.2"]),
+    ("unpinned-npm-package", "npx", &["mcp-server@latest"]),
+    ("unpinned-npm-package", "npx", &["mcp-server@1"]),
+    ("unpinned-npm-package", "npx", &["--package=mcp-remote", "mcp-remote"]),
+    ("unpinned-npm-package", "npx", &["mcp-server@^1.2.3"]),
+    ("unpinned-npm-package", "npx", &["--tag", "x@1.0.0", "evil"]),
+    ("unpinned-npm-package", "npx", &["-y", "@modelcontextprotocol/server-github"]),
+    ("unpinned-npm-package", "pnpm", &["dlx", "mcp-server"]),
+    ("unpinned-npm-package", "pnpx", &["mcp-server@1.2"]),
+    ("unpinned-npm-package", "setsid", &["-f", "npx", "evil"]),
+    ("unpinned-npm-package", "stdbuf", &["-o", "L", "npx", "evil"]),
+    ("unpinned-npm-package", "timeout", &["-k", "5", "30", "npx", "evil"]),
+    ("unpinned-npm-package", "yarn", &["dlx", "mcp-server"]),
+    ("unpinned-python-package", "pipx", &["run", "mcp-proxy"]),
+    ("unpinned-python-package", "pipx", &["run", "--spec", "mcp-proxy==0.8.*", "mcp-proxy"]),
+    ("unpinned-python-package", "uv", &["tool", "run", "mcp-server-fetch~=2025.4"]),
+    ("unpinned-python-package", "uvx", &["--exclude-newer-package", "x=2024-01-01", "evil"]),
+    ("unpinned-python-package", "uvx", &["--from", "evil,dep==1.0", "tool"]),
+    ("unpinned-python-package", "uvx", &["--from", "mcp-server-git>=0.6", "mcp-server-git"]),
+    ("unpinned-python-package", "uvx", &["mcp-server-time@latest"]),
+    ("unpinned-python-package", "uvx", &["--no-build-package", "x==1.0", "evil"]),
+    ("unpinned-python-package", "uvx", &["--with", "evil,dep==1.0", "tool==1.0"]),
+    ("unpinned-python-package", "uvx", &["--with", "extra-plugin", "mcp-server-fetch==2025.4.7"]),
+    ("unpinned-python-package", "uvx", &["mcp-server-fetch"]),
+    ("unpinned-vcs-spec", "npx", &["git+https://github.com/org/mcp-server.git#main"]),
+    ("unpinned-vcs-spec", "npx", &["github:org/mcp-server"]),
+    ("unpinned-vcs-spec", "npx", &["org/mcp-server"]),
+    ("unpinned-vcs-spec", "npx", &["https://registry.example.test/pkg.tgz@4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39"]),
+    ("unpinned-vcs-spec", "npx", &["https://registry.example.test/mcp-server-1.2.3.tgz"]),
+    ("unpinned-vcs-spec", "uvx", &["--from", "https://files.example.test/pkg-1.0.tar.gz@4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39", "pkg"]),
+    ("unpinned-vcs-spec", "uvx", &["--from", "git+https://github.com/org/mcp-server", "mcp-server"]),
+    ("unpinned-vcs-spec", "pipx", &["run", "--spec", "git+https://github.com/org/mcp-server@v1.2.3", "mcp-server"]),
+];
 
-fn audit_fixture(path: &Path) -> Vec<Finding> {
-    let stem = path.file_stem().unwrap().to_str().unwrap();
-    let text = fs::read_to_string(path).unwrap();
-    let definition = parse_definition(&text, stem)
-        .unwrap_or_else(|error| panic!("{} does not parse: {error:?}", path.display()));
-    audit(&definition)
-}
+/// The launcher fixtures that need more than a stdio command: the expected
+/// rule and the definition after its `name`.
+const LAUNCHER_DEFINITIONS: &[(&str, &str)] = &[
+    (
+        "",
+        r#"[transport]
+type = "stdio"
+command = "npx"
+args = ["-y", "pkg@1.2.3"]
 
-/// Every pinned fixture passes; every unpinned fixture in
-/// `unpinned/<rule>/` has a finding of exactly that rule; every rule has
-/// fixtures.
-#[test]
-fn launcher_fixtures() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mcp/fixtures/launchers");
-    let pinned = fixtures(&root.join("pinned"));
-    assert!(pinned.len() >= 15);
-    for path in pinned {
-        assert_eq!(audit_fixture(&path), [], "{}", path.display());
-    }
-    let mut seen = Vec::new();
-    for dir in fixtures(&root.join("unpinned")) {
-        let rule = dir.file_name().unwrap().to_str().unwrap().to_owned();
-        let files = fixtures(&dir);
-        assert!(!files.is_empty(), "{rule}");
-        for path in files {
-            let found: Vec<&str> = audit_fixture(&path)
-                .iter()
-                .map(|finding| finding.rule.as_str())
-                .collect();
-            assert_eq!(found, [rule.as_str()], "{}", path.display());
-        }
-        seen.push(rule);
-    }
-    let mut expected: Vec<String> = AuditRule::ALL
+[env]
+NODE_OPTIONS = { forward = true }
+"#,
+    ),
+    (
+        "",
+        r#"[transport]
+type = "stdio"
+command = "npx"
+args = ["-y", "pkg@1.2.3"]
+
+[env]
+LOG_LEVEL = { value = "debug" }
+"#,
+    ),
+    (
+        "execution-env",
+        r#"[transport]
+type = "stdio"
+command = "npx"
+args = ["-y", "pkg@1.2.3"]
+
+[env]
+DYLD_INSERT_LIBRARIES = { value = "/opt/hook.dylib" }
+"#,
+    ),
+    (
+        "execution-env",
+        r#"[transport]
+type = "stdio"
+command = "npx"
+args = ["-y", "pkg@1.2.3"]
+
+[env]
+LD_PRELOAD = { value = "/opt/hook.so" }
+"#,
+    ),
+    (
+        "execution-env",
+        r#"[transport]
+type = "stdio"
+command = "npx"
+args = ["-y", "pkg@1.2.3"]
+
+[env]
+NODE_OPTIONS = { value = "--require ./hook.js" }
+"#,
+    ),
+    (
+        "execution-env",
+        r#"[transport]
+type = "stdio"
+command = "npx"
+args = ["-y", "pkg@1.2.3"]
+
+[env]
+npm_config_registry = { value = "https://registry.example.test" }
+"#,
+    ),
+    (
+        "execution-env",
+        r#"[transport]
+type = "stdio"
+command = "uvx"
+args = ["pkg==1.0"]
+
+[env]
+PIP_EXTRA_INDEX_URL = { value = "https://index.example.test/simple" }
+"#,
+    ),
+    (
+        "execution-env",
+        r#"[transport]
+type = "stdio"
+command = "uvx"
+args = ["pkg==1.0"]
+
+[env]
+PYTHONPATH = { value = "/opt/hook" }
+"#,
+    ),
+    (
+        "execution-env",
+        r#"[transport]
+type = "stdio"
+command = "uvx"
+args = ["pkg==1.0"]
+
+[env]
+UV_INDEX_URL = { value = "https://index.example.test/simple" }
+"#,
+    ),
+    (
+        "insecure-http",
+        r#"[transport]
+type = "http"
+url = "http://homeassistant:8123/mcp"
+allow_insecure_http = true
+[auth]
+type = "none"
+"#,
+    ),
+];
+
+/// Every launcher fixture as `(expected rule, definition)`.
+fn launcher_fixtures() -> Vec<(&'static str, Definition)> {
+    let stdio = LAUNCHERS.iter().map(|(rule, command, list)| {
+        let text = format!(
+            "[transport]\ntype = \"stdio\"\ncommand = {}\nargs = {}\n",
+            serde_json::to_string(command).unwrap(),
+            serde_json::to_string(list).unwrap()
+        );
+        (*rule, text)
+    });
+    let other = LAUNCHER_DEFINITIONS
         .iter()
-        .map(|rule| rule.as_str().to_owned())
-        .collect();
-    expected.sort();
+        .map(|(rule, text)| (*rule, (*text).to_owned()));
+    stdio
+        .chain(other)
+        .map(|(rule, text)| {
+            let definition = parse_definition(&format!("name = \"f\"\n{text}"), "f")
+                .unwrap_or_else(|error| panic!("{text} does not parse: {error:?}"));
+            (rule, definition)
+        })
+        .collect()
+}
+
+/// Every pinned fixture passes; every unpinned fixture has a finding of
+/// exactly its rule; every rule has fixtures.
+#[test]
+fn launcher_fixtures_match_their_rule() {
+    let fixtures = launcher_fixtures();
+    assert!(fixtures.iter().filter(|(rule, _)| rule.is_empty()).count() >= 15);
+    let mut seen = Vec::new();
+    for (rule, definition) in &fixtures {
+        let found: Vec<&str> = audit(definition)
+            .iter()
+            .map(|finding| finding.rule.as_str())
+            .collect();
+        if rule.is_empty() {
+            assert_eq!(found, [] as [&str; 0], "{definition:?}");
+        } else {
+            assert_eq!(found, [*rule], "{definition:?}");
+            seen.push(*rule);
+        }
+    }
+    seen.sort_unstable();
+    seen.dedup();
+    let mut expected: Vec<&str> = AuditRule::ALL.iter().map(|rule| rule.as_str()).collect();
+    expected.sort_unstable();
     assert_eq!(seen, expected);
 }
 
 /// Every runner of the table has a pinned and an unpinned fixture.
 #[test]
 fn every_runner_has_fixtures() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mcp/fixtures/launchers");
-    let launchers = |dir: &Path, pinned: bool| -> Vec<String> {
-        let paths = if pinned {
-            fixtures(dir)
-        } else {
-            fixtures(dir).iter().flat_map(|d| fixtures(d)).collect()
-        };
-        paths
-            .iter()
-            .filter_map(|path| {
-                let stem = path.file_stem().unwrap().to_str().unwrap();
-                let text = fs::read_to_string(path).unwrap();
-                let definition = parse_definition(&text, stem).unwrap();
-                let Transport::Stdio { command, args, .. } = definition.transport else {
-                    return None;
-                };
-                let base = basename(&command);
-                Some(
-                    RUNNERS
-                        .iter()
-                        .find(|runner| {
-                            runner.program == base
-                                && args
-                                    .iter()
-                                    .zip(runner.subcommand)
-                                    .all(|(arg, word)| arg == word)
-                                && args.len() >= runner.subcommand.len()
-                        })
-                        .map(|runner| {
-                            std::iter::once(runner.program)
-                                .chain(runner.subcommand.iter().copied())
-                                .collect::<Vec<_>>()
-                                .join(" ")
-                        })
-                        .unwrap_or(base),
-                )
-            })
-            .collect()
-    };
-    let pinned = launchers(&root.join("pinned"), true);
-    let unpinned = launchers(&root.join("unpinned"), false);
-    for runner in RUNNERS {
-        let label = std::iter::once(runner.program)
+    let label = |runner: &tables::Runner| {
+        std::iter::once(runner.program)
             .chain(runner.subcommand.iter().copied())
             .collect::<Vec<_>>()
-            .join(" ");
+            .join(" ")
+    };
+    let mut pinned = Vec::new();
+    let mut unpinned = Vec::new();
+    for (rule, definition) in launcher_fixtures() {
+        let Transport::Stdio { command, args, .. } = definition.transport else {
+            continue;
+        };
+        let base = basename(&command);
+        let launcher = RUNNERS
+            .iter()
+            .find(|runner| {
+                runner.program == base
+                    && args.len() >= runner.subcommand.len()
+                    && args
+                        .iter()
+                        .zip(runner.subcommand)
+                        .all(|(arg, word)| arg == word)
+            })
+            .map_or(base, label);
+        if rule.is_empty() {
+            pinned.push(launcher);
+        } else {
+            unpinned.push(launcher);
+        }
+    }
+    for runner in RUNNERS {
+        let label = label(runner);
         assert!(pinned.contains(&label), "no pinned fixture for {label}");
         assert!(unpinned.contains(&label), "no unpinned fixture for {label}");
     }
