@@ -4,10 +4,25 @@
 use serde_json::{Value, json};
 
 use super::{EntryInventory, Inventory, ScopeInventory};
+use crate::mcp::output::escape_control;
 use crate::mcp::redact::EntryView;
 
 fn display(path: &std::path::Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+/// A field of the text rendering with every control character escaped.
+/// Entry names, paths and notices come from harness files a cloned
+/// repository controls (`.mcp.json`, a project Codex config), and the text
+/// layout keeps its own line breaks and tab separators, so a raw `\n` or
+/// `\t` in a name could forge a line such as a `managed` entry.
+fn esc(text: &str) -> String {
+    escape_control(text, &[])
+}
+
+/// A path for the text rendering, control characters escaped.
+fn display_text(path: &std::path::Path) -> String {
+    esc(&display(path))
 }
 
 fn entry_json(entry: &EntryInventory) -> Value {
@@ -75,12 +90,12 @@ fn scope_heading(harness: &str, scope: &ScopeInventory) -> String {
     let mut heading = format!("{harness} {}", scope.scope.as_str());
     match scope.scope.path() {
         Some(path) if scope.file.parent() != Some(path) => {
-            heading.push_str(&format!(" {}", display(path)));
+            heading.push_str(&format!(" {}", display_text(path)));
         }
         _ => {}
     }
     if !scope.file.as_os_str().is_empty() {
-        heading.push_str(&format!(" {}", display(&scope.file)));
+        heading.push_str(&format!(" {}", display_text(&scope.file)));
     }
     if let Some(trust) = scope.trust {
         heading.push_str(&format!(" (trust: {})", trust.as_str()));
@@ -95,7 +110,7 @@ fn scope_heading(harness: &str, scope: &ScopeInventory) -> String {
 }
 
 fn entry_line(entry: &EntryInventory) -> String {
-    let mut line = format!("  {}\t{}", entry.name, entry.class.as_str());
+    let mut line = format!("  {}\t{}", esc(&entry.name), entry.class.as_str());
     if let Some(ownership) = entry.policy_ownership {
         line.push_str(&format!(
             "\tapproval ownership={} hash_domain={}",
@@ -107,16 +122,16 @@ fn entry_line(entry: &EntryInventory) -> String {
         line.push_str("\trevocation-blocked: sync cannot reactivate this entry");
     }
     if let Some(hash) = &entry.hash {
-        line.push_str(&format!("\thash={hash}"));
+        line.push_str(&format!("\thash={}", esc(hash)));
     }
     if let Some(hash) = &entry.display_hash {
-        line.push_str(&format!("\tdisplay_hash={hash}"));
+        line.push_str(&format!("\tdisplay_hash={}", esc(hash)));
     }
     if let Some(approval) = entry.approval {
         line.push_str(&format!("\tapproval={}", approval.as_str()));
     }
     if let Some(view) = &entry.view {
-        line.push_str(&format!("\t{}", view.text()));
+        line.push_str(&format!("\t{}", esc(&view.text())));
     }
     if let Some(import) = &entry.import
         && !import.ok
@@ -128,7 +143,7 @@ fn entry_line(entry: &EntryInventory) -> String {
                 if gap.field.is_empty() {
                     gap.reason.as_str().to_owned()
                 } else {
-                    format!("{} ({})", gap.field, gap.reason.as_str())
+                    format!("{} ({})", esc(&gap.field), gap.reason.as_str())
                 }
             })
             .collect();
@@ -138,7 +153,7 @@ fn entry_line(entry: &EntryInventory) -> String {
         line.push_str(&format!(
             "\tshadowed by {} {}",
             shadow.scope,
-            display(&shadow.path)
+            display_text(&shadow.path)
         ));
     }
     if let Some(warning) = entry.view.as_ref().and_then(EntryView::approve_warning) {
@@ -150,12 +165,19 @@ fn entry_line(entry: &EntryInventory) -> String {
 /// The text rendering.
 #[must_use]
 pub fn text(inventory: &Inventory) -> String {
-    let mut lines = vec![format!("Repository: {}", display(&inventory.repository))];
+    let mut lines = vec![format!(
+        "Repository: {}",
+        display_text(&inventory.repository)
+    )];
     for harness in &inventory.harnesses {
         for scope in &harness.scopes {
             lines.push(scope_heading(harness.harness.as_str(), scope));
             if let Some(error) = &scope.error {
-                lines.push(format!("  error [{}]: {}", error.code(), error.hint()));
+                lines.push(format!(
+                    "  error [{}]: {}",
+                    error.code(),
+                    esc(&error.hint())
+                ));
             }
             if scope.entries.is_empty() && scope.error.is_none() && scope.present {
                 lines.push("  (no entries)".to_owned());
@@ -166,7 +188,7 @@ pub fn text(inventory: &Inventory) -> String {
             harness
                 .notices
                 .iter()
-                .map(|notice| format!("  note: {notice}")),
+                .map(|notice| format!("  note: {}", esc(notice))),
         );
     }
     if !inventory.same_name.is_empty() {
@@ -179,7 +201,7 @@ pub fn text(inventory: &Inventory) -> String {
                 .collect();
             lines.push(format!(
                 "  {}\t{}\t{}",
-                group.name,
+                esc(&group.name),
                 group.verdict.as_str(),
                 places.join(", ")
             ));
@@ -189,7 +211,7 @@ pub fn text(inventory: &Inventory) -> String {
         inventory
             .notices
             .iter()
-            .map(|notice| format!("note: {notice}")),
+            .map(|notice| format!("note: {}", esc(notice))),
     );
     lines.join("\n")
 }

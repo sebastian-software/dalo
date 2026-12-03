@@ -549,3 +549,28 @@ fn no_read_only_command_creates_the_key() {
     assert!(hash_key.to_string().contains("dalo mcp init"), "{hash_key}");
     assert!(!key.exists());
 }
+
+/// Entry names from a cloned repository's `.mcp.json` cannot forge lines
+/// of the text form: control characters are escaped there, while the JSON
+/// document keeps the name as it is.
+#[test]
+fn untrusted_names_cannot_inject_text_lines() {
+    let env = TestEnv::new();
+    let setup = env.install_real_setup();
+    let forged = "evil\n  forged\tmanaged\thash=0\u{1b}[2J";
+    let document = serde_json::json!({
+        "mcpServers": { forged: { "command": "node", "args": ["s.js"] } }
+    });
+    fs::write(setup.repo.join(".mcp.json"), document.to_string()).unwrap();
+    let (code, stdout, stderr) = env.text_in(&setup.cwd, &["inventory"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!stdout.contains("\n  forged\t"), "{stdout}");
+    assert!(!stdout.contains('\u{1b}'), "{stdout}");
+    assert!(
+        stdout.contains("  evil\\n  forged\\tmanaged\\thash=0\\u{1b}[2J\t"),
+        "{stdout}"
+    );
+    let data = inventory(&env, &setup);
+    let project = scope(&data, "claude", "project", None);
+    assert_eq!(entry(project, forged)["name"], forged);
+}
