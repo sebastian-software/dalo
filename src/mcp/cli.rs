@@ -139,7 +139,7 @@ pub enum Command {
         source: Option<String>,
         /// Approve every clean server of a trusted Git source; `--expect`
         /// then takes its pinned commit.
-        #[arg(long, value_name = "SOURCE")]
+        #[arg(long, value_name = "SOURCE", conflicts_with = "server")]
         all_from: Option<String>,
         /// The `definition_hash` from the preview (the pinned commit with
         /// `--all-from`); required without `--dry-run`.
