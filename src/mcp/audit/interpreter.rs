@@ -309,9 +309,7 @@ fn is_script_option(spec: &Interpreter, arg: &str) -> bool {
 fn cmd_command(args: &[String]) -> Option<(String, Vec<String>)> {
     for (index, arg) in args.iter().enumerate() {
         let lower = arg.to_ascii_lowercase();
-        let Some(switch) = lower.strip_prefix('/') else {
-            return None;
-        };
+        let switch = lower.strip_prefix('/')?;
         if let Some(letter) = switch
             .chars()
             .next()

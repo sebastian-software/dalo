@@ -148,6 +148,7 @@ impl ApprovalPolicy {
     /// Whether Codex calls every tool under this policy with `approve`:
     /// the server default and every tool mode are `approve`. No policy can
     /// then grant `approve` beyond it.
+    #[cfg(test)]
     #[must_use]
     pub fn approves_every_tool(&self) -> bool {
         self.default_mode == Some(ApprovalMode::Approve)

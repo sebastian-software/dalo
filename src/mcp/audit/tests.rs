@@ -332,7 +332,7 @@ fn every_runner_has_fixtures() {
                 let Transport::Stdio { command, args, .. } = definition.transport else {
                     return None;
                 };
-                let base = basename(&command).to_owned();
+                let base = basename(&command);
                 Some(
                     RUNNERS
                         .iter()
