@@ -34,7 +34,9 @@ use crate::mcp::approval::{
     self, AcceptedRisk, ApprovalKey, Approvals, DroppedHash, GuardPolicy, MAX_REASON_CHARS,
 };
 use crate::mcp::audit::findings_hash;
-use crate::mcp::config::{Config, HarnessSet, LOCAL_SOURCE_ID, Selection, SourceEntry, SourceOrigin};
+use crate::mcp::config::{
+    Config, HarnessSet, LOCAL_SOURCE_ID, Selection, SourceEntry, SourceOrigin,
+};
 use crate::mcp::credential::secret_value_heuristic;
 use crate::mcp::definition::{Definition, is_valid_name};
 use crate::mcp::error::{Error, Result};

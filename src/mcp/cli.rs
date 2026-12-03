@@ -40,8 +40,8 @@ use crate::mcp::output::{Report, Ui};
 use crate::mcp::resolver::ServerResolution;
 use crate::mcp::source::git_source;
 use crate::mcp::source::{
-    ReadInputs, SourceSpec, SpecOrigin, is_available, load_resolution, load_snapshots, offered_names,
-    scan, source_specs,
+    ReadInputs, SourceSpec, SpecOrigin, is_available, load_resolution, load_snapshots,
+    offered_names, scan, source_specs,
 };
 use crate::mcp::status::{StatusOptions, status};
 use crate::mcp::store::{self, Environment, StoreLock, StorePaths, StoreWarning};

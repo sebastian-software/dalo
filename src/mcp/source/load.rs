@@ -126,7 +126,9 @@ pub fn prepare_snapshots(snapshots: &mut [SourceSnapshot], config: &Config, inpu
 /// sources get findings only (warnings).
 fn apply_gate(snapshots: &mut [SourceSnapshot], config: &Config, approvals: &Approvals) {
     for snapshot in snapshots {
-        let url = config.source(&snapshot.id).and_then(SourceEntry::approval_url);
+        let url = config
+            .source(&snapshot.id)
+            .and_then(SourceEntry::approval_url);
         snapshot.revoked = match url {
             Some(_) => approvals
                 .revoked_servers(&snapshot.id)
