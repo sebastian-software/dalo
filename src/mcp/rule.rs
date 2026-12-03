@@ -26,7 +26,6 @@ macro_rules! rules {
             pub const ALL: &'static [Rule] = &[$(Rule::$variant,)*];
 
             /// The stable code of this rule.
-            #[must_use]
             pub fn code(self) -> &'static str {
                 match self {
                     $(Rule::$variant => $code,)*
@@ -34,7 +33,6 @@ macro_rules! rules {
             }
 
             /// Looks a rule up by its stable code.
-            #[must_use]
             pub fn from_code(code: &str) -> Option<Rule> {
                 match code {
                     $($code => Some(Rule::$variant),)*
@@ -113,7 +111,6 @@ impl Serialize for Rule {
 
 impl Rule {
     /// Returns a remediation hint for rules that have one.
-    #[must_use]
     pub fn hint(self) -> Option<&'static str> {
         match self {
             Rule::UrlScheme => Some(

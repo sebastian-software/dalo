@@ -70,7 +70,6 @@ fn harness_json(harness: &HarnessStatus) -> Value {
 }
 
 /// The `data` document.
-#[must_use]
 pub fn json(status: &Status) -> Value {
     json!({
         "store": display(&status.store),
@@ -150,7 +149,6 @@ fn entry_line(entry: &EntryStatus) -> String {
 }
 
 /// The text rendering.
-#[must_use]
 pub fn text(status: &Status) -> String {
     let mut lines = Vec::new();
     for harness in &status.harnesses {

@@ -103,12 +103,6 @@ impl Cli {
     /// neutral, otherwise a fresh temporary directory. With an empty
     /// `CLAUDE_CONFIG_DIR` it is always a fresh temporary directory, since
     /// Claude Code then writes `backups/` into its working directory.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::HarnessCliNotFound`] without a `claude` on `PATH`,
-    /// [`Error::HomeUnset`], and [`Error::HarnessNoNeutralDir`] when no
-    /// neutral working directory exists.
     pub(super) fn new(
         env: &Environment,
         runner: ProcessRunner,
@@ -548,11 +542,6 @@ fn fields(entry: Option<&Value>) -> Vec<String> {
 }
 
 /// Applies a plan one operation at a time.
-///
-/// # Errors
-///
-/// [`Error::HarnessCliNotFound`] before anything is journaled; journal and
-/// environment errors; an error of the `after_remove` seam.
 pub(super) fn apply(
     ctx: &ApplyContext<'_>,
     read: &HarnessRead,

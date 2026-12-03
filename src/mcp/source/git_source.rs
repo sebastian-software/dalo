@@ -132,10 +132,6 @@ pub struct Staging {
 impl Staging {
     /// Creates the directory; in `sources/` (made when missing) unless
     /// `dry_run`, in which case `dry_prefix` names it under `TMPDIR`.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::StorePathInvalid`] and [`Error::Io`].
     pub fn create(paths: &StorePaths, dry_run: bool, dry_prefix: &str) -> Result<Self> {
         if dry_run {
             let dir = tempfile::Builder::new()
@@ -202,7 +198,6 @@ impl Staging {
     }
 
     /// The directory.
-    #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -210,11 +205,6 @@ impl Staging {
     /// Hands the directory over to be renamed into place: the `.owner`
     /// file is removed and its lock released. Call under the store lock,
     /// which keeps every sweep away from now on.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Io`] when the directory is gone (a sweep removed it before
-    /// its lock was taken); nothing has been replaced then.
     pub fn keep(mut self) -> Result<PathBuf> {
         if self.owner.is_some() {
             remove_entry(&self.path.join(OWNER_FILE))?;
@@ -258,10 +248,6 @@ fn in_use(dir: &Path) -> bool {
 /// `<park_dir>/old` and restored when the second rename fails, so a failure
 /// never loses it; the caller deletes `park_dir` (and the old copy with it)
 /// afterwards. Call under the store lock.
-///
-/// # Errors
-///
-/// [`Error::Io`]; `target` is then unchanged.
 pub fn swap_in(target: &Path, staged: &Path, park_dir: &Path) -> Result<()> {
     if !fs::symlink_metadata(staged).is_ok_and(|metadata| metadata.is_dir()) {
         return Err(Error::io(
@@ -285,14 +271,6 @@ pub fn swap_in(target: &Path, staged: &Path, park_dir: &Path) -> Result<()> {
 }
 
 /// Runs `source add-git`.
-///
-/// # Errors
-///
-/// The validation errors (`source-url-invalid`, `invalid-name`,
-/// `source-id-reserved`, `source-ref-invalid`, `priority-invalid`), the
-/// store errors (`store-not-initialized`, `source-id-taken`,
-/// `priority-taken`, `store-locked`, `config-corrupt`, `lock-corrupt`), the
-/// git errors and `source-commit-unreachable`.
 pub fn add_git(
     paths: &StorePaths,
     env: &Environment,
@@ -451,7 +429,6 @@ fn check_free(config: &Config, id: &str, priority: Option<u32>) -> Result<()> {
 }
 
 /// One above the highest user-source priority, at least 1.
-#[must_use]
 pub fn default_priority(config: &Config) -> u32 {
     config
         .sources
@@ -463,11 +440,6 @@ pub fn default_priority(config: &Config) -> u32 {
 
 /// Clones `url` into `<staging>/repo`, resolves the ref and the commit,
 /// sets the pin ref and materializes `<staging>/snapshot`.
-///
-/// # Errors
-///
-/// `source-ref-invalid`, `source-commit-unreachable`, the git errors and
-/// [`Error::Io`].
 pub fn fetch_into(
     git: &Git,
     staging: &Path,
@@ -537,10 +509,6 @@ pub enum SourcesDir {
 /// is [`SourcesDir::Present`], a missing one [`SourcesDir::Missing`]. A
 /// `sources` entry that is not a directory, a symlink included, is refused,
 /// so nothing is ever read, written or deleted outside the store.
-///
-/// # Errors
-///
-/// [`Error::StorePathInvalid`] and [`Error::Io`].
 pub fn sources_dir_state(paths: &StorePaths) -> Result<SourcesDir> {
     match fs::symlink_metadata(&paths.sources) {
         Ok(metadata) if metadata.is_dir() => Ok(SourcesDir::Present),
@@ -555,10 +523,6 @@ pub fn sources_dir_state(paths: &StorePaths) -> Result<SourcesDir> {
 /// Creates `sources/` (mode `0700`) when it is missing. Refuses a
 /// `sources` entry that is not a directory, a symlink included, so nothing
 /// is ever written outside the store (see [`sources_dir_state`]).
-///
-/// # Errors
-///
-/// [`Error::StorePathInvalid`] and [`Error::Io`].
 pub fn ensure_sources_dir(paths: &StorePaths) -> Result<()> {
     match sources_dir_state(paths)? {
         SourcesDir::Present => Ok(()),
@@ -608,10 +572,6 @@ pub fn sweep(paths: &StorePaths, keep: &Path) {
 /// Removes a file-system entry: a directory recursively, anything else
 /// (a symlink included, which is never followed) by unlinking it. A missing
 /// entry is fine.
-///
-/// # Errors
-///
-/// [`Error::Io`].
 pub fn remove_entry(path: &Path) -> Result<()> {
     let result = match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -634,7 +594,6 @@ pub struct Leftover {
 
 impl Leftover {
     /// Whether anything is left.
-    #[must_use]
     pub fn any(self) -> bool {
         self.pin || self.checkout
     }
@@ -645,10 +604,6 @@ impl Leftover {
 /// `sources/`: its pin in `pins`, then `sources/` (checked by
 /// [`sources_dir_state`]; a missing one holds no checkout), then
 /// `sources/<id>`, never followed. Writes nothing.
-///
-/// # Errors
-///
-/// [`Error::StorePathInvalid`] and [`Error::Io`].
 pub fn leftover(paths: &StorePaths, id: &str, pins: &LockFile) -> Result<Leftover> {
     debug_assert!(is_valid_name(id), "{id}");
     let pin = pins.pin(id).is_some();
@@ -672,12 +627,6 @@ pub fn leftover(paths: &StorePaths, id: &str, pins: &LockFile) -> Result<Leftove
 /// `config.toml` was written, so a corrupt `lock.toml` fails the command
 /// before anything changes. `sources/` is checked first
 /// ([`sources_dir_state`]), so nothing outside the store is deleted.
-///
-/// # Errors
-///
-/// [`Error::StorePathInvalid`] and [`Error::Io`]; the source is already
-/// unregistered, and the leftover is cleaned up by repeating
-/// `source remove` of the id, or replaced by the next `add-git` of it.
 pub fn forget(
     paths: &StorePaths,
     lock: &StoreLock,

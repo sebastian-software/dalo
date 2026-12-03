@@ -79,7 +79,6 @@ pub struct ExpectedHash {
 
 impl ExpectedHash {
     /// Wraps an adapter entry hash.
-    #[must_use]
     pub fn new(hash: impl Into<String>) -> Self {
         Self {
             hash: hash.into(),
@@ -95,7 +94,6 @@ impl ExpectedHash {
     }
 
     /// Whether the actual entry hash is the expected one.
-    #[must_use]
     pub fn matches(&self, actual: &str) -> bool {
         self.hash == actual
     }
@@ -139,7 +137,6 @@ pub enum HeldReason {
 
 impl HeldReason {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             HeldReason::InvalidWinner => "invalid-winner",
@@ -201,7 +198,6 @@ pub enum Operation {
 
 impl Operation {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Operation::Add => "add",
@@ -221,7 +217,6 @@ impl Operation {
     }
 
     /// Whether the operation blocks the entry (exit 1).
-    #[must_use]
     pub fn blocks(self) -> bool {
         matches!(
             self,
@@ -350,7 +345,6 @@ pub struct Planned {
 }
 
 /// Plans one harness location. Pure: no I/O.
-#[must_use]
 pub fn plan_harness(input: &PlanInput<'_>) -> Planned {
     let file = &input.read.location.file;
     let mut planned = Planned {

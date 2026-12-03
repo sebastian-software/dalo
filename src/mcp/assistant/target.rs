@@ -48,7 +48,6 @@ pub enum TargetHarness {
 
 impl TargetHarness {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             TargetHarness::Claude => "claude",
@@ -89,11 +88,6 @@ pub struct ProbePath {
 }
 
 /// The write targets, in harness order.
-///
-/// # Errors
-///
-/// [`crate::mcp::error::Error::HomeUnset`] without `HOME`, and the errors of
-/// [`Environment::absolute`].
 pub fn targets(env: &Environment) -> Result<Vec<Target>> {
     let home = env.home()?;
     let (claude, unknown) = match env.claude_config_dir.as_deref().map(Path::new) {
@@ -124,10 +118,6 @@ pub fn targets(env: &Environment) -> Result<Vec<Target>> {
 
 /// The probed folders: `$CODEX_HOME/skills/dalo-mcp` and
 /// `$HOME/.codex/skills/dalo-mcp`, once each.
-///
-/// # Errors
-///
-/// See [`Environment::codex_home`].
 pub fn probes(env: &Environment) -> Result<Vec<ProbePath>> {
     let mut paths = vec![env.codex_home()?.join("skills").join(SKILL_NAME)];
     let default = env.home()?.join(".codex").join("skills").join(SKILL_NAME);
@@ -158,7 +148,6 @@ pub enum ForeignReason {
 
 impl ForeignReason {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             ForeignReason::NoReceipt => "no-receipt",
@@ -188,7 +177,6 @@ pub enum ModifiedReason {
 
 impl ModifiedReason {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             ModifiedReason::ReceiptInvalid => "receipt-invalid",
@@ -217,7 +205,6 @@ pub enum Folder {
 
 /// Classifies a write target. Never follows the folder or its parent when
 /// either is a symlink.
-#[must_use]
 pub fn classify_target(path: &Path) -> Folder {
     if let Some(parent) = path.parent() {
         match fs::symlink_metadata(parent) {
@@ -237,7 +224,6 @@ pub fn classify_target(path: &Path) -> Folder {
 
 /// Classifies a probed folder; its parents may be followed, the folder
 /// itself is not.
-#[must_use]
 pub fn classify_probe(path: &Path) -> Folder {
     classify(path)
 }
@@ -351,7 +337,6 @@ pub(super) fn hash_file(path: &Path) -> Option<String> {
 /// `lock.toml`, with `P` below `S` at `sources/<id>/checkout/[<subpath>/]dalo-mcp`
 /// or `local/skills/dalo-mcp`. Only reads; the link is never followed for a
 /// write.
-#[must_use]
 pub fn is_dalo_link(path: &Path) -> bool {
     let Ok(link) = fs::read_link(path) else {
         return false;

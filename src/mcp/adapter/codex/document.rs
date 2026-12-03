@@ -66,7 +66,6 @@ pub const PRESERVED_KEYS: &[&str] = &[
 ///   `env_http_headers` is rendered. Codex accepts them without a client ID
 ///   (dynamic client registration uses the callback too); on a bearer or
 ///   header entry it accepts but never uses them.
-#[must_use]
 pub fn preserved_key_fits(key: &str, entry: &[(String, Value)]) -> bool {
     let has = |name: &str| entry.iter().any(|(key, _)| key == name);
     if key == PRESERVED_CLIENT_SECRET {
@@ -94,7 +93,6 @@ pub enum PreservedDrop {
 
 impl PreservedDrop {
     /// The reason for the sync report, built from names only.
-    #[must_use]
     pub fn reason(self) -> &'static str {
         match self {
             Self::Unused => "no longer used by this definition",
@@ -112,7 +110,6 @@ impl PreservedDrop {
 /// the rendered `url` and `oauth.client_id` both equal the existing entry's:
 /// the secret belongs to the server it was entered for. An unknown existing
 /// entry drops it (fail closed).
-#[must_use]
 pub fn preserved_key_drop(
     key: &str,
     entry: &[(String, Value)],
@@ -192,7 +189,6 @@ struct Header {
 }
 
 /// The line ending of a text: CRLF when its first line ends with CRLF.
-#[must_use]
 pub fn line_ending(text: &str) -> &'static str {
     match text.find('\n') {
         Some(index) if index > 0 && text.as_bytes()[index - 1] == b'\r' => "\r\n",
@@ -201,10 +197,6 @@ pub fn line_ending(text: &str) -> &'static str {
 }
 
 /// Parses a Codex config.
-///
-/// # Errors
-///
-/// The 1-based line and column of a syntax error.
 pub fn parse(text: &str) -> Result<Parsed, (usize, usize)> {
     let position = |offset: Option<usize>| spanned::line_column(text, offset.unwrap_or(0));
     let document = toml_edit::Document::parse(text)
@@ -395,7 +387,6 @@ fn unify_numbers(value: &mut Value) {
 /// array or table counts as the default of `args`, `env_vars`, `env`,
 /// `env_http_headers`, `scopes` and `disabled_tools`. `enabled_tools = []`
 /// is not a default (it allows no tool); `validate` rejects it.
-#[must_use]
 pub fn is_default(key: &str, value: &Value) -> bool {
     match (key, value) {
         ("enabled", Value::Bool(true)) | ("required", Value::Bool(false)) => true,
@@ -419,7 +410,6 @@ pub fn is_default(key: &str, value: &Value) -> bool {
 /// an absent one. An explicit `approval_mode = "auto"` stays, as it
 /// overrides a server default. Inline, header and dotted-key forms of the
 /// same tables give the same canonical value.
-#[must_use]
 pub fn canonical_entry(value: &Value) -> Value {
     let mut value = value.clone();
     if let Value::Object(object) = &mut value {
@@ -467,7 +457,6 @@ pub fn canonical_entry(value: &Value) -> Value {
 }
 
 /// The semantic hash of an entry value.
-#[must_use]
 pub fn entry_hash(value: &Value) -> String {
     tagged_hash(ENTRY_HASH_TAG, &canonical_entry(value))
 }
@@ -477,7 +466,6 @@ pub fn entry_hash(value: &Value) -> String {
 /// 0.165.0, which loads a project's `.codex/config.toml` files only when its
 /// root is `trusted`). `None` when the project, the key or a string value is
 /// absent, or the text does not parse.
-#[must_use]
 pub fn trust_level(text: &str, root: &str) -> Option<String> {
     let document = text.parse::<DocumentMut>().ok()?;
     document
@@ -523,7 +511,6 @@ fn toml_value(value: &Value) -> toml_edit::Value {
 /// Codex 0.166.0 re-saves it. Preserved `oauth` keys are carried over
 /// verbatim; the caller passes only keys that fit the entry
 /// ([`preserved_key_fits`]).
-#[must_use]
 pub fn entry_text(
     name: &str,
     entry: &[(String, Value)],
@@ -598,7 +585,6 @@ fn tool_tables(tools: &Map<String, Value>) -> Table {
 /// Reads the preserved `oauth` values of an entry, in [`PRESERVED_KEYS`]
 /// order, to carry them over verbatim. They are never inspected, hashed or
 /// shown.
-#[must_use]
 pub fn preserved_values(text: &str, name: &str) -> Vec<(&'static str, toml_edit::Value)> {
     let Ok(document) = text.parse::<DocumentMut>() else {
         return Vec::new();
@@ -631,7 +617,6 @@ pub enum Edit {
 }
 
 /// Disables only the named entry, retaining its entire native region.
-#[must_use]
 pub fn disabled_entry(text: &str, parsed: &Parsed, name: &str) -> Option<String> {
     let region = parsed.entries.get(name)?.region.clone()?;
     let mut document = text[region].parse::<DocumentMut>().ok()?;
@@ -651,7 +636,6 @@ pub fn disabled_entry(text: &str, parsed: &Parsed, name: &str) -> Option<String>
 
 /// Applies edits to the text. Replace and Remove need the entry's region;
 /// edits without one are skipped (the planner never produces them).
-#[must_use]
 pub fn apply_edits(text: &str, parsed: &Parsed, edits: &[(String, Edit)]) -> String {
     let mut spliced: Vec<(Range<usize>, &str)> = edits
         .iter()

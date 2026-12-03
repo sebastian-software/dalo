@@ -35,7 +35,6 @@ pub struct Report {
 
 impl Report {
     /// A report without problems.
-    #[must_use]
     pub fn new(data: Value, text: String) -> Self {
         Self {
             data,
@@ -46,7 +45,6 @@ impl Report {
 }
 
 /// Builds the JSON envelope.
-#[must_use]
 pub fn envelope(data: Option<&Value>, problems: &[Problem], error: Option<&Error>) -> Value {
     json!({
         "schema_version": ENVELOPE_SCHEMA_VERSION,
@@ -59,7 +57,6 @@ pub fn envelope(data: Option<&Value>, problems: &[Problem], error: Option<&Error
 
 /// Escapes control characters `escape_debug`-style (`\u{1b}`, `\n`, ...),
 /// except the ones in `keep`.
-#[must_use]
 pub fn escape_control(text: &str, keep: &[char]) -> String {
     let mut escaped = String::with_capacity(text.len());
     for c in text.chars() {
@@ -73,7 +70,6 @@ pub fn escape_control(text: &str, keep: &[char]) -> String {
 }
 
 /// Renders a problem as one text line, with control characters escaped.
-#[must_use]
 pub fn problem_line(problem: &Problem) -> String {
     let code = serde_json::to_value(problem.code)
         .ok()

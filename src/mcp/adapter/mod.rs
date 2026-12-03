@@ -65,7 +65,6 @@ pub enum Scope {
 
 impl Scope {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Scope::User => "user",
@@ -73,7 +72,6 @@ impl Scope {
     }
 
     /// Parses the stable string form.
-    #[must_use]
     pub fn from_code(text: &str) -> Option<Self> {
         (text == "user").then_some(Scope::User)
     }
@@ -201,7 +199,6 @@ pub enum LoginState {
 
 impl LoginState {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             LoginState::LoggedIn => "logged-in",
@@ -229,7 +226,6 @@ pub struct Location {
 impl Location {
     /// Whether the harness counts as installed: its binary or its file
     /// exists.
-    #[must_use]
     pub fn present(&self) -> bool {
         self.file_exists || self.binary_found
     }
@@ -311,7 +307,6 @@ pub enum WriteKind {
 
 impl WriteKind {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             WriteKind::Add => "add",
@@ -359,10 +354,6 @@ pub trait Journal {
     /// Writes `pending` records for the intents. A direct-edit adapter
     /// journals all operations at once; a harness-CLI adapter journals each
     /// operation right before its CLI call.
-    ///
-    /// # Errors
-    ///
-    /// Any store error; the adapter then writes nothing.
     fn intend(&mut self, intents: &[Intent]) -> Result<()>;
 }
 
@@ -408,7 +399,6 @@ pub struct EntryResult {
 
 impl EntryResult {
     /// An applied, verified write.
-    #[must_use]
     pub fn applied(name: &str, readback: Option<String>) -> Self {
         Self {
             name: name.to_owned(),
@@ -419,7 +409,6 @@ impl EntryResult {
     }
 
     /// A write with another outcome.
-    #[must_use]
     pub fn other(name: &str, outcome: EntryOutcome) -> Self {
         Self {
             name: name.to_owned(),
@@ -527,16 +516,8 @@ pub trait Adapter: Sync {
     fn texts(&self) -> &'static AdapterTexts;
     /// Resolves where the harness keeps the scope's configuration. Never
     /// creates anything.
-    ///
-    /// # Errors
-    ///
-    /// Environment errors, such as an unset `HOME`.
     fn locate(&self, env: &Environment, scope: Scope) -> Result<Location>;
     /// Reads the entries at a location.
-    ///
-    /// # Errors
-    ///
-    /// The harness's configuration errors.
     fn read(&self, location: &Location) -> Result<HarnessRead>;
     /// The harness-local preserved keys of `actual` that no longer fit
     /// `rendered`, each with a reason: an Update removes them instead of
@@ -554,14 +535,6 @@ pub trait Adapter: Sync {
     fn render(&self, definition: &Definition) -> Rendered;
     /// Applies a plan: records intents in the journal, writes, verifies and
     /// returns one result per operation.
-    ///
-    /// # Errors
-    ///
-    /// Harness-level errors: concurrency, persist and verification errors
-    /// of a direct-edit adapter, a missing harness CLI, a journal error. On
-    /// an error nothing has been changed, or the original was restored,
-    /// unless the error says otherwise. Per-entry failures of a harness-CLI
-    /// adapter are [`EntryOutcome`]s instead.
     fn apply(
         &self,
         ctx: &ApplyContext<'_>,
@@ -587,12 +560,6 @@ pub trait Adapter: Sync {
     /// env and header literal becomes a variable reference (listed in
     /// [`Imported::replacements`]), and `${NAME}` or `${NAME:-}` under the
     /// key `NAME` is a forward. Pure: no I/O.
-    ///
-    /// # Errors
-    ///
-    /// Every field the neutral model cannot express losslessly, as
-    /// [`ImportGap`]s (names only), including an entry of a names-only or
-    /// unreadable scope.
     fn import(&self, read: &ScopeRead, name: &str)
     -> std::result::Result<Imported, Vec<ImportGap>>;
     /// The canonical form of a native entry value that the entry hash is
@@ -609,13 +576,11 @@ pub trait Adapter: Sync {
 }
 
 /// A rendered entry as one native value (an object of its keys).
-#[must_use]
 pub fn rendered_value(rendered: &Rendered) -> Value {
     Value::Object(rendered.entry.iter().cloned().collect())
 }
 
 /// The registry of adapters, in a stable order.
-#[must_use]
 pub fn registry() -> &'static [&'static dyn Adapter] {
     // Claude Code is registered after Codex, so reports keep Codex first.
     static ADAPTERS: [&dyn Adapter; 2] = [&codex::CodexAdapter, &claude::ClaudeAdapter];
@@ -623,7 +588,6 @@ pub fn registry() -> &'static [&'static dyn Adapter] {
 }
 
 /// Looks an adapter up by harness.
-#[must_use]
 pub fn adapter_for(harness: Harness) -> Option<&'static dyn Adapter> {
     registry()
         .iter()
@@ -633,7 +597,6 @@ pub fn adapter_for(harness: Harness) -> Option<&'static dyn Adapter> {
 
 /// The important gaps an adapter reports for security-relevant keys of other
 /// harnesses' override blocks that the definition sets.
-#[must_use]
 pub fn foreign_security_gaps(adapter: &dyn Adapter, definition: &Definition) -> Vec<Gap> {
     adapter
         .foreign_security_keys()
@@ -661,7 +624,6 @@ pub fn foreign_security_gaps(adapter: &dyn Adapter, definition: &Definition) -> 
 /// `harness` ([`crate::mcp::definition::tool_policy::policy_notes`]): an
 /// excluded client's unapplied rules, and on Claude Code a dotted `deny` /
 /// `ask`. Empty without `tool_policy`.
-#[must_use]
 pub fn tool_policy_gaps(harness: Harness, definition: &Definition) -> Vec<Gap> {
     definition
         .tool_policy

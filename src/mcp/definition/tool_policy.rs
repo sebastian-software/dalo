@@ -66,7 +66,6 @@ impl Permission {
     pub const ALL: &'static [Permission] = &[Permission::Allow, Permission::Ask, Permission::Deny];
 
     /// The stable string form, as written in a definition.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Permission::Allow => "allow",
@@ -76,7 +75,6 @@ impl Permission {
     }
 
     /// Parses the stable string form; exact and case-sensitive.
-    #[must_use]
     pub fn from_code(text: &str) -> Option<Self> {
         Self::ALL
             .iter()
@@ -99,7 +97,6 @@ pub struct ToolPolicy {
 impl ToolPolicy {
     /// Whether the policy reaches `harness`: `limit_to` is absent or lists
     /// it. This depends on the definition only, never on a selection.
-    #[must_use]
     pub fn reaches(&self, harness: Harness) -> bool {
         self.limit_to
             .as_ref()
@@ -108,7 +105,6 @@ impl ToolPolicy {
 }
 
 /// Parses a `limit_to` entry.
-#[must_use]
 pub fn harness_of(text: &str) -> Option<Harness> {
     Harness::ALL
         .iter()
@@ -120,7 +116,6 @@ pub fn harness_of(text: &str) -> Option<Harness> {
 /// `[A-Za-z0-9_-]` becomes `_`, one for one. For an
 /// accepted name (`is_accepted_tool_name`) only `.` changes, and the
 /// length stays the same.
-#[must_use]
 pub fn claude_tool_name(tool: &str) -> String {
     tool.chars()
         .map(|c| {
@@ -136,14 +131,12 @@ pub fn claude_tool_name(tool: &str) -> String {
 /// The full Claude Code rule name `mcp__<server>__<tool>` of a tool, with
 /// the tool name normalized ([`claude_tool_name`]); a valid server name
 /// needs no normalization.
-#[must_use]
 pub fn claude_rule_name(server: &str, tool: &str) -> String {
     format!("mcp__{server}__{}", claude_tool_name(tool))
 }
 
 /// The length of [`claude_rule_name`], in characters.
 #[cfg(test)]
-#[must_use]
 pub fn claude_full_name_len(server: &str, tool: &str) -> usize {
     claude_rule_name(server, tool).chars().count()
 }
@@ -170,7 +163,6 @@ pub struct PolicyNote {
 ///   Code normalizes the name, so the rule also matches a tool with the
 ///   normalized name. An `allow` for such a name is rejected by validation,
 ///   and a name with `_` gets no note (a documented limitation).
-#[must_use]
 pub fn policy_notes(server: &str, policy: &ToolPolicy, harness: Harness) -> Vec<PolicyNote> {
     let field =
         |tool: &str| crate::mcp::adapter::codex::policy::tool_field("tool_policy.", tool, None);

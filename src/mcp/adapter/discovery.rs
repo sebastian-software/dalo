@@ -49,7 +49,6 @@ pub enum DiscoveredScope {
 
 impl DiscoveredScope {
     /// The stable string form: `user`, `local` or `project`.
-    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             DiscoveredScope::User => "user",
@@ -59,7 +58,6 @@ impl DiscoveredScope {
     }
 
     /// The project path or repository root, if any.
-    #[must_use]
     pub fn path(&self) -> Option<&Path> {
         match self {
             DiscoveredScope::User => None,
@@ -85,7 +83,6 @@ pub enum Trust {
 
 impl Trust {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Trust::Trusted => "trusted",
@@ -111,7 +108,6 @@ pub enum Approval {
 
 impl Approval {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Approval::Approved => "approved",
@@ -130,19 +126,16 @@ pub struct RawEntry(Value);
 
 impl RawEntry {
     /// Wraps a value read from a harness file.
-    #[must_use]
     pub fn new(value: Value) -> Self {
         Self(value)
     }
 
     /// The value. Never print it; render it through [`crate::mcp::redact`].
-    #[must_use]
     pub fn value(&self) -> &Value {
         &self.0
     }
 
     /// The top-level key names, when the value is an object.
-    #[must_use]
     pub fn keys(&self) -> Vec<&str> {
         self.0
             .as_object()
@@ -179,7 +172,6 @@ pub struct DiscoveredEntry {
 
 impl DiscoveredEntry {
     /// An entry known by name only.
-    #[must_use]
     pub fn name_only() -> Self {
         Self {
             raw: None,
@@ -215,7 +207,6 @@ pub struct ScopeRead {
 
 impl ScopeRead {
     /// An empty scope read.
-    #[must_use]
     pub fn new(scope: DiscoveredScope, file: PathBuf) -> Self {
         Self {
             scope,
@@ -230,7 +221,6 @@ impl ScopeRead {
     }
 
     /// The same scope read with an error and no entries.
-    #[must_use]
     pub fn failed(mut self, error: Error) -> Self {
         self.entries.clear();
         self.error = Some(error);
@@ -247,13 +237,11 @@ pub struct Literal(String);
 
 impl Literal {
     /// Wraps a literal value.
-    #[must_use]
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
     }
 
     /// The value. Never print or persist it.
-    #[must_use]
     pub fn expose(&self) -> &str {
         &self.0
     }
@@ -280,7 +268,6 @@ pub enum ReplacementKind {
 
 impl ReplacementKind {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             ReplacementKind::Env => "env",
@@ -325,7 +312,6 @@ pub enum NormalizationKind {
 
 impl NormalizationKind {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             NormalizationKind::EmptyDefault => "empty-default",
@@ -384,7 +370,6 @@ impl Imported {
     /// Whether two imports describe the same server: equal `core_hash` and
     /// the same replaced literal per variable. Compared in memory only;
     /// neither the hash nor a literal is ever output.
-    #[must_use]
     pub fn same_core(&self, other: &Imported) -> bool {
         let literals = |imported: &Imported| -> BTreeMap<String, String> {
             imported
@@ -456,7 +441,6 @@ pub enum ImportGapReason {
 
 impl ImportGapReason {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             ImportGapReason::LocalScope => "local-scope",
@@ -493,7 +477,6 @@ pub struct ImportGap {
 
 impl ImportGap {
     /// A gap on a field path built from known names.
-    #[must_use]
     pub fn new(field: impl Into<String>, reason: ImportGapReason) -> Self {
         Self {
             field: field.into(),
@@ -504,7 +487,6 @@ impl ImportGap {
     /// The gaps for an entry that cannot be imported at all, by the scope it
     /// was found in: a names-only local scope, an unreadable scope, or no
     /// entry of that name.
-    #[must_use]
     pub fn for_scope(read: &ScopeRead, name: &str) -> Option<Vec<ImportGap>> {
         let reason = if matches!(read.scope, DiscoveredScope::Local { .. }) {
             ImportGapReason::LocalScope
@@ -527,7 +509,6 @@ impl ImportGap {
 /// header is used as-is instead of prefixing the server a second time.
 /// Adoption refuses a proposal that is not a valid variable name or is a
 /// credential name, and `--var` overrides it.
-#[must_use]
 pub fn proposed_variable(server: &str, header: Option<&str>) -> String {
     let normalized_server = normalize_variable_part(server);
     header.map_or_else(
@@ -646,7 +627,6 @@ pub(crate) fn literal_header(
 /// The current repository: the nearest ancestor of `cwd` (itself included)
 /// that contains a `.git` directory or file, falling back to `cwd`. No `git`
 /// process is run. Codex 0.165.0 uses the same root for its project trust.
-#[must_use]
 pub fn repository_root(cwd: &Path) -> PathBuf {
     cwd.ancestors()
         .find(|dir| std::fs::symlink_metadata(dir.join(".git")).is_ok())
@@ -667,10 +647,6 @@ pub(crate) fn is_absent(error: &std::io::Error) -> bool {
 
 /// Whether `path` exists (a symlink is not followed). `Ok(false)` when it
 /// does not (see [`is_absent`]).
-///
-/// # Errors
-///
-/// [`Error::Io`] when its metadata cannot be read for another reason.
 pub(crate) fn path_exists(path: &Path) -> Result<bool> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -681,12 +657,6 @@ pub(crate) fn path_exists(path: &Path) -> Result<bool> {
 
 /// Reads a repository file of a harness through the size-capped, no-follow
 /// open used for definitions. `Ok(None)` when it does not exist.
-///
-/// # Errors
-///
-/// [`Error::HarnessConfigInvalid`] for a symlink, a non-regular file or a
-/// file over [`MAX_REPOSITORY_FILE_BYTES`], [`Error::Io`] otherwise, also
-/// when its metadata cannot be read for another reason than absence.
 pub fn read_repository_file(path: &Path) -> Result<Option<Vec<u8>>> {
     if !path_exists(path)? {
         return Ok(None);

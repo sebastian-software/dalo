@@ -64,7 +64,6 @@ pub enum ScopeKind {
 
 impl ScopeKind {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             ScopeKind::User => "user",
@@ -307,7 +306,6 @@ pub struct Written {
 
 impl Adoption {
     /// The number of refusals.
-    #[must_use]
     pub fn refusal_count(&self) -> usize {
         self.refusals.len()
             + self
@@ -351,12 +349,6 @@ fn plan_error(adoption: &Adoption, changed: Option<Error>, cli: Option<Error>) -
 
 /// Runs `adopt`. A preview reads only; `--apply` writes under the store
 /// lock. The report carries `data` also with an error, like `sync`.
-///
-/// # Errors
-///
-/// Global errors before anything is planned: an uninitialized store, the
-/// lock, a corrupt `config.toml`, `state.toml` or `.hash-key`, an unknown
-/// current directory.
 pub fn adopt(
     paths: &StorePaths,
     env: &Environment,

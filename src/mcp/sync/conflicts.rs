@@ -160,7 +160,6 @@ pub struct PreviewConflicts {
 impl PreviewConflicts {
     /// The text lines: one per conflict, the count of rules not shown and a
     /// refusal.
-    #[must_use]
     pub fn text(&self) -> Vec<String> {
         let mut lines: Vec<String> = self.conflicts.iter().map(RuleConflict::text).collect();
         if self.other_rules > 0 {
@@ -182,7 +181,6 @@ impl PreviewConflicts {
 /// The [`PreviewConflicts`] of `definition`; `None` when its `tool_policy`
 /// does not reach Claude Code or the user settings location is unknown.
 /// Read-only.
-#[must_use]
 pub fn preview_conflicts(
     paths: &StorePaths,
     env: &Environment,

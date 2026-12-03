@@ -60,7 +60,6 @@ pub struct BundleFile {
 
 impl BundleFile {
     /// The SHA-256 of the contents, as 64 lowercase hex characters.
-    #[must_use]
     pub fn hash(&self) -> String {
         file_hash(self.contents.as_bytes())
     }
@@ -80,7 +79,6 @@ pub const FILES: &[BundleFile] = bundle_files![
 ];
 
 /// The SHA-256 of file bytes, as 64 lowercase hex characters.
-#[must_use]
 pub fn file_hash(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }

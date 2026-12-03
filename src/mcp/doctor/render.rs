@@ -18,7 +18,6 @@ fn check_json(check: &Check) -> Value {
 }
 
 /// The `data` document.
-#[must_use]
 pub fn json(doctor: &Doctor) -> Value {
     json!({
         "store": doctor.store.to_string_lossy(),
@@ -35,7 +34,6 @@ pub fn json(doctor: &Doctor) -> Value {
 
 /// The text rendering: one line per check (severity, check, harness,
 /// message, error code), its hint indented below, then a summary.
-#[must_use]
 pub fn text(doctor: &Doctor) -> String {
     let mut lines = Vec::new();
     for check in &doctor.checks {

@@ -60,13 +60,11 @@ pub struct Entry {
 impl Entry {
     /// The best start offset for a problem with this entry's value: the value
     /// span, falling back to the key span.
-    #[must_use]
     pub fn value_offset(&self) -> Option<usize> {
         self.value.offset().or_else(|| self.key_offset())
     }
 
     /// The start offset of the key.
-    #[must_use]
     pub fn key_offset(&self) -> Option<usize> {
         self.key_span.as_ref().map(|span| span.start)
     }
@@ -74,14 +72,12 @@ impl Entry {
 
 impl Node {
     /// The start offset of this node.
-    #[must_use]
     pub fn offset(&self) -> Option<usize> {
         self.span.as_ref().map(|span| span.start)
     }
 
     /// The name of this node's kind, for diagnostics.
     #[cfg(test)]
-    #[must_use]
     pub fn kind_name(&self) -> &'static str {
         match self.kind {
             NodeKind::String(_) => "string",
@@ -96,11 +92,6 @@ impl Node {
 }
 
 /// Parses TOML text into a spanned root table.
-///
-/// # Errors
-///
-/// Returns the byte offset of a syntax error, if `toml_edit` reports one. The
-/// error message itself is dropped on purpose.
 pub fn parse_document(text: &str) -> Result<Vec<Entry>, Option<usize>> {
     let document =
         toml_edit::Document::parse(text).map_err(|error| error.span().map(|span| span.start))?;
@@ -131,11 +122,6 @@ pub(crate) fn corrupt<T>(field: impl Into<String>, offset: Option<usize>) -> Par
 }
 
 /// Parses a store file whose root carries an integer `schema_version`.
-///
-/// # Errors
-///
-/// `Err(Ok(found))` for a version other than `expected`, `Err(Err(_))` for
-/// a syntax error or a missing or mistyped version.
 pub(crate) fn parse_versioned(
     text: &str,
     expected: i64,
@@ -184,11 +170,6 @@ pub(crate) fn versioned_error(
 
 /// Reads a store file as text; `None` when it is missing. A file that is not
 /// UTF-8 is corrupt at its start.
-///
-/// # Errors
-///
-/// The `corrupt` error for a file that is not UTF-8, [`Error::Io`] for a
-/// failed read.
 pub(crate) fn read_store_file(
     path: &Path,
     corrupt: CorruptError,
@@ -205,7 +186,6 @@ pub(crate) fn read_store_file(
 
 /// Converts a byte offset into a 1-based line and column (counted in Unicode
 /// scalars). Offsets past the end clamp to the end of the text.
-#[must_use]
 pub fn line_column(text: &str, offset: usize) -> (usize, usize) {
     let mut offset = offset.min(text.len());
     while !text.is_char_boundary(offset) {

@@ -48,7 +48,6 @@ pub enum SourceKind {
 
 impl SourceKind {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             SourceKind::Directory => "directory",
@@ -96,7 +95,6 @@ pub struct SourceEntry {
 
 impl SourceEntry {
     /// The source kind.
-    #[must_use]
     pub fn kind(&self) -> SourceKind {
         match self.origin {
             SourceOrigin::Directory { .. } => SourceKind::Directory,
@@ -105,7 +103,6 @@ impl SourceEntry {
     }
 
     /// The root of a native directory source.
-    #[must_use]
     pub fn path(&self) -> Option<&Path> {
         match &self.origin {
             SourceOrigin::Directory { path } => Some(path),
@@ -114,7 +111,6 @@ impl SourceEntry {
     }
 
     /// The fields of a native Git source.
-    #[must_use]
     pub fn git(&self) -> Option<&GitOrigin> {
         match &self.origin {
             SourceOrigin::Git(git) => Some(git),
@@ -123,7 +119,6 @@ impl SourceEntry {
     }
 
     /// The remote identity used to bind approvals for a Git-backed source.
-    #[must_use]
     pub fn approval_url(&self) -> Option<&str> {
         match &self.origin {
             SourceOrigin::Git(git) => Some(&git.url),
@@ -155,7 +150,6 @@ impl Harness {
     pub const ALL: [Harness; 2] = [Harness::Claude, Harness::Codex];
 
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Harness::Claude => "claude",
@@ -175,7 +169,6 @@ pub enum HarnessSet {
 
 impl HarnessSet {
     /// Whether the set covers `harness`.
-    #[must_use]
     pub fn contains(&self, harness: Harness) -> bool {
         match self {
             HarnessSet::All => true,
@@ -184,7 +177,6 @@ impl HarnessSet {
     }
 
     /// The stable list form: `["all"]` or the sorted harness names.
-    #[must_use]
     pub fn names(&self) -> Vec<&'static str> {
         match self {
             HarnessSet::All => vec!["all"],
@@ -283,13 +275,11 @@ impl Config {
     }
 
     /// Looks a user source up by id.
-    #[must_use]
     pub fn source(&self, id: &str) -> Option<&SourceEntry> {
         self.sources.iter().find(|source| source.id == id)
     }
 
     /// Looks a selection up by server name.
-    #[must_use]
     pub fn selection(&self, server: &str) -> Option<&Selection> {
         self.selections
             .iter()

@@ -57,7 +57,6 @@ struct Pin {
 /// Whether `reference` is a fully qualified branch or tag:
 /// `refs/heads/<name>` or `refs/tags/<name>` with a `<name>` that passes
 /// [`crate::mcp::git::validate_ref_syntax`].
-#[must_use]
 pub fn is_qualified_ref(reference: &str) -> bool {
     reference
         .strip_prefix("refs/heads/")
@@ -67,16 +66,11 @@ pub fn is_qualified_ref(reference: &str) -> bool {
 
 impl LockFile {
     /// Parses `lock.toml` text.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::LockCorrupt`] or [`Error::SchemaUnsupported`], naming `path`.
     pub fn parse(text: &str, path: &Path) -> Result<Self> {
         parse(text).map_err(|failure| spanned::versioned_error(text, path, failure, lock_corrupt))
     }
 
     /// Renders the canonical text, pins sorted by source id.
-    #[must_use]
     pub fn render(&self) -> String {
         let mut document = DocumentMut::new();
         document["schema_version"] = value(SCHEMA_VERSION);
@@ -97,13 +91,11 @@ impl LockFile {
     }
 
     /// The pinned commit of a source.
-    #[must_use]
     pub fn pin(&self, source: &str) -> Option<&CommitId> {
         self.pins.get(source).map(|pin| &pin.commit)
     }
 
     /// The fully qualified followed ref of a source, when it is recorded.
-    #[must_use]
     pub fn followed_ref(&self, source: &str) -> Option<&str> {
         self.pins.get(source)?.reference.as_deref()
     }
@@ -231,11 +223,6 @@ fn parse_pins(root: &[Entry]) -> std::result::Result<LockFile, Corrupt> {
 }
 
 /// Loads `lock.toml`; a missing file has no pins.
-///
-/// # Errors
-///
-/// [`Error::LockCorrupt`] (also for a file that is not UTF-8),
-/// [`Error::SchemaUnsupported`] and [`Error::Io`].
 pub fn load(paths: &StorePaths) -> Result<LockFile> {
     match spanned::read_store_file(&paths.pins, lock_corrupt)? {
         Some(text) => LockFile::parse(&text, &paths.pins),
@@ -244,10 +231,6 @@ pub fn load(paths: &StorePaths) -> Result<LockFile> {
 }
 
 /// Writes `lock.toml` atomically. Call only while holding the lock.
-///
-/// # Errors
-///
-/// [`Error::Io`] when the write fails; the old file then stays intact.
 pub fn save(
     paths: &StorePaths,
     _lock: &StoreLock,

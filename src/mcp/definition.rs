@@ -132,7 +132,6 @@ pub enum Transport {
 ///
 /// This performs no DNS lookup or reachability check and treats only the
 /// existing exact loopback host forms as loopback.
-#[must_use]
 pub fn is_non_loopback_http(url: &str) -> bool {
     crate::mcp::credential::parse_url_shape(url).is_some_and(|shape| {
         shape.scheme.eq_ignore_ascii_case("http") && !walk::is_loopback(shape.host)
@@ -182,7 +181,6 @@ pub enum Auth {
 
 impl Auth {
     /// The stable `type` value of this auth method.
-    #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
             Auth::OAuth { .. } => "oauth",
@@ -195,7 +193,6 @@ impl Auth {
 
 impl Definition {
     /// The transport kind: `stdio` or `http`.
-    #[must_use]
     pub fn transport_kind(&self) -> &'static str {
         match self.transport {
             Transport::Stdio { .. } => "stdio",
@@ -204,7 +201,6 @@ impl Definition {
     }
 
     /// The auth kind of an HTTP server; `None` for stdio.
-    #[must_use]
     pub fn auth_kind(&self) -> Option<&'static str> {
         match &self.transport {
             Transport::Stdio { .. } => None,
@@ -215,7 +211,6 @@ impl Definition {
     /// The names of all environment variables the definition reads from the
     /// user's environment, sorted: stdio forwards and the auth variables.
     /// Literal values are never included.
-    #[must_use]
     pub fn forwarded_env(&self) -> Vec<String> {
         let mut names: Vec<String> = match &self.transport {
             Transport::Stdio { env, .. } => env
@@ -237,7 +232,6 @@ impl Definition {
 
     /// `definition_hash`: SHA-256 over the domain tag `dalo-mcp-definition-v1`,
     /// a newline and the canonical JSON of the full model, as lowercase hex.
-    #[must_use]
     pub fn definition_hash(&self) -> String {
         hash::definition_hash(self)
     }
@@ -245,7 +239,6 @@ impl Definition {
     /// `core_hash`: SHA-256 over the domain tag `dalo-mcp-core-v1`, a newline
     /// and the canonical JSON of the model without `description`, without
     /// the override tables and without `tool_policy`, as lowercase hex.
-    #[must_use]
     pub fn core_hash(&self) -> String {
         hash::core_hash(self)
     }
@@ -292,20 +285,12 @@ impl fmt::Display for DefinitionError {
 impl std::error::Error for DefinitionError {}
 
 /// Parses and validates the text of `servers/<stem>.toml`.
-///
-/// # Errors
-///
-/// Returns the first broken rule in walk order.
 pub fn parse_definition(text: &str, stem: &str) -> Result<Definition, DefinitionError> {
     walk::walk(text, stem).map(|(definition, _)| definition)
 }
 
 /// Like [`parse_definition`], and also returns the TOML kind and position of
 /// every top-level override key, for the adapter-specific `validate` step.
-///
-/// # Errors
-///
-/// The same as [`parse_definition`].
 pub fn parse_definition_with_sites(
     text: &str,
     stem: &str,
@@ -316,7 +301,6 @@ pub fn parse_definition_with_sites(
 /// The neutral name rule, shared by server names and source ids: lowercase
 /// letters, digits, `-` and `_`; starts with a letter or digit; does not end
 /// with `-` or `_`; no `__`; at most [`MAX_NAME_LEN`] characters.
-#[must_use]
 pub fn is_valid_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     let (Some(first), Some(last)) = (bytes.first(), bytes.last()) else {
@@ -332,7 +316,6 @@ pub fn is_valid_name(name: &str) -> bool {
 }
 
 /// The variable name rule: `^[A-Za-z_][A-Za-z0-9_]*$`.
-#[must_use]
 pub fn is_valid_variable_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars
@@ -342,7 +325,6 @@ pub fn is_valid_variable_name(name: &str) -> bool {
 }
 
 /// The header name rule: a non-empty RFC 9110 token.
-#[must_use]
 pub fn is_valid_header_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().all(|c| {

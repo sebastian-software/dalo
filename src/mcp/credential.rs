@@ -83,7 +83,6 @@ pub enum SecretFinding {
 /// The name is split at `_` and `-`. It matches when one segment equals a
 /// known secret word (case-insensitively) or when the segment pair `API`
 /// `KEY` occurs.
-#[must_use]
 pub fn secret_name_heuristic(name: &str) -> bool {
     let segments: Vec<String> = name
         .split(['_', '-'])
@@ -125,7 +124,6 @@ pub fn secret_name_heuristic(name: &str) -> bool {
 ///
 /// The per-token rules are the known prefixes, the JWT shape, hex runs of at
 /// least 32 characters outside digest contexts, and the entropy rule.
-#[must_use]
 pub fn secret_value_heuristic(value: &str) -> Option<SecretFinding> {
     value.split_whitespace().find_map(check_token)
 }
@@ -137,7 +135,6 @@ pub fn secret_value_heuristic(value: &str) -> Option<SecretFinding> {
 /// `search_documentation_by_keyword_v2` passes. Meant for identifiers made
 /// of `[A-Za-z0-9_.-]` (Codex tool names), which hold none of the
 /// separators the full heuristic splits at.
-#[must_use]
 pub fn secret_shape_heuristic(token: &str) -> Option<SecretFinding> {
     if let Some(finding) = check_shape(token) {
         return Some(finding);
@@ -147,7 +144,6 @@ pub fn secret_shape_heuristic(token: &str) -> Option<SecretFinding> {
 
 /// Returns whether a value uses variable syntax: `$VAR`, `${VAR}`,
 /// `${env:VAR}` or `{env:VAR}`.
-#[must_use]
 pub fn contains_variable_syntax(value: &str) -> bool {
     if value.contains("{env:") {
         return true;
@@ -186,7 +182,6 @@ pub struct UrlShape<'a> {
 /// host, characters after the closing `]` other than a port, or a port that
 /// is not a number from 0 to 65535. An empty port (`host:`) is allowed, as in
 /// RFC 3986.
-#[must_use]
 pub fn parse_url_shape(value: &str) -> Option<UrlShape<'_>> {
     if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return None;
@@ -269,7 +264,6 @@ fn is_scheme(scheme: &str) -> bool {
 ///
 /// Known false negative: an all-digit password followed by `/`, `?` or `#`
 /// (`user:1234/x@host`) reads as a port and is not caught.
-#[must_use]
 pub fn contains_userinfo(token: &str) -> bool {
     for start in inner_scheme_starts(token) {
         let Some(offset) = token[start..].find("://") else {

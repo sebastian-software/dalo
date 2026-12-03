@@ -88,7 +88,6 @@ pub struct GitSpec {
 
 impl SourceSpec {
     /// The kind used in source listings. Dalo team checkouts are Git-backed.
-    #[must_use]
     pub fn kind(&self) -> SourceKind {
         match self.origin {
             SpecOrigin::Directory { .. } => SourceKind::Directory,
@@ -97,7 +96,6 @@ impl SourceSpec {
     }
 
     /// The source root used by the scanner.
-    #[must_use]
     pub fn root(&self) -> &Path {
         match &self.origin {
             SpecOrigin::Directory { root } | SpecOrigin::Git { root, .. } => root,
@@ -106,7 +104,6 @@ impl SourceSpec {
     }
 
     /// The `servers/` directory.
-    #[must_use]
     pub fn servers(&self) -> PathBuf {
         self.root().join("servers")
     }
@@ -114,7 +111,6 @@ impl SourceSpec {
     /// The location shown to the user: the root of a directory source,
     /// the store directory of a native Git source, or the directory
     /// containing the Dalo team checkout.
-    #[must_use]
     pub fn location(&self) -> &Path {
         let root = self.root();
         match self.origin {
@@ -146,7 +142,6 @@ impl SourceSpec {
 /// All sources of a store: the built-in `local` source (priority 0, root
 /// `<store>/local`) followed by the user sources from `config.toml`, Git
 /// sources with their pin from `lock`.
-#[must_use]
 pub fn source_specs(paths: &StorePaths, config: &Config, lock: &LockFile) -> Vec<SourceSpec> {
     let mut specs = vec![SourceSpec {
         id: LOCAL_SOURCE_ID.to_owned(),
@@ -182,7 +177,6 @@ pub fn source_specs(paths: &StorePaths, config: &Config, lock: &LockFile) -> Vec
 
 /// Whether the source root and its `servers/` directory are readable
 /// directories and, for a Git source, the snapshot matches the pin.
-#[must_use]
 pub fn is_available(spec: &SourceSpec) -> bool {
     if let Some(registration) = spec.inherited() {
         return inherited::scan(spec, registration).available;
@@ -192,7 +186,6 @@ pub fn is_available(spec: &SourceSpec) -> bool {
 
 /// Scans a source. An unavailable source yields an empty snapshot with
 /// `available = false`.
-#[must_use]
 pub fn scan(spec: &SourceSpec) -> SourceSnapshot {
     if let Some(registration) = spec.inherited() {
         return inherited::scan(spec, registration);
@@ -281,7 +274,6 @@ pub fn scan(spec: &SourceSpec) -> SourceSnapshot {
 }
 
 /// The set of names a snapshot offers (valid or not).
-#[must_use]
 pub fn offered_names(snapshot: &SourceSnapshot) -> Vec<String> {
     snapshot
         .files

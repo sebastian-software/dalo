@@ -51,11 +51,6 @@ impl ReadOnlyFile {
     /// Opens the file's target for reading only, without following a final
     /// symlink of the resolved target and without blocking on a FIFO. It
     /// must be a regular file.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::HarnessConfigInvalid`] for a dangling link or a file that is
-    /// not regular, [`Error::Io`] otherwise.
     pub fn open(path: &Path) -> Result<Self> {
         let target = fs::canonicalize(path).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
@@ -84,10 +79,6 @@ impl ReadOnlyFile {
     }
 
     /// Reads the whole file.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Io`].
     pub fn read_to_end(mut self, path: &Path) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
         self.file
@@ -468,10 +459,6 @@ struct Root {
 }
 
 /// Parses the file's bytes. The error is the 1-based line and column.
-///
-/// # Errors
-///
-/// The position of a syntax error, or of a top level that is not an object.
 pub fn parse(bytes: &[u8]) -> std::result::Result<Parsed, (usize, usize)> {
     // serde would also accept a top-level array as the struct.
     if let Some(offset) = bytes.iter().position(|byte| !byte.is_ascii_whitespace())
@@ -512,10 +499,6 @@ pub fn parse(bytes: &[u8]) -> std::result::Result<Parsed, (usize, usize)> {
 /// Reads and parses the file at `path`; a missing file is empty. A parse
 /// error is retried once after a short delay, because a running Claude Code
 /// session can be in the middle of rewriting the file.
-///
-/// # Errors
-///
-/// [`Error::HarnessConfigInvalid`] (by position only) and [`Error::Io`].
 pub fn read(path: &Path) -> Result<Parsed> {
     let attempt = || -> Result<std::result::Result<Parsed, (usize, usize)>> {
         if !crate::mcp::adapter::path_exists(path)? {
@@ -569,7 +552,6 @@ fn canonical_value(value: &Value) -> Value {
 /// 2.1.310): `type = "stdio"` is the default and is dropped, an empty `args`
 /// (which Claude Code adds to stdio entries), `env` or `headers` is dropped,
 /// and numbers get one form. Keys are sorted by the canonical writer.
-#[must_use]
 pub fn canonical_entry(value: &Value) -> Value {
     let mut value = canonical_value(value);
     if let Value::Object(object) = &mut value {
@@ -592,7 +574,6 @@ pub fn canonical_entry(value: &Value) -> Value {
 
 /// The semantic hash of an entry: [`ENTRY_HASH_TAG`] over the canonical JSON
 /// of [`canonical_entry`]. Every key of the entry counts.
-#[must_use]
 pub fn entry_hash(value: &Value) -> String {
     tagged_hash(ENTRY_HASH_TAG, &canonical_entry(value))
 }

@@ -131,7 +131,6 @@ impl AuditRule {
     ];
 
     /// The stable rule id.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             AuditRule::InsecureHttp => "insecure-http",
@@ -173,7 +172,6 @@ impl Finding {
 
 /// Audits a definition's launcher and transport. Findings are
 /// sorted and deduplicated.
-#[must_use]
 pub fn audit(definition: &Definition) -> Vec<Finding> {
     match &definition.transport {
         Transport::Stdio { command, args, env } => {
@@ -201,7 +199,6 @@ pub fn audit(definition: &Definition) -> Vec<Finding> {
 
 /// Audits a command line.
 #[cfg(test)]
-#[must_use]
 pub fn audit_command(command: &str, args: &[String]) -> Vec<Finding> {
     let mut findings = Vec::new();
     audit_into(command, args, false, &mut findings);
@@ -226,7 +223,6 @@ fn audit_env(env: &BTreeMap<String, EnvValue>, findings: &mut Vec<Finding>) {
 
 /// The findings hash: SHA-256 over the canonical JSON of the sorted
 /// `[{rule, args}]` list.
-#[must_use]
 pub fn findings_hash(findings: &[Finding]) -> String {
     let mut items: Vec<(&str, &[String])> = findings
         .iter()

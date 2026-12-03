@@ -43,7 +43,6 @@ pub fn write_canonical(value: &Value, out: &mut String) {
 }
 
 /// The canonical JSON text of a value.
-#[must_use]
 pub fn canonical_string(value: &Value) -> String {
     let mut out = String::new();
     write_canonical(value, &mut out);
@@ -52,7 +51,6 @@ pub fn canonical_string(value: &Value) -> String {
 
 /// SHA-256 over the domain tag, a newline and the body, as 64 lowercase hex
 /// characters.
-#[must_use]
 pub fn tagged_sha256(tag: &str, body: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(tag.as_bytes());
@@ -62,19 +60,16 @@ pub fn tagged_sha256(tag: &str, body: &str) -> String {
 }
 
 /// [`tagged_sha256`] over the canonical JSON of a value.
-#[must_use]
 pub fn tagged_hash(tag: &str, value: &Value) -> String {
     tagged_sha256(tag, &canonical_string(value))
 }
 
 /// Lowercase hex of a byte slice.
-#[must_use]
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Whether a text is a 64-character lowercase hex digest.
-#[must_use]
 pub fn is_digest(text: &str) -> bool {
     text.len() == 64
         && text

@@ -53,7 +53,6 @@ pub enum AssistantCommand {
 
 impl AssistantCommand {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             AssistantCommand::Install => "install",
@@ -93,7 +92,6 @@ pub enum State {
 
 impl State {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             State::Missing => "missing",
@@ -124,7 +122,6 @@ pub enum Action {
 
 impl Action {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Action::Install => "install",
@@ -153,7 +150,6 @@ pub enum Outcome {
 
 impl Outcome {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Outcome::Planned => "planned",
@@ -240,11 +236,6 @@ pub struct Assistant {
 
 /// Runs an assistant command and returns its report and the aggregate
 /// error (`None` for `status`).
-///
-/// # Errors
-///
-/// Global errors only: [`Error::HomeUnset`] and the path errors of the
-/// environment. Per-folder refusals and failures are in the report.
 pub fn assistant(
     env: &Environment,
     options: &AssistantOptions,
@@ -254,10 +245,6 @@ pub fn assistant(
 
 /// [`assistant`] with a test seam that runs at every write step; an error
 /// from it aborts that folder's write.
-///
-/// # Errors
-///
-/// See [`assistant`].
 pub fn assistant_with(
     env: &Environment,
     options: &AssistantOptions,

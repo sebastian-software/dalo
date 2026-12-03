@@ -48,10 +48,6 @@ pub fn validate(snapshots: &mut [SourceSnapshot], adapters: &[&dyn Adapter]) {
 
 /// Validates one definition's override tables, given the override sites
 /// returned by [`crate::mcp::definition::parse_definition_with_sites`].
-///
-/// # Errors
-///
-/// The first broken rule, in adapter order and then file order.
 pub fn validate_definition(
     definition: &Definition,
     sites: &OverrideSites,

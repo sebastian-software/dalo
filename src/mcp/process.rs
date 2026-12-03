@@ -69,7 +69,6 @@ pub struct Invocation {
 
 impl Invocation {
     /// An invocation without arguments or extra variables.
-    #[must_use]
     pub fn new(program: impl Into<PathBuf>) -> Self {
         Self {
             program: program.into(),
@@ -83,14 +82,12 @@ impl Invocation {
     }
 
     /// Adds one argument.
-    #[must_use]
     pub fn arg(mut self, arg: impl Into<OsString>) -> Self {
         self.args.push(arg.into());
         self
     }
 
     /// Adds arguments.
-    #[must_use]
     pub fn args<I, S>(mut self, args: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -101,7 +98,6 @@ impl Invocation {
     }
 
     /// Sets a variable in the child environment (for example the Claude Code adapter's `MCP_CLIENT_SECRET`).
-    #[must_use]
     pub fn env(mut self, name: impl Into<OsString>, value: impl Into<OsString>) -> Self {
         self.env.push((name.into(), value.into()));
         self
@@ -109,28 +105,24 @@ impl Invocation {
 
     /// Removes an inherited variable from the child environment, unless it
     /// is also set with [`Invocation::env`].
-    #[must_use]
     pub fn env_remove(mut self, name: impl Into<OsString>) -> Self {
         self.remove.push(name.into());
         self
     }
 
     /// Sets the child's working directory.
-    #[must_use]
     pub fn current_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.cwd = Some(dir.into());
         self
     }
 
     /// Reads stderr (capped) and classifies it; see [`StderrClass`].
-    #[must_use]
     pub fn classify_stderr(mut self) -> Self {
         self.classify_stderr = true;
         self
     }
 
     /// Sets the timeout of this invocation, output included.
-    #[must_use]
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
         self
@@ -211,7 +203,6 @@ const STDERR_PATTERNS: [(StderrClass, &[&str]); 4] = [
 ];
 
 /// Classifies `git` stderr. Matching is case-insensitive and in memory only.
-#[must_use]
 pub fn classify_git_stderr(stderr: &[u8]) -> StderrClass {
     let text = String::from_utf8_lossy(stderr).to_lowercase();
     STDERR_PATTERNS
@@ -247,7 +238,6 @@ pub struct Output {
 
 impl Output {
     /// Whether the program exited with code 0.
-    #[must_use]
     pub fn success(&self) -> bool {
         self.exit == Exit::Code(0)
     }
@@ -347,11 +337,6 @@ impl ProcessRunner {
     /// Runs an invocation. A bare program name is looked up in `path`
     /// (the `PATH` value dalo mcp was given), never through a shell. The child
     /// gets `path` as its `PATH`, or no `PATH` when it is `None`.
-    ///
-    /// # Errors
-    ///
-    /// [`RunError::NotFound`], [`RunError::Timeout`] (also when a grandchild
-    /// keeps the output open after the child exited) and [`RunError::Spawn`].
     pub fn run(&self, invocation: &Invocation, path: Option<&OsStr>) -> Result<Output, RunError> {
         self.run_inner(invocation, path, None)
     }
@@ -508,7 +493,6 @@ fn exit_of(status: std::process::ExitStatus) -> Exit {
 
 /// Looks a bare program name up in a `PATH` value without running it.
 /// Relative `PATH` entries are skipped, and the file must be executable.
-#[must_use]
 pub fn find_program(path: Option<&OsStr>, name: &OsStr) -> Option<PathBuf> {
     let path = path?;
     std::env::split_paths(path)

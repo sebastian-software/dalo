@@ -41,7 +41,6 @@ fn harness_json(harness: &HarnessUninstall) -> Value {
 }
 
 /// The `data` document.
-#[must_use]
 pub fn json(uninstall: &Uninstall) -> Value {
     let purge = &uninstall.purge;
     json!({
@@ -71,7 +70,6 @@ pub fn json(uninstall: &Uninstall) -> Value {
 /// The text rendering: per harness a heading, its error and notices, and
 /// one line per entry (action, name, outcome) with its notice; then the
 /// purge and the notices.
-#[must_use]
 pub fn text(uninstall: &Uninstall) -> String {
     let mut lines = Vec::new();
     for harness in &uninstall.harnesses {

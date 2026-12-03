@@ -203,7 +203,6 @@ impl ProjectRules {
     /// configuration file cannot be read) and a missing working directory
     /// give no rules. A project settings file that is the user settings file
     /// (the working directory is the home directory) is skipped.
-    #[must_use]
     pub(crate) fn read(env: &Environment) -> Self {
         let Some(cwd) = env.cwd.as_deref() else {
             return Self::default();
@@ -240,7 +239,6 @@ impl ProjectRules {
 
     /// The rules of `server` in every file (see [`RuleTally`]); the counts
     /// of the files add up.
-    #[must_use]
     pub(crate) fn tally(
         &self,
         server: &str,
@@ -264,7 +262,6 @@ impl ProjectRules {
     }
 
     /// The project settings files that exist but could not be read.
-    #[must_use]
     pub(crate) fn unreadable(&self) -> &[PathBuf] {
         &self.unreadable
     }

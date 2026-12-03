@@ -44,7 +44,6 @@ pub struct LocalPolicyObservation {
 
 impl LocalPolicyObservation {
     /// Observes only validated modes and accepted names; raw tables never escape.
-    #[must_use]
     pub fn of(value: &Value, scope: &str) -> Option<Self> {
         let object = value.as_object()?;
         let check = policy::check_native(object);
@@ -89,7 +88,6 @@ impl LocalPolicyObservation {
     }
 
     /// The common disclosure and safe mode summary for every text surface.
-    #[must_use]
     pub fn text(&self) -> String {
         let mut text = format!(
             "approval ownership=local; managed connection only; observed {}-layer policy is machine-local, not globally effective (project layers may contribute), not shared or applied to Claude Code",

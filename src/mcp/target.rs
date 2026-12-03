@@ -700,11 +700,6 @@ fn claude_settings(env: &Environment) -> Result<Option<PathBuf>> {
 /// its files (`target-store-overlap`), and in a target-aware store no other
 /// Claude Code target may resolve to the same file, nor may another target
 /// hold rule records for it (`target-destination-collision`).
-///
-/// # Errors
-///
-/// [`Error::TargetInvalid`] with the codes above, or a failed read of the
-/// registry and state.
 pub(crate) fn check_settings_destination(paths: &StorePaths, env: &Environment) -> Result<()> {
     let Some(file) = claude_settings(env)? else {
         return Ok(());

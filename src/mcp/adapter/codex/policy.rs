@@ -88,7 +88,6 @@ impl ApprovalMode {
     ];
 
     /// The stable string form, as Codex writes it.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             ApprovalMode::Auto => "auto",
@@ -100,7 +99,6 @@ impl ApprovalMode {
 
     /// Parses the stable string form; exact and case-sensitive, as Codex
     /// reads it.
-    #[must_use]
     pub fn from_code(text: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|mode| mode.as_str() == text)
     }
@@ -119,13 +117,11 @@ pub struct ApprovalPolicy {
 
 impl ApprovalPolicy {
     /// Whether the policy sets no mode at all.
-    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.default_mode.is_none() && self.tools.is_empty()
     }
 
     /// Whether the policy grants `approve`, as server default or for a tool.
-    #[must_use]
     pub fn grants_approve(&self) -> bool {
         self.default_mode == Some(ApprovalMode::Approve)
             || self
@@ -136,7 +132,6 @@ impl ApprovalPolicy {
 
     /// The mode Codex applies to `tool`: its own mode, else the server
     /// default, else `auto`.
-    #[must_use]
     pub fn effective_mode(&self, tool: &str) -> ApprovalMode {
         self.tools
             .get(tool)
@@ -149,7 +144,6 @@ impl ApprovalPolicy {
     /// the server default and every tool mode are `approve`. No policy can
     /// then grant `approve` beyond it.
     #[cfg(test)]
-    #[must_use]
     pub fn approves_every_tool(&self) -> bool {
         self.default_mode == Some(ApprovalMode::Approve)
             && self
@@ -163,7 +157,6 @@ impl ApprovalPolicy {
     /// tool either policy names, and of every other tool (the server
     /// defaults). A narrower or equal `approve` is not beyond; neither is a
     /// change between the other modes.
-    #[must_use]
     pub fn grants_approve_beyond(&self, other: &ApprovalPolicy) -> bool {
         let approve = |policy: &ApprovalPolicy, tool: Option<&str>| match tool {
             Some(tool) => policy.effective_mode(tool) == ApprovalMode::Approve,
@@ -238,7 +231,6 @@ impl PolicyProblem {
     /// - an invalid tool mode: `<prefix>tools.<name>.approval_mode`.
     ///
     /// `<name>` goes through [`tool_field`].
-    #[must_use]
     pub fn field(&self, prefix: &str) -> String {
         let tool = self.tool.as_deref().unwrap_or_default();
         match self.kind {
@@ -273,7 +265,6 @@ pub struct PolicyCheck {
 
 impl PolicyCheck {
     /// The first problem, as a definition reports exactly one.
-    #[must_use]
     pub fn first_problem(&self) -> Option<&PolicyProblem> {
         self.problems.first()
     }
@@ -283,7 +274,6 @@ impl PolicyCheck {
 /// [`MAX_TOOL_NAME`] characters from `[A-Za-z0-9_.-]` that match none of
 /// the prefix, JWT and hex secret rules. The entropy rule is not applied,
 /// so descriptive names such as `search_documentation_by_keyword_v2` pass.
-#[must_use]
 pub fn is_accepted_tool_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_TOOL_NAME
@@ -297,7 +287,6 @@ pub fn is_accepted_tool_name(name: &str) -> bool {
 /// contains `.` (`"a.b"`), bare otherwise. Only for accepted names
 /// ([`is_accepted_tool_name`]), which hold no character that needs
 /// escaping.
-#[must_use]
 pub fn tool_segment(name: &str) -> Cow<'_, str> {
     if name.contains('.') {
         Cow::Owned(format!("\"{name}\""))
@@ -312,7 +301,6 @@ pub fn tool_segment(name: &str) -> Cow<'_, str> {
 /// ([`is_accepted_tool_name`]) is never shown: the path is then
 /// `<prefix>tools`. The one helper for tool paths in validation, import
 /// gaps, views, adoption and sync.
-#[must_use]
 pub fn tool_field(prefix: &str, name: &str, leaf: Option<&str>) -> String {
     if !is_accepted_tool_name(name) {
         return format!("{prefix}{TOOLS_KEY}");
@@ -328,7 +316,6 @@ pub fn tool_field(prefix: &str, name: &str, leaf: Option<&str>) -> String {
 /// Whether a table of a definition or entry carries a mode, so it has a
 /// policy at all: a server default or any tool `approval_mode`, valid or
 /// not.
-#[must_use]
 pub fn carries_mode(table: &Map<String, Value>) -> bool {
     table.contains_key(DEFAULT_MODE_KEY)
         || table
@@ -349,7 +336,6 @@ enum Origin {
 }
 
 /// Checks the policy of a definition's `harness.codex` override table.
-#[must_use]
 pub fn check_definition(overrides: Option<&Map<String, Value>>) -> PolicyCheck {
     overrides.map_or_else(PolicyCheck::default, |table| {
         check(table, Origin::Definition)
@@ -359,7 +345,6 @@ pub fn check_definition(overrides: Option<&Map<String, Value>>) -> PolicyCheck {
 /// Checks the policy of a raw native Codex entry (an `mcp_servers.<name>`
 /// table as JSON). Every other key of the entry is ignored, so the policy
 /// is read even when the rest of the entry cannot be imported.
-#[must_use]
 pub fn check_native(entry: &Map<String, Value>) -> PolicyCheck {
     check(entry, Origin::Native)
 }
@@ -477,7 +462,6 @@ impl PolicyScope {
     /// The scope of a definition: neutral whenever it has `tool_policy`,
     /// also under `limit_to = ["claude"]`, where strict exclusion keeps every
     /// policy key absent.
-    #[must_use]
     pub fn of(definition: &Definition) -> Self {
         if definition.tool_policy.is_some() {
             Self::Neutral
@@ -487,7 +471,6 @@ impl PolicyScope {
     }
 
     /// The native entry keys of the policy.
-    #[must_use]
     pub fn keys(self) -> &'static [&'static str] {
         match self {
             Self::Native => &[DEFAULT_MODE_KEY, TOOLS_KEY],
@@ -501,7 +484,6 @@ impl PolicyScope {
 /// and `disabled_tools` for `deny`, sorted, each only when not empty. Empty
 /// when the policy does not reach Codex (`limit_to = ["claude"]`), so Codex
 /// receives no approval rules.
-#[must_use]
 pub fn neutral_overrides(policy: &ToolPolicy) -> Map<String, Value> {
     let mut overrides = Map::new();
     if !policy.reaches(Harness::Codex) {
@@ -538,7 +520,6 @@ pub fn neutral_overrides(policy: &ToolPolicy) -> Map<String, Value> {
 /// definition with `tool_policy` (strict exclusion), so the neutral keys
 /// never replace a native value. `tool_policy` itself is never merged into
 /// [`Definition::overrides`].
-#[must_use]
 pub fn rendered_overrides(definition: &Definition) -> Option<Cow<'_, Map<String, Value>>> {
     let native = definition.overrides.get(Harness::Codex.as_str());
     let Some(policy) = &definition.tool_policy else {
@@ -560,7 +541,6 @@ pub fn rendered_overrides(definition: &Definition) -> Option<Cow<'_, Map<String,
 
 /// The native policy value with every empty `tools.<name>` table, and an
 /// empty `tools` table, removed. `None` when nothing of `tools` remains.
-#[must_use]
 pub fn without_empty_tables(tools: &Value) -> Option<Value> {
     let Value::Object(tools) = tools else {
         return Some(tools.clone());

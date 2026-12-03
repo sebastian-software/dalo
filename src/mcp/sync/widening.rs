@@ -40,10 +40,6 @@ pub(super) struct Baseline {
 
 impl Baseline {
     /// The baseline of a store: every target of its registry.
-    ///
-    /// # Errors
-    ///
-    /// A failed read of the target registry or state.
     pub(super) fn load(paths: &StorePaths) -> Result<Self> {
         let mut baseline = Self::default();
         let registry = Registry::load(paths)?;

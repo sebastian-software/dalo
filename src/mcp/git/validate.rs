@@ -32,21 +32,18 @@ impl GitUrl {
     }
 
     /// The URL as given.
-    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.text
     }
 
     /// Whether the URL uses SSH (`ssh://` or the scp-like form).
     #[cfg(test)]
-    #[must_use]
     pub fn is_ssh(&self) -> bool {
         self.ssh
     }
 
     /// The source id derived from the last path segment, without a `.git`
     /// suffix and lowercased; `None` when it breaks the name rule.
-    #[must_use]
     pub fn default_id(&self) -> Option<String> {
         let segment = self
             .text
@@ -71,10 +68,6 @@ fn invalid<T>(rule: Rule) -> Result<T> {
 /// Validates a Git remote URL given as input: [`validate_url_syntax`],
 /// and no SSH user name, host or path segment that matches
 /// [`secret_value_heuristic`] (its secret rule).
-///
-/// # Errors
-///
-/// [`Error::SourceUrlInvalid`] with the broken rule.
 pub fn validate_url(text: &str) -> Result<GitUrl> {
     let parts = check_syntax(text)?;
     if let Some(finding) = parts
@@ -120,10 +113,6 @@ struct Parts<'a> {
 /// SSH user that starts with `-` is `url-invalid`, and so is a `[` or `]`
 /// in the host of the scp-like form (`[-oProxyCommand=x]:path`); an IPv6
 /// host needs the `ssh://[addr]/path` form.
-///
-/// # Errors
-///
-/// [`Error::SourceUrlInvalid`] with the broken rule.
 pub fn validate_url_syntax(text: &str) -> Result<GitUrl> {
     let parts = check_syntax(text)?;
     Ok(GitUrl {
@@ -244,10 +233,6 @@ fn scp_form(text: &str) -> Result<Parts<'_>> {
 
 /// The syntax checks of a ref that need no `git`: not empty, at most 255
 /// bytes, no leading `-`, no whitespace or control characters.
-///
-/// # Errors
-///
-/// [`Error::SourceRefInvalid`].
 pub fn validate_ref_syntax(reference: &str) -> Result<()> {
     if reference.is_empty()
         || reference.len() > MAX_REF_LEN
@@ -267,28 +252,21 @@ pub struct CommitId(String);
 
 impl CommitId {
     /// Parses a canonical (lowercase) commit id.
-    #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         is_object_id(text).then(|| Self(text.to_owned()))
     }
 
     /// Parses a commit id given on the command line; hex case is ignored.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::SourceRefInvalid`] for anything but 40 or 64 hex characters.
     pub fn from_input(text: &str) -> Result<Self> {
         Self::parse(&text.to_ascii_lowercase()).ok_or(Error::SourceRefInvalid { what: "commit" })
     }
 
     /// The id.
-    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
     /// The first 12 characters, for text output.
-    #[must_use]
     pub fn short(&self) -> &str {
         &self.0[..12]
     }
@@ -301,7 +279,6 @@ impl fmt::Display for CommitId {
 }
 
 /// Whether text is a full object id: 40 or 64 lowercase hex characters.
-#[must_use]
 pub fn is_object_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64)
         && text

@@ -78,10 +78,6 @@ pub(crate) fn drop_from_selection(
 /// then [`release_selections_under_lock`], so the caller knows which one an
 /// error stopped: after a failed state write nothing changed; after a
 /// failed config write the records are already released.
-///
-/// # Errors
-///
-/// The store write errors.
 pub(crate) fn release_under_lock(
     paths: &StorePaths,
     lock: &StoreLock,
@@ -102,10 +98,6 @@ pub(crate) fn release_under_lock(
 /// The second write of a release (see [`release_under_lock`]): drops the
 /// harnesses of the released `keys` from the selections in `config` and
 /// writes `config.toml` when a selection changed.
-///
-/// # Errors
-///
-/// The store write errors.
 pub(crate) fn release_selections_under_lock(
     paths: &StorePaths,
     lock: &StoreLock,
@@ -135,10 +127,6 @@ pub(crate) fn release_selections_under_lock(
 /// Unless `harnesses` leaves out Claude Code, the server's permission-rule
 /// records go too (also without an entry record), nothing is written to the
 /// settings file, and `rules_left_behind` names each rule.
-///
-/// # Errors
-///
-/// [`Error::NotManaged`] when no record matches, plus the store errors.
 pub fn unmanage(
     paths: &StorePaths,
     server: &str,
@@ -175,9 +163,6 @@ pub struct UnmanageHooks<'a> {
 }
 
 /// Runs `unmanage` with deterministic save-boundary hooks.
-///
-/// # Errors
-/// The same errors as [`unmanage`], including interrupted release recovery.
 pub fn unmanage_with(
     paths: &StorePaths,
     server: &str,

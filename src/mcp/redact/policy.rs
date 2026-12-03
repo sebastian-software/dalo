@@ -82,7 +82,6 @@ pub struct ApprovalPolicyView {
 
 impl ApprovalPolicyView {
     /// The view of a validated policy.
-    #[must_use]
     pub fn from_policy(policy: &ApprovalPolicy) -> Self {
         Self {
             default_mode: policy.default_mode,
@@ -101,7 +100,6 @@ impl ApprovalPolicyView {
 
     /// The view of a checked policy: its valid parts, and its problems as
     /// hidden field paths.
-    #[must_use]
     pub fn from_check(check: &PolicyCheck) -> Self {
         let mut view = Self::from_policy(&check.policy);
         let mut hidden: Vec<String> = check
@@ -116,7 +114,6 @@ impl ApprovalPolicyView {
     }
 
     /// The validated policy the view shows (without the hidden parts).
-    #[must_use]
     pub fn policy(&self) -> ApprovalPolicy {
         ApprovalPolicy {
             default_mode: self.default_mode,
@@ -129,7 +126,6 @@ impl ApprovalPolicyView {
     }
 
     /// Whether the view shows `approve`, as server default or for a tool.
-    #[must_use]
     pub fn grants_approve(&self) -> bool {
         self.policy().grants_approve()
     }
@@ -138,7 +134,6 @@ impl ApprovalPolicyView {
     /// `default_tools_approval_mode=prompt`,
     /// `tools."a.b".approval_mode=approve`; then, under a neutral policy,
     /// one `disabled_tools=<tool>` pair per denied tool.
-    #[must_use]
     pub fn pairs(&self) -> Vec<String> {
         let mut pairs = pairs(&self.policy());
         pairs.extend(
@@ -151,7 +146,6 @@ impl ApprovalPolicyView {
 
     /// The one-word text form: the [`Self::pairs`] joined by `,`; empty when
     /// no mode is shown.
-    #[must_use]
     pub fn text(&self) -> String {
         self.pairs().join(",")
     }
@@ -159,7 +153,6 @@ impl ApprovalPolicyView {
 
 /// The `field=mode` pairs of a policy, server default first, then the tools
 /// in sorted order.
-#[must_use]
 pub fn pairs(policy: &ApprovalPolicy) -> Vec<String> {
     let mut pairs = Vec::new();
     if let Some(mode) = policy.default_mode {
@@ -234,14 +227,12 @@ fn view_of(
 
 /// The policy view of a raw native Codex entry; `None` when the entry sets
 /// no policy (or only empty tool tables).
-#[must_use]
 pub fn native_policy_view(entry: &Map<String, Value>) -> Option<ApprovalPolicyView> {
     native_policy_view_in(entry, PolicyScope::Native)
 }
 
 /// [`native_policy_view`] for the policy keys of `scope`: under
 /// [`PolicyScope::Neutral`] it also reads `disabled_tools`.
-#[must_use]
 pub fn native_policy_view_in(
     entry: &Map<String, Value>,
     scope: PolicyScope,
@@ -255,7 +246,6 @@ pub fn native_policy_view_in(
 /// when the definition sets no policy. A definition with `tool_policy`
 /// shows the Codex rendering of it ([`policy::neutral_overrides`]); `None`
 /// when that policy does not reach Codex.
-#[must_use]
 pub fn definition_policy_view(definition: &Definition) -> Option<ApprovalPolicyView> {
     let scope = PolicyScope::of(definition);
     let rendered;
@@ -299,7 +289,6 @@ pub struct PolicyChange {
 impl PolicyChange {
     /// `field: before -> after`, with `unset` for an absent server default
     /// and `inherited` for an absent tool mode.
-    #[must_use]
     pub fn text(&self) -> String {
         let absent = if self.tool.is_some() {
             INHERITED
@@ -330,7 +319,6 @@ pub struct DenyChange {
 
 impl DenyChange {
     /// `disabled_tools: <tool>: listed -> absent` (or the reverse).
-    #[must_use]
     pub fn text(&self) -> String {
         let show = |listed: bool| if listed { "listed" } else { "absent" };
         format!(
@@ -345,7 +333,6 @@ impl DenyChange {
 /// The tools by which two `disabled_tools` lists ([`ApprovalPolicyView::
 /// disabled_tools`]) differ, sorted by name. Empty when they are equal, and
 /// always empty outside a neutral policy.
-#[must_use]
 pub fn deny_diff(before: &[String], after: &[String]) -> Vec<DenyChange> {
     let tools: std::collections::BTreeSet<&String> = before.iter().chain(after).collect();
     tools
@@ -364,7 +351,6 @@ pub fn deny_diff(before: &[String], after: &[String]) -> Vec<DenyChange> {
 /// The modes that differ between two policies: additions, changes, removals
 /// and returns to inheritance; the server default first, then the tools in
 /// sorted order. Empty when the policies are equal.
-#[must_use]
 pub fn policy_diff(before: &ApprovalPolicy, after: &ApprovalPolicy) -> Vec<PolicyChange> {
     let mut changes = Vec::new();
     if before.default_mode != after.default_mode {

@@ -74,7 +74,6 @@ pub enum DesiredState {
 
 impl DesiredState {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             DesiredState::Resolved => "resolved",
@@ -98,7 +97,6 @@ pub enum RecordedState {
 
 impl RecordedState {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             RecordedState::Owned => "owned",
@@ -121,7 +119,6 @@ pub enum ActualState {
 
 impl ActualState {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             ActualState::Present => "present",
@@ -148,7 +145,6 @@ pub enum LocationState {
 
 impl LocationState {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             LocationState::Read => "read",
@@ -184,7 +180,6 @@ pub enum PermissionRules {
 
 impl PermissionRules {
     /// The stable string form of the state.
-    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             PermissionRules::Ok => "ok",
@@ -586,11 +581,6 @@ pub(crate) fn login_states(
 }
 
 /// Builds the status.
-///
-/// # Errors
-///
-/// Global errors only: a corrupt `config.toml` or `state.toml`. A harness
-/// location that cannot be read is data.
 pub fn build(
     paths: &StorePaths,
     env: &Environment,
@@ -710,10 +700,6 @@ pub(crate) fn build_from(
 }
 
 /// Runs `status` and renders it.
-///
-/// # Errors
-///
-/// See [`build`].
 pub fn status(
     paths: &StorePaths,
     env: &Environment,

@@ -41,7 +41,6 @@ pub struct Receipt {
 
 impl Receipt {
     /// The receipt of the embedded bundle.
-    #[must_use]
     pub fn for_bundle(files: &[BundleFile]) -> Self {
         Self {
             schema_version: RECEIPT_SCHEMA_VERSION,
@@ -55,7 +54,6 @@ impl Receipt {
     }
 
     /// The receipt's bytes as written: pretty JSON with a final newline.
-    #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut text = serde_json::to_string_pretty(self)
             .unwrap_or_else(|_| unreachable!("a receipt always serializes"));
@@ -65,7 +63,6 @@ impl Receipt {
 
     /// Parses and checks a receipt; `None` when it is not a valid receipt
     /// of this skill.
-    #[must_use]
     pub fn parse(bytes: &[u8]) -> Option<Self> {
         let receipt: Receipt = serde_json::from_slice(bytes).ok()?;
         let valid = receipt.schema_version == RECEIPT_SCHEMA_VERSION
@@ -81,7 +78,6 @@ impl Receipt {
 
     /// Whether this receipt describes exactly the embedded bundle of this
     /// dalo mcp version.
-    #[must_use]
     pub fn matches_bundle(&self, files: &[BundleFile]) -> bool {
         *self == Self::for_bundle(files)
     }
@@ -90,7 +86,6 @@ impl Receipt {
 /// Whether `text` looks like a version: ASCII letters, digits, `.`, `-` and
 /// `+`, starting with a digit, at most 64 characters. Keeps arbitrary text
 /// out of the output.
-#[must_use]
 pub fn is_version(text: &str) -> bool {
     text.len() <= 64
         && text.starts_with(|c: char| c.is_ascii_digit())

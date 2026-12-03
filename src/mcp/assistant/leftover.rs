@@ -53,7 +53,6 @@ pub struct Leftover {
 
 /// The leftovers in `skills`, by name. Nothing when `skills` is missing,
 /// is not a real directory (a symlink is never followed) or cannot be read.
-#[must_use]
 pub fn find(skills: &Path, files: &[BundleFile]) -> Vec<Leftover> {
     let is_dir = fs::symlink_metadata(skills).is_ok_and(|meta| meta.is_dir());
     let Some(entries) = is_dir.then(|| fs::read_dir(skills).ok()).flatten() else {
@@ -85,7 +84,6 @@ pub fn find(skills: &Path, files: &[BundleFile]) -> Vec<Leftover> {
 /// Whether `path` (not followed when it is a symlink) was modified within
 /// [`IN_PROGRESS`]; an unreadable or future modification time counts as
 /// recent, so that dalo mcp fails closed.
-#[must_use]
 pub fn is_recent(path: &Path) -> bool {
     fs::symlink_metadata(path)
         .and_then(|meta| meta.modified())
@@ -95,7 +93,6 @@ pub fn is_recent(path: &Path) -> bool {
 }
 
 /// Whether a leftover (named with `prefix`) holds only dalo-mcp's files.
-#[must_use]
 pub fn is_own(path: &Path, prefix: &str, files: &[BundleFile]) -> bool {
     if !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir()) {
         return false;
@@ -142,11 +139,6 @@ fn only_bundle_files(dir: &Path, files: &[BundleFile]) -> bool {
 
 /// Removes an own leftover after checking again that it is own and not in
 /// progress.
-///
-/// # Errors
-///
-/// The I/O error of the removal; [`std::io::ErrorKind::InvalidData`] when
-/// the leftover is no longer provably own or was modified recently.
 pub fn remove(leftover: &Path, files: &[BundleFile]) -> std::io::Result<()> {
     let name = leftover
         .file_name()

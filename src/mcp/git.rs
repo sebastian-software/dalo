@@ -134,10 +134,6 @@ pub struct Git {
 
 impl Git {
     /// Finds `git` on the `PATH` dalo mcp was given. Nothing is run.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::GitNotFound`].
     pub fn locate(env: &Environment) -> Result<Self> {
         let program =
             find_program(env.path.as_deref(), OsStr::new("git")).ok_or(Error::GitNotFound)?;
@@ -272,10 +268,6 @@ impl Git {
 
     /// Checks a ref with `git check-ref-format --allow-onelevel`, after the
     /// syntax checks of [`validate_ref_syntax`].
-    ///
-    /// # Errors
-    ///
-    /// [`Error::SourceRefInvalid`], or a git error.
     pub fn check_ref_format(&self, cwd: &Path, reference: &str) -> Result<()> {
         validate_ref_syntax(reference)?;
         // `check-ref-format` has no `--`; the leading `-` is excluded above.
@@ -296,10 +288,6 @@ impl Git {
     /// through the transport even for a local path (`--no-local`, so objects
     /// are checked), with an empty template. With `branch`, that branch or
     /// tag is cloned (`HEAD` points at it).
-    ///
-    /// # Errors
-    ///
-    /// A classified git error.
     pub fn clone_repo(
         &self,
         cwd: &Path,
@@ -326,10 +314,6 @@ impl Git {
     /// Fetches `refspecs` from `url` into the repository at `git_dir`,
     /// without submodules. Git may also update `FETCH_HEAD`; callers use
     /// the named destination ref for verification.
-    ///
-    /// # Errors
-    ///
-    /// A classified git error.
     pub fn fetch(
         &self,
         cwd: &Path,
@@ -346,10 +330,6 @@ impl Git {
     }
 
     /// Lists the refs of `url` matching `pattern` as (commit, ref name).
-    ///
-    /// # Errors
-    ///
-    /// A classified git error.
     pub fn ls_remote(
         &self,
         cwd: &Path,
@@ -374,10 +354,6 @@ impl Git {
 
     /// Resolves `rev` to a commit in the repository at `git_dir`; `None`
     /// when it does not name one.
-    ///
-    /// # Errors
-    ///
-    /// A git error other than "no such commit".
     pub fn rev_parse_commit(&self, git_dir: &Path, rev: &str) -> Result<Option<CommitId>> {
         let invocation = self
             .invocation(work_dir(git_dir), Some(git_dir))
@@ -395,10 +371,6 @@ impl Git {
 
     /// The branch `HEAD` points at (`main` for `refs/heads/main`); `None`
     /// for a detached `HEAD`.
-    ///
-    /// # Errors
-    ///
-    /// A git error.
     pub fn head_branch(&self, git_dir: &Path) -> Result<Option<String>> {
         let output = self.run_ok(
             "rev-parse",
@@ -418,11 +390,6 @@ impl Git {
     /// Lists the tree `<commit>:<dir>` non-recursively, with the size of
     /// every blob (`--long`, so no blob needs a call of its own to be
     /// sized); an empty `dir` is the root tree.
-    ///
-    /// # Errors
-    ///
-    /// A git error, also for output that is not an `ls-tree -z --long`
-    /// listing.
     pub fn ls_tree(&self, git_dir: &Path, commit: &CommitId, dir: &str) -> Result<Vec<TreeEntry>> {
         let output = self.run_ok(
             "ls-tree",
@@ -443,10 +410,6 @@ impl Git {
     }
 
     /// Reads a blob of at most `max` bytes; `None` when it is larger.
-    ///
-    /// # Errors
-    ///
-    /// A git error.
     pub fn read_blob(&self, git_dir: &Path, oid: &str, max: usize) -> Result<Option<Vec<u8>>> {
         let oid = checked_oid(oid, "cat-file")?;
         let output = self.run(
@@ -462,10 +425,6 @@ impl Git {
     }
 
     /// Whether `ancestor` is an ancestor of (or equal to) `descendant`.
-    ///
-    /// # Errors
-    ///
-    /// A git error.
     pub fn is_ancestor(
         &self,
         git_dir: &Path,
@@ -495,10 +454,6 @@ impl Git {
     /// `log.diffMerges` is pinned to `separate` (a combined form would print
     /// merges as `::` lines, which carry no per-parent pair and would hide a
     /// version only a merge holds); renames are not followed.
-    ///
-    /// # Errors
-    ///
-    /// A git error, also for a listing over the output cap.
     pub fn file_versions(&self, git_dir: &Path, path: &str) -> Result<Vec<String>> {
         let output = self.run_ok(
             "log",
@@ -534,10 +489,6 @@ impl Git {
     }
 
     /// Points [`PIN_REF`] at `commit`, so it stays reachable.
-    ///
-    /// # Errors
-    ///
-    /// A git error.
     pub fn update_pin(&self, git_dir: &Path, commit: &CommitId) -> Result<()> {
         self.run_ok(
             "update-ref",

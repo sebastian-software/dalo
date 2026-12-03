@@ -96,7 +96,6 @@ pub struct ApprovalKey {
 
 impl ApprovalKey {
     /// A key from its parts.
-    #[must_use]
     pub fn new(source: &str, server: &str) -> Self {
         Self {
             source: source.to_owned(),
@@ -145,7 +144,6 @@ pub enum DropReason {
 
 impl DropReason {
     /// The explanation in text output.
-    #[must_use]
     pub fn describe(self) -> &'static str {
         match self {
             DropReason::BroaderApprove => "its definition grants `approve` where this one does not",
@@ -202,7 +200,6 @@ fn is_hash(text: &str) -> bool {
 
 impl Approvals {
     /// Whether `definition_hash` is approved for `key` under `url`.
-    #[must_use]
     pub fn is_approved(&self, key: &ApprovalKey, url: &str, definition_hash: &str) -> bool {
         self.approvals.get(key).is_some_and(|approval| {
             approval.url == url && approval.hashes.contains(definition_hash)
@@ -210,7 +207,6 @@ impl Approvals {
     }
 
     /// The approval record of `key`, whatever its URL.
-    #[must_use]
     pub fn approval(&self, key: &ApprovalKey) -> Option<&Approval> {
         self.approvals.get(key)
     }
@@ -240,7 +236,6 @@ impl Approvals {
 
     /// The approved hashes of `key` under `url`, sorted; empty when the
     /// approval is recorded under another URL or not at all.
-    #[must_use]
     pub fn approved_hashes(&self, key: &ApprovalKey, url: &str) -> BTreeSet<String> {
         self.approvals
             .get(key)
@@ -258,7 +253,6 @@ impl Approvals {
     /// (`GuardPolicy::skips_guard`): nothing can be broader on Codex
     /// then, but an earlier neutral `allow` can still reach Claude Code
     /// ([`Self::rollback_drops`]).
-    #[must_use]
     pub fn guarded_hashes(
         &self,
         key: &ApprovalKey,
@@ -284,7 +278,6 @@ impl Approvals {
     /// (`GuardPolicy::skips_guard`), only the Claude Code side can be
     /// broader: a resolved hash is dropped only when its neutral `allow`
     /// reaches Claude Code beyond `approved`.
-    #[must_use]
     pub fn rollback_drops(
         &self,
         key: &ApprovalKey,
@@ -330,7 +323,6 @@ impl Approvals {
     }
 
     /// Whether `key` carries a revoked marker, whatever its URL.
-    #[must_use]
     pub fn is_revoked(&self, key: &ApprovalKey) -> bool {
         self.revoked.contains_key(key)
     }
@@ -359,7 +351,6 @@ impl Approvals {
     }
 
     /// The accepted risk of `key` for `definition_hash` under `url`.
-    #[must_use]
     pub fn accepted_risk(
         &self,
         key: &ApprovalKey,
@@ -373,7 +364,6 @@ impl Approvals {
 
     /// Whether an accepted risk of `key` matches `definition_hash` under
     /// `url` and the hash of `findings`. No findings need no acceptance.
-    #[must_use]
     pub fn risk_accepted(
         &self,
         key: &ApprovalKey,
@@ -390,7 +380,6 @@ impl Approvals {
     /// The gate verdict on a Git-source definition: `revoked` first, then
     /// `pending-approval` unless the hash is approved under `url`, then
     /// `risk-not-accepted` unless the findings are accepted.
-    #[must_use]
     pub fn verdict(
         &self,
         key: &ApprovalKey,
@@ -418,7 +407,6 @@ impl Approvals {
     /// The approvals, accepted risks and revoked markers whose source is
     /// not a registered Git source with the recorded URL, one per (key,
     /// kind). `url_of` returns the current URL of a registered Git source.
-    #[must_use]
     pub fn orphaned<'a>(&self, url_of: impl Fn(&str) -> Option<&'a str>) -> Vec<Orphan> {
         let approvals = self
             .approvals
@@ -445,18 +433,12 @@ impl Approvals {
     }
 
     /// Parses `approvals.toml` text.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::ApprovalsCorrupt`] or [`Error::SchemaUnsupported`], naming
-    /// `path`.
     pub fn parse(text: &str, path: &Path) -> Result<Self> {
         parse(text)
             .map_err(|failure| spanned::versioned_error(text, path, failure, approvals_corrupt))
     }
 
     /// Renders the canonical text, every list sorted by source and server.
-    #[must_use]
     pub fn render(&self) -> String {
         let mut document = DocumentMut::new();
         document["schema_version"] = value(SCHEMA_VERSION);
@@ -677,11 +659,6 @@ fn accepted_at(item: &Item<'_>) -> Parse<u64> {
 }
 
 /// Loads `approvals.toml`; a missing file has no approvals.
-///
-/// # Errors
-///
-/// [`Error::ApprovalsCorrupt`] (also for a file that is not UTF-8),
-/// [`Error::SchemaUnsupported`] and [`Error::Io`].
 pub fn load(paths: &StorePaths) -> Result<Approvals> {
     match spanned::read_store_file(&paths.approvals, approvals_corrupt)? {
         Some(text) => Approvals::parse(&text, &paths.approvals),
@@ -693,12 +670,6 @@ pub fn load(paths: &StorePaths) -> Result<Approvals> {
 /// The rendered text must parse back to `approvals`: content the parser
 /// would reject (such as an invalid name) is never written, so a write can
 /// never turn the file corrupt.
-///
-/// # Errors
-///
-/// [`Error::ApprovalsCorrupt`] (naming the would-be position) when the
-/// rendered text does not round-trip, with nothing written; [`Error::Io`]
-/// when the write fails; the old file then stays intact.
 pub fn save(
     paths: &StorePaths,
     _lock: &StoreLock,

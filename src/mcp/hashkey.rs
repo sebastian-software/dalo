@@ -70,16 +70,11 @@ impl HashKey {
     }
     /// A key from raw bytes (tests and fixtures).
     #[cfg(test)]
-    #[must_use]
     pub fn from_bytes(bytes: [u8; KEY_LEN]) -> Self {
         Self(bytes)
     }
 
     /// A fresh random key from the operating system.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::HashKeyUnavailable`] when the system has no random source.
     pub fn generate() -> Result<Self> {
         let mut bytes = [0u8; KEY_LEN];
         getrandom::fill(&mut bytes).map_err(|_| Error::HashKeyUnavailable)?;
@@ -89,7 +84,6 @@ impl HashKey {
     /// The display hash of an adapter entry hash: HMAC-SHA-256 under this
     /// key over [`DISPLAY_HASH_TAG`], a newline and the entry hash, as 64
     /// lowercase hex characters.
-    #[must_use]
     pub fn display_hash(&self, entry_hash: &str) -> String {
         // HMAC accepts keys of any length, so this cannot fail.
         let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&self.0)
@@ -147,11 +141,6 @@ impl HashKey {
 
 /// Reads the key of a store without creating it. `Ok(None)` when the file
 /// does not exist.
-///
-/// # Errors
-///
-/// [`Error::HashKeyCorrupt`] for a file that is not a regular file, is too
-/// large, or does not hold a key, and [`Error::Io`] when it cannot be read.
 pub fn load(paths: &StorePaths) -> Result<Option<HashKey>> {
     let path = &paths.hash_key;
     if std::fs::symlink_metadata(path).is_err() {
@@ -172,11 +161,6 @@ pub fn load(paths: &StorePaths) -> Result<Option<HashKey>> {
 /// Returns the key of a store, creating it when it is missing. Call only
 /// while holding the lock. Returns whether the key was created, and a
 /// warning when only the final directory fsync of the write failed.
-///
-/// # Errors
-///
-/// The [`load`] errors (an existing corrupt key is never replaced),
-/// [`Error::HashKeyUnavailable`], and [`Error::Io`] when the write fails.
 pub fn ensure(
     paths: &StorePaths,
     _lock: &StoreLock,
@@ -192,10 +176,6 @@ pub fn ensure(
 /// [`ensure`] for a mutating command that does not need the key itself:
 /// creates it under the held lock when it is missing and returns only the
 /// write warning, if any.
-///
-/// # Errors
-///
-/// See [`ensure`].
 pub fn ensure_under_lock(paths: &StorePaths, lock: &StoreLock) -> Result<Option<StoreWarning>> {
     ensure(paths, lock).map(|(_, _, warning)| warning)
 }

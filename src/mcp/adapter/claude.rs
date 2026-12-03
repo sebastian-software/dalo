@@ -131,7 +131,6 @@ pub const CREDENTIAL_SUFFIXES: &[&str] = &["_PROXY"];
 
 /// Whether Claude Code may read a variable as empty in a remote server's
 /// headers. Case-insensitive.
-#[must_use]
 pub fn is_credential_name(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     if CREDENTIAL_EXCEPTIONS.contains(&upper.as_str()) {

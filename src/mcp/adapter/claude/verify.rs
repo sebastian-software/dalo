@@ -55,7 +55,6 @@ fn reason(error: &PermissionsError) -> &'static str {
 impl SettingsView {
     /// The user settings file of the Claude Code target environment `env`;
     /// nothing is read yet.
-    #[must_use]
     pub(crate) fn new(env: &Environment) -> Self {
         Self {
             location: SettingsLocation::resolve(env),
@@ -65,7 +64,6 @@ impl SettingsView {
 
     /// Checks owned rules, each as `(recorded settings path, array, rule)`.
     /// A missing settings file holds no rule, so its rules are missing.
-    #[must_use]
     pub(crate) fn check<'a>(
         &self,
         rules: impl IntoIterator<Item = (&'a Path, RuleArray, &'a str)>,

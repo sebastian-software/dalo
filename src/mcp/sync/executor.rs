@@ -990,10 +990,6 @@ fn promote(
 /// Otherwise the report carries every harness, and the error, if any, is
 /// the aggregate one: the highest-priority harness code, in the order 3, 4,
 /// 1, 0.
-///
-/// # Errors
-///
-/// The global errors above.
 pub fn sync(
     paths: &StorePaths,
     env: &Environment,
@@ -1013,10 +1009,6 @@ pub fn sync(
 /// the store and sync in one locked run (a second lock in the same process
 /// would fail with `store-locked`). `options.dry_run` must be `false`; the
 /// run writes. Errors and the report are those of [`sync`].
-///
-/// # Errors
-///
-/// See [`sync`].
 pub fn sync_under_lock(
     paths: &StorePaths,
     env: &Environment,

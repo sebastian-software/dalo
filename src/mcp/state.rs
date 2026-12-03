@@ -105,7 +105,6 @@ pub struct AdoptedFrom {
 
 impl AdoptedFrom {
     /// `<harness>:<scope>`, such as `codex:user`.
-    #[must_use]
     pub fn label(&self) -> String {
         let scope = match self.scope {
             OriginScope::User => "user",
@@ -175,14 +174,12 @@ pub struct Record {
 impl Record {
     /// A new owned record stamped with the current time and version, without
     /// provenance or history.
-    #[must_use]
     pub fn owned(file: PathBuf, hashes: Hashes) -> Self {
         Self::owned_with(file, hashes, RecordMeta::default())
     }
 
     /// A new owned record stamped with the current time and version that
     /// keeps `meta` (of the record it replaces).
-    #[must_use]
     pub fn owned_with(file: PathBuf, hashes: Hashes, meta: RecordMeta) -> Self {
         Self {
             file,
@@ -194,7 +191,6 @@ impl Record {
     }
 
     /// The owned hashes, if the record is owned.
-    #[must_use]
     pub fn hashes(&self) -> Option<&Hashes> {
         match &self.state {
             RecordState::Owned(hashes) => Some(hashes),
@@ -204,7 +200,6 @@ impl Record {
 }
 
 /// The current time in Unix epoch seconds.
-#[must_use]
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -238,7 +233,6 @@ pub enum Settled {
 /// (`None` when the entry is absent). Returns the new record, if any, and
 /// what happened. A promoted `vanished` re-add (an Add with previous hashes)
 /// counts in the record's vanish history.
-#[must_use]
 pub fn settle(record: &Record, actual: Option<&str>) -> (Option<Record>, Settled) {
     let RecordState::Pending {
         op,
@@ -769,10 +763,6 @@ fn put_hashes(table: &mut Table, prefix: &str, hashes: &Hashes) {
 
 impl State {
     /// Parses `state.toml` text.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::StateCorrupt`] or [`Error::SchemaUnsupported`], naming `path`.
     #[cfg(test)]
     pub fn parse(text: &str, path: &Path) -> Result<Self> {
         Self::map_parse(parse_state(text), text, path)
@@ -810,7 +800,6 @@ impl State {
     /// Renders the canonical text: entry records sorted by harness, scope
     /// and name, then rule records sorted by settings path, array and rule.
     #[cfg(test)]
-    #[must_use]
     pub fn render(&self) -> String {
         let mut document = DocumentMut::new();
         document["schema_version"] = value(SCHEMA_VERSION);
@@ -869,7 +858,6 @@ impl State {
 
     /// Whether the state holds no record at all, neither an entry record nor
     /// a rule record.
-    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.records.is_empty() && self.rules.is_empty()
     }
@@ -892,13 +880,6 @@ impl State {
 }
 
 /// Loads `state.toml`; a missing file is an empty state.
-///
-/// # Errors
-///
-/// [`Error::StoreNotInitialized`] and the other load errors of the target
-/// registry in `config.toml`, [`Error::StateCorrupt`] (also for a file that
-/// is not UTF-8), [`Error::SchemaUnsupported`], [`Error::TargetInvalid`] and
-/// [`Error::Io`].
 pub fn load(paths: &StorePaths) -> Result<State> {
     let registry = crate::mcp::target::Registry::load(paths)?;
     Ok(crate::mcp::target::TargetState::load(paths, &registry)?
@@ -906,15 +887,6 @@ pub fn load(paths: &StorePaths) -> Result<State> {
 }
 
 /// Writes `state.toml` atomically. Call only while holding the lock.
-///
-/// # Errors
-///
-/// [`Error::HarnessPathNotUtf8`] when a record's file is not valid UTF-8
-/// (paths are never stored lossily), the parse errors of [`load`]
-/// (`state-corrupt`) for a state whose rendered text `load` would reject,
-/// such as two rule records of one (settings, array) that disagree on
-/// `inserted_array`, and [`Error::Io`] when the write fails; the old file
-/// then stays intact in every case.
 pub fn save(paths: &StorePaths, _lock: &StoreLock, state: &State) -> Result<Option<StoreWarning>> {
     let lossy = |record: &Record| {
         record.file.to_str().is_none()

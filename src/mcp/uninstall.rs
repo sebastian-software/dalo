@@ -91,7 +91,6 @@ pub enum Action {
 
 impl Action {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Action::Remove => "remove",
@@ -104,7 +103,6 @@ impl Action {
     }
 
     /// Whether the entry is left in the harness with its record.
-    #[must_use]
     pub fn leaves(self) -> bool {
         matches!(
             self,
@@ -130,7 +128,6 @@ pub enum Outcome {
 
 impl Outcome {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Outcome::Planned => "planned",
@@ -176,7 +173,6 @@ pub enum LocationState {
 
 impl LocationState {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             LocationState::Ready => "ready",
@@ -224,7 +220,6 @@ pub enum BlockReason {
 
 impl BlockReason {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             BlockReason::LocationChanged => "location-changed",
@@ -816,18 +811,6 @@ fn apply(
 }
 
 /// Runs `uninstall`.
-///
-/// # Errors
-///
-/// Global errors (an uninitialized store, the lock, a corrupt
-/// `config.toml`, `state.toml`, `lock.toml` or `approvals.toml`) abort
-/// without `data`, in the preview and before anything is written in the
-/// apply: the scoped removals resolve through `lock.toml` and
-/// `approvals.toml`, so they are checked up front. Everything else is
-/// the aggregate error next to the report: harness errors, `sync` errors
-/// of the scoped removals, an error that stopped the apply after planning
-/// (such as a store write that failed), `uninstall-incomplete` and
-/// `purge-blocked`, in the order 3, 4, 1.
 pub fn uninstall(
     paths: &StorePaths,
     env: &Environment,

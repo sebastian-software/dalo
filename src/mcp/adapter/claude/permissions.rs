@@ -89,7 +89,6 @@ impl RuleArray {
     pub(crate) const ALL: [RuleArray; 3] = [RuleArray::Allow, RuleArray::Ask, RuleArray::Deny];
 
     /// The key inside `permissions`.
-    #[must_use]
     pub(crate) fn key(self) -> &'static str {
         match self {
             RuleArray::Allow => "allow",
@@ -156,7 +155,6 @@ pub(crate) enum Refusal {
 
 impl Refusal {
     /// The stable code of the refusal.
-    #[must_use]
     pub(crate) fn code(self) -> &'static str {
         match self {
             Refusal::UnknownLocation => "unknown-location",
@@ -221,11 +219,6 @@ pub(crate) struct SettingsLocation {
 
 impl SettingsLocation {
     /// Resolves the user settings file of `env`.
-    ///
-    /// # Errors
-    ///
-    /// [`Refusal::UnknownLocation`] for an empty `CLAUDE_CONFIG_DIR` or a
-    /// missing `HOME`.
     pub(crate) fn resolve(env: &Environment) -> std::result::Result<Self, Refusal> {
         let file = user_settings_file(env).ok_or(Refusal::UnknownLocation)?;
         let root = file.parent().ok_or(Refusal::UnknownLocation)?.to_path_buf();
@@ -233,7 +226,6 @@ impl SettingsLocation {
     }
 
     /// The settings file, before following a symlink.
-    #[must_use]
     pub(crate) fn file(&self) -> &Path {
         &self.file
     }
@@ -381,7 +373,6 @@ pub(crate) struct EditSet {
 
 impl EditSet {
     /// An empty edit set.
-    #[must_use]
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -559,12 +550,6 @@ fn still_written(location: &SettingsLocation, target: &Target, written: &[u8]) -
 /// user runtime directory is available (see `crate::destination_lock`).
 /// `hooks` are test seams (`before_persist`, `after_persist`,
 /// `force_verify_failure`); production passes the default.
-///
-/// # Errors
-///
-/// [`PermissionsError::Refused`] without a write, [`PermissionsError::Failed`]
-/// for an I/O error, [`PermissionsError::NotVerified`] when the read-back
-/// does not show the intended edits.
 pub(crate) fn apply(
     location: &SettingsLocation,
     edits: &EditSet,
@@ -667,10 +652,6 @@ pub(crate) fn apply(
 /// The bytes of the user settings file at `location`, read with the same
 /// one-hop symlink rule, size cap and refusals as [`apply`]; `None` for a
 /// missing file. Only the read-only approval read uses it, so the user settings file is resolved by one resolver.
-///
-/// # Errors
-///
-/// [`PermissionsError::Refused`] or [`PermissionsError::Failed`].
 pub(super) fn read_bytes(
     location: &SettingsLocation,
 ) -> std::result::Result<Option<Vec<u8>>, PermissionsError> {
@@ -688,27 +669,23 @@ pub(crate) struct Presence {
 
 impl Presence {
     /// Whether `rule` is an element of `array`.
-    #[must_use]
     pub(crate) fn contains(&self, array: RuleArray, rule: &str) -> bool {
         self.count(array, rule) > 0
     }
 
     /// How many decoded-equal occurrences of `rule` `array` holds.
-    #[must_use]
     pub(crate) fn count(&self, array: RuleArray, rule: &str) -> usize {
         self.arrays[array.index()].get(rule).copied().unwrap_or(0)
     }
 
     /// Whether `permissions.<array>` exists, so an addition does not insert
     /// it.
-    #[must_use]
     pub(crate) fn has_array(&self, array: RuleArray) -> bool {
         self.exists[array.index()]
     }
 
     /// The rules of `server` in every array, for the conflict report (see
     /// [`RuleTally`]).
-    #[must_use]
     pub(crate) fn tally(&self, server: &str, shown: &BTreeSet<String>) -> RuleTally {
         tally(
             RuleArray::ALL.into_iter().flat_map(|array| {
@@ -761,11 +738,6 @@ pub(super) fn tally<'a>(
 
 /// Reads the user settings file at `location` without writing, with the
 /// same symlink rule and refusals as [`apply`]. A missing file has no rules.
-///
-/// # Errors
-///
-/// [`PermissionsError::Refused`] or [`PermissionsError::Failed`]: the rules
-/// cannot be verified.
 pub(crate) fn read_presence(
     location: &SettingsLocation,
 ) -> std::result::Result<Presence, PermissionsError> {

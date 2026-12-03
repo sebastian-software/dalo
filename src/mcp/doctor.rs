@@ -56,7 +56,6 @@ pub enum Severity {
 
 impl Severity {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Severity::Ok => "ok",
@@ -120,7 +119,6 @@ pub enum CheckId {
 
 impl CheckId {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             CheckId::Store => "store",
@@ -242,7 +240,6 @@ pub struct Doctor {
 
 impl Doctor {
     /// The number of checks at a severity.
-    #[must_use]
     pub fn count(&self, severity: Severity) -> usize {
         self.checks
             .iter()
@@ -705,11 +702,6 @@ fn login_checks(inventory: &Inventory, env: &Environment) -> Vec<Check> {
 }
 
 /// Runs every check.
-///
-/// # Errors
-///
-/// None so far: every store and harness error is a check. The signature
-/// keeps room for global errors such as an unknown current directory.
 pub fn build(
     paths: &StorePaths,
     env: &Environment,
@@ -879,10 +871,6 @@ pub fn build(
 
 /// Runs `doctor` and renders it; the error is `doctor-failed` when a check
 /// is at `error`, with the report as `data`.
-///
-/// # Errors
-///
-/// See [`build`].
 pub fn doctor(
     paths: &StorePaths,
     env: &Environment,

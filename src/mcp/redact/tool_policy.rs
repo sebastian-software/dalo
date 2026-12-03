@@ -95,7 +95,6 @@ pub struct ToolPolicyView {
 
 impl ToolPolicyView {
     /// The view of a definition's `tool_policy`; `None` without one.
-    #[must_use]
     pub fn of(definition: &Definition) -> Option<Self> {
         let policy = definition.tool_policy.as_ref()?;
         let tools = policy
@@ -166,7 +165,6 @@ impl ToolPolicyView {
     /// The parts of the one-line text form: `tool_policy=<tool>:<permission>,...`,
     /// `limit_to=<harness>,...`, the Codex keys (`codex=<key>=<value>,...`)
     /// and the Claude Code rules (`claude=<array>:<rule>,...`).
-    #[must_use]
     pub fn text_parts(&self) -> Vec<String> {
         let mut parts = vec![format!(
             "tool_policy={}",
@@ -218,7 +216,6 @@ impl ToolPolicyView {
     }
 
     /// One text line per note: `note (<harness>): <field>: <reason>`.
-    #[must_use]
     pub fn note_lines(&self) -> Vec<String> {
         self.notes
             .iter()
@@ -236,7 +233,6 @@ impl ToolPolicyView {
 
 /// The warning line for a neutral `allow` that is new (in `approve`
 /// against the approved hashes, in `source refresh` pin to pin).
-#[must_use]
 pub fn new_allow_warning(tool: &str) -> String {
     format!(
         "new `allow` in tool_policy: {tool}: the harnesses call this tool without asking for approval"
@@ -281,7 +277,6 @@ impl ToolPolicyChanges {
     /// The diff of `before` against `after`; `None` when neither has
     /// `tool_policy` or both have the same one. Only accepted tool names
     /// are shown (validation admits no other).
-    #[must_use]
     pub fn between(before: &Definition, after: &Definition) -> Option<Self> {
         let (old, new) = (before.tool_policy.as_ref(), after.tool_policy.as_ref());
         if old.is_none() && new.is_none() {
@@ -323,7 +318,6 @@ impl ToolPolicyChanges {
     }
 
     /// The tools that become `allow`, sorted.
-    #[must_use]
     pub fn new_allows(&self) -> Vec<&str> {
         self.tools
             .iter()
@@ -335,7 +329,6 @@ impl ToolPolicyChanges {
     /// The text lines: `tool_policy: <tool>: <before> -> <after>` (`absent`
     /// for an unlisted tool) and `tool_policy: limit_to: <before> ->
     /// <after>` (`all` when absent).
-    #[must_use]
     pub fn text(&self) -> Vec<String> {
         let limit = |limit: &Option<Vec<Harness>>| {
             limit.as_ref().map_or_else(

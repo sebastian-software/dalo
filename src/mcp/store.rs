@@ -128,7 +128,6 @@ pub struct Environment {
 impl Environment {
     /// Reads the environment of the current process. `HOME` is read
     /// directly: `std::env::home_dir` would fall back to `getpwuid`.
-    #[must_use]
     pub fn from_process() -> Self {
         Self {
             home: std::env::var_os("HOME"),
@@ -141,10 +140,6 @@ impl Environment {
 
     /// Resolves `CLAUDE_CONFIG_DIR`: `None` when unset or empty; a relative
     /// value is resolved like a store path.
-    ///
-    /// # Errors
-    ///
-    /// See [`Environment::absolute`].
     pub fn claude_config_dir(&self) -> Result<Option<PathBuf>> {
         match self
             .claude_config_dir
@@ -157,7 +152,6 @@ impl Environment {
     }
 
     /// Whether `CLAUDE_CONFIG_DIR` is exported with an empty value.
-    #[must_use]
     pub fn claude_config_dir_empty(&self) -> bool {
         self.claude_config_dir
             .as_ref()
@@ -175,11 +169,6 @@ impl Environment {
     /// go to `<cwd>/backups/`. dalo mcp runs `claude` from a fresh, empty
     /// temporary directory in that mode, where the legacy file cannot exist,
     /// so the file is always `$HOME/.claude.json`. Never creates anything.
-    ///
-    /// # Errors
-    ///
-    /// See [`Environment::absolute`]; [`Error::HomeUnset`] when `HOME` is
-    /// needed and unset or empty.
     pub fn claude_config_file(&self) -> Result<PathBuf> {
         let dir = self.claude_config_dir()?;
         let config_home = match &dir {
@@ -200,11 +189,6 @@ impl Environment {
 
     /// Resolves the Codex home: `CODEX_HOME` (an empty value counts as unset;
     /// a relative value is resolved like a store path), then `$HOME/.codex`.
-    ///
-    /// # Errors
-    ///
-    /// See [`Environment::absolute`]; [`Error::HomeUnset`] when the default
-    /// is needed and `HOME` is unset or empty.
     pub fn codex_home(&self) -> Result<PathBuf> {
         if let Some(home) = self.codex_home.as_ref().filter(|home| !home.is_empty()) {
             return self.absolute(Path::new(home));
@@ -213,10 +197,6 @@ impl Environment {
     }
 
     /// The `HOME` directory.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::HomeUnset`] when `HOME` is unset or empty.
     pub fn home(&self) -> Result<PathBuf> {
         match &self.home {
             Some(home) if !home.is_empty() => Ok(PathBuf::from(home)),
@@ -227,12 +207,6 @@ impl Environment {
     /// Expands a leading `~` and resolves a relative path against the current
     /// directory. The result is absolute and lexically normalized, but not
     /// canonicalized: the path may not exist yet.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::HomeUnset`] when `~` needs an unset `HOME`, and
-    /// [`Error::CurrentDirUnavailable`] for a relative path without a current
-    /// directory.
     pub fn absolute(&self, path: &Path) -> Result<PathBuf> {
         let expanded = match path.strip_prefix("~") {
             Ok(rest) => self.home()?.join(rest),
@@ -252,11 +226,6 @@ impl Environment {
     /// Resolves the store root: `--store`, then `$HOME/.dalo/mcp`. The
     /// `dalo` binary always passes the reserved `mcp/` subtree of the
     /// resolved parent store as `--store`.
-    ///
-    /// # Errors
-    ///
-    /// See [`Environment::absolute`]; [`Error::HomeUnset`] when the default
-    /// is needed and `HOME` is unset or empty.
     pub fn store_root(&self, flag: Option<&Path>) -> Result<PathBuf> {
         if let Some(flag) = flag {
             return self.absolute(flag);
@@ -313,7 +282,6 @@ pub struct StorePaths {
 
 impl StorePaths {
     /// Derives the store paths from its root.
-    #[must_use]
     pub fn new(root: PathBuf) -> Self {
         Self {
             target: None,
@@ -341,22 +309,16 @@ impl StorePaths {
     }
 
     /// The location of a Git source, `sources/<id>`.
-    #[must_use]
     pub fn git_source(&self, id: &str) -> PathBuf {
         self.sources.join(id)
     }
 
     /// Whether `config.toml` exists (as any file-system entry).
-    #[must_use]
     pub fn is_initialized(&self) -> bool {
         fs::symlink_metadata(&self.config).is_ok()
     }
 
     /// Fails with [`Error::StoreNotInitialized`] unless `config.toml` exists.
-    ///
-    /// # Errors
-    ///
-    /// See above.
     pub fn require_initialized(&self) -> Result<()> {
         if self.is_initialized() {
             Ok(())
@@ -368,15 +330,6 @@ impl StorePaths {
     }
 
     /// Reads and validates `config.toml` together with `state.toml`.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::StoreNotInitialized`] when `config.toml` is missing,
-    /// [`Error::ConfigCorrupt`] when it is not UTF-8,
-    /// [`Error::SchemaUnsupported`] for another schema version,
-    /// [`Error::TargetInvalid`] when the registry is otherwise invalid, the
-    /// load errors of `state.toml`, and [`Error::Io`] when a file cannot be
-    /// read.
     pub fn load_config(&self) -> Result<Config> {
         let registry = crate::mcp::target::Registry::load(self)?;
         crate::mcp::target::TargetState::load(self, &registry)?;
@@ -387,10 +340,6 @@ impl StorePaths {
 
     /// Writes `config.toml` atomically. Call only while holding the lock.
     /// Returns a warning when only the final directory fsync failed.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Io`] when the write fails; the old file then stays intact.
     pub fn save_config(&self, _lock: &StoreLock, config: &Config) -> Result<Option<StoreWarning>> {
         crate::mcp::source::inherited::remember(self, config)?;
         let mut registry = if self.is_initialized() {
@@ -425,20 +374,11 @@ pub struct StoreLock {
 
 impl StoreLock {
     /// Takes the lock with the default retry delays.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::StoreLocked`] when another process holds it after all
-    /// retries, and [`Error::Io`] when the lock file cannot be opened.
     pub fn acquire(paths: &StorePaths) -> Result<Self> {
         Self::acquire_with_delays(paths, &LOCK_RETRY_DELAYS)
     }
 
     /// Takes the lock, sleeping for each delay before the next attempt.
-    ///
-    /// # Errors
-    ///
-    /// See [`StoreLock::acquire`].
     pub fn acquire_with_delays(paths: &StorePaths, delays: &[Duration]) -> Result<Self> {
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
@@ -498,10 +438,6 @@ pub(crate) enum CappedReadError {
 /// is capped, so a file swapped or grown after a first check is still
 /// caught. The same open is used for definition files and for repository
 /// files of the harnesses (`.mcp.json`, `.codex/config.toml`).
-///
-/// # Errors
-///
-/// See [`CappedReadError`].
 pub(crate) fn read_regular_capped(
     path: &Path,
     max: u64,
@@ -554,21 +490,12 @@ pub(crate) fn create_dir(path: &Path) -> Result<()> {
 /// Once the rename has succeeded the new content is in place, so a failed
 /// parent-directory fsync is returned as a [`StoreWarning::ParentSyncFailed`]
 /// instead of an error.
-///
-/// # Errors
-///
-/// [`Error::Io`] when any step up to and including the rename fails; the old
-/// file then stays intact.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<Option<StoreWarning>> {
     write_atomic_with(path, bytes, |_| Ok(()))
 }
 
 /// [`write_atomic`] with a test seam that runs between the temp write and the
 /// persist. A failing seam aborts the write and removes the temp file.
-///
-/// # Errors
-///
-/// See [`write_atomic`].
 pub fn write_atomic_with(
     path: &Path,
     bytes: &[u8],
@@ -590,11 +517,6 @@ pub fn write_atomic_with(
 /// seam removes the temp file and leaves the target untouched. `path` must be
 /// the final target: symlinks are resolved by the caller, so a link is never
 /// replaced by a regular file.
-///
-/// # Errors
-///
-/// The seam's error, or [`Error::Io`] when any step up to and including the
-/// rename fails; the old file then stays intact.
 pub fn write_atomic_file(
     path: &Path,
     bytes: &[u8],
@@ -608,12 +530,6 @@ pub fn write_atomic_file(
 /// is a no-clobber persist, so a file (or symlink) created at `path` after
 /// the caller's checks, even after the `before_persist` seam, is never
 /// replaced.
-///
-/// # Errors
-///
-/// As [`write_atomic_file`]; a `path` that exists at the persist is an
-/// [`Error::Io`] of kind [`io::ErrorKind::AlreadyExists`], and the existing
-/// file stays untouched.
 pub(crate) fn write_atomic_new_file(
     path: &Path,
     bytes: &[u8],
@@ -668,14 +584,6 @@ pub struct InitReport {
 /// is a [`Error::StorePathInvalid`]. An existing root that is accessible by
 /// group or others yields a [`StoreWarning::LoosePermissions`]; its mode is
 /// never changed.
-///
-/// # Errors
-///
-/// [`Error::StorePathInvalid`] when the root is not a directory,
-/// [`Error::ForeignDirectory`] for a non-empty directory that is not a store,
-/// the [`StorePaths::load_config`] errors for an existing invalid
-/// `config.toml` (which is never rewritten), [`Error::StoreLocked`], and
-/// [`Error::Io`].
 pub fn init(paths: &StorePaths, dry_run: bool) -> Result<InitReport> {
     // Reject unsupported partial stores before acquiring a lock or creating files.
     if !paths.is_initialized() && paths.state.exists() {

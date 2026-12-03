@@ -68,13 +68,6 @@ pub type Seam<'a> = &'a mut dyn FnMut(&Step) -> io::Result<()>;
 
 /// Writes the bundle to `target`, which was classified as `expected`
 /// (`Missing` or `Own`).
-///
-/// # Errors
-///
-/// [`Error::Io`] when a step fails; the error of the new classification
-/// when the target changed since it was classified. The target is left as
-/// it was in both cases, except when moving the old folder back failed:
-/// then the error names where the old folder was kept.
 pub fn install(
     target: &Path,
     expected: &Folder,
@@ -146,11 +139,6 @@ pub fn install(
 }
 
 /// Removes `target`, which was classified as `expected` (`Own`).
-///
-/// # Errors
-///
-/// As [`install`]. When deleting the folder after it was moved aside
-/// fails, the error names the temporary directory that is left.
 pub fn remove(target: &Path, expected: &Folder, seam: Seam<'_>) -> Result<()> {
     let parent = parent_of(target)?;
     seam(&Step::Remove).map_err(|error| Error::io("remove", target, &error))?;

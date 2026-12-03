@@ -34,7 +34,6 @@ pub const MAX_VERSIONS: usize = 1000;
 /// `definition_hash` values of `server` in the Git source `id`), by hash. A
 /// hash that cannot be resolved, or whose definition carries an invalid
 /// policy part, is missing from the result.
-#[must_use]
 pub fn approved_policies(
     paths: &StorePaths,
     env: &Environment,

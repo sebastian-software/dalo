@@ -27,13 +27,6 @@ pub struct ReadInputs {
 
 impl ReadInputs {
     /// Loads `lock.toml` and `approvals.toml`; missing files are empty.
-    ///
-    /// # Errors
-    ///
-    /// [`crate::mcp::error::Error::LockCorrupt`],
-    /// [`crate::mcp::error::Error::ApprovalsCorrupt`],
-    /// [`crate::mcp::error::Error::SchemaUnsupported`] and
-    /// [`crate::mcp::error::Error::Io`].
     pub fn load(paths: &StorePaths) -> Result<Self> {
         Ok(Self {
             lock: lockfile::load(paths)?,
@@ -44,7 +37,6 @@ impl ReadInputs {
 
 /// Scans local directories, native Git snapshots and inherited Dalo team
 /// checkouts. Only inherited checkouts require a live Git inspection.
-#[must_use]
 pub fn load_snapshots(
     paths: &StorePaths,
     config: &Config,
@@ -60,7 +52,6 @@ pub fn load_snapshots(
 /// and audit gate and resolves `selections`. `adopt` calls this with a
 /// candidate injected into the snapshots and its own selections; every other
 /// caller uses [`load_resolution`].
-#[must_use]
 pub fn resolve_snapshots(
     snapshots: &mut [SourceSnapshot],
     config: &Config,
@@ -105,7 +96,6 @@ fn detached_revoked(config: &Config, approvals: &Approvals) -> BTreeSet<Approval
 /// still blocks its server from a re-added Git source of that id, and,
 /// while the id is not a Git source, still revokes the server when no
 /// source offers it. Both are reported as `orphaned-approval`.
-#[must_use]
 pub fn orphaned_approvals(config: &Config, approvals: &Approvals) -> Vec<Orphan> {
     approvals.orphaned(|id| config.source(id).and_then(SourceEntry::approval_url))
 }
@@ -154,7 +144,6 @@ fn apply_gate(snapshots: &mut [SourceSnapshot], config: &Config, approvals: &App
 }
 
 /// Scans, validates, gates and resolves the selections of `config`.
-#[must_use]
 pub fn load_resolution(paths: &StorePaths, config: &Config, inputs: &ReadInputs) -> Resolution {
     let mut snapshots = load_snapshots(paths, config, inputs);
     let mut selections = config.selections.clone();

@@ -55,7 +55,6 @@ fn leftover_json(left: &LeftoverReport) -> Value {
 }
 
 /// The `data` document.
-#[must_use]
 pub fn json(assistant: &Assistant) -> Value {
     json!({
         "command": assistant.command.as_str(),
@@ -77,7 +76,6 @@ pub fn json(assistant: &Assistant) -> Value {
 /// action, outcome, path) with its error below, the probes that hold
 /// something, the leftovers (`in-progress`, `own` or `changed`), the Dalo
 /// commands and the notices.
-#[must_use]
 pub fn text(assistant: &Assistant) -> String {
     let mut lines = vec![format!(
         "Skill {SKILL_NAME} {BUNDLE_VERSION} is bundled with Dalo"

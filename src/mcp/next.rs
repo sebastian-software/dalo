@@ -106,7 +106,6 @@ pub enum Action {
 
 impl Action {
     /// The stable kebab-case code.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Action::Init => "init",
@@ -796,11 +795,6 @@ fn invocation(store_flag: Option<&Path>) -> Option<String> {
 /// Runs `next`: loads the store view and the snapshots once, builds the
 /// status from them and reports the first matching rule (the inventory of
 /// rule 13, when reached, loads the store again).
-///
-/// # Errors
-///
-/// The store errors of `status`: a corrupt `config.toml`, `state.toml`,
-/// `lock.toml` or `approvals.toml`.
 pub fn next(
     paths: &StorePaths,
     env: &Environment,

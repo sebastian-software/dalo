@@ -34,11 +34,6 @@ use crate::mcp::target::{Registry, TargetState};
 /// The store-wide purge guards. `uninstall` checks them under the store lock
 /// (read-only in a preview) before anything is written, so they see the
 /// state the purge acts on.
-///
-/// # Errors
-///
-/// [`Error::TargetInvalid`] with `target-purge-blocked`, and the store read
-/// errors.
 pub(super) fn guard(paths: &StorePaths) -> Result<()> {
     if let Some(release) = crate::mcp::state::load(paths)?.releases.first() {
         return Err(crate::mcp::sync::release::error(
@@ -102,10 +97,6 @@ pub struct PurgePlan {
 
 impl PurgePlan {
     /// Plans the purge of the store at `paths`.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Io`] when a symlinked store root cannot be resolved.
     pub fn new(
         paths: &StorePaths,
         requested: bool,
@@ -165,7 +156,6 @@ impl PurgePlan {
 
     /// The explicit warning for a symlinked store root, when `--purge` was
     /// given.
-    #[must_use]
     pub fn symlink_warning(&self, preview: bool) -> Option<String> {
         if !(self.requested && self.root_is_link) {
             return None;
@@ -188,7 +178,6 @@ impl PurgePlan {
 
     /// The explicit warning for a `local/` that is a Git repository, or a
     /// symlink, when `--purge` was given.
-    #[must_use]
     pub fn local_repo_warning(&self, preview: bool) -> Option<String> {
         let local = self.target.join("local");
         if self.requested && self.local_is_link {
@@ -224,11 +213,6 @@ impl PurgePlan {
 
     /// Deletes the entries, then the store root when it is empty and not a
     /// symlink.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Io`] for the first entry that cannot be deleted; the
-    /// entries before it are gone.
     pub fn run(&mut self) -> Result<()> {
         for entry in &self.entries {
             remove(entry)?;

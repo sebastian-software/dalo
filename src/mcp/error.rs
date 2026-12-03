@@ -670,7 +670,6 @@ fn approval_blocked_hint(count: usize, untrusted: Option<&str>) -> String {
 
 impl Error {
     /// Builds an [`Error::Io`] from an I/O error.
-    #[must_use]
     pub fn io(operation: &'static str, path: impl Into<PathBuf>, error: &io::Error) -> Self {
         Error::Io {
             operation,
@@ -680,7 +679,6 @@ impl Error {
     }
 
     /// The stable error code.
-    #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
             Error::ReleaseIncomplete { phase, .. } => match *phase {
@@ -760,7 +758,6 @@ impl Error {
     }
 
     /// The documented exit code.
-    #[must_use]
     pub fn exit_code(&self) -> u8 {
         match self {
             Error::ReleaseIncomplete { .. } => EXIT_UNSAFE,
@@ -835,7 +832,6 @@ impl Error {
     }
 
     /// The human-readable hint; the same text as [`std::fmt::Display`].
-    #[must_use]
     pub fn hint(&self) -> String {
         self.to_string()
     }
@@ -843,7 +839,6 @@ impl Error {
     /// One sample of every error code, for contract tests. The exhaustive match
     /// makes adding a variant without a sample a compile error.
     #[cfg(test)]
-    #[must_use]
     pub fn samples() -> Vec<Error> {
         let path = PathBuf::from("/store");
         let samples = vec![

@@ -57,7 +57,6 @@ const STAMP_MAX: u64 = 160;
 pub const MAX_ENTRIES: usize = 1000;
 
 /// Whether the snapshot at `root` is stamped with `pin`.
-#[must_use]
 pub fn stamp_matches(root: &Path, pin: &CommitId) -> bool {
     read_regular_capped(&root.join(STAMP_FILE), STAMP_MAX)
         .is_ok_and(|bytes| bytes == format!("{pin}\n").as_bytes())
@@ -80,10 +79,6 @@ enum Written {
 /// Materializes `<commit>:servers` of the repository at `git_dir` into
 /// `target`, which must not exist yet, and stamps it with `commit`. The
 /// caller renames `target` into place.
-///
-/// # Errors
-///
-/// A git error, or [`Error::Io`] when a file cannot be written.
 pub fn materialize(git: &Git, git_dir: &Path, commit: &CommitId, target: &Path) -> Result<()> {
     create_dir(target)?;
     // The root listing tells a missing `servers` tree from a failed call.

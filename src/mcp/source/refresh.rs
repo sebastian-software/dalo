@@ -83,13 +83,6 @@ pub struct RefreshOutcome {
 }
 
 /// Runs `source refresh` on a registered Git source.
-///
-/// # Errors
-///
-/// `store-not-initialized`, `source-not-found`, `source-rewrite`,
-/// `source-ref-deleted`, `source-commit-unreachable`, `source-changed`,
-/// `store-locked`, `config-corrupt`, `lock-corrupt`, `approvals-corrupt`,
-/// the git errors and [`Error::Io`].
 pub fn refresh(
     paths: &StorePaths,
     env: &Environment,
@@ -269,10 +262,6 @@ fn is_tag(followed: &str) -> bool {
 /// `refs/heads/<ref>` when the remote has that branch, otherwise
 /// `refs/tags/<ref>` when it has that tag (the order of
 /// `git clone --branch`).
-///
-/// # Errors
-///
-/// `git-ref-not-found` when the remote has neither; the git errors.
 fn qualify(git: &Git, cwd: &Path, url: &GitUrl, reference: &str) -> Result<String> {
     let refs = git.ls_remote(cwd, url, reference)?;
     [

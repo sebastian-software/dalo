@@ -61,7 +61,6 @@ fn scope_json(scope: &ScopeInventory) -> Value {
 }
 
 /// The `data` document.
-#[must_use]
 pub fn json(inventory: &Inventory) -> Value {
     json!({
         "store": display(&inventory.store),
@@ -163,7 +162,6 @@ fn entry_line(entry: &EntryInventory) -> String {
 }
 
 /// The text rendering.
-#[must_use]
 pub fn text(inventory: &Inventory) -> String {
     let mut lines = vec![format!(
         "Repository: {}",

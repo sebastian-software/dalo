@@ -25,7 +25,6 @@ pub enum PolicyOwnership {
 
 impl PolicyOwnership {
     /// The stable ownership label.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Managed => "managed",
@@ -34,7 +33,6 @@ impl PolicyOwnership {
     }
 
     /// The semantic domain of owned sent and read-back digests.
-    #[must_use]
     pub fn hash_domain(self) -> &'static str {
         match self {
             Self::Managed => super::ENTRY_HASH_TAG,
@@ -43,7 +41,6 @@ impl PolicyOwnership {
     }
 
     /// Reads ownership metadata; validation rejects unsupported values.
-    #[must_use]
     pub fn of(definition: &Definition) -> Self {
         match definition
             .overrides
@@ -67,7 +64,6 @@ pub enum LocalPolicyWrite {
 }
 
 /// Removes approval fields only after the shared native validator accepts them.
-#[must_use]
 pub fn connection(value: &Value) -> Option<Value> {
     let object = value.as_object()?;
     if !policy::check_native(object).problems.is_empty() {
@@ -80,7 +76,6 @@ pub fn connection(value: &Value) -> Option<Value> {
 }
 
 /// A connection-only digest, never interchangeable with a complete native hash.
-#[must_use]
 pub fn connection_hash(value: &Value) -> Option<String> {
     let mut text = String::new();
     write_canonical(&connection(value)?, &mut text);
@@ -88,7 +83,6 @@ pub fn connection_hash(value: &Value) -> Option<String> {
 }
 
 /// Copies the validated native policy without resolving inheritance or empty tables.
-#[must_use]
 pub fn with_local_policy(mut connection: Value, native: &Value) -> Option<Value> {
     connection_hash(native)?;
     let object = connection.as_object_mut()?;
@@ -100,7 +94,6 @@ pub fn with_local_policy(mut connection: Value, native: &Value) -> Option<Value>
     Some(connection)
 }
 
-#[must_use]
 pub fn observation_hash(value: &Value) -> Option<String> {
     let observed = with_local_policy(connection(value)?, value)?;
     let mut text = String::new();

@@ -71,7 +71,6 @@ pub enum Class {
 
 impl Class {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Class::Managed => "managed",
@@ -233,7 +232,6 @@ pub enum Verdict {
 
 impl Verdict {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Verdict::Duplicate => "duplicate",
@@ -620,11 +618,6 @@ fn same_name(reads: &[(&dyn Adapter, Vec<ScopeRead>)]) -> Vec<SameName> {
 }
 
 /// Builds the inventory.
-///
-/// # Errors
-///
-/// Global errors only: an unknown current directory, a corrupt
-/// `config.toml` or `state.toml`. A scope that cannot be read is data.
 pub fn build(
     paths: &StorePaths,
     env: &Environment,
@@ -697,10 +690,6 @@ pub fn build(
 }
 
 /// Runs `inventory` and renders it.
-///
-/// # Errors
-///
-/// See [`build`].
 pub fn inventory(
     paths: &StorePaths,
     env: &Environment,

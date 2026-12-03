@@ -118,7 +118,6 @@ pub struct FileProblem {
 
 impl FileProblem {
     /// A file-level problem without a position.
-    #[must_use]
     pub fn file(rule: Rule) -> Self {
         Self {
             rule,
@@ -254,7 +253,6 @@ pub enum ProblemCode {
 
 /// The message of an orphaned entry of `approvals.toml`, built from names
 /// only.
-#[must_use]
 pub fn orphan_message(orphan: &Orphan) -> String {
     let ApprovalKey { source, server } = &orphan.key;
     match orphan.kind {
@@ -327,7 +325,6 @@ impl Problem {
 
     /// The `orphaned-approval` problem of an orphaned entry of
     /// `approvals.toml`.
-    #[must_use]
     pub fn orphaned_approval(orphan: &Orphan) -> Self {
         let ApprovalKey { source, server } = &orphan.key;
         Self {
@@ -376,7 +373,6 @@ struct Candidate<'a> {
 
 /// Resolves the selections against the source snapshots.
 #[cfg(test)]
-#[must_use]
 pub fn resolve(sources: &[SourceSnapshot], selections: &[Selection]) -> Resolution {
     resolve_with_detached(sources, selections, &BTreeSet::new())
 }
@@ -387,7 +383,6 @@ pub fn resolve(sources: &[SourceSnapshot], selections: &[Selection]) -> Resoluti
 /// its server `revoked` only when no source offers the name, so a server
 /// revoked before its source was removed is still removed by sync instead
 /// of being kept as `not-offered`.
-#[must_use]
 pub fn resolve_with_detached(
     sources: &[SourceSnapshot],
     selections: &[Selection],

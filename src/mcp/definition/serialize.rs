@@ -115,7 +115,6 @@ fn auth_table(auth: &Auth) -> Table {
 }
 
 /// The TOML text of a definition.
-#[must_use]
 pub fn to_toml(definition: &Definition) -> String {
     let mut document = DocumentMut::new();
     document["name"] = value(definition.name.as_str());

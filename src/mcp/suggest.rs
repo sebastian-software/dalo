@@ -33,7 +33,6 @@ pub const MIN_PREFIX_CHARS: usize = 3;
 /// characters: insertions, deletions, substitutions and swaps of two
 /// adjacent characters each count as one edit. Case-sensitive; callers
 /// lowercase first.
-#[must_use]
 pub fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
@@ -90,7 +89,6 @@ fn qualifies(typed: &str, candidate: &str) -> bool {
 /// extends the other. A prefix-only match (`github-enterprise` next to
 /// `github`) or a name that only adds or drops characters at the end
 /// (`linear2` next to `linear`) reads as a deliberate variant, not a typo.
-#[must_use]
 pub fn likely_typo(typed: &str, candidate: &str) -> bool {
     if candidate == typed {
         return false;
@@ -105,7 +103,6 @@ pub fn likely_typo(typed: &str, candidate: &str) -> bool {
 /// Up to [`MAX_SUGGESTIONS`] candidates similar to `typed`, ranked by
 /// distance, then by name. A candidate equal to `typed` and duplicates are
 /// left out.
-#[must_use]
 pub fn suggest<I, S>(typed: &str, candidates: I) -> Vec<String>
 where
     I: IntoIterator<Item = S>,
@@ -130,7 +127,6 @@ where
 
 /// The hint suffix that names the suggestions: `` (did you mean `a`, `b`?)``
 /// with a leading space, or an empty string without suggestions.
-#[must_use]
 pub fn did_you_mean(suggestions: &[String]) -> String {
     if suggestions.is_empty() {
         return String::new();

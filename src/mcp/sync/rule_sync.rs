@@ -788,10 +788,6 @@ impl RuleSync {
     /// The tightening half, before the entry step. A refusal stops every
     /// server with rules in the refused file: none of their entry steps
     /// runs.
-    ///
-    /// # Errors
-    ///
-    /// Only the error of a crash seam.
     pub(super) fn tighten(&mut self, exec: &Exec<'_>, state: &mut State) -> Result<()> {
         let members: Vec<(String, usize)> = self
             .servers
@@ -814,10 +810,6 @@ impl RuleSync {
     /// entry step verified or needed no CLI call, its loosening changes; for
     /// an update that ended `lost`, the removal of its owned `allow`; every
     /// other server's loosening changes are skipped.
-    ///
-    /// # Errors
-    ///
-    /// Only the error of a crash seam.
     pub(super) fn loosen(
         &mut self,
         exec: &Exec<'_>,

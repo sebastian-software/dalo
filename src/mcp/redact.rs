@@ -71,7 +71,6 @@ const MAX_SHOWN_NAME: usize = 64;
 /// A name as it may be shown: kept when it has 1 to 64 characters from
 /// `[A-Za-z0-9_.-]` and does not look like a secret by
 /// [`secret_value_heuristic`]; otherwise [`REDACTED_KEY`].
-#[must_use]
 pub fn safe_key(name: &str) -> Cow<'_, str> {
     let shaped = !name.is_empty()
         && name.len() <= MAX_SHOWN_NAME
@@ -102,7 +101,6 @@ pub struct UrlView {
 
 impl UrlView {
     /// `scheme://host[:port]`.
-    #[must_use]
     pub fn origin(&self) -> String {
         match self.port {
             Some(port) => format!("{}://{}:{port}", self.scheme, self.host),
@@ -113,7 +111,6 @@ impl UrlView {
 
 /// The visible parts of a URL; `None` when the value is not URL-shaped
 /// (it is then hidden as a whole).
-#[must_use]
 pub fn url_view(url: &str) -> Option<UrlView> {
     let shape = parse_url_shape(url)?;
     let mut hidden = Vec::new();
@@ -212,7 +209,6 @@ pub struct EntryView {
 
 impl EntryView {
     /// A one-line text form: `transport=... url=... env=... ...`.
-    #[must_use]
     pub fn text(&self) -> String {
         let mut parts = vec![format!("transport={}", self.transport)];
         if let Some(local) = &self.local_policy {
@@ -267,7 +263,6 @@ impl EntryView {
 
     /// [`APPROVE_WARNING`] when the view shows a policy that contains
     /// `approve`; every text view prints it as its own line below the view.
-    #[must_use]
     pub fn approve_warning(&self) -> Option<&'static str> {
         self.approval_policy
             .as_ref()
@@ -493,7 +488,6 @@ fn codex_view(object: &Map<String, Value>, builder: &mut Builder) -> &'static st
 
 /// The redacted view of a native entry of `harness`, with the auth kind and
 /// override keys of its imported candidate when the import succeeded.
-#[must_use]
 pub fn entry_view(harness: Harness, raw: &RawEntry, imported: Option<&Imported>) -> EntryView {
     let mut builder = Builder::default();
     let Some(object) = raw.value().as_object() else {
@@ -554,7 +548,6 @@ pub fn entry_view(harness: Harness, raw: &RawEntry, imported: Option<&Imported>)
 /// visible URL parts, and its Codex approval policy. `command`, `args`, env
 /// literals, `description`, the client id, scopes and the other override
 /// values are named in `hidden` only.
-#[must_use]
 pub fn definition_view(definition: &Definition) -> EntryView {
     let mut builder = Builder::default();
     let mut oauth_client_id = false;
@@ -668,7 +661,6 @@ pub struct ApprovalView {
 impl ApprovalView {
     /// A one-line text form: the [`EntryView::text`] followed by
     /// `command=`, `args=` (a JSON array), `url_path=` and `cwd=`.
-    #[must_use]
     pub fn text(&self) -> String {
         let mut text = self.view.text();
         if let Some(command) = &self.command {
@@ -692,7 +684,6 @@ impl ApprovalView {
 
 /// The approval view of a definition from a Git source (see the module
 /// documentation). Never use it for a directory source or a harness entry.
-#[must_use]
 pub fn approval_view(definition: &Definition) -> ApprovalView {
     let mut view = definition_view(definition);
     let (command, args, url_path) = match &definition.transport {

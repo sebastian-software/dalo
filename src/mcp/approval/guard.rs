@@ -170,14 +170,12 @@ impl GuardPolicy {
     /// The policy of `definition` from its valid parts: an invalid approval
     /// mode or tool name is left out, a native list that is not an array of
     /// strings counts as absent.
-    #[must_use]
     pub fn of(definition: &Definition) -> Self {
         Self::build(definition).0
     }
 
     /// The policy of an earlier definition; `None` when a policy part is
     /// invalid, so the guard drops its hash as `unresolved` (fail safe).
-    #[must_use]
     pub fn resolved(definition: &Definition) -> Option<Self> {
         let (policy, complete) = Self::build(definition);
         complete.then_some(policy)
@@ -255,7 +253,6 @@ impl GuardPolicy {
     /// guard compare Codex denies, and only then is the
     /// `approves_every_tool` shortcut bypassed.
     #[cfg(test)]
-    #[must_use]
     pub fn uses_denies(&self) -> bool {
         self.uses_denies
     }
@@ -266,21 +263,18 @@ impl GuardPolicy {
     /// ([`Self::drop_reason`]), and an earlier hash that cannot be resolved
     /// is still dropped ([`super::Approvals::rollback_drops`]).
     #[cfg(test)]
-    #[must_use]
     pub fn skips_guard(&self) -> bool {
         !self.uses_denies && self.modes.approves_every_tool()
     }
 
     /// Whether a neutral `allow` is part of the policy.
     #[cfg(test)]
-    #[must_use]
     pub fn has_neutral_allow(&self) -> bool {
         !self.neutral_allows.is_empty()
     }
 
     /// Why the guard drops this earlier policy when `new` is approved, or
     /// `None` when it keeps it: `broader-approve` before `lost-deny`.
-    #[must_use]
     pub fn drop_reason(&self, new: &GuardPolicy) -> Option<DropReason> {
         let (codex_broader, codex_lost) = if new.uses_denies {
             self.codex.compare(&new.codex)
@@ -301,7 +295,6 @@ impl GuardPolicy {
     /// none of the `earlier` policies grants `allow` (Codex `approve`)
     /// already, sorted. Without an earlier policy every neutral `allow` is
     /// new.
-    #[must_use]
     pub fn new_allows<'a>(
         &self,
         earlier: impl IntoIterator<Item = &'a GuardPolicy>,

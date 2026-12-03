@@ -86,7 +86,6 @@ pub(crate) struct RuleKey {
 impl RuleKey {
     /// The `<server>` of `mcp__<server>__<tool>`. Parsing validated the
     /// rule, so the first `__` after the prefix ends the server name.
-    #[must_use]
     pub(crate) fn server(&self) -> &str {
         self.rule
             .strip_prefix("mcp__")
@@ -95,7 +94,6 @@ impl RuleKey {
     }
 
     /// The key as the read-only rule check takes it.
-    #[must_use]
     pub(crate) fn as_check(&self) -> (&Path, RuleArray, &str) {
         (self.settings.as_path(), self.array, self.rule.as_str())
     }
@@ -104,7 +102,6 @@ impl RuleKey {
 /// The rule records `status` and `doctor` verify, grouped by server: the
 /// owned `deny` and `ask` records. A lost owned `allow` is drift that sync
 /// handles, and a pending record is settled by the next sync.
-#[must_use]
 pub(crate) fn verified_by_server(
     rules: &BTreeMap<RuleKey, RuleRecord>,
 ) -> BTreeMap<&str, Vec<&RuleKey>> {
@@ -315,7 +312,6 @@ pub(super) fn render_rule(key: &RuleKey, record: &RuleRecord) -> Table {
 /// [`Settled::Promoted`], like an owned entry record in [`super::settle`];
 /// a lost owned element is the sync plan's business, not settlement's.
 /// `inserted_array`, `time` and `version` are carried through.
-#[must_use]
 pub(crate) fn settle_rule(record: &RuleRecord, count: usize) -> (Option<RuleRecord>, Settled) {
     let owned = || RuleRecord {
         state: RuleState::Owned,

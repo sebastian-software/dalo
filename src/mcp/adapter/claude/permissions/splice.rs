@@ -248,13 +248,6 @@ fn unique_member(keys: &[String], name: &str) -> Result<Option<usize>, Refusal> 
 }
 
 /// Parses a settings file strictly (see the module documentation).
-///
-/// # Errors
-///
-/// The [`Refusal`] for invalid JSON, a top level that is not an object, a
-/// `permissions` value that is not an object, a rule list that is not an
-/// array, or a duplicate key on the path `permissions` /
-/// `permissions.<array>`.
 pub(super) fn parse(bytes: &[u8]) -> Result<Document<'_>, Refusal> {
     let text = std::str::from_utf8(bytes).map_err(|_| Refusal::InvalidJson)?;
     if serde_json::from_str::<IgnoredAny>(text).is_err() {

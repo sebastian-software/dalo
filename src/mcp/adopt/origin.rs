@@ -31,7 +31,6 @@ pub enum WriteMode {
 
 impl WriteMode {
     /// The stable string form.
-    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             WriteMode::None => "none",
@@ -101,7 +100,6 @@ impl OriginPlan {
     }
 
     /// `<harness>:<scope>:<name>`.
-    #[must_use]
     pub fn label(&self) -> String {
         match &self.target {
             Some(target) => format!("{target}@{}", self.entry),

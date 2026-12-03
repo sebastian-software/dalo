@@ -26,7 +26,6 @@ pub const CORE_DOMAIN_TAG: &str = "dalo-mcp-core-v1";
 /// Returns the canonical JSON of a definition. With `full = false`,
 /// `description`, the override tables and `tool_policy` are left out (the
 /// `core_hash` input).
-#[must_use]
 pub fn canonical_json(definition: &Definition, full: bool) -> String {
     let mut object = Map::new();
     object.insert("name".to_owned(), Value::String(definition.name.clone()));
