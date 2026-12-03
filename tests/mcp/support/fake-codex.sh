@@ -12,7 +12,10 @@
 # an unverified one, in the mode `version-garbage` a canary, in the mode
 # `version-line` the first line of `$CODEX_HOME/fake-codex-version`), in
 # every mode.
-# dalo-mcp runs only `codex --version` and `codex mcp list --json`.
+# dalo-mcp runs only `codex --version` and `codex mcp list --json`; any
+# other argument vector (extra, missing, reordered or merged arguments) is a
+# broken invocation contract: the fake logs it as `unexpected: ...` and exits
+# 98 without output, so the calling test fails.
 #
 # Like the fake `claude`, it refuses to run (exit 97) unless `$CODEX_HOME`
 # lies in a test root: a directory in the system temp directory that holds
@@ -55,22 +58,25 @@ if [ -f "$CODEX_HOME/fake-codex-mode" ]; then
 fi
 echo "CANARY_FAKE_CODEX_STDERR" >&2
 echo "args: $*" >&2
-case "$*" in
-  --version)
-    case "$mode" in
-      version-mismatch) echo "codex-cli 0.100.0" ;;
-      version-0.166.0) echo "codex-cli 0.166.0" ;;
-      version-garbage) echo "codex-cli CANARY_FAKE_CODEX_STDOUT" ;;
-      version-line)
-        line=
-        IFS= read -r line < "$CODEX_HOME/fake-codex-version" || [ -n "$line" ]
-        echo "$line"
-        ;;
-      *) echo "codex-cli 0.165.0" ;;
-    esac
-    exit 0
-    ;;
-esac
+if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
+  case "$mode" in
+    version-mismatch) echo "codex-cli 0.100.0" ;;
+    version-0.166.0) echo "codex-cli 0.166.0" ;;
+    version-garbage) echo "codex-cli CANARY_FAKE_CODEX_STDOUT" ;;
+    version-line)
+      line=
+      IFS= read -r line < "$CODEX_HOME/fake-codex-version" || [ -n "$line" ]
+      echo "$line"
+      ;;
+    *) echo "codex-cli 0.165.0" ;;
+  esac
+  exit 0
+fi
+if [ "$#" -ne 3 ] || [ "$1" != mcp ] || [ "$2" != list ] || [ "$3" != --json ]; then
+  echo "unexpected: $*" >> "$CODEX_HOME/fake-codex.log"
+  echo "fake codex: unexpected arguments" >&2
+  exit 98
+fi
 case "$mode" in
   list)
     printf '%s\n' \

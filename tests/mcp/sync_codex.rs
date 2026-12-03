@@ -987,6 +987,31 @@ fn the_fake_codex_refuses_to_run_outside_a_test_root() {
             "codex-cli 0.165.0\n"
         );
     }
+    // Only `--version` and `mcp list --json` are accepted, word for word.
+    let codex_home = env.codex_home();
+    let argv = |args: &[&str]| {
+        std::process::Command::new(&fake)
+            .args(args)
+            .env("CODEX_HOME", &codex_home)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(argv(&["mcp", "list", "--json"]).status.code(), Some(0));
+    for args in [
+        &[][..],
+        &["--version", "--json"],
+        &["mcp", "list"],
+        &["mcp", "list", "--json", "x"],
+        &["mcp", "--json", "list"],
+        &["mcp list --json"],
+        &["mcp", "add", "x", "--", "npx"],
+        &["mcp", "remove", "x"],
+        &["mcp", "login", "x"],
+    ] {
+        let output = argv(args);
+        assert_eq!(output.status.code(), Some(98), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+    }
 }
 
 #[test]

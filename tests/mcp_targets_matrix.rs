@@ -368,11 +368,11 @@ fn profile_probes_and_claude_writes_use_each_selected_root() {
                     .all(|call| call["cwd"] != env.root().join("work").to_str().unwrap())
             );
         } else {
-            assert!(
-                fs::read_to_string(root.join("fake-codex.log"))
-                    .unwrap()
-                    .contains("mcp list --json")
-            );
+            let log = fs::read_to_string(root.join("fake-codex.log")).unwrap();
+            assert!(log.contains("called: mcp list --json"), "{log}");
+            // The fake rejects every argument vector but the two dalo-mcp
+            // may run.
+            assert!(!log.contains("unexpected:"), "{log}");
         }
     }
 }
