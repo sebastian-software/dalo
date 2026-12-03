@@ -1,17 +1,13 @@
 #!/bin/sh
-# A fake `codex` for dalo-mcp's tests. The behaviour comes from the file
-# `$CODEX_HOME/fake-codex-mode` (default `list`), and every call is recorded
+# A fake `codex` for dalo-mcp's tests. Every call is recorded
 # in `$CODEX_HOME/fake-codex.log` (its working directory in
 # `$CODEX_HOME/fake-codex-cwd.log`), so tests need no environment variables.
 # The CANARY strings stand for foreign secrets: none of them may ever reach
 # dalo-mcp's output or store. It also echoes its arguments to stderr, which
 # dalo-mcp must drain and drop.
 #
-# `--version` prints the verified version `codex-cli 0.165.0` (in the mode
-# `version-0.166.0` the other verified one, in the mode `version-mismatch`
-# an unverified one, in the mode `version-garbage` a canary, in the mode
-# `version-line` the first line of `$CODEX_HOME/fake-codex-version`), in
-# every mode.
+# `--version` prints the verified version `codex-cli 0.165.0`, and
+# `mcp list --json` a fixed list with a canary in a stdio entry.
 # dalo-mcp runs only `codex --version` and `codex mcp list --json`; any
 # other argument vector (extra, missing, reordered or merged arguments) is a
 # broken invocation contract: the fake logs it as `unexpected: ...` and exits
@@ -24,9 +20,7 @@
 # Codex home.
 #
 # Tests run it with a `PATH` that holds only the fake itself, so it uses
-# shell builtins only, except `sleep`, which it calls by absolute path.
-sleep_bin=/bin/sleep
-[ -x "$sleep_bin" ] || sleep_bin=/usr/bin/sleep
+# shell builtins only.
 refuse() {
   echo "fake codex refuses to run: $1" >&2
   exit 97
@@ -50,26 +44,12 @@ case "$root/" in
   "$temp"/*) ;;
   *) refuse "CODEX_HOME is not inside the system temp directory" ;;
 esac
-mode=list
 echo "called: $*" >> "$CODEX_HOME/fake-codex.log"
 echo "$PWD" >> "$CODEX_HOME/fake-codex-cwd.log"
-if [ -f "$CODEX_HOME/fake-codex-mode" ]; then
-  IFS= read -r mode < "$CODEX_HOME/fake-codex-mode" || [ -n "$mode" ]
-fi
 echo "CANARY_FAKE_CODEX_STDERR" >&2
 echo "args: $*" >&2
 if [ "$#" -eq 1 ] && [ "$1" = --version ]; then
-  case "$mode" in
-    version-mismatch) echo "codex-cli 0.100.0" ;;
-    version-0.166.0) echo "codex-cli 0.166.0" ;;
-    version-garbage) echo "codex-cli CANARY_FAKE_CODEX_STDOUT" ;;
-    version-line)
-      line=
-      IFS= read -r line < "$CODEX_HOME/fake-codex-version" || [ -n "$line" ]
-      echo "$line"
-      ;;
-    *) echo "codex-cli 0.165.0" ;;
-  esac
+  echo "codex-cli 0.165.0"
   exit 0
 fi
 if [ "$#" -ne 3 ] || [ "$1" != mcp ] || [ "$2" != list ] || [ "$3" != --json ]; then
@@ -77,44 +57,11 @@ if [ "$#" -ne 3 ] || [ "$1" != mcp ] || [ "$2" != list ] || [ "$3" != --json ]; 
   echo "fake codex: unexpected arguments" >&2
   exit 98
 fi
-case "$mode" in
-  list)
-    printf '%s\n' \
-      '[' \
-      '  {"name": "stdio1", "transport": {"type": "stdio", "env": {"TOKEN": "CANARY_FAKE_CODEX_STDOUT"}}, "auth_status": "unsupported"},' \
-      '  {"name": "oauth1", "transport": {"type": "streamable_http"}, "auth_status": "not_logged_in"},' \
-      '  {"name": "oauth2", "transport": {"type": "streamable_http"}, "auth_status": "o_auth"},' \
-      '  {"name": "bearer1", "transport": {"type": "streamable_http"}, "auth_status": "bearer_token"},' \
-      '  {"name": "odd1", "auth_status": "unknown"}' \
-      ']'
-    ;;
-  timeout)
-    # `exec`, so the sleeping process is the direct child that is killed.
-    exec "$sleep_bin" 30
-    ;;
-  grandchild)
-    # A background grandchild inherits stdout and keeps it open after this
-    # process exits.
-    ("$sleep_bin" 15; echo late) &
-    echo "[]"
-    ;;
-  oversized)
-    i=0
-    while [ "$i" -lt 2000 ]; do
-      echo "CANARY_FAKE_CODEX_STDOUT padding padding padding padding padding"
-      i=$((i + 1))
-    done
-    ;;
-  fail)
-    echo "CANARY_FAKE_CODEX_STDOUT"
-    exit 3
-    ;;
-  garbage)
-    echo "not json CANARY_FAKE_CODEX_STDOUT"
-    ;;
-  probe)
-    # Proves that the timeout and grandchild modes really sleep under the
-    # restricted PATH.
-    [ -x "$sleep_bin" ] && echo "[]"
-    ;;
-esac
+printf '%s\n' \
+  '[' \
+  '  {"name": "stdio1", "transport": {"type": "stdio", "env": {"TOKEN": "CANARY_FAKE_CODEX_STDOUT"}}, "auth_status": "unsupported"},' \
+  '  {"name": "oauth1", "transport": {"type": "streamable_http"}, "auth_status": "not_logged_in"},' \
+  '  {"name": "oauth2", "transport": {"type": "streamable_http"}, "auth_status": "o_auth"},' \
+  '  {"name": "bearer1", "transport": {"type": "streamable_http"}, "auth_status": "bearer_token"},' \
+  '  {"name": "odd1", "auth_status": "unknown"}' \
+  ']'

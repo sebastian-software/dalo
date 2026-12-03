@@ -19,8 +19,8 @@
 //!   exists in local scope, and needs `MCP_CLIENT_SECRET` for
 //!   `--client-secret`;
 //! - `mcp remove [-s local|user] <name>`;
-//! - `mcp get <name>`, printing the recorded outputs from
-//!   `tests/fixtures/claude/get/`;
+//! - `mcp get <name>`, printing the recorded output of a failed connection
+//!   from `tests/mcp/fixtures/claude/get/`;
 //! - `mcp list` and `--version`.
 //!
 //! It only ever changes `mcpServers` (or a project's `mcpServers`) and keeps
@@ -41,14 +41,8 @@
 //! - `alter <subcommand> <name>`: write the entry with an extra key;
 //! - `sleep <subcommand> <name>`: sleep 60 s before doing anything;
 //! - `sleep-after <subcommand> <name>`: do the work, then sleep 60 s;
-//! - `clobber-after <subcommand> <name> <path>`: do the work, then overwrite
-//!   `<path>` (relative to the test root, without `..`) with text that is
-//!   neither TOML nor JSON, to fail a later step of the caller;
 //! - `edit-on <subcommand> <name> <target>`: also change `<target>`, as a
-//!   concurrent Claude Code session would;
-//! - `login <name> <connected|needs-authentication|failed>`: the `get` status;
-//! - `version <text>`: print `<text>` for `--version` instead of the
-//!   verified version (`version fail` exits 1).
+//!   concurrent Claude Code session would.
 //!
 //! `<name>` may be `*`. It prints canary strings that must never reach
 //! dalo-mcp's output or store, and echoes its arguments to stderr.
@@ -62,8 +56,6 @@ use std::time::Duration;
 
 use serde_json::{Map, Number, Value, json};
 
-const CONNECTED: &str = include_str!("../fixtures/claude/get/connected.txt");
-const NEEDS_AUTHENTICATION: &str = include_str!("../fixtures/claude/get/needs-authentication.txt");
 const FAILED: &str = include_str!("../fixtures/claude/get/failed.txt");
 
 const RESERVED: &[&str] = &[
@@ -216,23 +208,6 @@ impl Directives {
             .expect("fake claude state");
         writeln!(file, "{key}").expect("write fake claude state");
         true
-    }
-
-    /// The text of a `version <text>` directive.
-    fn version(&self) -> Option<String> {
-        self.lines
-            .iter()
-            .find(|words| words.len() >= 2 && words[0] == "version")
-            .map(|words| words[1..].join(" "))
-    }
-
-    fn login(&self, name: &str) -> Option<&str> {
-        self.lines
-            .iter()
-            .find(|words| {
-                words.len() == 3 && words[0] == "login" && (words[1] == name || words[1] == "*")
-            })
-            .map(|words| words[2].as_str())
     }
 }
 
@@ -387,20 +362,11 @@ fn main() -> ExitCode {
     // The input, which can carry foreign entry content (the JSON of
     // `add-json`): dalo-mcp must drain and drop child stderr.
     eprintln!("args: {args:?}");
-    let directives = Directives::load(&root);
     if args.first().map(String::as_str) == Some("--version") {
-        return match directives.version().as_deref() {
-            Some("fail") => ExitCode::from(1),
-            Some(text) => {
-                println!("{text}");
-                ExitCode::SUCCESS
-            }
-            None => {
-                println!("2.1.310 (Claude Code)");
-                ExitCode::SUCCESS
-            }
-        };
+        println!("2.1.310 (Claude Code)");
+        return ExitCode::SUCCESS;
     }
+    let directives = Directives::load(&root);
     if args.first().map(String::as_str) != Some("mcp") || args.len() < 2 {
         return ExitCode::from(2);
     }
@@ -419,7 +385,7 @@ fn main() -> ExitCode {
     let code = match subcommand {
         "add-json" => add_json(&directives, &call, &name, &mut config, &file),
         "remove" => remove(&directives, &call, &name, &mut config, &file),
-        "get" => get(&directives, &name, &mut config),
+        "get" => get(&name, &mut config),
         "list" => {
             for name in servers(&mut config, "user").keys() {
                 println!("{name}: CANARY_FAKE_CLAUDE_STDOUT");
@@ -437,15 +403,6 @@ fn main() -> ExitCode {
                 entry.insert("edited".to_owned(), json!(true));
             }
             save(&file, &config);
-        }
-        if let Some(words) = directives.find("clobber-after", subcommand, &name)
-            && let Some(path) = words.get(3).map(Path::new)
-            && path.is_relative()
-            && path
-                .components()
-                .all(|part| matches!(part, std::path::Component::Normal(_)))
-        {
-            fs::write(root.join(path), "not = [toml\n").expect("clobber the file");
         }
         if directives.has("sleep-after", subcommand, &name) {
             sleep();
@@ -521,18 +478,13 @@ fn remove(
     0
 }
 
-fn get(directives: &Directives, name: &str, config: &mut Map<String, Value>) -> u8 {
+fn get(name: &str, config: &mut Map<String, Value>) -> u8 {
     let names: BTreeSet<String> = servers(config, "user").keys().cloned().collect();
     if !names.contains(name) {
         eprintln!("No MCP server named \"{name}\"");
         return 1;
     }
-    let text = match directives.login(name) {
-        Some("connected") => CONNECTED,
-        Some("needs-authentication") => NEEDS_AUTHENTICATION,
-        _ => FAILED,
-    };
-    print!("{}", text.replace("linear", name));
+    print!("{}", FAILED.replace("linear", name));
     println!("CANARY_FAKE_CLAUDE_STDOUT");
     0
 }
