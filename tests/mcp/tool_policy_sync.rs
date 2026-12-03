@@ -599,7 +599,7 @@ fn held_freezes_the_rules_but_re_adds_a_lost_deny() {
 }
 
 #[test]
-fn blocked_owned_entries_keep_rules_and_re_add_a_lost_deny() {
+fn blocked_owned_entries_drop_unwanted_allows_and_re_add_a_lost_deny() {
     let env = opted_in_synced();
     // The policy is dropped, and a Codex tool filter blocks the entry.
     env.write_local(
@@ -616,12 +616,15 @@ fn blocked_owned_entries_keep_rules_and_re_add_a_lost_deny() {
     assert_eq!(
         rules(&value, "gh"),
         [
-            row("allow", READ, "remove", "waiting"),
+            row("allow", READ, "remove", "applied"),
             row("ask", WRITE, "remove", "waiting"),
             row("deny", DELETE, "re-add", "applied"),
         ]
     );
-    assert!(has(&env, "allow", READ) && has(&env, "ask", WRITE) && has(&env, "deny", DELETE));
+    // An allow the dropped policy no longer grants never outlives it, even
+    // while the entry waits; the tightening ask and deny stay until then.
+    assert!(!has(&env, "allow", READ));
+    assert!(has(&env, "ask", WRITE) && has(&env, "deny", DELETE));
 }
 
 #[test]

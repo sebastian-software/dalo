@@ -308,9 +308,9 @@ fn every_exit_class_uses_the_documented_error_envelope() {
     seen.push((code, value));
     let expected = [
         (3, "schema-unsupported"),
-        (3, "target-invalid"),
+        (3, "config-corrupt"),
         (4, "home-unset"),
-        (3, "target-invalid"),
+        (3, "config-corrupt"),
     ];
     for ((code, value), (exit, error)) in seen.iter().zip(expected) {
         assert_eq!(*code, exit);
