@@ -786,3 +786,29 @@ fn audit_rules_and_env_deny_list_match_the_contract() {
     );
     assert_eq!(contract["audit_env"], serde_json::json!(env::documented()));
 }
+
+/// Case-insensitive filesystems run `NPX` or `Bash.EXE` as `npx` and
+/// `bash`: the rules match the command basename case-insensitively and
+/// without a Windows executable suffix.
+#[test]
+fn command_names_match_case_insensitively() {
+    let npm = "unpinned-npm-package";
+    let opaque = "opaque-command";
+    let image = "unpinned-container-image";
+    let cases: Vec<(&str, Vec<&str>, Vec<&str>)> = vec![
+        ("NPX", vec!["pkg"], vec![npm]),
+        ("Npx", vec!["-y", "pkg@latest"], vec![npm]),
+        ("C:\\node\\NPX.CMD", vec!["pkg"], vec![npm]),
+        ("C:\\node\\npx.bat", vec!["pkg"], vec![npm]),
+        ("/usr/bin/Bash", vec!["-c", "x"], vec![opaque]),
+        ("BASH.EXE", vec!["-lc", "x"], vec![opaque]),
+        ("Env", vec!["SH", "-c", "x"], vec![opaque]),
+        ("Docker.exe", vec!["run", "img"], vec![image]),
+        ("NPX", vec!["pkg@1.2.3"], vec![]),
+    ];
+    for (command, list, expected) in cases {
+        assert_eq!(rules(command, &list), expected, "{command} {list:?}");
+    }
+    let findings = audit_command("NPX", &args(&["pkg"]));
+    assert_eq!(findings[0].launcher, "npx");
+}

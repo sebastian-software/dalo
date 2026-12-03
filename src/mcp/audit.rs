@@ -7,6 +7,9 @@
 //! hold no key that runs a command, which a guard test keeps true. Arbitrary
 //! binaries and scripts and remote URLs are not audited.
 //!
+//! - **Command names** are matched on the command's basename, ASCII
+//!   case-insensitively and without a Windows `.exe`, `.cmd`, `.bat` or
+//!   `.com` suffix: case-insensitive filesystems run `NPX` as `npx`.
 //! - **Runners** (the `RUNNERS` table) are matched on the command's basename and, for
 //!   runners behind a subcommand (`npm exec`, `docker run`), on the
 //!   subcommand after the global options. When a global option the table
@@ -227,19 +230,27 @@ pub fn findings_hash(findings: &[Finding]) -> String {
     tagged_hash(FINDINGS_DOMAIN_TAG, &serde_json::Value::Array(list))
 }
 
-/// The basename of a command, without a Windows `.exe` or `.cmd` suffix.
-fn basename(command: &str) -> &str {
-    let base = command.rsplit(['/', '\\']).next().unwrap_or(command);
-    [".exe", ".cmd"]
+/// The basename of a command for rule matching: ASCII-lowercased, without a
+/// Windows `.exe`, `.cmd`, `.bat` or `.com` suffix. Case-insensitive
+/// filesystems (the macOS and Windows defaults) run `NPX` or `Bash.EXE` as
+/// `npx` and `bash`, so the rules must match them too.
+fn basename(command: &str) -> String {
+    let base = command
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(command)
+        .to_ascii_lowercase();
+    [".exe", ".cmd", ".bat", ".com"]
         .iter()
         .find_map(|suffix| base.strip_suffix(suffix))
-        .unwrap_or(base)
+        .map_or_else(|| base.clone(), str::to_owned)
 }
 
 /// Audits `command` with `args`; `wrapped` is set inside a wrapper, where
 /// another wrapper is opaque.
 fn audit_into(command: &str, args: &[String], wrapped: bool, findings: &mut Vec<Finding>) {
     let base = basename(command);
+    let base = base.as_str();
     if let Some(spec) = wrapper::wrapper(base) {
         if wrapped {
             findings.push(Finding::new(AuditRule::OpaqueCommand, base, Vec::new()));
