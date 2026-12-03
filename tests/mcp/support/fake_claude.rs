@@ -39,8 +39,8 @@
 //! - `fail-once <subcommand> <name>`: the same, for the first such call;
 //! - `noop <subcommand> <name>`: exit 0 without a change;
 //! - `alter <subcommand> <name>`: write the entry with an extra key;
-//! - `sleep <subcommand> <name>`: sleep 30 s before doing anything;
-//! - `sleep-after <subcommand> <name>`: do the work, then sleep 30 s;
+//! - `sleep <subcommand> <name>`: sleep 60 s before doing anything;
+//! - `sleep-after <subcommand> <name>`: do the work, then sleep 60 s;
 //! - `clobber-after <subcommand> <name> <path>`: do the work, then overwrite
 //!   `<path>` (relative to the test root, without `..`) with text that is
 //!   neither TOML nor JSON, to fail a later step of the caller;
@@ -342,8 +342,10 @@ fn servers<'a>(config: &'a mut Map<String, Value>, scope: &str) -> &'a mut Map<S
         .expect("mcpServers object")
 }
 
+/// Outlives dalo-mcp's 30 s write timeout by a clear margin, so the call
+/// always times out and is killed before it wakes up.
 fn sleep() {
-    std::thread::sleep(Duration::from_secs(30));
+    std::thread::sleep(Duration::from_secs(60));
 }
 
 struct Call {

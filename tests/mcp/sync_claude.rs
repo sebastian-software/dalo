@@ -294,6 +294,104 @@ fn a_double_failure_is_lost_and_re_added_as_vanished() {
     assert_eq!(servers(&env)["github"]["args"], json!(["--v2"]));
 }
 
+// A `claude` write that times out has an unknown effect: the outcome is
+// settled from the file, never assumed and never rolled back blindly. The
+// fake's `sleep` and `sleep-after` outlive the 30 s write timeout, so each
+// of these tests takes about 30 s.
+
+#[test]
+fn an_add_that_times_out_before_writing_fails_with_the_timeout() {
+    let env = setup();
+    install(&env, "{}");
+    env.write_local("github", GITHUB);
+    select(&env, "github");
+    env.claude_mode(&["sleep add-json github"]);
+    let (code, value, _) = sync_json(&env, &[]);
+    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(op(&value, "github"), "add");
+    assert_eq!(outcome(&value, "github"), "failed");
+    assert_eq!(
+        entry(&value, "github")["error"]["code"],
+        "harness-cli-timeout"
+    );
+    assert!(!servers(&env).contains_key("github"));
+    assert_eq!(calls(&env, "add-json").len(), 1);
+}
+
+#[test]
+fn an_add_that_times_out_after_writing_is_applied() {
+    let env = setup();
+    install(&env, "{}");
+    env.write_local("github", GITHUB);
+    select(&env, "github");
+    env.claude_mode(&["sleep-after add-json github"]);
+    let (code, value, _) = sync_json(&env, &[]);
+    assert_eq!(code, 0, "{value:#}");
+    assert_eq!(op(&value, "github"), "add");
+    assert_eq!(outcome(&value, "github"), "applied");
+    assert!(servers(&env).contains_key("github"));
+    assert!(state(&env).contains("status = \"owned\""), "{}", state(&env));
+    // The settled entry is unchanged on the next sync, without a call.
+    env.claude_mode(&[]);
+    let adds = calls(&env, "add-json").len();
+    let (code, value, _) = sync_json(&env, &[]);
+    assert_eq!(code, 0, "{value:#}");
+    assert_eq!(op(&value, "github"), "unchanged");
+    assert_eq!(calls(&env, "add-json").len(), adds);
+}
+
+#[test]
+fn an_update_whose_re_add_times_out_after_writing_is_applied() {
+    let env = setup();
+    env.write_local("github", GITHUB);
+    select(&env, "github");
+    sync_json(&env, &[]);
+    env.write_local("github", GITHUB_V2);
+    env.claude_mode(&["sleep-after add-json github"]);
+    let adds = calls(&env, "add-json").len();
+    let (code, value, _) = sync_json(&env, &[]);
+    assert_eq!(code, 0, "{value:#}");
+    assert_eq!(op(&value, "github"), "update");
+    assert_eq!(outcome(&value, "github"), "applied");
+    assert_eq!(servers(&env)["github"]["args"], json!(["--v2"]));
+    // No rollback was attempted.
+    assert_eq!(calls(&env, "add-json").len(), adds + 1);
+}
+
+#[test]
+fn an_update_whose_re_add_times_out_before_writing_is_lost_without_a_rollback() {
+    let env = setup();
+    env.write_local("github", GITHUB);
+    select(&env, "github");
+    sync_json(&env, &[]);
+    env.write_local("github", GITHUB_V2);
+    env.claude_mode(&["sleep add-json github"]);
+    let adds = calls(&env, "add-json").len();
+    let (code, value, _) = sync_json(&env, &[]);
+    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(op(&value, "github"), "update");
+    assert_eq!(outcome(&value, "github"), "lost");
+    assert_eq!(
+        entry(&value, "github")["error"]["code"],
+        "harness-cli-timeout"
+    );
+    let notice = entry(&value, "github")["notice"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(notice.contains("fields: args, command, env"), "{notice}");
+    // The timed-out add is never followed by a blind rollback add.
+    assert_eq!(calls(&env, "add-json").len(), adds + 1);
+    assert!(!servers(&env).contains_key("github"));
+    // The record survives, and the next sync re-adds the entry.
+    assert!(state(&env).contains("status = \"owned\""), "{}", state(&env));
+    env.claude_mode(&[]);
+    let (code, value, _) = sync_json(&env, &[]);
+    assert_eq!(code, 0, "{value:#}");
+    assert_eq!(op(&value, "github"), "vanished");
+    assert_eq!(outcome(&value, "github"), "applied");
+}
+
 #[test]
 fn a_failed_re_add_after_a_take_over_is_never_rolled_back() {
     let env = setup();
