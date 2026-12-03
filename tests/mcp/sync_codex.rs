@@ -8,7 +8,7 @@ use std::path::Path;
 use std::path::PathBuf;
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/mcp/fixtures");
 
-const NEW: &str = "name = \"dmcp-new\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\n\
+const NEW: &str = "name = \"demo-new\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\n\
                    args = [\"-y\", \"pkg@1\"]\n[env]\nTOKEN_VAR = { forward = true }\n";
 
 const GITHUB: &str = "name = \"github\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\n\
@@ -101,11 +101,11 @@ fn every_fixture_keeps_all_bytes_outside_the_managed_subtree() {
         let env = setup();
         let original = fixture(name);
         write_config(&env, &original);
-        env.write_local("dmcp-new", NEW);
-        select(&env, "dmcp-new");
+        env.write_local("demo-new", NEW);
+        select(&env, "demo-new");
         let (code, value, _) = sync_json(&env, &[]);
         assert_eq!(code, 0, "{name}: {value:#}");
-        assert_eq!(op(&value, "dmcp-new"), "add", "{name}");
+        assert_eq!(op(&value, "demo-new"), "add", "{name}");
         let added = config(&env);
         let prefix = with_separator(&original);
         assert!(added.starts_with(&prefix), "{name}: {added:?}");
@@ -115,7 +115,7 @@ fn every_fixture_keeps_all_bytes_outside_the_managed_subtree() {
             "\n"
         };
         let expected_entry =
-            "[mcp_servers.dmcp-new]\ncommand = \"npx\"\nargs = [\"-y\", \"pkg@1\"]\n\
+            "[mcp_servers.demo-new]\ncommand = \"npx\"\nargs = [\"-y\", \"pkg@1\"]\n\
                               env_vars = [\"TOKEN_VAR\"]\n"
                 .replace('\n', eol);
         assert_eq!(&added[prefix.len()..], expected_entry, "{name}");
@@ -123,15 +123,15 @@ fn every_fixture_keeps_all_bytes_outside_the_managed_subtree() {
         // A second sync right after the first plans only Unchanged.
         let (code, value, _) = sync_json(&env, &[]);
         assert_eq!(code, 0);
-        assert_eq!(op(&value, "dmcp-new"), "unchanged", "{name}");
+        assert_eq!(op(&value, "demo-new"), "unchanged", "{name}");
         assert_eq!(config(&env), added);
 
-        env.cmd().args(["unselect", "dmcp-new"]).assert().success();
+        env.cmd().args(["unselect", "demo-new"]).assert().success();
         let (code, value, _) = sync_json(&env, &[]);
         assert_eq!(code, 0);
-        assert_eq!(op(&value, "dmcp-new"), "remove", "{name}");
+        assert_eq!(op(&value, "demo-new"), "remove", "{name}");
         assert_eq!(config(&env), prefix, "{name}");
-        assert!(!state(&env).contains("dmcp-new"));
+        assert!(!state(&env).contains("demo-new"));
     }
 }
 
@@ -845,14 +845,14 @@ fn dry_runs_leave_every_file_byte_identical() {
     let env = setup();
     write_config(&env, &fixture("comments.toml"));
     env.write_local("github", GITHUB);
-    env.write_local("dmcp-new", NEW);
+    env.write_local("demo-new", NEW);
     select(&env, "github");
-    select(&env, "dmcp-new");
+    select(&env, "demo-new");
     let before = snapshot(env.root());
     let (code, value, _) = sync_json(&env, &["--dry-run"]);
     assert_eq!(code, 1);
     assert_eq!(value["data"]["dry_run"], true);
-    assert_eq!(entry(&value, "dmcp-new")["outcome"], "planned");
+    assert_eq!(entry(&value, "demo-new")["outcome"], "planned");
     let (_, text, _) = env.text(&["--dry-run", "sync", "--take-over", "github"]);
     // The unpinned `npx` of the local definitions adds audit warnings below.
     assert!(
@@ -876,9 +876,9 @@ fn unmanage_drops_records_and_harnesses() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
-    env.write_local("dmcp-new", NEW);
+    env.write_local("demo-new", NEW);
     env.cmd().args(["select", "github"]).assert().success();
-    select(&env, "dmcp-new");
+    select(&env, "demo-new");
     sync_json(&env, &[]);
     let written = config(&env);
 
@@ -901,11 +901,11 @@ fn unmanage_drops_records_and_harnesses() {
         &[toml::Value::from("default-claude")]
     );
 
-    let (code, stdout, _) = env.text(&["unmanage", "dmcp-new", "--harness", "codex"]);
+    let (code, stdout, _) = env.text(&["unmanage", "demo-new", "--harness", "codex"]);
     assert_eq!(code, 0);
     assert!(stdout.contains("was removed"), "{stdout}");
     let config_text = fs::read_to_string(env.default_store().join("config.toml")).unwrap();
-    assert!(!config_text.contains("dmcp-new"));
+    assert!(!config_text.contains("demo-new"));
     assert!(!state(&env).contains("[[records]]"));
     // The entries are left as they are, and the next sync reports nothing.
     assert_eq!(config(&env), written);
@@ -1026,8 +1026,8 @@ fn update_and_remove_in_the_middle_keep_every_other_byte_on_every_fixture() {
         let env = setup();
         let original = fixture(name);
         write_config(&env, &original);
-        env.write_local("dmcp-new", NEW);
-        select(&env, "dmcp-new");
+        env.write_local("demo-new", NEW);
+        select(&env, "demo-new");
         assert_eq!(sync_json(&env, &[]).0, 0, "{name}");
         let added = config(&env);
         let head = with_separator(&original);
@@ -1048,15 +1048,15 @@ fn update_and_remove_in_the_middle_keep_every_other_byte_on_every_fixture() {
         )
         .unwrap();
         assert_eq!(
-            op(&sync_json(&env, &[]).1, "dmcp-new"),
+            op(&sync_json(&env, &[]).1, "demo-new"),
             "unchanged",
             "{name}"
         );
 
-        env.write_local("dmcp-new", &NEW.replace("pkg@1", "pkg@2"));
+        env.write_local("demo-new", &NEW.replace("pkg@1", "pkg@2"));
         let (code, value, _) = sync_json(&env, &[]);
         assert_eq!(code, 0, "{name}: {value:#}");
-        assert_eq!(op(&value, "dmcp-new"), "update", "{name}");
+        assert_eq!(op(&value, "demo-new"), "update", "{name}");
         let updated = config(&env);
         let start = head.len() + above.len();
         assert!(updated.starts_with(&format!("{head}{above}")), "{name}");
@@ -1068,10 +1068,10 @@ fn update_and_remove_in_the_middle_keep_every_other_byte_on_every_fixture() {
         );
         assert_eq!(middle.contains("\r\n"), eol == "\r\n", "{name}");
 
-        env.cmd().args(["unselect", "dmcp-new"]).assert().success();
+        env.cmd().args(["unselect", "demo-new"]).assert().success();
         let (code, value, _) = sync_json(&env, &[]);
         assert_eq!(code, 0, "{name}");
-        assert_eq!(op(&value, "dmcp-new"), "remove", "{name}");
+        assert_eq!(op(&value, "demo-new"), "remove", "{name}");
         assert_eq!(config(&env), format!("{head}{above}{tail}"), "{name}");
     }
 }
@@ -1248,7 +1248,7 @@ fn real_codex_rewrites_of_approval_policies() {
 #[test]
 fn a_real_codex_rewrite_plans_unchanged() {
     let dir = Path::new(FIXTURES).join("codex-rewrite");
-    let names = ["dmcp-header", "dmcp-oauth", "dmcp-stdio"];
+    let names = ["demo-header", "demo-oauth", "demo-stdio"];
     let env = setup();
     write_config(&env, "");
     for name in names {
@@ -1278,19 +1278,19 @@ fn a_real_codex_rewrite_plans_unchanged() {
     // the callback URL it writes next to it) are preserved keys: adding them
     // is no drift either, and an Update keeps them verbatim.
     let local = rewritten.replace(
-        "client_id = \"dmcp-client\"\n",
-        "client_id = \"dmcp-client\"\nclient_secret = \"CANARY_CLIENT_SECRET\"\n\
+        "client_id = \"demo-client\"\n",
+        "client_id = \"demo-client\"\nclient_secret = \"CANARY_CLIENT_SECRET\"\n\
          callback_url = \"http://127.0.0.1/callback/abc\"\n",
     );
     write_config(&env, &local);
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
-    assert_eq!(op(&value, "dmcp-oauth"), "unchanged");
-    let oauth = fs::read_to_string(dir.join("servers/dmcp-oauth.toml")).unwrap();
-    env.write_local("dmcp-oauth", &oauth.replace("\"write\"", "\"admin\""));
+    assert_eq!(op(&value, "demo-oauth"), "unchanged");
+    let oauth = fs::read_to_string(dir.join("servers/demo-oauth.toml")).unwrap();
+    env.write_local("demo-oauth", &oauth.replace("\"write\"", "\"admin\""));
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
-    assert_eq!(op(&value, "dmcp-oauth"), "update");
+    assert_eq!(op(&value, "demo-oauth"), "update");
     let updated = config(&env);
     assert!(updated.contains("client_secret = \"CANARY_CLIENT_SECRET\"\n"));
     assert!(updated.contains("callback_url = \"http://127.0.0.1/callback/abc\"\n"));

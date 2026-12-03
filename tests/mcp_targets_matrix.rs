@@ -144,7 +144,7 @@ fn four_roots_select_sync_repeat_and_filter_independently() {
         ("codex-b", "codex"),
     ] {
         let root = add(&env, id, harness);
-        fs::write(root.join("credential-canary"), "DMCP_TEST_PRIVATE_SESSION").unwrap();
+        fs::write(root.join("credential-canary"), "DALO_TEST_PRIVATE_SESSION").unwrap();
         assert!(state(&env, id).is_empty());
         let before = fs::read(env.default_store().join("config.toml")).unwrap();
         json_ok(&env, &["resolve", "--target", id]);
@@ -173,12 +173,12 @@ fn four_roots_select_sync_repeat_and_filter_independently() {
         assert_eq!(state(&env, id).len(), 1);
         assert_eq!(
             fs::read_to_string(root.join("credential-canary")).unwrap(),
-            "DMCP_TEST_PRIVATE_SESSION"
+            "DALO_TEST_PRIVATE_SESSION"
         );
     }
     let before = fs::read(env.default_store().join("state.toml")).unwrap();
     let result = json_ok(&env, &["sync", "--all-targets"]);
-    assert!(!result.to_string().contains("DMCP_TEST_PRIVATE_SESSION"));
+    assert!(!result.to_string().contains("DALO_TEST_PRIVATE_SESSION"));
     assert_eq!(
         before,
         fs::read(env.default_store().join("state.toml")).unwrap()
@@ -199,7 +199,7 @@ fn four_roots_select_sync_repeat_and_filter_independently() {
 fn removal_requires_releasing_records_and_selections_and_preserves_profile() {
     let env = setup();
     let root = add(&env, "work", "codex");
-    fs::write(root.join("credentials"), "DMCP_TEST_PRIVATE_SESSION").unwrap();
+    fs::write(root.join("credentials"), "DALO_TEST_PRIVATE_SESSION").unwrap();
     env.cmd()
         .args(["select", "one", "--target", "work"])
         .assert()
@@ -235,7 +235,7 @@ fn removal_requires_releasing_records_and_selections_and_preserves_profile() {
     assert_eq!(client, fs::read(root.join("config.toml")).unwrap());
     assert_eq!(
         fs::read_to_string(root.join("credentials")).unwrap(),
-        "DMCP_TEST_PRIVATE_SESSION"
+        "DALO_TEST_PRIVATE_SESSION"
     );
 }
 

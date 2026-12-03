@@ -1,4 +1,4 @@
-name = "dmcp-header"
+name = "demo-header"
 [transport]
 type = "http"
 url = "https://header.example.com/mcp"

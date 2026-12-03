@@ -1,4 +1,4 @@
-name = "dmcp-stdio"
+name = "demo-stdio"
 [transport]
 type = "stdio"
 command = "npx"
@@ -7,7 +7,7 @@ args = []
 TOKEN_VAR = { forward = true }
 LOG_LEVEL = { value = "info" }
 [harness.codex]
-cwd = "/srv/dmcp"
+cwd = "/srv/demo"
 enabled = true
 required = false
 startup_timeout_sec = 30
