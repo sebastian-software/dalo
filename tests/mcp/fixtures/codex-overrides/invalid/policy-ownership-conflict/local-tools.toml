@@ -1,8 +1,0 @@
-name = "local-tools"
-[transport]
-type = "http"
-url = "https://mcp.example.com/mcp"
-[harness.codex]
-approval_policy = "local"
-[harness.codex.tools.search]
-approval_mode = "prompt"

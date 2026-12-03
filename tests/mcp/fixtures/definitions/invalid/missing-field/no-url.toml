@@ -1,3 +1,0 @@
-name = "no-url"
-[transport]
-type = "http"

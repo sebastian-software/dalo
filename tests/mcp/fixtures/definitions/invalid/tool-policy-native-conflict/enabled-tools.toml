@@ -1,8 +1,0 @@
-name = "enabled-tools"
-[transport]
-type = "stdio"
-command = "npx"
-[harness.codex]
-enabled_tools = ["read"]
-[tool_policy.tools]
-read = "allow"

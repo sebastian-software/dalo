@@ -1,5 +1,0 @@
-name = "short-commit-context"
-[transport]
-type = "stdio"
-command = "server"
-args = ["pkg@0123456789abcdef0123456789abcdef"]

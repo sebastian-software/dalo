@@ -1,5 +1,0 @@
-name = "args-not-array"
-[transport]
-type = "stdio"
-command = "server"
-args = "serve"

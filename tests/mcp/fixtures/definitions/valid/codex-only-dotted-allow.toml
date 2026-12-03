@@ -1,9 +1,0 @@
-name = "codex-only-dotted-allow"
-[transport]
-type = "stdio"
-command = "npx"
-[tool_policy]
-limit_to = ["codex"]
-[tool_policy.tools]
-"get.user" = "allow"
-get_user = "ask"

@@ -1,7 +1,0 @@
-name = "tool-unknown-key"
-[transport]
-type = "stdio"
-command = "npx"
-[harness.codex.tools.search]
-approval_mode = "prompt"
-timeout = 5

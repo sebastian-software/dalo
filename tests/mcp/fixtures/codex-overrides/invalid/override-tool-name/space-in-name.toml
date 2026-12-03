@@ -1,6 +1,0 @@
-name = "space-in-name"
-[transport]
-type = "stdio"
-command = "npx"
-[harness.codex.tools."web fetch"]
-approval_mode = "approve"

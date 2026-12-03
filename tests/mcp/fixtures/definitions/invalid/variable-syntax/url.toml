@@ -1,4 +1,0 @@
-name = "url"
-[transport]
-type = "http"
-url = "https://mcp.example.com/${TENANT}/mcp"

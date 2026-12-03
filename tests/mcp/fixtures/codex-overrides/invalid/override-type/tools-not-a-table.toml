@@ -1,6 +1,0 @@
-name = "tools-not-a-table"
-[transport]
-type = "stdio"
-command = "npx"
-[harness.codex]
-tools = ["search"]

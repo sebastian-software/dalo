@@ -1,8 +1,0 @@
-name = "managed-approval-policy"
-[transport]
-type = "stdio"
-command = "npx"
-[harness.codex]
-approval_policy = "managed"
-[tool_policy.tools]
-read = "allow"

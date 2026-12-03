@@ -1,3 +1,0 @@
-name = "no-transport-type"
-[transport]
-command = "server"

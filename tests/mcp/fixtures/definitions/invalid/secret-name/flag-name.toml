@@ -1,5 +1,0 @@
-name = "flag-name"
-[transport]
-type = "stdio"
-command = "server"
-args = ["--api-key", "short"]

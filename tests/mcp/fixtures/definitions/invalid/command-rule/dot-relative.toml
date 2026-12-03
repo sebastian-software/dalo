@@ -1,4 +1,0 @@
-name = "dot-relative"
-[transport]
-type = "stdio"
-command = "./server"

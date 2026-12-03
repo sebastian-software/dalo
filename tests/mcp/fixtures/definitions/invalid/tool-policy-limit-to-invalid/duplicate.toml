@@ -1,8 +1,0 @@
-name = "duplicate"
-[transport]
-type = "stdio"
-command = "npx"
-[tool_policy]
-limit_to = ["claude", "claude"]
-[tool_policy.tools]
-read = "allow"

@@ -1,5 +1,0 @@
-# No [auth] table: OAuth is the default.
-name = "oauth-default"
-[transport]
-type = "http"
-url = "https://mcp.example.com/mcp"

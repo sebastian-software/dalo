@@ -1,6 +1,0 @@
-name = "local-policy"
-[transport]
-type = "stdio"
-command = "mcp-server"
-[harness.codex]
-approval_policy = "local"

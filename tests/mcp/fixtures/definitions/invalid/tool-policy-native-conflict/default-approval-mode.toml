@@ -1,8 +1,0 @@
-name = "default-approval-mode"
-[transport]
-type = "stdio"
-command = "npx"
-[harness.codex]
-default_tools_approval_mode = "prompt"
-[tool_policy.tools]
-read = "allow"
