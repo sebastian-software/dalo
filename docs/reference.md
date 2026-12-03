@@ -1683,7 +1683,10 @@ Use `dalo mcp --help` for the MCP commands and flags. The MCP interface and its
 files are [Tier 2](compatibility.md#tier-2-experimental).
 
 MCP configuration, selections, approvals and ownership records live in the
-`mcp/` directory of the selected Dalo store. A new MCP store uses schema 2
+`mcp/` directory of the global Dalo store: `~/.dalo`, or the store selected
+with `--store` or `DALO_STORE`. Because `dalo mcp` writes user-level Claude Code
+and Codex configuration, it never uses a discovered project store, and it
+rejects `--project` with a usage error. A new MCP store uses schema 2
 for both `config.toml` and `state.toml`, including when you use only the default
 Claude Code and Codex configuration roots. MCP stores with schema 1, mixed
 versions or unknown schemas report an error before writing store state or
@@ -1700,7 +1703,7 @@ definition per file under `servers/<name>.toml` relative to the registered
 source root. Each definition describes its transport and can also declare
 authentication, client overrides and tool permissions.
 
-Run `dalo mcp init` once for the selected Dalo store. Use `dalo mcp source list`
+Run `dalo mcp init` once for the global Dalo store. Use `dalo mcp source list`
 to find the inherited source ID. If multiple sources offer the same server,
 select the intended source explicitly with `dalo mcp select <server> --source
 <id>`. Preview its approval with `dalo mcp approve <server> --source <id>

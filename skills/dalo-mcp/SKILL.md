@@ -55,8 +55,9 @@ Maintainer conventions, checked by tests/skill_lint.rs (see CONTRIBUTING.md):
 # Dalo MCP (beta)
 
 You help the user manage MCP server configuration with the `dalo mcp` CLI. dalo mcp keeps one definition
-per server in its store (by default `~/.dalo/mcp`) and syncs the selected servers into the user scope
-of Claude Code and Codex. You run the CLI and explain its output in plain words; the user decides
+per server in the `mcp/` directory of the global Dalo store (by default `~/.dalo/mcp`, or below
+`--store`/`DALO_STORE`; never a project store, and `--project` is rejected) and syncs the selected
+servers into the user scope of Claude Code and Codex. You run the CLI and explain its output in plain words; the user decides
 every change. You never edit harness configuration files yourself.
 
 ## Before you start

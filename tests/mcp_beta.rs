@@ -157,3 +157,41 @@ fn nested_store_alias_cannot_escape_its_reserved_subtree() {
         assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
     }
 }
+
+#[test]
+fn mcp_inside_a_project_uses_the_global_store() {
+    let home = tempfile::tempdir().unwrap();
+    let project = home.path().join("project");
+    let nested = project.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(project.join("dalo-project.toml"), "schema_version = 1\n").unwrap();
+    command(home.path())
+        .current_dir(&nested)
+        .args(["mcp", "init"])
+        .assert()
+        .success();
+    assert!(home.path().join(".dalo/mcp/config.toml").is_file());
+    assert!(!project.join(".dalo").exists());
+}
+
+#[test]
+fn explicit_project_is_rejected_for_mcp() {
+    let home = tempfile::tempdir().unwrap();
+    let project = home.path().join("project");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("dalo-project.toml"), "schema_version = 1\n").unwrap();
+    for before in [true, false] {
+        let mut cmd = command(home.path());
+        if before {
+            cmd.arg("--project").arg(&project).args(["mcp", "init"]);
+        } else {
+            cmd.args(["mcp", "init", "--project"]).arg(&project);
+        }
+        let output = cmd.output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("user-level client configuration"), "{stderr}");
+    }
+    assert!(!project.join(".dalo").exists());
+    assert!(!home.path().join(".dalo").exists());
+}

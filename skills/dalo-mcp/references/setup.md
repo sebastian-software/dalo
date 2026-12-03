@@ -13,6 +13,8 @@ channel. See the [Dalo installation guide](https://dalo.sh/docs/getting-started.
 
 The MCP store is the `mcp/` subdirectory of the selected Dalo store, normally
 `~/.dalo/mcp`. Use Dalo’s `--store <path>` flag to select another parent store.
+`dalo mcp` never uses a project store, even inside a project, and rejects
+`--project`, because it writes user-level client configuration.
 `init` is idempotent and initializes MCP config and state at schema 2.
 
 ## Install this skill (fallback to Dalo)

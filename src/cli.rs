@@ -363,7 +363,15 @@ impl Cli {
                 Self::from_arg_matches(&parent_matches).unwrap_or_else(|error| error.exit());
             let mut mcp =
                 crate::mcp::Cli::from_arg_matches(submatches).unwrap_or_else(|error| error.exit());
-            let parent_store = parent.resolved_store().unwrap_or_else(|_| {
+            if parent.project.is_some() {
+                binary_command()
+                    .error(
+                        ErrorKind::ArgumentConflict,
+                        "`dalo mcp` does not support `--project`: MCP manages user-level client configuration and only works with the global store (default ~/.dalo, or --store/DALO_STORE)",
+                    )
+                    .exit();
+            }
+            let parent_store = parent.mcp_store().unwrap_or_else(|_| {
                 let error = if std::env::var_os("HOME").is_none_or(|value| value.is_empty()) {
                     crate::mcp::error::Error::HomeUnset
                 } else {
@@ -443,6 +451,17 @@ impl Cli {
         if let Some(root) = self.project_root()? {
             return Ok(crate::project::Project::new(&root)?.store);
         }
+        if self.global {
+            return store::expand_user_path(std::path::Path::new("~/.dalo"));
+        }
+        store::resolve_store_path(self.store.as_deref())
+    }
+
+    /// Store that owns `dalo mcp` state.
+    ///
+    /// MCP writes user-level client configuration, so it never uses implicit
+    /// project discovery and only resolves the global or explicit store.
+    fn mcp_store(&self) -> DaloResult<PathBuf> {
         if self.global {
             return store::expand_user_path(std::path::Path::new("~/.dalo"));
         }
