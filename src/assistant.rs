@@ -79,11 +79,28 @@ pub fn status(paths: &StorePaths) -> AssistantStatusReport {
     report
 }
 
+/// Whether an uninitialized store holds anything besides the reserved MCP
+/// subtree and the optional `allowed` path. `dalo mcp init` may run before
+/// `dalo init` and creates only a real `mcp/` directory; any other entry,
+/// including an `mcp` file or symlink, still blocks first-run setup.
+fn has_foreign_entries(root: &Path, allowed: Option<&Path>) -> DaloResult<bool> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if allowed.is_some_and(|allowed| entry.path() == allowed)
+            || (entry.file_name() == "mcp" && entry.file_type()?.is_dir())
+        {
+            continue;
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 fn inspect(paths: &StorePaths, report: &mut AssistantStatusReport) -> DaloResult<()> {
     let initialized = entry_exists(&paths.config_file)?;
     if !initialized && entry_exists(&paths.root)? {
         require_real_directory(&paths.root)?;
-        if fs::read_dir(&paths.root)?.next().is_some() {
+        if has_foreign_entries(&paths.root, None)? {
             return Err(blocked(
                 "the store has content but no config; preserve and inspect it before setup",
             ));
@@ -324,12 +341,10 @@ fn on_use_from(
     let _lock = store::StoreLock::acquire(paths)?;
     if !entry_exists(&paths.config_file)? {
         require_real_directory(&paths.root)?;
-        for entry in fs::read_dir(&paths.root)? {
-            if entry?.path() != paths.lock_guard_file {
-                return Err(blocked(
-                    "the uninitialized store has unexpected content; inspect it before first-use setup",
-                ));
-            }
+        if has_foreign_entries(&paths.root, Some(&paths.lock_guard_file))? {
+            return Err(blocked(
+                "the uninitialized store has unexpected content; inspect it before first-use setup",
+            ));
         }
         store::init_store(paths.root.clone(), false)?;
     }
