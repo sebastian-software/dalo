@@ -559,3 +559,88 @@ fn local_uninstall_releases_the_complete_entry_and_is_repeatable() {
     assert!(error.is_none());
     assert_eq!(setup.native_text(), native);
 }
+
+fn verify_failure(error: Option<Error>) -> Option<bool> {
+    match error {
+        Some(Error::HarnessVerifyFailed { restored, .. }) => restored,
+        other => panic!("expected a verification failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_failed_codex_verification_restores_only_the_bytes_dalo_wrote() {
+    let original = "# keep\n[mcp_servers.x]\ncommand = 'first'\n[other]\nk = 1\n";
+    let setup = Setup::new(original);
+    setup.adopt(false);
+    let adopted = setup.native_text();
+    setup.write_definition(&setup.definition_text().replace("first", "second"));
+    let failing = SyncOptions {
+        hooks: SyncHooks {
+            adapter: Hooks {
+                force_verify_failure: true,
+                ..Hooks::default()
+            },
+            ..SyncHooks::default()
+        },
+        ..SyncOptions::default()
+    };
+    // The file still holds what dalo wrote: the original bytes come back.
+    let (report, error) = setup.run(&failing).unwrap();
+    assert_eq!(verify_failure(error), Some(true), "{report:?}");
+    assert_eq!(setup.native_text(), adopted);
+
+    // The file changed after the write: it is never overwritten with the
+    // old bytes, and the report says nothing was restored.
+    let foreign = "[mcp_servers.x]\ncommand = 'edited elsewhere'\n";
+    let edit = || {
+        setup.write_native(foreign);
+        Ok(())
+    };
+    let (report, error) = setup
+        .run(&SyncOptions {
+            hooks: SyncHooks {
+                adapter: Hooks {
+                    after_persist: Some(&edit),
+                    force_verify_failure: true,
+                    ..Hooks::default()
+                },
+                ..SyncHooks::default()
+            },
+            ..SyncOptions::default()
+        })
+        .unwrap();
+    assert_eq!(verify_failure(error), Some(false), "{report:?}");
+    assert_eq!(setup.native_text(), foreign);
+}
+
+#[cfg(unix)]
+fn install_codex_binary(setup: &Setup) {
+    use std::os::unix::fs::PermissionsExt;
+    let program = std::path::PathBuf::from(setup.env.path.clone().unwrap()).join("codex");
+    fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_codex_verification_removes_a_config_dalo_created() {
+    let setup = Setup::new("[mcp_servers.x]\ncommand = 'first'\n");
+    setup.adopt(false);
+    install_codex_binary(&setup);
+    let file = setup.env.codex_home().unwrap().join("config.toml");
+    fs::remove_file(&file).unwrap();
+    let (report, error) = setup
+        .run(&SyncOptions {
+            hooks: SyncHooks {
+                adapter: Hooks {
+                    force_verify_failure: true,
+                    ..Hooks::default()
+                },
+                ..SyncHooks::default()
+            },
+            ..SyncOptions::default()
+        })
+        .unwrap();
+    assert_eq!(verify_failure(error), Some(true), "{report:?}");
+    assert!(fs::symlink_metadata(&file).is_err(), "the created file is removed");
+}
