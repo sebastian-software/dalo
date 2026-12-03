@@ -392,3 +392,91 @@ fn destinations_protect_the_parent_store_and_managed_aliases() {
     }
     check_store_destination(&paths, &temp.path().join("normal/settings.json")).unwrap();
 }
+
+#[test]
+fn target_record_errors_keep_original_spans_and_record_indices() {
+    let fixture = Fixture::new();
+    let registry = Registry::load(&fixture.paths).unwrap();
+    let settings = fixture.path("work/settings.json");
+    let text = format!(
+        "schema_version = 2\n# Original input, including comments.\n{}{}{}",
+        rule_block(&settings, Some("work")),
+        rule_block(&settings, Some("play")),
+        rule_block(&settings, Some("work"))
+            .replace("mcp__gh__delete_repo", "mcp__gh__write")
+            .replace("inserted_array = true", "inserted_array = 42"),
+    );
+    let offset = text.rfind("42").unwrap();
+    let (expected_line, expected_column) = spanned::line_column(&text, offset);
+    match TargetState::parse(&text, &fixture.paths, &registry)
+        .err()
+        .unwrap()
+    {
+        Error::StateCorrupt {
+            path,
+            line,
+            column,
+            field,
+        } => {
+            assert_eq!(path, fixture.paths.state);
+            assert_eq!((line, column), (expected_line, expected_column));
+            assert_eq!(field, "records[2].inserted_array");
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+}
+
+#[test]
+fn target_record_order_and_uniqueness_are_scoped_and_bytes_stay_canonical() {
+    let fixture = Fixture::new();
+    let registry = Registry::load(&fixture.paths).unwrap();
+    let settings = fixture.path("work/settings.json");
+    let a = rule_block(&settings, Some("work"));
+    let b = a.replace("delete_repo", "write");
+    let other = a.replace("target = \"work\"", "target = \"play\"");
+    let text = format!("schema_version = 2\n{a}{other}{b}");
+    let state = TargetState::parse(&text, &fixture.paths, &registry).unwrap();
+    assert_eq!(state.view(Some("work")).rules.len(), 2);
+    assert_eq!(state.view(Some("play")).rules.len(), 1);
+    // Compare with the previous writer's roundtrip, including table decor.
+    let mut expected = DocumentMut::new();
+    expected["schema_version"] = value(2);
+    let mut records = Vec::new();
+    for (id, scoped) in &state.states {
+        let legacy: DocumentMut = scoped.render().parse().unwrap();
+        for mut record in tables(&legacy, "records").unwrap() {
+            record["target"] = value(id);
+            records.push(record);
+        }
+    }
+    array_tables(&mut expected, "records", records);
+    assert_eq!(state.render(), expected.to_string());
+    for invalid in [
+        format!("schema_version = 2\n{a}{other}{a}"),
+        format!("schema_version = 2\n{b}{other}{a}"),
+        format!(
+            "schema_version = 2\n{a}{}",
+            b.replace("inserted_array = true\n", "")
+        ),
+    ] {
+        assert!(matches!(
+            TargetState::parse(&invalid, &fixture.paths, &registry),
+            Err(Error::StateCorrupt { .. })
+        ));
+    }
+}
+
+#[test]
+fn target_state_keeps_array_of_tables_shape_restriction() {
+    let fixture = Fixture::new();
+    let registry = Registry::load(&fixture.paths).unwrap();
+    for records in ["[]", "[{}]", "{}", "1"] {
+        let text = format!("schema_version = 2\nrecords = {records}\n");
+        assert!(matches!(
+            TargetState::parse(&text, &fixture.paths, &registry),
+            Err(Error::TargetInvalid {
+                code: "target-store-corrupt"
+            })
+        ));
+    }
+}

@@ -119,7 +119,7 @@ pub fn line_column(text: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-fn table_entries(text: &str, table: &Table) -> Vec<Entry> {
+pub(super) fn table_entries(text: &str, table: &Table) -> Vec<Entry> {
     table
         .iter()
         .filter_map(|(key, item)| {

@@ -16,6 +16,7 @@ use crate::mcp::adapter::adapter_for;
 use crate::mcp::config::{Config, Harness, HarnessSet, Selection};
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::error::{Error, Result};
+use crate::mcp::spanned::{self, Node, NodeKind};
 use crate::mcp::state::State;
 use crate::mcp::store::{Environment, StorePaths};
 
@@ -67,8 +68,8 @@ fn document(text: &str) -> Result<DocumentMut> {
     text.parse().map_err(|_| invalid("target-store-corrupt"))
 }
 
-fn version(doc: &DocumentMut) -> Result<i64> {
-    match doc.get("schema_version").and_then(Item::as_integer) {
+fn version(table: &Table) -> Result<i64> {
+    match table.get("schema_version").and_then(Item::as_integer) {
         Some(v @ 2) => Ok(v),
         Some(found) => Err(Error::SchemaUnsupported {
             path: PathBuf::from("MCP store"),
@@ -136,7 +137,7 @@ impl Registry {
     /// Strictly validate either schema without mutating it.
     pub fn parse(text: &str) -> Result<Self> {
         let mut doc = document(text)?;
-        version(&doc)?;
+        version(doc.as_table())?;
         let mut targets: BTreeMap<String, Target> = Harness::ALL
             .into_iter()
             .map(|h| {
@@ -406,37 +407,67 @@ impl TargetState {
     /// Parses `state.toml` text exactly as [`TargetState::load`] does; `save`
     /// checks its rendered text with it before writing.
     pub(crate) fn parse(text: &str, paths: &StorePaths, registry: &Registry) -> Result<Self> {
-        let doc = document(text)?;
-        version(&doc)?;
-        exact_keys(
-            doc.as_table(),
-            &["schema_version", "records", "pending_releases"],
-        )?;
-        let mut grouped: BTreeMap<String, Vec<Table>> = BTreeMap::new();
-        for mut record in tables(&doc, "records")? {
-            let h = harness(string(&record, "harness")?)?;
-            let id = string(&record, "target")?.to_owned();
-            registry
-                .targets
-                .get(&id)
-                .filter(|t| t.harness == h)
-                .ok_or_else(|| invalid("target-reference-unknown"))?;
-            record.remove("target");
-            grouped.entry(id).or_default().push(record);
+        let doc = toml_edit::Document::parse(text).map_err(|_| invalid("target-store-corrupt"))?;
+        let table = doc.as_table();
+        version(table)?;
+        exact_keys(table, &["schema_version", "records", "pending_releases"])?;
+        // Keep the persisted shape restriction: inline arrays (including an
+        // empty `records = []`) are not the target store's array of tables.
+        if table
+            .get("records")
+            .is_some_and(|item| !item.is_array_of_tables())
+        {
+            return Err(invalid("target-store-corrupt"));
+        }
+        let mut root = spanned::table_entries(text, table);
+        let mut grouped: BTreeMap<String, Vec<(usize, Node)>> = BTreeMap::new();
+        if let Some(records) = root.iter_mut().find(|entry| entry.key == "records") {
+            let NodeKind::Array(items) = &mut records.value.kind else {
+                return Err(invalid("target-store-corrupt"));
+            };
+            for (position, mut record) in items.drain(..).enumerate() {
+                let NodeKind::Table(entries) = &mut record.kind else {
+                    return Err(invalid("target-store-corrupt"));
+                };
+                let string = |key| {
+                    entries
+                        .iter()
+                        .find_map(|entry| match &entry.value.kind {
+                            NodeKind::String(text) if entry.key == key => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .ok_or_else(|| invalid("target-store-corrupt"))
+                };
+                let h = harness(string("harness")?)?;
+                let id = string("target")?.to_owned();
+                registry
+                    .targets
+                    .get(&id)
+                    .filter(|target| target.harness == h)
+                    .ok_or_else(|| invalid("target-reference-unknown"))?;
+                entries.retain(|entry| entry.key != "target");
+                grouped.entry(id).or_default().push((position, record));
+            }
         }
         let mut states = BTreeMap::new();
         for (id, records) in grouped {
-            let mut legacy = DocumentMut::new();
-            legacy["schema_version"] = value(2);
-            array_tables(&mut legacy, "records", records);
-            states.insert(id, State::parse(&legacy.to_string(), &paths.state)?);
+            states.insert(
+                id,
+                State::parse_parts(
+                    records.iter().map(|(position, record)| (*position, record)),
+                    None,
+                    text,
+                    &paths.state,
+                )?,
+            );
         }
-        let mut legacy = DocumentMut::new();
-        legacy["schema_version"] = value(2);
-        if let Some(releases) = doc.get("pending_releases") {
-            legacy["pending_releases"] = releases.clone();
-        }
-        let releases = State::parse(&legacy.to_string(), &paths.state)?.releases;
+        let releases = State::parse_parts(
+            std::iter::empty(),
+            root.iter().find(|entry| entry.key == "pending_releases"),
+            text,
+            &paths.state,
+        )?
+        .releases;
         if releases.iter().any(|release| {
             release
                 .scope
@@ -524,8 +555,7 @@ impl TargetState {
         }
         let mut all = Vec::new();
         for (id, state) in &self.states {
-            let legacy: DocumentMut = state.render().parse().expect("canonical state");
-            for mut record in tables(&legacy, "records").expect("canonical records") {
+            for mut record in state.record_tables() {
                 record["target"] = value(id);
                 all.push(record);
             }

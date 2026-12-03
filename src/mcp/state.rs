@@ -20,14 +20,18 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Table, value};
+#[cfg(test)]
+use toml_edit::DocumentMut;
+use toml_edit::{Array, ArrayOfTables, InlineTable, Table, value};
 
 use crate::mcp::adapter::codex::ownership::{CONNECTION_DOMAIN, PolicyOwnership};
 use crate::mcp::adapter::{Scope, WriteKind};
 use crate::mcp::canonical::is_digest;
-use crate::mcp::config::{Harness, SCHEMA_VERSION};
+use crate::mcp::config::Harness;
+#[cfg(test)]
+use crate::mcp::config::SCHEMA_VERSION;
 use crate::mcp::error::{Error, Result};
-use crate::mcp::spanned::{self, Entry, NodeKind};
+use crate::mcp::spanned::{self, Entry, Node, NodeKind};
 use crate::mcp::store::{self, StoreLock, StorePaths, StoreWarning};
 
 pub(crate) mod release;
@@ -277,6 +281,7 @@ enum StateError {
         field: String,
         offset: Option<usize>,
     },
+    #[cfg(test)]
     Schema(i64),
 }
 
@@ -629,6 +634,7 @@ fn parse_record(
     ))
 }
 
+#[cfg(test)]
 fn parse_state(text: &str) -> Parse<State> {
     let root = spanned::parse_document(text).map_err(|offset| StateError::Corrupt {
         field: String::new(),
@@ -648,8 +654,22 @@ fn parse_state(text: &str) -> Parse<State> {
     }) {
         return corrupt("", entry.key_offset());
     }
+    let records = match find(&root, "records") {
+        None => &[][..],
+        Some(records) => match &records.value.kind {
+            NodeKind::Array(items) => items.as_slice(),
+            _ => return corrupt("records", records.value_offset()),
+        },
+    };
+    parse_parts(records.iter().enumerate(), find(&root, "pending_releases"))
+}
+
+fn parse_parts<'a>(
+    records: impl IntoIterator<Item = (usize, &'a Node)>,
+    releases: Option<&Entry>,
+) -> Parse<State> {
     let mut state = State::default();
-    if let Some(entry) = find(&root, "pending_releases") {
+    if let Some(entry) = releases {
         let NodeKind::String(text) = &entry.value.kind else {
             return corrupt("pending_releases", entry.value_offset());
         };
@@ -668,13 +688,7 @@ fn parse_state(text: &str) -> Parse<State> {
             }
         }
     }
-    let Some(records) = find(&root, "records") else {
-        return Ok(state);
-    };
-    let NodeKind::Array(items) = &records.value.kind else {
-        return corrupt("records", records.value_offset());
-    };
-    for (position, item) in items.iter().enumerate() {
+    for (position, item) in records {
         let field = format!("records[{position}]");
         let NodeKind::Table(entries) = &item.kind else {
             return corrupt(&field, item.offset());
@@ -763,8 +777,13 @@ impl State {
     /// # Errors
     ///
     /// [`Error::StateCorrupt`] or [`Error::SchemaUnsupported`], naming `path`.
+    #[cfg(test)]
     pub fn parse(text: &str, path: &Path) -> Result<Self> {
-        parse_state(text).map_err(|error| match error {
+        Self::map_parse(parse_state(text), text, path)
+    }
+
+    fn map_parse(parsed: Parse<Self>, text: &str, path: &Path) -> Result<Self> {
+        parsed.map_err(|error| match error {
             StateError::Corrupt { field, offset } => {
                 let (line, column) = spanned::line_column(text, offset.unwrap_or(0));
                 Error::StateCorrupt {
@@ -774,6 +793,7 @@ impl State {
                     field,
                 }
             }
+            #[cfg(test)]
             StateError::Schema(found) => Error::SchemaUnsupported {
                 path: path.to_path_buf(),
                 found,
@@ -781,8 +801,19 @@ impl State {
         })
     }
 
+    /// Validate existing spanned records without rendering or reparsing them.
+    pub(crate) fn parse_parts<'a>(
+        records: impl IntoIterator<Item = (usize, &'a Node)>,
+        releases: Option<&Entry>,
+        text: &str,
+        path: &Path,
+    ) -> Result<Self> {
+        Self::map_parse(parse_parts(records, releases), text, path)
+    }
+
     /// Renders the canonical text: entry records sorted by harness, scope
     /// and name, then rule records sorted by settings path, array and rule.
+    #[cfg(test)]
     #[must_use]
     pub fn render(&self) -> String {
         let mut document = DocumentMut::new();
@@ -792,46 +823,52 @@ impl State {
                 serde_json::to_string(&self.releases).expect("release metadata is serializable"),
             );
         }
-        if !self.is_empty() {
-            let mut array = ArrayOfTables::new();
-            for (key, record) in &self.records {
-                let mut table = Table::new();
-                table["harness"] = value(key.harness.as_str());
-                table["scope"] = value(key.scope.as_str());
-                table["name"] = value(key.name.as_str());
-                // `save` refuses a non-UTF-8 path, so this is never lossy.
-                table["file"] = value(record.file.to_string_lossy().as_ref());
-                match &record.state {
-                    RecordState::Owned(hashes) => {
-                        table["status"] = value("owned");
-                        put_hashes(&mut table, "", hashes);
-                    }
-                    RecordState::Pending {
-                        op,
-                        expected,
-                        previous,
-                    } => {
-                        table["status"] = value("pending");
-                        table["op"] = value(op.as_str());
-                        if let Some(expected) = expected {
-                            put_hashes(&mut table, "", expected);
-                        }
-                        if let Some(previous) = previous {
-                            put_hashes(&mut table, "prev_", previous);
-                        }
-                    }
-                }
-                put_meta(&mut table, &record.meta);
-                table["time"] = value(i64::try_from(record.time).unwrap_or(i64::MAX));
-                table["version"] = value(record.version.as_str());
-                array.push(table);
-            }
-            for (key, record) in &self.rules {
-                array.push(rule::render_rule(key, record));
-            }
-            document["records"] = toml_edit::Item::ArrayOfTables(array);
+        let records = self.record_tables();
+        if !records.is_empty() {
+            document["records"] = toml_edit::Item::ArrayOfTables(records);
         }
         document.to_string()
+    }
+
+    /// Canonical record tables, shared with the target-aware state writer.
+    pub(crate) fn record_tables(&self) -> ArrayOfTables {
+        let mut array = ArrayOfTables::new();
+        for (key, record) in &self.records {
+            let mut table = Table::new();
+            table["harness"] = value(key.harness.as_str());
+            table["scope"] = value(key.scope.as_str());
+            table["name"] = value(key.name.as_str());
+            // `save` refuses a non-UTF-8 path, so this is never lossy.
+            table["file"] = value(record.file.to_string_lossy().as_ref());
+            match &record.state {
+                RecordState::Owned(hashes) => {
+                    table["status"] = value("owned");
+                    put_hashes(&mut table, "", hashes);
+                }
+                RecordState::Pending {
+                    op,
+                    expected,
+                    previous,
+                } => {
+                    table["status"] = value("pending");
+                    table["op"] = value(op.as_str());
+                    if let Some(expected) = expected {
+                        put_hashes(&mut table, "", expected);
+                    }
+                    if let Some(previous) = previous {
+                        put_hashes(&mut table, "prev_", previous);
+                    }
+                }
+            }
+            put_meta(&mut table, &record.meta);
+            table["time"] = value(i64::try_from(record.time).unwrap_or(i64::MAX));
+            table["version"] = value(record.version.as_str());
+            array.push(table);
+        }
+        for (key, record) in &self.rules {
+            array.push(rule::render_rule(key, record));
+        }
+        array
     }
 
     /// Whether the state holds no record at all, neither an entry record nor
