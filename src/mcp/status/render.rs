@@ -5,10 +5,8 @@
 use serde_json::{Value, json};
 
 use super::{EntryStatus, HarnessStatus, PermissionRules, Status};
-
-fn display(path: &std::path::Path) -> String {
-    path.to_string_lossy().into_owned()
-}
+use crate::mcp::error::Error;
+use crate::mcp::output::display;
 
 /// `null`, or `{ "state", "missing", "reason" }`: only owned rule strings
 /// and a reason code, never anything else of the settings file.
@@ -60,10 +58,7 @@ fn harness_json(harness: &HarnessStatus) -> Value {
         "scope": harness.scope.as_str(),
         "file": harness.file.as_deref().map(display),
         "status": harness.state.as_str(),
-        "error": harness.error.as_ref().map(|error| json!({
-            "code": error.code(),
-            "hint": error.hint(),
-        })),
+        "error": harness.error.as_ref().map(Error::to_json),
         "notices": harness.notices,
         "entries": harness.entries.iter().map(entry_json).collect::<Vec<_>>(),
     })

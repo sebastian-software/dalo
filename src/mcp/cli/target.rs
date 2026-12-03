@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use clap::Subcommand;
 use serde_json::json;
 
-use super::{Cli, Command, HarnessArg, Ui};
+use super::{Cli, Command, Ui};
 use crate::mcp::config::Harness;
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::error::{Error, Result};
@@ -138,7 +138,7 @@ pub enum TargetCommand {
         id: String,
         /// Immutable harness type.
         #[arg(long, value_enum)]
-        harness: HarnessArg,
+        harness: Harness,
         /// Nonempty configuration root, resolved once to an absolute path.
         #[arg(long)]
         config_dir: PathBuf,
@@ -262,7 +262,7 @@ fn registry_command(
                 id.clone(),
                 Target {
                     id: id.clone(),
-                    harness: Harness::from(*harness),
+                    harness: *harness,
                     config_dir: Some(root(config_dir, env)?),
                 },
             );
@@ -354,13 +354,11 @@ fn registry_command(
 
 fn harness_filter(command: &Command) -> BTreeSet<Harness> {
     match command {
-        Command::Select { harnesses, .. } => harnesses.iter().copied().map(Harness::from).collect(),
+        Command::Select { harnesses, .. } => harnesses.iter().copied().collect(),
         Command::Inventory { harnesses }
         | Command::Sync { harnesses, .. }
         | Command::Status { harnesses, .. }
-        | Command::Unmanage { harnesses, .. } => {
-            harnesses.iter().copied().map(Harness::from).collect()
-        }
+        | Command::Unmanage { harnesses, .. } => harnesses.iter().copied().collect(),
         _ => BTreeSet::new(),
     }
 }
@@ -465,7 +463,7 @@ pub(super) fn dispatch(
         let (report, error) = super::dispatch_one(cli, env, ui, paths)?;
         let values = targets.iter().map(|target| {
             let location = target.file(env).ok();
-            json!({"target":target.id,"harness":target.harness,"file":location,"data":report.data,"error":error.as_ref().map(|e|json!({"code":e.code(),"hint":e.hint()}))})
+            json!({"target":target.id,"harness":target.harness,"file":location,"data":report.data,"error":error.as_ref().map(Error::to_json)})
         }).collect::<Vec<_>>();
         return Ok((
             Report {
@@ -626,7 +624,7 @@ pub(super) fn dispatch(
                 aggregate = Some(error.clone());
             }
         }
-        values.push(json!({"target":target.id,"harness":target.harness,"file":location,"data":report.data,"error":error.map(|e|json!({"code":e.code(),"hint":e.hint()}))}));
+        values.push(json!({"target":target.id,"harness":target.harness,"file":location,"data":report.data,"error":error.as_ref().map(Error::to_json)}));
         problems.extend(report.problems);
         // A corrupt shared store or persistence failure forbids further mutation.
         if stop {

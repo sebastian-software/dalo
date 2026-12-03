@@ -22,7 +22,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 
 use crate::mcp::adopt::{VarChoice, adopt};
@@ -36,6 +36,7 @@ use crate::mcp::hashkey;
 use crate::mcp::inventory::{InventoryOptions, inventory};
 use crate::mcp::lockfile;
 use crate::mcp::next::next;
+use crate::mcp::output::display;
 use crate::mcp::output::{Report, Ui};
 use crate::mcp::resolver::ServerResolution;
 use crate::mcp::source::git_source;
@@ -119,7 +120,7 @@ pub enum Command {
         /// Target harness; repeat for several. Without it, `all` is stored,
         /// which includes future adapters.
         #[arg(long = "harness", value_enum, value_name = "HARNESS")]
-        harnesses: Vec<HarnessArg>,
+        harnesses: Vec<Harness>,
         /// Select every server this source offers that is not selected yet,
         /// for all harnesses; existing selections are kept as they are.
         #[arg(long, value_name = "SOURCE", conflicts_with_all = ["server", "harnesses"])]
@@ -187,7 +188,7 @@ pub enum Command {
         /// List only this harness; repeat for several. Without it, every
         /// harness with an adapter.
         #[arg(long = "harness", value_enum, value_name = "HARNESS")]
-        harnesses: Vec<AdapterArg>,
+        harnesses: Vec<Harness>,
     },
     /// Adopt existing harness entries as one dalo mcp definition per name, in
     /// the `local` source: every env and header literal becomes a variable
@@ -266,7 +267,7 @@ pub enum Command {
         /// Sync only this harness; repeat for several. Without it, every
         /// harness with an adapter is synced.
         #[arg(long = "harness", value_enum, value_name = "HARNESS")]
-        harnesses: Vec<AdapterArg>,
+        harnesses: Vec<Harness>,
         /// Accept the current harness entry of this server as managed
         /// (resolves Drift and Collision); repeat for several.
         #[arg(long = "take-over", value_name = "SERVER")]
@@ -288,7 +289,7 @@ pub enum Command {
         /// Only this harness; repeat for several. Without it, every harness
         /// with an adapter.
         #[arg(long = "harness", value_enum, value_name = "HARNESS")]
-        harnesses: Vec<AdapterArg>,
+        harnesses: Vec<Harness>,
         /// Only these servers. Without them, every selected or managed one.
         #[arg(value_name = "SERVER")]
         names: Vec<String>,
@@ -339,7 +340,7 @@ pub enum Command {
         /// Only this harness; repeat for several. Without it, every harness
         /// with a record.
         #[arg(long = "harness", value_enum, value_name = "HARNESS")]
-        harnesses: Vec<AdapterArg>,
+        harnesses: Vec<Harness>,
     },
 }
 
@@ -354,24 +355,6 @@ pub enum AssistantSubcommand {
     /// Remove dalo-mcp's own, unmodified skill folders; foreign, modified and
     /// Dalo-delivered folders are left.
     Uninstall,
-}
-
-/// A harness with an adapter, on the command line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum AdapterArg {
-    /// Claude Code.
-    Claude,
-    /// Codex.
-    Codex,
-}
-
-impl From<AdapterArg> for Harness {
-    fn from(arg: AdapterArg) -> Self {
-        match arg {
-            AdapterArg::Claude => Harness::Claude,
-            AdapterArg::Codex => Harness::Codex,
-        }
-    }
 }
 
 /// The `source` subcommands.
@@ -449,22 +432,14 @@ pub enum SourceCommand {
     },
 }
 
-/// A harness on the command line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum HarnessArg {
-    /// Claude Code.
-    Claude,
-    /// Codex.
-    Codex,
-}
-
-impl From<HarnessArg> for Harness {
-    fn from(arg: HarnessArg) -> Self {
-        match arg {
-            HarnessArg::Claude => Harness::Claude,
-            HarnessArg::Codex => Harness::Codex,
-        }
+/// Runs `run` with a fresh warning list and prints what it collected.
+fn with_warnings<T>(ui: &mut Ui<'_>, run: impl FnOnce(&mut Vec<String>) -> T) -> T {
+    let mut warnings = Vec::new();
+    let result = run(&mut warnings);
+    for warning in &warnings {
+        ui.warn(warning);
     }
+    result
 }
 
 /// Runs a parsed command line and returns the process exit code.
@@ -517,26 +492,16 @@ fn dispatch_one(
         } => {
             let options = SyncOptions {
                 dry_run,
-                harnesses: harnesses.iter().copied().map(Harness::from).collect(),
+                harnesses: harnesses.iter().copied().collect(),
                 take_over: take_over.iter().cloned().collect(),
                 relocate: *relocate,
                 ..SyncOptions::default()
             };
-            let mut warnings = Vec::new();
-            let result = sync(&paths, env, &options, &mut warnings);
-            for warning in &warnings {
-                ui.warn(warning);
-            }
-            return result;
+            return with_warnings(ui, |warnings| sync(&paths, env, &options, warnings));
         }
         Command::Adopt { .. } => {
             let options = target::adoption_options(&cli.command, dry_run);
-            let mut warnings = Vec::new();
-            let result = adopt(&paths, env, &options, &mut warnings);
-            for warning in &warnings {
-                ui.warn(warning);
-            }
-            return result;
+            return with_warnings(ui, |warnings| adopt(&paths, env, &options, warnings));
         }
         Command::Status {
             auth,
@@ -544,39 +509,26 @@ fn dispatch_one(
             names,
         } => {
             let options = StatusOptions {
-                harnesses: harnesses.iter().copied().map(Harness::from).collect(),
+                harnesses: harnesses.iter().copied().collect(),
                 names: names.iter().cloned().collect(),
                 auth: *auth,
                 var: None,
             };
-            let mut warnings = Vec::new();
-            let result = status(&paths, env, &options, &mut warnings);
-            for warning in &warnings {
-                ui.warn(warning);
-            }
-            result
+            with_warnings(ui, |warnings| status(&paths, env, &options, warnings))
         }
         Command::Doctor { auth } => {
-            let mut warnings = Vec::new();
-            let result = doctor(&paths, env, &DoctorOptions { auth: *auth }, &mut warnings);
-            for warning in &warnings {
-                ui.warn(warning);
-            }
-            return result;
+            return with_warnings(ui, |warnings| {
+                doctor(&paths, env, &DoctorOptions { auth: *auth }, warnings)
+            });
         }
-        Command::Next => {
-            let mut warnings = Vec::new();
-            let result = next(
+        Command::Next => with_warnings(ui, |warnings| {
+            next(
                 &paths,
                 env,
                 cli.store.as_deref().and_then(Path::parent),
-                &mut warnings,
-            );
-            for warning in &warnings {
-                ui.warn(warning);
-            }
-            result
-        }
+                warnings,
+            )
+        }),
         Command::Uninstall {
             apply,
             purge,
@@ -588,32 +540,19 @@ fn dispatch_one(
                 purge: *purge,
                 include_local_repo: *include_local_repo,
             };
-            let mut warnings = Vec::new();
-            let result = uninstall(&paths, env, &options, &mut warnings);
-            for warning in &warnings {
-                ui.warn(warning);
-            }
-            return result;
+            return with_warnings(ui, |warnings| uninstall(&paths, env, &options, warnings));
         }
         Command::Unmanage { server, harnesses } => {
-            let harnesses = harnesses.iter().copied().map(Harness::from).collect();
-            let mut warnings = Vec::new();
-            let result = unmanage(&paths, server, &harnesses, dry_run, &mut warnings);
-            for warning in &warnings {
-                ui.warn(warning);
-            }
-            result
+            let harnesses = harnesses.iter().copied().collect();
+            with_warnings(ui, |warnings| {
+                unmanage(&paths, server, &harnesses, dry_run, warnings)
+            })
         }
         Command::Inventory { harnesses } => {
             let options = InventoryOptions {
-                harnesses: harnesses.iter().copied().map(Harness::from).collect(),
+                harnesses: harnesses.iter().copied().collect(),
             };
-            let mut warnings = Vec::new();
-            let result = inventory(&paths, env, &options, &mut warnings);
-            for warning in &warnings {
-                ui.warn(warning);
-            }
-            result
+            with_warnings(ui, |warnings| inventory(&paths, env, &options, warnings))
         }
         Command::Init => init(&paths, ui, dry_run),
         Command::Source { command } => match command {
@@ -771,10 +710,6 @@ fn mutate_then<T, U>(
         }
     }
     Ok(result)
-}
-
-fn display(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
 }
 
 fn prefix(dry_run: bool) -> &'static str {
@@ -1102,7 +1037,7 @@ fn select(
     ui: &mut Ui<'_>,
     server: &str,
     source: Option<&str>,
-    harnesses: &[HarnessArg],
+    harnesses: &[Harness],
     dry_run: bool,
 ) -> Result<Report> {
     paths.require_initialized()?;
@@ -1114,7 +1049,7 @@ fn select(
     let harnesses = if harnesses.is_empty() {
         HarnessSet::All
     } else {
-        HarnessSet::Only(harnesses.iter().copied().map(Harness::from).collect())
+        HarnessSet::Only(harnesses.iter().copied().collect())
     };
     let mut selection = Selection {
         native_source: None,

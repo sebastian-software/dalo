@@ -299,7 +299,7 @@ pub(crate) fn adopt_targets(
         if let Some(error) = &local_error {
             text.push_str(&format!("{}: {}\n", binding.target.id, error.hint()));
         }
-        groups.push(json!({"target":binding.target.id,"harness":binding.target.harness,"file":file,"data":data,"error":local_error.map(|error|json!({"code":error.code(),"hint":error.hint()}))}));
+        groups.push(json!({"target":binding.target.id,"harness":binding.target.harness,"file":file,"data":data,"error":local_error.as_ref().map(Error::to_json)}));
     }
     Ok((Report::new(json!({"targets":groups}), text), error))
 }

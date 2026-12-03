@@ -835,6 +835,11 @@ impl Error {
     pub fn hint(&self) -> String {
         self.to_string()
     }
+
+    /// The `{ "code", "hint" }` object of JSON output.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({ "code": self.code(), "hint": self.hint() })
+    }
 }
 
 #[cfg(test)]

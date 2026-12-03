@@ -176,7 +176,7 @@ impl HarnessReport {
             "file": self.file.as_ref().map(|file| file.to_string_lossy().into_owned()),
             "status": self.status.as_str(),
             "created": self.created,
-            "error": self.error.as_ref().map(|error| json!({ "code": error.code(), "hint": error.hint() })),
+            "error": self.error.as_ref().map(Error::to_json),
             "notices": self.notices,
             "entries": self.entries.iter().map(|entry| json!({
                 "name": entry.name,
@@ -187,7 +187,7 @@ impl HarnessReport {
                 "hash": entry.hash,
                 "display_hash": entry.display_hash,
                 "gaps": entry.gaps,
-                "error": entry.error.as_ref().map(|error| json!({ "code": error.code(), "hint": error.hint() })),
+                "error": entry.error.as_ref().map(Error::to_json),
                 "approval_policy_changes": entry.policy,
                 "permission_rule_changes": entry.rules,
                 "widening": entry.widening,

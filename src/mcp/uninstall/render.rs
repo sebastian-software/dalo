@@ -5,11 +5,9 @@
 use serde_json::{Value, json};
 
 use super::{EntryUninstall, HarnessUninstall, Uninstall};
+use crate::mcp::error::Error;
+use crate::mcp::output::display;
 use crate::mcp::redact::safe_key;
-
-fn display(path: &std::path::Path) -> String {
-    path.to_string_lossy().into_owned()
-}
 
 fn entry_json(entry: &EntryUninstall) -> Value {
     json!({
@@ -31,10 +29,7 @@ fn harness_json(harness: &HarnessUninstall) -> Value {
         "scope": harness.scope.as_str(),
         "file": harness.file.as_deref().map(display),
         "status": harness.state.as_str(),
-        "error": harness.error.as_ref().map(|error| json!({
-            "code": error.code(),
-            "hint": error.hint(),
-        })),
+        "error": harness.error.as_ref().map(Error::to_json),
         "notices": harness.notices,
         "entries": harness.entries.iter().map(entry_json).collect::<Vec<_>>(),
     })

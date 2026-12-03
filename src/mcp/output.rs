@@ -44,6 +44,11 @@ impl Report {
     }
 }
 
+/// A path as JSON or text output shows it; non-UTF-8 bytes become U+FFFD.
+pub(crate) fn display(path: &std::path::Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
 /// Builds the JSON envelope.
 pub fn envelope(data: Option<&Value>, problems: &[Problem], error: Option<&Error>) -> Value {
     json!({
@@ -51,7 +56,7 @@ pub fn envelope(data: Option<&Value>, problems: &[Problem], error: Option<&Error
         "ok": error.is_none(),
         "data": data.cloned().unwrap_or(Value::Null),
         "problems": problems,
-        "error": error.map(|error| json!({ "code": error.code(), "hint": error.hint() })),
+        "error": error.map(Error::to_json),
     })
 }
 

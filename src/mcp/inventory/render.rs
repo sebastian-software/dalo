@@ -4,12 +4,10 @@
 use serde_json::{Value, json};
 
 use super::{EntryInventory, Inventory, ScopeInventory};
+use crate::mcp::error::Error;
+use crate::mcp::output::display;
 use crate::mcp::output::escape_control;
 use crate::mcp::redact::EntryView;
-
-fn display(path: &std::path::Path) -> String {
-    path.to_string_lossy().into_owned()
-}
 
 /// A field of the text rendering with every control character escaped.
 /// Entry names, paths and notices come from harness files a cloned
@@ -52,10 +50,7 @@ fn scope_json(scope: &ScopeInventory) -> Value {
         "present": scope.present,
         "trust": scope.trust,
         "orphaned": scope.orphaned,
-        "error": scope.error.as_ref().map(|error| json!({
-            "code": error.code(),
-            "hint": error.hint(),
-        })),
+        "error": scope.error.as_ref().map(Error::to_json),
         "entries": scope.entries.iter().map(entry_json).collect::<Vec<_>>(),
     })
 }

@@ -2,16 +2,12 @@
 //! They carry paths, states, versions and codes only, never file contents
 //! or the output of `dalo`.
 
-use std::path::Path;
-
 use serde_json::{Value, json};
 
 use super::bundle::{BUNDLE_VERSION, SKILL_NAME};
 use super::{Assistant, LeftoverReport, ProbeReport, State, TargetReport};
-
-fn display(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
-}
+use crate::mcp::error::Error;
+use crate::mcp::output::display;
 
 fn target_json(target: &TargetReport) -> Value {
     json!({
@@ -23,10 +19,7 @@ fn target_json(target: &TargetReport) -> Value {
         "installed_version": target.installed_version,
         "action": target.action.as_str(),
         "outcome": target.outcome.map(|outcome| outcome.as_str()),
-        "error": target.error.as_ref().map(|error| json!({
-            "code": error.code(),
-            "hint": error.hint(),
-        })),
+        "error": target.error.as_ref().map(Error::to_json),
     })
 }
 
@@ -47,10 +40,7 @@ fn leftover_json(left: &LeftoverReport) -> Value {
         "in_progress": left.in_progress,
         "action": left.action.as_str(),
         "outcome": left.outcome.map(|outcome| outcome.as_str()),
-        "error": left.error.as_ref().map(|error| json!({
-            "code": error.code(),
-            "hint": error.hint(),
-        })),
+        "error": left.error.as_ref().map(Error::to_json),
     })
 }
 
