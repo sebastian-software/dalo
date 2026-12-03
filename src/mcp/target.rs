@@ -13,7 +13,7 @@ use serde::Serialize;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
 use crate::mcp::adapter::adapter_for;
-use crate::mcp::config::{Config, Harness, HarnessSet, Selection};
+use crate::mcp::config::{Config, Harness, HarnessSet, SCHEMA_VERSION, Selection, parse_sources};
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::spanned::{self, Node, NodeKind};
@@ -64,13 +64,9 @@ fn invalid(code: &'static str) -> Error {
     Error::TargetInvalid { code }
 }
 
-fn document(text: &str) -> Result<DocumentMut> {
-    text.parse().map_err(|_| invalid("target-store-corrupt"))
-}
-
 fn version(table: &Table) -> Result<i64> {
     match table.get("schema_version").and_then(Item::as_integer) {
-        Some(v @ 2) => Ok(v),
+        Some(v @ SCHEMA_VERSION) => Ok(v),
         Some(found) => Err(Error::SchemaUnsupported {
             path: PathBuf::from("MCP store"),
             found,
@@ -93,7 +89,7 @@ fn string<'a>(table: &'a Table, key: &str) -> Result<&'a str> {
         .ok_or_else(|| invalid("target-store-corrupt"))
 }
 
-fn tables(doc: &DocumentMut, key: &str) -> Result<Vec<Table>> {
+fn tables(doc: &Table, key: &str) -> Result<Vec<Table>> {
     match doc.get(key) {
         None => Ok(Vec::new()),
         Some(item) => item
@@ -134,10 +130,11 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// Strictly validate either schema without mutating it.
+    /// Strictly validate schema 2 without mutating it.
     pub fn parse(text: &str) -> Result<Self> {
-        let mut doc = document(text)?;
-        version(doc.as_table())?;
+        let doc = toml_edit::Document::parse(text).map_err(|_| invalid("target-store-corrupt"))?;
+        let root = doc.as_table();
+        version(root)?;
         let mut targets: BTreeMap<String, Target> = Harness::ALL
             .into_iter()
             .map(|h| {
@@ -153,80 +150,79 @@ impl Registry {
             })
             .collect();
         let mut selections = BTreeMap::new();
-        {
-            for table in tables(&doc, "targets")? {
-                exact_keys(&table, &["id", "harness", "config_dir"])?;
-                let id = string(&table, "id")?.to_owned();
-                if !is_valid_name(&id) || targets.contains_key(&id) {
-                    return Err(invalid("target-id-invalid"));
-                }
-                let h = harness(string(&table, "harness")?)?;
-                let root = PathBuf::from(string(&table, "config_dir")?);
-                if !root.is_absolute()
-                    || root.components().any(|c| matches!(c, Component::ParentDir))
-                {
-                    return Err(invalid("target-path-invalid"));
-                }
-                targets.insert(
-                    id.clone(),
-                    Target {
-                        id,
-                        harness: h,
-                        config_dir: Some(root),
-                    },
-                );
+        for table in tables(root, "targets")? {
+            exact_keys(&table, &["id", "harness", "config_dir"])?;
+            let id = string(&table, "id")?.to_owned();
+            if !is_valid_name(&id) || targets.contains_key(&id) {
+                return Err(invalid("target-id-invalid"));
             }
-            for table in tables(&doc, "selections")? {
-                exact_keys(&table, &["server", "targets", "source", "native_source"])?;
-                if ["source", "native_source"].iter().any(|key| {
-                    table
-                        .get(key)
-                        .is_some_and(|source| !source.as_str().is_some_and(is_valid_name))
-                }) {
-                    return Err(invalid("selection-source-invalid"));
-                }
-                let server = string(&table, "server")?;
-                if !is_valid_name(server) {
-                    return Err(invalid("target-selection-invalid"));
-                }
-                let ids = table
-                    .get("targets")
-                    .and_then(Item::as_array)
-                    .ok_or_else(|| invalid("target-selection-invalid"))?;
-                if ids.is_empty() {
-                    return Err(invalid("target-selection-invalid"));
-                }
-                for id in ids {
-                    let id = id
-                        .as_str()
-                        .filter(|id| targets.contains_key(*id))
-                        .ok_or_else(|| invalid("target-reference-unknown"))?;
-                    if selections
-                        .insert(
-                            (id.to_owned(), server.to_owned()),
-                            (
-                                table
-                                    .get("source")
-                                    .and_then(Item::as_str)
-                                    .map(str::to_owned),
-                                table
-                                    .get("native_source")
-                                    .and_then(Item::as_str)
-                                    .map(str::to_owned),
-                            ),
-                        )
-                        .is_some()
-                    {
-                        return Err(invalid("target-selection-duplicate"));
-                    }
-                }
+            let h = harness(string(&table, "harness")?)?;
+            let root = PathBuf::from(string(&table, "config_dir")?);
+            if !root.is_absolute() || root.components().any(|c| matches!(c, Component::ParentDir)) {
+                return Err(invalid("target-path-invalid"));
             }
-            doc.remove("targets");
-            doc.remove("selections");
-            doc["schema_version"] = value(2);
+            targets.insert(
+                id.clone(),
+                Target {
+                    id,
+                    harness: h,
+                    config_dir: Some(root),
+                },
+            );
         }
-        let config =
-            Config::parse(&doc.to_string()).map_err(|_| invalid("target-store-corrupt"))?;
+        for table in tables(root, "selections")? {
+            exact_keys(&table, &["server", "targets", "source", "native_source"])?;
+            if ["source", "native_source"].iter().any(|key| {
+                table
+                    .get(key)
+                    .is_some_and(|source| !source.as_str().is_some_and(is_valid_name))
+            }) {
+                return Err(invalid("selection-source-invalid"));
+            }
+            let server = string(&table, "server")?;
+            if !is_valid_name(server) {
+                return Err(invalid("target-selection-invalid"));
+            }
+            let ids = table
+                .get("targets")
+                .and_then(Item::as_array)
+                .ok_or_else(|| invalid("target-selection-invalid"))?;
+            if ids.is_empty() {
+                return Err(invalid("target-selection-invalid"));
+            }
+            for id in ids {
+                let id = id
+                    .as_str()
+                    .filter(|id| targets.contains_key(*id))
+                    .ok_or_else(|| invalid("target-reference-unknown"))?;
+                if selections
+                    .insert(
+                        (id.to_owned(), server.to_owned()),
+                        (
+                            table
+                                .get("source")
+                                .and_then(Item::as_str)
+                                .map(str::to_owned),
+                            table
+                                .get("native_source")
+                                .and_then(Item::as_str)
+                                .map(str::to_owned),
+                        ),
+                    )
+                    .is_some()
+                {
+                    return Err(invalid("target-selection-duplicate"));
+                }
+            }
+        }
+        exact_keys(
+            root,
+            &["schema_version", "sources", "targets", "selections"],
+        )?;
+        let config = Config {
+            sources: parse_sources(text, root).map_err(|_| invalid("target-store-corrupt"))?,
+            selections: Vec::new(),
+        };
         Ok(Self {
             config,
             targets,
@@ -340,7 +336,6 @@ impl Registry {
     /// Canonical schema 2; independent approval and lock schemas stay unchanged.
     pub fn render(&self) -> String {
         let mut doc = self.config.source_document();
-        doc["schema_version"] = value(2);
         array_tables(
             &mut doc,
             "targets",
@@ -717,12 +712,7 @@ pub(crate) fn check_settings_destination(paths: &StorePaths, env: &Environment) 
 /// managed files and directories that resolve outside the lexical store.
 fn check_store_destination(paths: &StorePaths, file: &Path) -> Result<()> {
     let mut roots = vec![paths.root.clone()];
-    if let Some(parent) = paths
-        .root
-        .parent()
-        .filter(|_| paths.root.file_name().is_some_and(|n| n == "mcp"))
-        && parent.join("config.toml").exists()
-    {
+    if let Some(parent) = paths.parent_dalo_root() {
         roots.push(parent.to_path_buf());
     }
     let destination = identity(file)?;

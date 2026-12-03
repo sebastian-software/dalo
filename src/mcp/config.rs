@@ -162,20 +162,12 @@ impl Harness {
             Harness::Codex => "codex",
         }
     }
-
-    fn from_str(text: &str) -> Option<Self> {
-        match text {
-            "claude" => Some(Harness::Claude),
-            "codex" => Some(Harness::Codex),
-            _ => None,
-        }
-    }
 }
 
 /// The harnesses of a selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HarnessSet {
-    /// Every harness, including adapters added later. Stored as `["all"]`.
+    /// Every harness, represented in reports as `["all"]`.
     All,
     /// An explicit, non-empty set.
     Only(BTreeSet<Harness>),
@@ -220,14 +212,14 @@ pub struct Selection {
     pub source: Option<String>,
     /// The server name.
     pub server: String,
-    /// Target harnesses. The scope is always `user` in v1.
+    /// Target harnesses. The scope is always `user`.
     pub harnesses: HarnessSet,
 }
 
-/// Why `config.toml` could not be loaded.
+/// A malformed source entry, reported without the rejected value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigError {
-    /// The file breaks a rule; it is reported by position only.
+    /// A source entry violates the config schema.
     Corrupt {
         /// The broken rule.
         rule: Rule,
@@ -238,26 +230,21 @@ pub enum ConfigError {
         /// 1-based column.
         column: usize,
     },
-    /// The file declares a `schema_version` other than 1.
-    UnsupportedSchema {
-        /// The declared version.
-        found: i64,
-    },
 }
 
 type Result<T> = std::result::Result<T, ConfigError>;
 
-impl Config {
-    /// Parses and validates `config.toml`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ConfigError::UnsupportedSchema`] for another schema version
-    /// and [`ConfigError::Corrupt`] for any other deviation.
-    pub fn parse(text: &str) -> Result<Self> {
-        Parser { text }.config()
+pub(super) fn parse_sources(text: &str, table: &Table) -> Result<Vec<SourceEntry>> {
+    match table
+        .get("sources")
+        .and_then(|item| spanned::item_node(text, item))
+    {
+        Some(node) => Parser { text }.sources(&node),
+        None => Ok(Vec::new()),
     }
+}
 
+impl Config {
     pub(crate) fn native_sources(&self) -> impl Iterator<Item = &SourceEntry> {
         self.sources
             .iter()
@@ -293,37 +280,6 @@ impl Config {
             document["sources"] = toml_edit::Item::ArrayOfTables(array);
         }
         document
-    }
-
-    /// Renders the canonical `config.toml` text: sources sorted by id,
-    /// selections sorted by server name. Inherited sources are ephemeral.
-    #[cfg(test)]
-    #[must_use]
-    pub fn render(&self) -> String {
-        let mut document = self.source_document();
-        let mut selections: Vec<&Selection> = self.selections.iter().collect();
-        selections.sort_by(|a, b| a.server.cmp(&b.server));
-        if !selections.is_empty() {
-            let mut array = ArrayOfTables::new();
-            for selection in selections {
-                let mut table = Table::new();
-                table["server"] = value(selection.server.as_str());
-                if let Some(source) = &selection.source {
-                    table["source"] = value(source);
-                }
-                if let Some(source) = &selection.native_source {
-                    table["native_source"] = value(source);
-                }
-                let mut harnesses = toml_edit::Array::new();
-                for name in selection.harnesses.names() {
-                    harnesses.push(name);
-                }
-                table["harnesses"] = value(harnesses);
-                array.push(table);
-            }
-            document["selections"] = toml_edit::Item::ArrayOfTables(array);
-        }
-        document.to_string()
     }
 
     /// Looks a user source up by id.
@@ -421,36 +377,6 @@ impl Parser<'_> {
                 )),
             })
             .collect()
-    }
-
-    fn config(&self) -> Result<Config> {
-        let root = spanned::parse_document(self.text)
-            .map_err(|offset| self.corrupt(Rule::TomlSyntax, "", offset))?;
-        let version_entry = self.required(&root, "schema_version", "schema_version", None)?;
-        let NodeKind::Integer(version) = version_entry.value.kind else {
-            return Err(self.corrupt(
-                Rule::WrongType,
-                "schema_version",
-                version_entry.value_offset(),
-            ));
-        };
-        if version != SCHEMA_VERSION {
-            return Err(ConfigError::UnsupportedSchema { found: version });
-        }
-        self.check_keys(&root, "", &["schema_version", "sources", "selections"])?;
-        let sources = match find(&root, "sources") {
-            Some(entry) => self.sources(&entry.value)?,
-            None => Vec::new(),
-        };
-        let mut selections = match find(&root, "selections") {
-            Some(entry) => self.selections(&entry.value)?,
-            None => Vec::new(),
-        };
-        selections.sort_by(|a, b| a.server.cmp(&b.server));
-        Ok(Config {
-            sources,
-            selections,
-        })
     }
 
     fn sources(&self, node: &Node) -> Result<Vec<SourceEntry>> {
@@ -589,113 +515,25 @@ impl Parser<'_> {
             trusted,
         })
     }
-
-    fn selections(&self, node: &Node) -> Result<Vec<Selection>> {
-        let mut servers = BTreeSet::new();
-        let mut selections = Vec::new();
-        for (position, (entries, offset)) in
-            self.tables(node, "selections")?.into_iter().enumerate()
-        {
-            let base = format!("selections[{position}]");
-            self.check_keys(
-                entries,
-                &base,
-                &["server", "harnesses", "source", "native_source"],
-            )?;
-            let server_field = format!("{base}.server");
-            let server_entry = self.required(entries, &server_field, "server", offset)?;
-            let server = self.string(&server_entry.value, &server_field)?;
-            if !is_valid_name(server) {
-                return Err(self.corrupt(
-                    Rule::NameRule,
-                    &server_field,
-                    server_entry.value_offset(),
-                ));
-            }
-            if !servers.insert(server.to_owned()) {
-                return Err(self.corrupt(
-                    Rule::DuplicateEntry,
-                    &server_field,
-                    server_entry.value_offset(),
-                ));
-            }
-            let harness_field = format!("{base}.harnesses");
-            let harness_entry = self.required(entries, &harness_field, "harnesses", offset)?;
-            let harnesses = self.harnesses(&harness_entry.value, &harness_field)?;
-            let source = find(entries, "source")
-                .map(|entry| {
-                    self.string(&entry.value, &format!("{base}.source"))
-                        .map(str::to_owned)
-                })
-                .transpose()?;
-            if source.as_deref().is_some_and(|id| !is_valid_name(id)) {
-                return Err(self.corrupt(Rule::NameRule, &base, offset));
-            }
-            let native_source = find(entries, "native_source")
-                .map(|entry| {
-                    self.string(&entry.value, &format!("{base}.native_source"))
-                        .map(str::to_owned)
-                })
-                .transpose()?;
-            if native_source
-                .as_deref()
-                .is_some_and(|id| !is_valid_name(id))
-            {
-                return Err(self.corrupt(Rule::NameRule, &base, offset));
-            }
-            selections.push(Selection {
-                native_source,
-                source,
-                server: server.to_owned(),
-                harnesses,
-            });
-        }
-        Ok(selections)
-    }
-
-    fn harnesses(&self, node: &Node, field: &str) -> Result<HarnessSet> {
-        let NodeKind::Array(items) = &node.kind else {
-            return Err(self.corrupt(Rule::WrongType, field, node.offset()));
-        };
-        let names = items
-            .iter()
-            .map(|item| self.string(item, field))
-            .collect::<Result<Vec<_>>>()?;
-        if names == ["all"] {
-            return Ok(HarnessSet::All);
-        }
-        let mut set = BTreeSet::new();
-        for (name, item) in names.iter().zip(items) {
-            let harness = Harness::from_str(name)
-                .ok_or_else(|| self.corrupt(Rule::InvalidValue, field, item.offset()))?;
-            if !set.insert(harness) {
-                return Err(self.corrupt(Rule::DuplicateEntry, field, item.offset()));
-            }
-        }
-        if set.is_empty() {
-            return Err(self.corrupt(Rule::InvalidValue, field, node.offset()));
-        }
-        Ok(HarnessSet::Only(set))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mcp::target::Registry;
 
     fn corrupt_rule(text: &str) -> Rule {
-        match Config::parse(text) {
-            Err(ConfigError::Corrupt { rule, .. }) => rule,
-            other => panic!("expected a corrupt config, got {other:?}"),
-        }
+        let doc = toml_edit::Document::parse(text).unwrap();
+        let ConfigError::Corrupt { rule, .. } = parse_sources(text, doc.as_table()).unwrap_err();
+        rule
     }
 
-    #[test]
-    fn empty_config_round_trips() {
-        let config = Config::default();
-        let text = config.render();
-        assert_eq!(text, "schema_version = 2\n");
-        assert_eq!(Config::parse(&text).unwrap(), config);
+    fn round_trip(config: &Config) -> (String, Config) {
+        let mut registry = Registry::parse("schema_version = 2\n").unwrap();
+        registry.update(None, config).unwrap();
+        let text = registry.render();
+        let parsed = Registry::parse(&text).unwrap().view(None).unwrap();
+        (text, parsed)
     }
 
     #[test]
@@ -729,17 +567,16 @@ mod tests {
             native_source: None,
             source: None,
             server: "github".to_owned(),
-            harnesses: HarnessSet::Only([Harness::Codex, Harness::Claude].into()),
+            harnesses: HarnessSet::Only([Harness::Codex].into()),
         }));
-        let text = config.render();
-        let parsed = Config::parse(&text).unwrap();
+        let (text, parsed) = round_trip(&config);
         assert_eq!(parsed.selections, config.selections);
         assert_eq!(parsed.sources[0].id, "alpha");
         assert_eq!(
             parsed.sources[1].path(),
             Some(Path::new("/srv/team \"defs\""))
         );
-        assert!(text.contains("harnesses = [\"claude\", \"codex\"]"));
+        assert!(text.contains("targets = [\"default-codex\"]"));
         assert_eq!(parsed.source("team").unwrap().priority, 10);
         assert!(parsed.source("nope").is_none());
         assert_eq!(parsed.selection("zeta").unwrap().harnesses, HarnessSet::All);
@@ -755,24 +592,12 @@ mod tests {
     }
 
     #[test]
-    fn schema_version_is_checked_first() {
-        assert_eq!(
-            Config::parse("schema_version = 99\nbogus = 1\n"),
-            Err(ConfigError::UnsupportedSchema { found: 99 })
-        );
-        assert_eq!(corrupt_rule("bogus = 1\n"), Rule::MissingField);
-        assert_eq!(corrupt_rule("schema_version = \"1\"\n"), Rule::WrongType);
-        assert_eq!(corrupt_rule("schema_version = \n"), Rule::TomlSyntax);
-    }
-
-    #[test]
-    fn corrupt_configs() {
+    fn corrupt_sources() {
         let v = "schema_version = 2\n";
         let source = |body: &str| format!("{v}[[sources]]\n{body}\n");
         let ok = "id = \"team\"\nkind = \"directory\"\npath = \"/srv/team\"\npriority = 1";
-        assert!(Config::parse(&source(ok)).is_ok());
+        assert!(Registry::parse(&source(ok)).is_ok());
         let cases = [
-            (format!("{v}extra = 1\n"), Rule::UnknownKey),
             (format!("{v}sources = 1\n"), Rule::WrongType),
             (format!("{v}sources = [1]\n"), Rule::WrongType),
             (source(&format!("{ok}\nextra = 1")), Rule::UnknownKey),
@@ -819,47 +644,9 @@ mod tests {
                 ),
                 Rule::DuplicateEntry,
             ),
-            (
-                format!("{v}[[selections]]\nserver = \"a\"\n"),
-                Rule::MissingField,
-            ),
-            (
-                format!("{v}[[selections]]\nserver = \"a\"\nharnesses = \"all\"\n"),
-                Rule::WrongType,
-            ),
-            (
-                format!("{v}[[selections]]\nserver = \"a\"\nharnesses = [1]\n"),
-                Rule::WrongType,
-            ),
-            (
-                format!("{v}[[selections]]\nserver = \"a\"\nharnesses = [\"gemini\"]\n"),
-                Rule::InvalidValue,
-            ),
-            (
-                format!("{v}[[selections]]\nserver = \"a\"\nharnesses = []\n"),
-                Rule::InvalidValue,
-            ),
-            (
-                format!("{v}[[selections]]\nserver = \"a\"\nharnesses = [\"codex\", \"codex\"]\n"),
-                Rule::DuplicateEntry,
-            ),
-            (
-                format!("{v}[[selections]]\nserver = \"A\"\nharnesses = [\"all\"]\n"),
-                Rule::NameRule,
-            ),
-            (
-                format!(
-                    "{v}[[selections]]\nserver = \"a\"\nharnesses = [\"all\"]\n\
-                     [[selections]]\nserver = \"a\"\nharnesses = [\"all\"]\n"
-                ),
-                Rule::DuplicateEntry,
-            ),
-            (
-                format!("{v}[[selections]]\nserver = \"a\"\nharnesses = [\"all\"]\nx = 1\n"),
-                Rule::UnknownKey,
-            ),
         ];
         for (text, rule) in cases {
+            assert!(Registry::parse(&text).is_err(), "{text}");
             assert_eq!(corrupt_rule(&text), rule, "{text}");
         }
     }
@@ -893,13 +680,12 @@ mod tests {
             }],
             selections: Vec::new(),
         };
-        let text = config.render();
+        let (text, parsed) = round_trip(&config);
         assert_eq!(
             text,
             "schema_version = 2\n\n[[sources]]\nid = \"personal\"\nkind = \"git\"\n\
              url = \"git@github.com:me/mcp.git\"\nref = \"main\"\npriority = 20\ntrusted = true\n"
         );
-        let parsed = Config::parse(&text).unwrap();
         assert_eq!(parsed, config);
         let source = &parsed.sources[0];
         assert_eq!(source.kind(), SourceKind::Git);
@@ -908,13 +694,14 @@ mod tests {
 
         let v = "schema_version = 2\n[[sources]]\n";
         let ok = "id = \"p\"\nkind = \"git\"\nurl = \"https://h/me/d.git\"\nref = \"main\"\npriority = 2";
-        let untrusted = Config::parse(&format!("{v}{ok}\n")).unwrap();
+        let untrusted = Registry::parse(&format!("{v}{ok}\n")).unwrap().config;
         assert!(!untrusted.sources[0].git().unwrap().trusted);
         assert_eq!(untrusted.sources[0].git().unwrap().reference, "main");
-        let directory = Config::parse(
+        let directory = Registry::parse(
             "schema_version = 2\n[[sources]]\nid = \"d\"\nkind = \"directory\"\npath = \"/d\"\npriority = 1\n",
         )
-        .unwrap();
+        .unwrap()
+        .config;
         assert!(directory.sources[0].git().is_none());
         assert_eq!(directory.sources[0].kind(), SourceKind::Directory);
         let cases = [
@@ -941,6 +728,7 @@ mod tests {
             ),
         ];
         for (text, rule) in cases {
+            assert!(Registry::parse(&text).is_err(), "{text}");
             assert_eq!(corrupt_rule(&text), rule, "{text}");
         }
     }

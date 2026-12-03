@@ -223,9 +223,9 @@ pub(super) fn refresh(
             let _lock = crate::mcp::store::StoreLock::acquire(paths)?;
             crate::mcp::source::inherited::publish(paths, &spec)?;
         }
-        let provenance = crate::mcp::source::inherited::provenance(&spec);
+        let source = source_json(&spec);
         return Ok(Report::new(
-            json!({"source": super::source_json(&spec), "provenance": provenance, "dry_run": options.dry_run}),
+            json!({"provenance": source["provenance"], "source": source, "dry_run": options.dry_run}),
             format!(
                 "{}Validated inherited Dalo source `{id}`",
                 super::prefix(options.dry_run)

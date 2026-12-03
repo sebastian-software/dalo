@@ -788,7 +788,14 @@ fn prefix(dry_run: bool) -> &'static str {
 }
 
 fn source_json(spec: &SourceSpec) -> Value {
-    source_json_with(spec, is_available(spec))
+    if let Some((available, provenance)) = crate::mcp::source::inherited::inspect_provenance(spec) {
+        let mut value = source_json_with(spec, available);
+        value["commit"] = provenance["commit"].clone();
+        value["provenance"] = provenance;
+        value
+    } else {
+        source_json_with(spec, is_available(spec))
+    }
 }
 
 /// The source object; `url`, `ref`, `commit` and `trusted` are `null` for a
@@ -806,7 +813,7 @@ fn source_json_with(spec: &SourceSpec, available: bool) -> Value {
             (Some(registration.url.as_str()), None, None, Some(false))
         }
     };
-    let mut value = json!({
+    json!({
         "id": spec.id,
         "kind": spec.kind().as_str(),
         "path": display(spec.location()),
@@ -817,12 +824,7 @@ fn source_json_with(spec: &SourceSpec, available: bool) -> Value {
         "ref": reference,
         "commit": commit,
         "trusted": trusted,
-    });
-    if let Some(provenance) = crate::mcp::source::inherited::provenance(spec) {
-        value["commit"] = provenance["commit"].clone();
-        value["provenance"] = provenance;
-    }
-    value
+    })
 }
 
 /// The spec of a registered user source.

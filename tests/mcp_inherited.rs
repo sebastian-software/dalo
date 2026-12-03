@@ -129,10 +129,15 @@ fn discovery_selection_snapshot_and_source_loss() {
         .stderr(predicates::str::contains(format!(
             "source `{id}` is not trusted"
         )));
-    cli(root)
-        .args(["mcp", "source", "refresh", &id])
+    let refresh = cli(root)
+        .args(["mcp", "source", "refresh", &id, "--json"])
         .assert()
         .success();
+    let refresh: serde_json::Value = serde_json::from_slice(&refresh.get_output().stdout).unwrap();
+    let refreshed = &refresh["data"]["source"];
+    assert_eq!(refreshed["available"], true);
+    assert_eq!(refreshed["commit"], refreshed["provenance"]["commit"]);
+    assert_eq!(refreshed["provenance"], refresh["data"]["provenance"]);
     let snapshot = root
         .join(".dalo/mcp/sources")
         .join(&id)
@@ -155,6 +160,8 @@ fn discovery_selection_snapshot_and_source_loss() {
             .clone()
     };
     let listed = listed_source();
+    assert_eq!(listed["available"], true);
+    assert_eq!(listed["commit"], value["commit"]);
     assert_eq!(listed["kind"], "git");
     assert_eq!(listed["url"], value["identity"]["url"]);
     assert!(listed["ref"].is_null());
@@ -174,7 +181,10 @@ fn discovery_selection_snapshot_and_source_loss() {
         .assert()
         .failure();
     assert_eq!(fs::read(&snapshot).unwrap(), before);
-    let stale = provenance();
+    let listed = listed_source();
+    assert_eq!(listed["available"], false);
+    assert!(listed["commit"].is_null());
+    let stale = &listed["provenance"];
     assert!(stale["commit"].is_null());
     assert!(
         stale["unavailable_reason"]

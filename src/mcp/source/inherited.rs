@@ -84,16 +84,9 @@ fn invalid(reason: &str) -> Error {
 /// The same kernel lock as ordinary Dalo writers. Never creates a parent
 /// store or lock in a read-only flow; contention is observable, before MCP locks.
 pub fn parent_lock(paths: &StorePaths) -> Result<Option<File>> {
-    let Some(parent) = paths
-        .root
-        .parent()
-        .filter(|_| paths.root.file_name().is_some_and(|n| n == "mcp"))
-    else {
+    let Some(parent) = paths.parent_dalo_root() else {
         return Ok(None);
     };
-    if !parent.join("config.toml").exists() {
-        return Ok(None);
-    }
     let parent_paths = crate::store::StorePaths::new(parent.to_owned());
     let file = OpenOptions::new()
         .read(true)
@@ -107,16 +100,9 @@ pub fn parent_lock(paths: &StorePaths) -> Result<Option<File>> {
 
 /// Add ephemeral entries; only Dalo remains the owner of their registration.
 pub fn extend(paths: &StorePaths, config: &mut Config) -> Result<()> {
-    let Some(parent) = paths
-        .root
-        .parent()
-        .filter(|_| paths.root.file_name().is_some_and(|n| n == "mcp"))
-    else {
+    let Some(parent) = paths.parent_dalo_root() else {
         return Ok(());
     };
-    if !parent.join("config.toml").exists() {
-        return Ok(());
-    }
     let parent = fs::canonicalize(parent).map_err(|e| Error::io("canonicalize", parent, &e))?;
     let dalo = crate::store::read_config(&crate::store::StorePaths::new(parent.clone()))
         .map_err(|e| invalid(&e.to_string()))?;
@@ -389,10 +375,10 @@ pub fn history_location(paths: &StorePaths, id: &str, server: &str) -> Option<(P
     ))
 }
 
-/// Current provenance and explicitly labeled stale snapshot diagnostics.
-pub fn provenance(spec: &SourceSpec) -> Option<serde_json::Value> {
+/// Availability and provenance from the same inspection, with stale diagnostics.
+pub fn inspect_provenance(spec: &SourceSpec) -> Option<(bool, serde_json::Value)> {
     let r = spec.inherited()?;
-    let current = inspect(spec, r);
+    let current = inspect(spec, r).map(|(_, commit)| commit);
     let last = if current.is_err() {
         #[derive(Deserialize, Serialize)]
         struct DiagnosticSnapshot {
@@ -414,9 +400,19 @@ pub fn provenance(spec: &SourceSpec) -> Option<serde_json::Value> {
     } else {
         None
     };
-    Some(
-        serde_json::json!({"kind":"dalo-team", "parent_store":r.parent, "registration":r.registration, "url":r.url, "subpath":r.subpath, "commit":current.as_ref().ok().map(|(_,c)|c), "unavailable_reason":current.as_ref().err().map(|e|e.to_string()), "stale_snapshot": last}),
-    )
+    Some((
+        current.is_ok(),
+        serde_json::json!({
+            "kind": "dalo-team",
+            "parent_store": r.parent,
+            "registration": r.registration,
+            "url": r.url,
+            "subpath": r.subpath,
+            "commit": current.as_ref().ok(),
+            "unavailable_reason": current.as_ref().err().map(ToString::to_string),
+            "stale_snapshot": last,
+        }),
+    ))
 }
 
 /// Retain complete source identities independently of the current Dalo config.
@@ -488,7 +484,9 @@ mod tests {
             sources: vec![entry],
             selections: Vec::new(),
         };
-        assert!(Config::parse(&config.render()).unwrap().sources.is_empty());
+        let mut stored = crate::mcp::target::Registry::parse("schema_version = 2\n").unwrap();
+        stored.update(None, &config).unwrap();
+        assert_eq!(stored.render(), "schema_version = 2\n");
 
         let mut lock = LockFile::default();
         lock.set_pin(

@@ -444,7 +444,7 @@ fn target_record_order_and_uniqueness_are_scoped_and_bytes_stay_canonical() {
     let mut records = Vec::new();
     for (id, scoped) in &state.states {
         let legacy: DocumentMut = scoped.render().parse().unwrap();
-        for mut record in tables(&legacy, "records").unwrap() {
+        for mut record in tables(legacy.as_table(), "records").unwrap() {
             record["target"] = value(id);
             records.push(record);
         }

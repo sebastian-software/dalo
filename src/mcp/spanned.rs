@@ -144,7 +144,7 @@ fn inline_entries(text: &str, table: &InlineTable) -> Vec<Entry> {
         .collect()
 }
 
-fn item_node(text: &str, item: &Item) -> Option<Node> {
+pub(super) fn item_node(text: &str, item: &Item) -> Option<Node> {
     match item {
         Item::None => None,
         Item::Value(value) => Some(value_node(text, value)),

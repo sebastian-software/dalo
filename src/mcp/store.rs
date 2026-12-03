@@ -335,6 +335,14 @@ impl StorePaths {
         }
     }
 
+    /// The initialized Dalo store that contains this MCP store, if present.
+    pub(crate) fn parent_dalo_root(&self) -> Option<&Path> {
+        self.root.parent().filter(|parent| {
+            self.root.file_name().is_some_and(|name| name == "mcp")
+                && parent.join("config.toml").exists()
+        })
+    }
+
     /// The location of a Git source, `sources/<id>`.
     #[must_use]
     pub fn git_source(&self, id: &str) -> PathBuf {
