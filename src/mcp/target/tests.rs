@@ -162,7 +162,7 @@ fn legacy_state_is_refused_without_conversion() {
     let fixture = Fixture::new();
     let text = "schema_version = 1\n";
     fs::write(&fixture.paths.state, text).unwrap();
-    assert!(migrate(&fixture.paths).is_err());
+    assert!(validate(&fixture.paths).is_err());
     assert_eq!(fs::read_to_string(&fixture.paths.state).unwrap(), text);
 }
 

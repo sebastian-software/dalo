@@ -66,9 +66,8 @@ pub(super) fn apply(
     if let Err(error) = paths.check_target_destinations() {
         return Some(error);
     }
-    match crate::mcp::target::migrate(paths) {
-        Ok(found) => warnings.extend(found.into_iter().map(|w| w.to_string())),
-        Err(error) => return Some(error),
+    if let Err(error) = crate::mcp::target::validate(paths) {
+        return Some(error);
     }
     if let Some(error) = write_definitions(adoption, warnings) {
         return Some(error);

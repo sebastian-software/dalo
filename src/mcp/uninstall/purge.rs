@@ -17,7 +17,7 @@
 //!
 //! [`guard`] refuses a store-wide purge (`target-purge-blocked`) while a
 //! named target holds selections or records, or while any target (the
-//! default ones and a v1 store included) holds permission-rule records: the
+//! default ones included) holds permission-rule records: the
 //! purge would delete the only record that dalo mcp owns those rules.
 //! `uninstall --apply` removes the owned rules first; records that remain,
 //! for example behind a refused settings file, keep blocking the purge.
@@ -52,27 +52,22 @@ pub(super) fn guard(paths: &StorePaths) -> Result<()> {
             code: "target-purge-blocked",
         })
     };
-    if crate::mcp::target::enabled(paths) {
-        let registry = Registry::load(paths)?;
-        let state = TargetState::load(paths, &registry)?;
-        for target in registry.targets.values().filter(|t| t.config_dir.is_some()) {
-            if !registry.view(Some(&target.id))?.selections.is_empty()
-                || !state.view(Some(&target.id)).is_empty()
-            {
-                return blocked();
-            }
-        }
-        // Rule records block the purge in every target, the default ones
-        // included.
-        if registry
-            .targets
-            .keys()
-            .any(|id| !state.view(Some(id)).rules.is_empty())
+    let registry = Registry::load(paths)?;
+    let state = TargetState::load(paths, &registry)?;
+    for target in registry.targets.values().filter(|t| t.config_dir.is_some()) {
+        if !registry.view(Some(&target.id))?.selections.is_empty()
+            || !state.view(Some(&target.id)).is_empty()
         {
             return blocked();
         }
-    } else if !crate::mcp::state::load(paths)?.rules.is_empty() {
-        // A v1 store.
+    }
+    // Rule records block the purge in every target, the default ones
+    // included.
+    if registry
+        .targets
+        .keys()
+        .any(|id| !state.view(Some(id)).rules.is_empty())
+    {
         return blocked();
     }
     Ok(())

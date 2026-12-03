@@ -226,11 +226,7 @@ pub(crate) fn adopt_targets(
         }
     } else if let Some(lock) = &lock {
         paths.check_target_destinations()?;
-        warnings.extend(
-            crate::mcp::target::migrate(paths)?
-                .into_iter()
-                .map(|warning| warning.to_string()),
-        );
+        crate::mcp::target::validate(paths)?;
         error = apply::write_definitions(&mut combined, warnings);
         for (index, adoption) in adoptions.iter_mut().enumerate() {
             if adoption.servers.is_empty() {

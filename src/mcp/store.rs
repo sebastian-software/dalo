@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::mcp::config::{Config, ConfigError};
+use crate::mcp::config::Config;
 use crate::mcp::error::{Error, Result};
 use crate::store_io::{self, Persist};
 
@@ -362,57 +362,20 @@ impl StorePaths {
         }
     }
 
-    /// Reads and validates `config.toml`.
+    /// Reads and validates `config.toml` together with `state.toml`.
     ///
     /// # Errors
     ///
-    /// [`Error::StoreNotInitialized`] when it is missing,
-    /// [`Error::ConfigCorrupt`] or [`Error::SchemaUnsupported`] when it is
-    /// invalid, and [`Error::Io`] when it cannot be read.
+    /// [`Error::StoreNotInitialized`] when `config.toml` is missing,
+    /// [`Error::ConfigCorrupt`] when it is not UTF-8,
+    /// [`Error::SchemaUnsupported`] for another schema version,
+    /// [`Error::TargetInvalid`] when the registry is otherwise invalid, the
+    /// load errors of `state.toml`, and [`Error::Io`] when a file cannot be
+    /// read.
     pub fn load_config(&self) -> Result<Config> {
-        if crate::mcp::target::enabled(self) || self.target.is_some() {
-            let registry = crate::mcp::target::Registry::load(self)?;
-            crate::mcp::target::TargetState::load(self, &registry)?;
-            let mut config = registry.view(self.target.as_ref().map(|t| t.id.as_str()))?;
-            crate::mcp::source::inherited::extend(self, &mut config)?;
-            return Ok(config);
-        }
-        let bytes = match fs::read(&self.config) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(Error::StoreNotInitialized {
-                    path: self.root.clone(),
-                });
-            }
-            Err(error) => return Err(Error::io("read", &self.config, &error)),
-        };
-        let Ok(text) = String::from_utf8(bytes) else {
-            return Err(Error::ConfigCorrupt {
-                path: self.config.clone(),
-                line: 1,
-                column: 1,
-                field: String::new(),
-                rule: crate::mcp::rule::Rule::NotUtf8,
-            });
-        };
-        let mut config = Config::parse(&text).map_err(|error| match error {
-            ConfigError::Corrupt {
-                rule,
-                field,
-                line,
-                column,
-            } => Error::ConfigCorrupt {
-                path: self.config.clone(),
-                line,
-                column,
-                field,
-                rule,
-            },
-            ConfigError::UnsupportedSchema { found } => Error::SchemaUnsupported {
-                path: self.config.clone(),
-                found,
-            },
-        })?;
+        let registry = crate::mcp::target::Registry::load(self)?;
+        crate::mcp::target::TargetState::load(self, &registry)?;
+        let mut config = registry.view(self.target.as_ref().map(|t| t.id.as_str()))?;
         crate::mcp::source::inherited::extend(self, &mut config)?;
         Ok(config)
     }
@@ -430,17 +393,14 @@ impl StorePaths {
             .sources
             .retain(|s| !crate::mcp::source::inherited::is_inherited(s));
         let config = &native;
-        if crate::mcp::target::enabled(self) || self.target.is_some() {
-            let mut registry = if self.is_initialized() {
-                crate::mcp::target::Registry::load(self)?
-            } else {
-                crate::mcp::target::Registry::parse("schema_version = 2\n")?
-            };
-            crate::mcp::target::TargetState::load(self, &registry)?;
-            registry.update(self.target.as_ref().map(|t| t.id.as_str()), config)?;
-            return write_atomic(&self.config, registry.render().as_bytes());
-        }
-        write_atomic(&self.config, config.render().as_bytes())
+        let mut registry = if self.is_initialized() {
+            crate::mcp::target::Registry::load(self)?
+        } else {
+            crate::mcp::target::Registry::parse("schema_version = 2\n")?
+        };
+        crate::mcp::target::TargetState::load(self, &registry)?;
+        registry.update(self.target.as_ref().map(|t| t.id.as_str()), config)?;
+        write_atomic(&self.config, registry.render().as_bytes())
     }
 
     /// Whether an adapter belongs to this scoped target.

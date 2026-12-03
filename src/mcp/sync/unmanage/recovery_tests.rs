@@ -287,7 +287,7 @@ fn multi_target_retry_skips_completed_targets_and_survives_peer_saves() {
     let lock = StoreLock::acquire(&paths).unwrap();
     let peer = state::load(&paths).unwrap();
     state::save(&paths, &lock, &peer).unwrap();
-    crate::mcp::target::migrate(&paths).unwrap();
+    crate::mcp::target::validate(&paths).unwrap();
     drop(lock);
     assert_eq!(state::load(&scoped("two")).unwrap().releases.len(), 1);
     let snapshot = fs::read(&paths.state).unwrap();
@@ -531,7 +531,7 @@ fn legacy_pending_release_survives_target_migration() {
         },
     );
     store::write_atomic(&paths.config, registry.render().as_bytes()).unwrap();
-    crate::mcp::target::migrate(&paths).unwrap();
+    crate::mcp::target::validate(&paths).unwrap();
     drop(lock);
     unmanage(
         &paths,

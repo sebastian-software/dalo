@@ -17,7 +17,7 @@ use crate::mcp::config::{Config, Harness, HarnessSet, Selection};
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::state::State;
-use crate::mcp::store::{Environment, StorePaths, StoreWarning};
+use crate::mcp::store::{Environment, StorePaths};
 
 /// A registered configuration-root target. Compatibility roots remain ambient.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -535,16 +535,11 @@ impl TargetState {
     }
 }
 
-/// Whether a store has opted into target-aware persistence.
-pub fn enabled(_paths: &StorePaths) -> bool {
-    true
-}
-
 /// Validate the v2 pair before any mutation. No legacy conversion is supported.
-pub fn migrate(paths: &StorePaths) -> Result<Vec<StoreWarning>> {
+pub fn validate(paths: &StorePaths) -> Result<()> {
     let registry = Registry::load(paths)?;
     TargetState::load(paths, &registry)?;
-    Ok(Vec::new())
+    Ok(())
 }
 
 /// Resolve missing paths through their nearest existing ancestor; symlink and
@@ -593,9 +588,6 @@ fn same_file(a: &Path, b: &Path) -> Result<bool> {
 /// Refuse conflicting current and still-reserved old destinations across the
 /// whole registry, including unselected targets and pending records.
 pub fn preflight(paths: &StorePaths, env: &Environment) -> Result<()> {
-    if !enabled(paths) {
-        return Ok(());
-    }
     let registry = Registry::load(paths)?;
     let state = TargetState::load(paths, &registry)?;
     check_destinations(
@@ -665,9 +657,6 @@ pub(crate) fn check_settings_destination(paths: &StorePaths, env: &Environment) 
         return Ok(());
     };
     check_store_destination(paths, &file)?;
-    if !enabled(paths) && paths.target.is_none() {
-        return Ok(());
-    }
     let current = paths
         .target
         .as_ref()

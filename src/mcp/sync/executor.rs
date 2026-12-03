@@ -1087,11 +1087,7 @@ fn run(
     }
     paths.check_target_destinations()?;
     if lock.is_some() {
-        warnings.extend(
-            crate::mcp::target::migrate(paths)?
-                .into_iter()
-                .map(|w| w.to_string()),
-        );
+        crate::mcp::target::validate(paths)?;
     }
     // Every mutating command creates a missing display-hash key; a dry run
     // only reads it.
@@ -1138,7 +1134,7 @@ fn run(
         }
     }
     let resolution = load_resolution(paths, &config, &inputs);
-    let baseline = Baseline::load(paths, &state)?;
+    let baseline = Baseline::load(paths)?;
     let claude_in_scope = paths.accepts(Harness::Claude)
         && (options.harnesses.is_empty() || options.harnesses.contains(&Harness::Claude));
     if claude_in_scope && receives_rules(&resolution, &state, options) {

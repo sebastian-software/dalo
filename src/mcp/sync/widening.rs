@@ -7,7 +7,7 @@
 //!
 //! **Baseline.** The records of every target as they are at the start of
 //! the run ([`Baseline::load`]), so a pair written earlier in the same run
-//! (another harness of a v1 store) is not its own baseline. A pair holds
+//! is not its own baseline. A pair holds
 //! records for a server when it has an entry record (owned or pending) or a
 //! permission-rule record of it. The applied hashes of a server are the
 //! `definition_hash`es of its owned entry records in every target. The
@@ -27,7 +27,7 @@ use crate::mcp::config::Harness;
 use crate::mcp::error::Result;
 use crate::mcp::state::State;
 use crate::mcp::store::StorePaths;
-use crate::mcp::target::{Registry, TargetState, default_id};
+use crate::mcp::target::{Registry, TargetState};
 
 /// The records of every target at the start of a run.
 #[derive(Debug, Default)]
@@ -39,31 +39,24 @@ pub(super) struct Baseline {
 }
 
 impl Baseline {
-    /// The baseline of a store: every target of a target-aware store, the
-    /// compatibility targets of the state otherwise.
+    /// The baseline of a store: every target of its registry.
     ///
     /// # Errors
     ///
     /// A failed read of the target registry or state.
-    pub(super) fn load(paths: &StorePaths, state: &State) -> Result<Self> {
+    pub(super) fn load(paths: &StorePaths) -> Result<Self> {
         let mut baseline = Self::default();
-        if crate::mcp::target::enabled(paths) || paths.target.is_some() {
-            let registry = Registry::load(paths)?;
-            let full = TargetState::load(paths, &registry)?;
-            for (target, state) in full.targets() {
-                baseline.add(Some(target), state);
-            }
-        } else {
-            baseline.add(None, state);
+        let registry = Registry::load(paths)?;
+        let full = TargetState::load(paths, &registry)?;
+        for (target, state) in full.targets() {
+            baseline.add(target, state);
         }
         Ok(baseline)
     }
 
-    /// Adds the records of one target; `None` for the compatibility view,
-    /// whose records belong to their harness's default target.
-    fn add(&mut self, target: Option<&str>, state: &State) {
+    /// Adds the records of one target.
+    fn add(&mut self, target: &str, state: &State) {
         for (key, record) in &state.records {
-            let target = target.unwrap_or(default_id(key.harness));
             self.held
                 .insert((target.to_owned(), key.harness, key.name.clone()));
             if let Some(hashes) = record.hashes()
@@ -76,7 +69,6 @@ impl Baseline {
             }
         }
         for key in state.rules.keys() {
-            let target = target.unwrap_or(default_id(Harness::Claude));
             self.held
                 .insert((target.to_owned(), Harness::Claude, key.server().to_owned()));
         }
@@ -140,7 +132,7 @@ mod tests {
             .records
             .insert(key(Harness::Codex, "gh"), record("h1"));
         let mut baseline = Baseline::default();
-        baseline.add(None, &state);
+        baseline.add("default-codex", &state);
         // The Claude pair holds nothing, and h1 was applied to Codex.
         assert_eq!(
             baseline.widening(Harness::Claude, "default-claude", "gh", "h1"),
@@ -165,7 +157,7 @@ mod tests {
         );
         // A named target is its own pair.
         let mut targets = Baseline::default();
-        targets.add(Some("work"), &state);
+        targets.add("work", &state);
         assert!(
             targets
                 .widening(Harness::Codex, "default-codex", "gh", "h1")

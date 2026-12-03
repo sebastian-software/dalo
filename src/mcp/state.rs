@@ -862,28 +862,14 @@ impl State {
 ///
 /// # Errors
 ///
-/// [`Error::StateCorrupt`] (also for a file that is not UTF-8),
-/// [`Error::SchemaUnsupported`] and [`Error::Io`].
+/// [`Error::StoreNotInitialized`] and the other load errors of the target
+/// registry in `config.toml`, [`Error::StateCorrupt`] (also for a file that
+/// is not UTF-8), [`Error::SchemaUnsupported`], [`Error::TargetInvalid`] and
+/// [`Error::Io`].
 pub fn load(paths: &StorePaths) -> Result<State> {
-    if crate::mcp::target::enabled(paths) || paths.target.is_some() {
-        let registry = crate::mcp::target::Registry::load(paths)?;
-        return Ok(crate::mcp::target::TargetState::load(paths, &registry)?
-            .view(paths.target.as_ref().map(|t| t.id.as_str())));
-    }
-    let bytes = match std::fs::read(&paths.state) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(State::default());
-        }
-        Err(error) => return Err(Error::io("read", &paths.state, &error)),
-    };
-    let text = String::from_utf8(bytes).map_err(|_| Error::StateCorrupt {
-        path: paths.state.clone(),
-        line: 1,
-        column: 1,
-        field: String::new(),
-    })?;
-    State::parse(&text, &paths.state)
+    let registry = crate::mcp::target::Registry::load(paths)?;
+    Ok(crate::mcp::target::TargetState::load(paths, &registry)?
+        .view(paths.target.as_ref().map(|t| t.id.as_str())))
 }
 
 /// Writes `state.toml` atomically. Call only while holding the lock.
@@ -918,29 +904,23 @@ pub fn save(paths: &StorePaths, _lock: &StoreLock, state: &State) -> Result<Opti
             harness: Harness::Claude.as_str(),
         });
     }
-    if crate::mcp::target::enabled(paths) || paths.target.is_some() {
-        let registry = crate::mcp::target::Registry::load(paths)?;
-        if paths.target.as_ref().is_some_and(|target| {
-            state
-                .records
-                .keys()
-                .any(|key| key.harness != target.harness)
-                || (!state.rules.is_empty() && target.harness != Harness::Claude)
-        }) {
-            return Err(Error::TargetInvalid {
-                code: "target-harness-mismatch",
-            });
-        }
-        let mut full = crate::mcp::target::TargetState::load(paths, &registry)?;
-        full.update(paths.target.as_ref().map(|t| t.id.as_str()), state);
-        let text = full.render();
-        // Never write what `load` would reject.
-        crate::mcp::target::TargetState::parse(&text, paths, &registry)?;
-        return store::write_atomic(&paths.state, text.as_bytes());
+    let registry = crate::mcp::target::Registry::load(paths)?;
+    if paths.target.as_ref().is_some_and(|target| {
+        state
+            .records
+            .keys()
+            .any(|key| key.harness != target.harness)
+            || (!state.rules.is_empty() && target.harness != Harness::Claude)
+    }) {
+        return Err(Error::TargetInvalid {
+            code: "target-harness-mismatch",
+        });
     }
-    let text = state.render();
+    let mut full = crate::mcp::target::TargetState::load(paths, &registry)?;
+    full.update(paths.target.as_ref().map(|t| t.id.as_str()), state);
+    let text = full.render();
     // Never write what `load` would reject.
-    State::parse(&text, &paths.state)?;
+    crate::mcp::target::TargetState::parse(&text, paths, &registry)?;
     store::write_atomic(&paths.state, text.as_bytes())
 }
 
