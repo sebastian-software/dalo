@@ -16,6 +16,10 @@ fn rules(command: &str, list: &[&str]) -> Vec<&'static str> {
 }
 
 const SHA40: &str = "4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39";
+const PINNED_IMAGE: &str =
+    "img:1.2@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const PINNED_REGISTRY_IMAGE: &str =
+    "reg:5000/img@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 #[test]
 fn runner_table() {
@@ -127,22 +131,27 @@ fn runner_table() {
         ("pipx", vec!["run", "pkg"], vec![python]),
         ("pipx", vec!["run", "--spec", "pkg==1.0", "bin"], vec![]),
         ("pipx", vec!["install", "pkg"], vec![]),
-        // Containers: a digest or a tag other than `latest`.
-        ("docker", vec!["run", "-i", "--rm", "img:1.2"], vec![]),
+        // Containers: only a digest pins; a tag is mutable.
+        ("docker", vec!["run", "-i", "--rm", PINNED_IMAGE], vec![]),
+        ("docker", vec!["run", "-i", "--rm", "img:1.2"], vec![image]),
+        ("docker", vec!["run", "img:1.2.3-alpine"], vec![image]),
+        ("docker", vec!["run", "img@sha256:abc"], vec![image]),
+        ("docker", vec!["run", "@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], vec![image]),
         ("docker", vec!["run", "img"], vec![image]),
         ("docker", vec!["run", "img:latest"], vec![image]),
         ("docker", vec!["run", "img:"], vec![image]),
         ("docker", vec!["run", "reg:5000/img"], vec![image]),
-        ("docker", vec!["run", "reg:5000/img:2"], vec![]),
+        ("docker", vec!["run", "reg:5000/img:2"], vec![image]),
+        ("docker", vec!["run", PINNED_REGISTRY_IMAGE], vec![]),
         (
             "docker",
-            vec!["run", "-e", "A=1", "--name", "x", "-v", "/a:/b", "img:1"],
+            vec!["run", "-e", "A=1", "--name", "x", "-v", "/a:/b", PINNED_IMAGE],
             vec![],
         ),
         ("docker", vec!["run", "--env=A", "img"], vec![image]),
         (
             "docker",
-            vec!["--context", "remote", "run", "img:1"],
+            vec!["--context", "remote", "run", PINNED_IMAGE],
             vec![],
         ),
         ("docker", vec!["container", "run", "img"], vec![image]),
@@ -440,13 +449,13 @@ fn unknown_options_and_value_clusters_are_unparsed() {
             vec![npm],
         ),
         ("npm", vec!["--debug", "exec", "pkg@1.0.0"], vec![]),
-        ("docker", vec!["run", "-it", "--rm", "img:1"], vec![]),
+        ("docker", vec!["run", "-it", "--rm", PINNED_IMAGE], vec![]),
         (
             "docker",
             vec!["run", "-d", "-p", "80:80", "evil"],
             vec![image],
         ),
-        ("docker", vec!["run", "--rm=false", "img:1"], vec![]),
+        ("docker", vec!["run", "--rm=false", PINNED_IMAGE], vec![]),
         (
             "docker",
             vec!["run", "--blkio-weight-device", "/dev/sda:200", "evil"],
@@ -491,7 +500,7 @@ fn unknown_options_and_value_clusters_are_unparsed() {
             vec![image],
         ),
         ("podman", vec!["container", "run", "evil"], vec![image]),
-        ("nerdctl", vec!["container", "run", "img:1"], vec![]),
+        ("nerdctl", vec!["container", "run", PINNED_IMAGE], vec![]),
         ("npx", vec!["--tag", "x@1.0.0", "evil"], vec![npm]),
         ("npx", vec!["--before", "2024-01-01", "evil"], vec![npm]),
         ("npx", vec!["--globalconfig", "/g", "pkg@1.0.0"], vec![]),

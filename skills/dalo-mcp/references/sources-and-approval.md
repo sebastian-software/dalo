@@ -96,7 +96,7 @@ The launcher audit checks `command`, `args` and the names of literal env values.
 | `unpinned-npm-package` | The npm package runs without an exact version; what runs can change upstream at any time. |
 | `unpinned-python-package` | The same for `uvx`, `uv tool run` or `pipx run` without an exact version. |
 | `unpinned-vcs-spec` | A Git or URL package spec without a commit, or a plain archive URL. |
-| `unpinned-container-image` | A container image without a digest, or with no tag or `latest`. |
+| `unpinned-container-image` | A container image without a digest (`@sha256:...`); a tag alone, `latest` or a version, can be moved upstream at any time. |
 | `opaque-command` | A shell `-c` script, a nested wrapper or an unknown wrapper option: dalo mcp cannot tell what runs; read the arguments with the user. |
 | `unparsed-launcher` | The audit could not find the package, because of an option it does not know; the definition can be rewritten with known options, or the risk accepted. |
 | `execution-env` | A literal env value sets a variable that changes what runs (such as `PATH` or `NODE_OPTIONS`). dalo mcp names the variable and hides its value: ask the user to inspect the definition at the pinned commit in the source repository themselves. Do not open the definition yourself. |

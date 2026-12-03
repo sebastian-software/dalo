@@ -34,8 +34,8 @@
 //!   or after the last `@` of the path of a Python `git+` URL. A plain
 //!   `http(s)` archive is always unpinned. Local paths (`./x`, `/x`, `~/x`,
 //!   `file:`) are not audited.
-//! - **Containers** are pinned by `@sha256:<64 hex>` or a tag other than
-//!   `latest`.
+//! - **Containers** are pinned only by a digest (`@sha256:<64 hex>`); a
+//!   tag, `latest` or any other, is mutable and does not pin.
 //! - **Opaque commands:** a shell (`sh`, `bash`, `zsh`, `dash`, `ksh`,
 //!   `fish` and others) with `-c` among its leading options (also in a
 //!   cluster such as `-lc`, after value options such as `-o pipefail`), a
@@ -91,7 +91,7 @@ pub enum AuditRule {
     UnpinnedPythonPackage,
     /// A VCS or URL spec without a commit.
     UnpinnedVcsSpec,
-    /// A container image without a digest or a non-`latest` tag.
+    /// A container image without a digest (a tag alone does not pin).
     UnpinnedContainerImage,
     /// A command the audit cannot see into (a shell `-c` script, a runner's
     /// shell mode, `env -S`, a nested wrapper, an unknown wrapper option).

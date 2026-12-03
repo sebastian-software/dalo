@@ -3,4 +3,4 @@ name = "podman-run"
 [transport]
 type = "stdio"
 command = "podman"
-args = ["run", "-i", "--rm", "localhost:5000/mcp/fetch:1.2"]
+args = ["run", "-i", "--rm", "localhost:5000/mcp/fetch:1.2@sha256:3c5e1b7d9f0a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e"]

@@ -224,15 +224,13 @@ fn is_pep440_exact(version: &str) -> bool {
         })
 }
 
-/// `image@sha256:<64 hex>`, or a tag other than `latest` on the last path
-/// component (a registry port is not a tag).
+/// `image@sha256:<64 hex>` (with or without a tag before the digest). A
+/// tag alone, `latest` or any other, is mutable: the registry can move it
+/// to different content at any time, so it does not pin.
 fn image_pinned(image: &str) -> bool {
-    if let Some((_, digest)) = image.split_once("@sha256:") {
-        return digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit());
-    }
-    let last = image.rsplit('/').next().unwrap_or(image);
-    match last.split_once(':') {
-        Some((name, tag)) => !name.is_empty() && !tag.is_empty() && tag != "latest",
-        None => false,
-    }
+    image.split_once("@sha256:").is_some_and(|(name, digest)| {
+        !name.is_empty()
+            && digest.len() == 64
+            && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
 }
