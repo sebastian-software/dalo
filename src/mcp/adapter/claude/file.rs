@@ -720,7 +720,6 @@ mod tests {
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
         assert_eq!(read(&path).unwrap_err().code(), "harness-config-invalid");
-        #[cfg(unix)]
         {
             let link = temp.path().join("link.json");
             std::os::unix::fs::symlink(temp.path().join("missing"), &link).unwrap();

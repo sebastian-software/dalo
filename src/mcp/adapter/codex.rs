@@ -179,26 +179,14 @@ fn read_regular(path: &Path) -> std::result::Result<(Vec<u8>, FileMeta), ReadPro
     ))
 }
 
-#[cfg(unix)]
 fn mode_of(metadata: &fs::Metadata) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt;
     Some(metadata.permissions().mode() & 0o7777)
 }
 
-#[cfg(not(unix))]
-fn mode_of(_metadata: &fs::Metadata) -> Option<u32> {
-    None
-}
-
-#[cfg(unix)]
 fn owner_of(metadata: &fs::Metadata) -> Option<(u32, u32)> {
     use std::os::unix::fs::MetadataExt;
     Some((metadata.uid(), metadata.gid()))
-}
-
-#[cfg(not(unix))]
-fn owner_of(_metadata: &fs::Metadata) -> Option<(u32, u32)> {
-    None
 }
 
 /// Whether an atomic replace would change the file's owner or group: the
@@ -955,7 +943,6 @@ mod tests {
         assert!(!splice_keeps_the_rest(&original, &original, &remove));
     }
 
-    #[cfg(unix)]
     #[test]
     fn an_owner_change_is_detected_against_the_temp_file() {
         let temp = tempfile::NamedTempFile::new().unwrap();

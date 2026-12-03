@@ -94,7 +94,6 @@ fn refusal(result: std::result::Result<impl Sized, PermissionsError>) -> &'stati
     }
 }
 
-#[cfg(unix)]
 fn mode(path: &Path) -> u32 {
     use std::os::unix::fs::PermissionsExt;
     fs::metadata(path).unwrap().permissions().mode() & 0o777
@@ -457,7 +456,6 @@ fn an_unknown_location_is_refused() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn a_missing_file_is_created_with_only_the_owned_arrays() {
     let fixture = Fixture::new();
@@ -474,7 +472,6 @@ fn a_missing_file_is_created_with_only_the_owned_arrays() {
     assert_eq!(mode(&fixture.settings()), 0o600);
 }
 
-#[cfg(unix)]
 #[test]
 fn the_default_location_and_a_missing_config_root_are_created_once() {
     let fixture = Fixture::new();
@@ -523,7 +520,6 @@ fn a_noop_edit_set_writes_nothing() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn the_file_mode_is_kept() {
     use std::os::unix::fs::PermissionsExt;
@@ -678,7 +674,6 @@ fn splices_match_the_list_model() {
     }
 }
 
-#[cfg(unix)]
 mod symlinks {
     use super::*;
     use std::os::unix::fs::symlink;
@@ -872,7 +867,6 @@ fn failure(result: std::result::Result<impl Sized, PermissionsError>) -> &'stati
 /// Whether the process can still create a file in `dir`, as a privileged
 /// user or a filesystem without permission bits can despite a read-only
 /// mode. Tests that rely on a failing write skip themselves then.
-#[cfg(unix)]
 fn writable_despite_mode(dir: &Path) -> bool {
     let probe = dir.join(".probe");
     let writable = fs::write(&probe, "").is_ok();
@@ -880,7 +874,6 @@ fn writable_despite_mode(dir: &Path) -> bool {
     writable
 }
 
-#[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
@@ -907,7 +900,6 @@ fn a_config_root_that_is_a_file_fails_and_stays_untouched() {
     assert_eq!(fs::read_to_string(&root).unwrap(), "CANARY");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_symlink_below_a_regular_file_fails_without_a_write() {
     let fixture = Fixture::new();
@@ -919,7 +911,6 @@ fn a_symlink_below_a_regular_file_fails_without_a_write() {
     assert_eq!(fs::read_to_string(&plain).unwrap(), "CANARY");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_file_replaced_by_a_dangling_link_during_the_write_is_stale() {
     let fixture = Fixture::new();
@@ -947,7 +938,6 @@ fn a_file_replaced_by_a_dangling_link_during_the_write_is_stale() {
     assert!(!missing.exists(), "the dangling target is never created");
 }
 
-#[cfg(unix)]
 #[test]
 fn an_unreadable_settings_file_cannot_be_read_or_verified() {
     let fixture = Fixture::new();
@@ -964,7 +954,6 @@ fn an_unreadable_settings_file_cannot_be_read_or_verified() {
     assert_eq!(fixture.text(), original);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_failed_write_keeps_the_file_and_leaves_no_temp_file() {
     let fixture = Fixture::new();
@@ -996,7 +985,6 @@ fn a_failed_write_keeps_the_file_and_leaves_no_temp_file() {
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_restore_that_fails_is_reported_as_not_restored() {
     let fixture = Fixture::new();
@@ -1030,7 +1018,6 @@ fn a_restore_that_fails_is_reported_as_not_restored() {
     assert!(fixture.text().contains("\"d\""));
 }
 
-#[cfg(unix)]
 #[test]
 fn a_failed_read_back_restores_the_original() {
     use std::os::unix::fs::PermissionsExt;
@@ -1063,7 +1050,6 @@ fn a_failed_read_back_restores_the_original() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn a_concurrent_change_after_the_persist_survives_the_restore() {
     let fixture = Fixture::new();
@@ -1198,7 +1184,6 @@ fn a_config_root_that_appears_before_its_creation_is_stale() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn a_config_root_this_write_created_is_removed_again_while_empty() {
     let fixture = Fixture::new();

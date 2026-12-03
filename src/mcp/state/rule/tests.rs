@@ -372,7 +372,6 @@ fn saving_rule_records() {
     let lock = StoreLock::acquire(&paths).unwrap();
     save(&paths, &lock, &mixed()).unwrap();
     assert_eq!(load(&paths).unwrap(), mixed());
-    #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
         let mut lossy = mixed();

@@ -497,7 +497,6 @@ impl ProcessRunner {
     }
 }
 
-#[cfg(unix)]
 fn exit_of(status: std::process::ExitStatus) -> Exit {
     use std::os::unix::process::ExitStatusExt;
     match (status.code(), status.signal()) {
@@ -507,13 +506,8 @@ fn exit_of(status: std::process::ExitStatus) -> Exit {
     }
 }
 
-#[cfg(not(unix))]
-fn exit_of(status: std::process::ExitStatus) -> Exit {
-    status.code().map_or(Exit::Unknown, Exit::Code)
-}
-
 /// Looks a bare program name up in a `PATH` value without running it.
-/// Relative `PATH` entries are skipped. On Unix the file must be executable.
+/// Relative `PATH` entries are skipped, and the file must be executable.
 #[must_use]
 pub fn find_program(path: Option<&OsStr>, name: &OsStr) -> Option<PathBuf> {
     let path = path?;
@@ -523,16 +517,10 @@ pub fn find_program(path: Option<&OsStr>, name: &OsStr) -> Option<PathBuf> {
         .find(|candidate| is_executable(candidate))
 }
 
-#[cfg(unix)]
 fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path)
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn is_executable(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
 }
 
 #[cfg(test)]
@@ -608,7 +596,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn runs_without_a_shell_and_reports_exit() {
         let runner = ProcessRunner::default();
@@ -633,7 +620,6 @@ mod tests {
         assert_eq!(output.exit, Exit::Signal(9));
     }
 
-    #[cfg(unix)]
     #[test]
     fn sets_path_cwd_and_removes_variables() {
         let runner = ProcessRunner::default();
@@ -722,7 +708,6 @@ mod tests {
         assert!(!temp.path().join("survived").exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn classified_stderr_keeps_only_the_class_and_timeouts_are_per_invocation() {
         let runner = ProcessRunner::default();

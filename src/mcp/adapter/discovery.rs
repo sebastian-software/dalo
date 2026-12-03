@@ -871,7 +871,6 @@ mod tests {
             read_repository_file(&path).unwrap_err().code(),
             "harness-config-invalid"
         );
-        #[cfg(unix)]
         {
             let link = temp.path().join("link.json");
             std::fs::write(temp.path().join("target.json"), "{}").unwrap();

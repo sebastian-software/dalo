@@ -260,7 +260,6 @@ mod tests {
     /// Only a path that does not exist is absent: a directory that cannot be
     /// searched makes its files unknown, so the settings make the approval
     /// `unknown` and an `.mcp.json` the project scope's error.
-    #[cfg(unix)]
     #[test]
     fn an_unreadable_directory_is_not_absence() {
         use std::os::unix::fs::PermissionsExt;

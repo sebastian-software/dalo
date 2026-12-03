@@ -461,92 +461,24 @@ impl StoreLock {
     }
 }
 
-#[cfg(unix)]
 fn set_file_mode(options: &mut OpenOptions) {
     use std::os::unix::fs::OpenOptionsExt;
     options.mode(FILE_MODE);
 }
 
-#[cfg(not(unix))]
-fn set_file_mode(_options: &mut OpenOptions) {}
-
-/// `O_NOFOLLOW` and `O_NONBLOCK` for the targets dalo mcp knows the values of.
-///
-/// The values are written out because `libc` is not a dependency. On other
-/// targets both are 0, and callers rely on their handle re-checks alone.
-#[cfg(all(
-    target_os = "linux",
-    any(
-        target_arch = "x86_64",
-        target_arch = "x86",
-        target_arch = "riscv64",
-        target_arch = "loongarch64",
-        target_arch = "s390x"
-    )
-))]
-const OPEN_FLAGS: (i32, i32) = (0o400_000, 0o4_000);
-#[cfg(all(
-    target_os = "linux",
-    any(
-        target_arch = "aarch64",
-        target_arch = "arm",
-        target_arch = "powerpc",
-        target_arch = "powerpc64"
-    )
-))]
-const OPEN_FLAGS: (i32, i32) = (0o100_000, 0o4_000);
-#[cfg(any(
-    target_vendor = "apple",
-    target_os = "freebsd",
-    target_os = "openbsd",
-    target_os = "netbsd",
-    target_os = "dragonfly"
-))]
-const OPEN_FLAGS: (i32, i32) = (0x0100, 0x0004);
-#[cfg(all(
-    unix,
-    not(any(
-        all(
-            target_os = "linux",
-            any(
-                target_arch = "x86_64",
-                target_arch = "x86",
-                target_arch = "riscv64",
-                target_arch = "loongarch64",
-                target_arch = "s390x",
-                target_arch = "aarch64",
-                target_arch = "arm",
-                target_arch = "powerpc",
-                target_arch = "powerpc64"
-            )
-        ),
-        target_vendor = "apple",
-        target_os = "freebsd",
-        target_os = "openbsd",
-        target_os = "netbsd",
-        target_os = "dragonfly"
-    ))
-))]
-const OPEN_FLAGS: (i32, i32) = (0, 0);
-
 /// Makes an open fail on a symlink in the last path component
 /// (`O_NOFOLLOW`) and, with `nonblocking`, return at once on a FIFO instead
 /// of waiting for a writer (`O_NONBLOCK`). Regular files ignore
-/// `O_NONBLOCK`. A no-op where the flag values are unknown.
-#[cfg(unix)]
+/// `O_NONBLOCK`.
 pub(crate) fn no_follow(options: &mut OpenOptions, nonblocking: bool) {
+    use rustix::fs::OFlags;
     use std::os::unix::fs::OpenOptionsExt;
-    let (nofollow, nonblock) = OPEN_FLAGS;
-    options.custom_flags(if nonblocking {
-        nofollow | nonblock
-    } else {
-        nofollow
-    });
+    let mut flags = OFlags::NOFOLLOW;
+    if nonblocking {
+        flags |= OFlags::NONBLOCK;
+    }
+    options.custom_flags(flags.bits().cast_signed());
 }
-
-/// See the Unix variant; there is nothing to set elsewhere.
-#[cfg(not(unix))]
-pub(crate) fn no_follow(_options: &mut OpenOptions, _nonblocking: bool) {}
 
 /// Why [`read_regular_capped`] refused or failed to read a file.
 #[derive(Debug)]
@@ -607,7 +539,6 @@ pub(crate) fn read_regular_capped(
 /// Creates one directory with mode `0700`.
 pub(crate) fn create_dir(path: &Path) -> Result<()> {
     let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(DIR_MODE);
@@ -853,7 +784,6 @@ pub fn init(paths: &StorePaths, dry_run: bool) -> Result<InitReport> {
 }
 
 /// A warning when a directory is accessible by group or others.
-#[cfg(unix)]
 fn loose_permissions(path: &Path, metadata: &fs::Metadata) -> Option<StoreWarning> {
     use std::os::unix::fs::PermissionsExt;
     let mode = metadata.permissions().mode() & 0o7777;
@@ -861,11 +791,6 @@ fn loose_permissions(path: &Path, metadata: &fs::Metadata) -> Option<StoreWarnin
         path: path.to_path_buf(),
         mode,
     })
-}
-
-#[cfg(not(unix))]
-fn loose_permissions(_path: &Path, _metadata: &fs::Metadata) -> Option<StoreWarning> {
-    None
 }
 
 /// Creates a directory and its missing parents, each with mode `0700`.
@@ -974,7 +899,6 @@ mod tests {
         assert!(matches!(e.claude_config_file(), Err(Error::HomeUnset)));
     }
 
-    #[cfg(unix)]
     #[test]
     fn write_atomic_file_keeps_a_given_mode_and_maps_seam_errors() {
         use std::os::unix::fs::PermissionsExt;
@@ -1100,7 +1024,6 @@ mod tests {
             fs::read_to_string(&paths.config).unwrap(),
             "schema_version = 2\n"
         );
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
@@ -1249,7 +1172,6 @@ mod tests {
         ));
     }
 
-    #[cfg(unix)]
     #[test]
     fn failed_parent_sync_after_rename_is_a_warning() {
         use std::os::unix::fs::PermissionsExt;
@@ -1285,7 +1207,6 @@ mod tests {
         assert!(text.contains(&target.display().to_string()), "{text}");
     }
 
-    #[cfg(unix)]
     #[test]
     fn init_follows_a_symlinked_root_and_warns_about_loose_permissions() {
         use std::os::unix::fs::PermissionsExt;
@@ -1327,7 +1248,6 @@ mod tests {
         ));
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_symlinked_lock_file_is_refused() {
         let temp = tempfile::tempdir().unwrap();

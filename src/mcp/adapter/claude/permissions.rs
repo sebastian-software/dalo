@@ -337,15 +337,9 @@ fn check_destination(
     }
 }
 
-#[cfg(unix)]
 fn file_mode(metadata: &fs::Metadata) -> Option<u32> {
     use std::os::unix::fs::PermissionsExt;
     Some(metadata.permissions().mode() & 0o7777)
-}
-
-#[cfg(not(unix))]
-fn file_mode(_metadata: &fs::Metadata) -> Option<u32> {
-    None
 }
 
 /// Reads an existing target through the capped, no-follow open.

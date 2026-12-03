@@ -630,7 +630,6 @@ fn same_file(a: &Path, b: &Path) -> Result<bool> {
     if identity(a)? == identity(b)? {
         return Ok(true);
     }
-    #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if let (Ok(a), Ok(b)) = (fs::metadata(a), fs::metadata(b)) {

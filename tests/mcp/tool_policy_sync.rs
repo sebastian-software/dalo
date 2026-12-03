@@ -231,7 +231,6 @@ fn add_writes_every_rule_and_owns_it_and_a_repeated_sync_is_a_no_op() {
         settings_json(&env),
         json!({ "permissions": { "allow": [READ], "ask": [WRITE], "deny": [DELETE] } })
     );
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(settings(&env)).unwrap().permissions().mode() & 0o777;

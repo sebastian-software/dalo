@@ -612,7 +612,6 @@ fn a_failed_codex_verification_restores_only_the_bytes_dalo_wrote() {
     assert_eq!(setup.native_text(), foreign);
 }
 
-#[cfg(unix)]
 fn install_codex_binary(setup: &Setup) {
     use std::os::unix::fs::PermissionsExt;
     let program = std::path::PathBuf::from(setup.env.path.clone().unwrap()).join("codex");
@@ -620,7 +619,6 @@ fn install_codex_binary(setup: &Setup) {
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn a_failed_codex_verification_removes_a_config_dalo_created() {
     let setup = Setup::new("[mcp_servers.x]\ncommand = 'first'\n");
@@ -647,7 +645,6 @@ fn a_failed_codex_verification_removes_a_config_dalo_created() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn a_codex_config_that_appears_during_creation_is_never_replaced() {
     let setup = Setup::new("[mcp_servers.x]\ncommand = 'first'\n");

@@ -66,7 +66,6 @@ fn sources_entries(env: &TestEnv) -> Vec<String> {
 }
 
 /// Writes an executable shell script.
-#[cfg(unix)]
 fn script(path: &std::path::Path, text: &str) {
     use std::os::unix::fs::PermissionsExt;
     fs::write(path, text).unwrap();
@@ -75,7 +74,6 @@ fn script(path: &std::path::Path, text: &str) {
 
 /// A fake `ssh` that records its arguments in `<root>/ssh-args` and fails;
 /// `PATH` holds `git` and it.
-#[cfg(unix)]
 fn with_fake_ssh() -> (TestEnv, PathBuf) {
     let env = TestEnv::new().with_git();
     let bin = env.root().join("ssh-bin");
@@ -96,7 +94,6 @@ fn with_fake_ssh() -> (TestEnv, PathBuf) {
 
 /// An `https` URL that the user's configuration rewrites to SSH still runs
 /// SSH in batch mode; a user-configured `core.sshCommand` is honoured.
-#[cfg(unix)]
 #[test]
 fn an_insteadof_rewrite_to_ssh_still_gets_batch_mode() {
     let (env, marker) = with_fake_ssh();
@@ -318,7 +315,6 @@ fn a_missing_pin_counts_as_a_rewrite() {
 /// A refresh that replaces a broken clone keeps its fresh clone in
 /// `sources/.tmp-*` outside the store lock; an `add-git` that runs meanwhile
 /// sweeps stale temporary directories but skips this live one.
-#[cfg(unix)]
 #[test]
 fn a_concurrent_sweep_skips_the_directory_of_a_live_refresh() {
     let (env, remote) = setup();

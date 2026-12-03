@@ -369,7 +369,6 @@ mod tests {
         )
         .unwrap();
         fs::write(servers.join("binary.toml"), b"\xff\xfe").unwrap();
-        #[cfg(unix)]
         {
             std::os::unix::fs::symlink(servers.join("github.toml"), servers.join("link.toml"))
                 .unwrap();
@@ -399,7 +398,6 @@ mod tests {
             rule_of(&snapshot, "servers/binary.toml"),
             Some(Rule::NotUtf8)
         );
-        #[cfg(unix)]
         assert_eq!(
             rule_of(&snapshot, "servers/link.toml"),
             Some(Rule::NotRegularFile)
@@ -419,11 +417,9 @@ mod tests {
         );
         let mut offered = offered_names(&snapshot);
         offered.sort();
-        #[cfg(unix)]
         assert_eq!(offered, ["binary", "broken", "github", "large", "link"]);
     }
 
-    #[cfg(unix)]
     #[test]
     fn fifo_is_not_a_regular_file() {
         let temp = tempfile::tempdir().unwrap();
@@ -441,7 +437,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn swapped_symlink_or_fifo_is_neither_followed_nor_waited_on() {
         let temp = tempfile::tempdir().unwrap();

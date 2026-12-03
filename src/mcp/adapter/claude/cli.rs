@@ -722,7 +722,6 @@ mod tests {
         assert!(!is_neutral(&store, &BTreeSet::new(), false));
     }
 
-    #[cfg(unix)]
     #[test]
     fn neutral_directories_resolve_symlinked_candidates() {
         let temp = tempfile::tempdir().unwrap();
@@ -752,7 +751,6 @@ mod tests {
         assert!(!is_neutral(&alias, &BTreeSet::new(), false));
     }
 
-    #[cfg(unix)]
     #[test]
     fn an_empty_config_dir_never_runs_from_the_preferred_dir() {
         use std::os::unix::fs::PermissionsExt;

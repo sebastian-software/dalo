@@ -460,7 +460,6 @@ fn a_settings_file_shared_by_two_claude_targets_is_refused() {
     add_target(&env, "work", &root);
     // `work`'s settings file links to the default target's.
     write_json(&settings(&env), &json!({ "env": { "T": "CANARY" } }));
-    #[cfg(unix)]
     std::os::unix::fs::symlink(settings(&env), root.join("settings.json")).unwrap();
     ok(&env, &["select", "plain", "--target", "work"]);
     ok(&env, &["select", "plain", "--target", "default-claude"]);

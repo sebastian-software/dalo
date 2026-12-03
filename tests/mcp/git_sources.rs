@@ -53,7 +53,6 @@ fn sources_entries(env: &TestEnv) -> Vec<String> {
 }
 
 /// Replaces the `git` on dalo-mcp's `PATH` with a shell script.
-#[cfg(unix)]
 fn replace_git(env: &TestEnv, script: &str) {
     use std::os::unix::fs::PermissionsExt;
     let git = env.git_bin().join("git");
@@ -63,7 +62,6 @@ fn replace_git(env: &TestEnv, script: &str) {
 }
 
 /// A `git` that records every call in `<root>/git-called` and fails.
-#[cfg(unix)]
 fn record_git_calls(env: &TestEnv) -> PathBuf {
     let marker = env.root().join("git-called");
     replace_git(
@@ -75,7 +73,6 @@ fn record_git_calls(env: &TestEnv) -> PathBuf {
 
 /// A `git` that fails on the first call with `subcommand` and runs the
 /// real git otherwise.
-#[cfg(unix)]
 fn fail_git_on(env: &TestEnv, subcommand: &str) {
     replace_git(
         env,
@@ -147,7 +144,6 @@ fn add_git_clones_pins_and_snapshots() {
     assert!(config.contains("trusted = true"), "{config}");
     assert!(!config.contains("path"), "{config}");
     assert_eq!(sources_entries(&env), ["personal"]);
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
@@ -360,7 +356,6 @@ fn remove_deletes_the_clone_and_the_pin() {
     assert_eq!(code, 0);
 }
 
-#[cfg(unix)]
 #[test]
 fn read_only_commands_start_no_git_and_work_offline() {
     let (env, remote) = setup();
@@ -499,7 +494,6 @@ fn corrupt_lock_and_approvals_files_are_unsafe_and_never_rewritten() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn a_failure_midway_leaves_no_half_registered_source() {
     for subcommand in ["update-ref", "cat-file", "ls-tree"] {
@@ -568,7 +562,6 @@ fn git_must_be_on_path() {
     assert_eq!(snapshot(&store(&env)), before);
 }
 
-#[cfg(unix)]
 #[test]
 fn hostile_urls_are_rejected_without_echo_and_without_git() {
     let (env, _) = setup();
@@ -619,7 +612,6 @@ fn hostile_urls_are_rejected_without_echo_and_without_git() {
     assert_eq!(snapshot(&store(&env)), before);
 }
 
-#[cfg(unix)]
 #[test]
 fn hostile_repository_entries_are_neutralized() {
     let env = TestEnv::new().with_git();
@@ -712,7 +704,6 @@ fn hostile_repository_entries_are_neutralized() {
     assert_eq!(problems, expected);
 }
 
-#[cfg(unix)]
 #[test]
 fn canary_hooks_from_git_config_and_template_do_not_run() {
     use std::os::unix::fs::PermissionsExt;
@@ -961,7 +952,6 @@ fn a_broken_clone_is_recloned_and_an_unreachable_pin_fails() {
     assert_eq!(sources_entries(&env), ["personal"]);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_refresh_racing_a_change_fails_with_source_changed() {
     let (env, remote) = setup();
@@ -1004,7 +994,6 @@ for arg in \"$@\"; do\n  if [ \"$arg\" = fetch ]; then\n    '{git}' \"$@\"; rc=$
     assert_eq!((code, error_code(&value)), (1, "source-not-found"));
 }
 
-#[cfg(unix)]
 #[test]
 fn a_refresh_racing_a_source_removal_fails_with_source_changed() {
     let (env, remote) = setup();
@@ -1230,13 +1219,11 @@ fn leftover(checkout: bool) -> (TestEnv, Remote) {
     (env, remote)
 }
 
-#[cfg(unix)]
 fn set_mode(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
-#[cfg(unix)]
 #[test]
 fn a_failed_removal_is_finished_by_repeating_it() {
     let (env, remote) = setup();
@@ -1432,7 +1419,6 @@ fn reserved_and_invalid_ids_never_reach_the_file_system() {
 
 /// A `store-path-invalid` refusal (exit 1) that names the `sources` path in
 /// its hint (the hint is the error message).
-#[cfg(unix)]
 fn assert_store_path_invalid(env: &TestEnv, value: &Value, code: i32) {
     assert_eq!(
         (code, error_code(value)),
@@ -1448,7 +1434,6 @@ fn assert_store_path_invalid(env: &TestEnv, value: &Value, code: i32) {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn a_leftover_cleanup_never_follows_a_symlinked_or_plain_file_sources() {
     for as_file in [false, true] {
@@ -1476,7 +1461,6 @@ fn a_leftover_cleanup_never_follows_a_symlinked_or_plain_file_sources() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn a_hand_seeded_pin_and_a_symlinked_sources_are_refused_without_a_checkout() {
     let (env, _remote) = setup();
@@ -1491,7 +1475,6 @@ fn a_hand_seeded_pin_and_a_symlinked_sources_are_refused_without_a_checkout() {
     assert!(outside.join("ghost").exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn removing_a_registered_source_never_follows_a_symlinked_sources() {
     let (env, remote) = setup();

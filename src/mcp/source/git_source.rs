@@ -743,7 +743,6 @@ mod tests {
         // A `.owner` symlink is never followed (and never counts as held).
         let linked = paths.sources.join(".tmp-linked");
         fs::create_dir(&linked).unwrap();
-        #[cfg(unix)]
         std::os::unix::fs::symlink(live.path().join(OWNER_FILE), linked.join(OWNER_FILE)).unwrap();
         sweep(&paths, &mine);
         assert!(!killed.exists());
@@ -843,7 +842,6 @@ mod tests {
         assert!(park.path().join("old/snapshot/commit").exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn sources_dir_sweep_and_removal() {
         let temp = tempfile::tempdir().unwrap();

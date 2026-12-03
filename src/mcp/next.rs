@@ -1337,14 +1337,11 @@ mod tests {
 
     #[test]
     fn an_unprintable_store_path_drops_every_command_and_template() {
-        #[cfg(unix)]
         let invocation = {
             use std::ffi::OsStr;
             use std::os::unix::ffi::OsStrExt;
             invocation(Some(Path::new(OsStr::from_bytes(b"/tmp/store-\xff"))))
         };
-        #[cfg(not(unix))]
-        let invocation: Option<String> = None;
         assert!(invocation.is_none());
         let invocation = invocation.as_deref();
         let summary = Summary {

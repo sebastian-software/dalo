@@ -93,7 +93,6 @@ impl TestEnv {
         fs::create_dir_all(&bin).expect("create git bin dir");
         let link = bin.join("git");
         if fs::symlink_metadata(&link).is_err() {
-            #[cfg(unix)]
             std::os::unix::fs::symlink(system_git(), &link).expect("link git");
         }
         let config = self.root().join("gitconfig");
@@ -170,7 +169,6 @@ impl TestEnv {
         // Avoid copy_file_range: it can fail on ZFS-backed container mounts.
         fs::write(&target, fs::read(&built).expect("read fake claude"))
             .expect("install fake claude");
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&target, fs::Permissions::from_mode(0o755))
@@ -228,7 +226,6 @@ impl TestEnv {
                 .expect("read fake codex"),
         )
         .expect("install fake codex");
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&target, fs::Permissions::from_mode(0o755))

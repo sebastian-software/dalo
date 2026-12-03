@@ -256,7 +256,6 @@ mod tests {
         assert!(!created);
         assert_eq!(key, again);
         assert_eq!(load(&paths).unwrap(), Some(key));
-        #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = fs::metadata(&paths.hash_key).unwrap().permissions().mode();
@@ -281,7 +280,6 @@ mod tests {
         fs::remove_file(&paths.hash_key).unwrap();
         fs::create_dir(&paths.hash_key).unwrap();
         assert_eq!(load(&paths).unwrap_err().code(), "hash-key-corrupt");
-        #[cfg(unix)]
         {
             fs::remove_dir(&paths.hash_key).unwrap();
             std::os::unix::fs::symlink(paths.root.join("elsewhere"), &paths.hash_key).unwrap();

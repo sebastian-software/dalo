@@ -83,7 +83,6 @@ fn code(result: Result<()>) -> &'static str {
     }
 }
 
-#[cfg(unix)]
 fn link(target: &Path, link: &Path) {
     std::os::unix::fs::symlink(target, link).unwrap();
 }
@@ -231,9 +230,7 @@ fn targets_without_rule_records_gain_no_settings_destination() {
     let fixture = Fixture::new();
     // Settings files that would overlap the store or another target are
     // nobody's destination while no rule record refers to them.
-    #[cfg(unix)]
     link(&fixture.paths.state, &fixture.path("work/settings.json"));
-    #[cfg(unix)]
     link(
         &fixture.path("work/settings.json"),
         &fixture.path("play/settings.json"),
@@ -271,7 +268,6 @@ fn a_recorded_settings_path_stays_reserved_for_its_target() {
     assert_eq!(code(fixture.check()), "target-store-overlap");
 }
 
-#[cfg(unix)]
 #[test]
 fn recorded_settings_are_checked_after_the_one_hop_symlink() {
     let fixture = Fixture::new();
@@ -377,7 +373,6 @@ fn destinations_protect_the_parent_store_and_managed_aliases() {
         code(check_store_destination(&paths, &alias)),
         "target-store-overlap"
     );
-    #[cfg(unix)]
     {
         let external = temp.path().join("external");
         fs::create_dir(&external).unwrap();

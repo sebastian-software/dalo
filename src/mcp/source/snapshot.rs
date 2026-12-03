@@ -125,15 +125,8 @@ fn safe_name(name: &[u8]) -> Option<PathBuf> {
     {
         return None;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        Some(PathBuf::from(std::ffi::OsStr::from_bytes(name)))
-    }
-    #[cfg(not(unix))]
-    {
-        std::str::from_utf8(name).ok().map(PathBuf::from)
-    }
+    use std::os::unix::ffi::OsStrExt;
+    Some(PathBuf::from(std::ffi::OsStr::from_bytes(name)))
 }
 
 /// Classifies an entry in the scanner's order: hidden, subdirectory,
@@ -212,23 +205,12 @@ fn write_placeholders(mut placeholders: Vec<(PathBuf, Written)>) -> Result<()> {
 fn new_file(path: &Path) -> std::io::Result<fs::File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(crate::mcp::store::FILE_MODE);
-    }
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, crate::mcp::store::FILE_MODE);
     options.open(path)
 }
 
-#[cfg(unix)]
 fn not_regular(path: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(NOT_REGULAR_TARGET, path)
-}
-
-#[cfg(not(unix))]
-fn not_regular(_path: &Path) -> std::io::Result<()> {
-    let _ = NOT_REGULAR_TARGET;
-    Ok(())
 }
 
 #[cfg(test)]
@@ -260,7 +242,6 @@ mod tests {
         assert!(!stamp_matches(temp.path(), &pin));
     }
 
-    #[cfg(unix)]
     #[test]
     fn placeholders_classify_like_the_scanner() {
         let temp = tempfile::tempdir().unwrap();
@@ -291,7 +272,6 @@ mod tests {
     /// `GITHUB.TOML` (not `.toml`) names the same file as `github.toml`; the
     /// same name stands in for that collision here. The definition is
     /// written first, so every placeholder kind is skipped, never an error.
-    #[cfg(unix)]
     #[test]
     fn a_placeholder_that_collides_with_a_definition_is_skipped() {
         let temp = tempfile::tempdir().unwrap();
@@ -312,7 +292,6 @@ mod tests {
     /// on a case-insensitive file system both name the same file. The
     /// keyed placeholder of the oversized `big.toml` wins, whatever the
     /// listing order, so the server stays held instead of vanishing.
-    #[cfg(unix)]
     #[test]
     fn a_keyed_placeholder_wins_over_a_keyless_one() {
         let temp = tempfile::tempdir().unwrap();

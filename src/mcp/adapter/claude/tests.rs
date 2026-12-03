@@ -207,7 +207,6 @@ fn locate_follows_the_environment() {
         ClaudeAdapter.locate(&Environment::default(), Scope::User),
         Err(Error::HomeUnset)
     ));
-    #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
         let env = Environment {

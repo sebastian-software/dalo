@@ -771,13 +771,11 @@ fn codex_absent_creates_nothing() {
     }
 }
 
-#[cfg(unix)]
 fn mode(path: &Path) -> u32 {
     use std::os::unix::fs::PermissionsExt;
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
-#[cfg(unix)]
 #[test]
 fn a_present_binary_without_a_file_creates_it_with_safe_modes() {
     let env = TestEnv::new();
@@ -800,7 +798,6 @@ fn a_present_binary_without_a_file_creates_it_with_safe_modes() {
     assert!(!env.codex_home().join("fake-codex.log").exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn symlinks_and_modes_are_preserved() {
     use std::os::unix::fs::PermissionsExt;
