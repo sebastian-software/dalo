@@ -24,7 +24,7 @@
 //!
 //! **The user settings file** is read through the permissions writer's own
 //! read (`permissions::read_bytes`): a symlinked `settings.json` is followed
-//! one hop, with the writer's refusals and size cap (ADR 0009, question 10),
+//! one hop, with the writer's refusals and size cap (d-mcp ADR 0009, question 10),
 //! so a symlinked file no longer makes every approval `unknown`. The project
 //! settings files stay no-follow (`read_repository_file`).
 //!

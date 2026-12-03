@@ -86,7 +86,7 @@ rules! {
     OverrideTransport => "override-transport",
     OverrideToolName => "override-tool-name",
     PolicyOwnershipConflict => "policy-ownership-conflict",
-    // The neutral tool policy (`[tool_policy]`, ADR 0009), in check order.
+    // The neutral tool policy (`[tool_policy]`, d-mcp ADR 0009), in check order.
     ToolPolicyEmpty => "tool-policy-empty",
     ToolPolicyLimitToInvalid => "tool-policy-limit-to-invalid",
     ToolPolicyValueInvalid => "tool-policy-value-invalid",

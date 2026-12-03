@@ -51,7 +51,7 @@ pub use cli::{PROGRAM, uses_oauth};
 pub use file::{Parsed, canonical_entry, entry_hash};
 /// The rule arrays, keyed in the write state's rule records.
 pub(crate) use permissions::RuleArray;
-/// The settings writer's crate-visible face for sync (ADR 0009, phase 4):
+/// The settings writer's crate-visible face for sync (d-mcp ADR 0009, phase 4):
 /// the resolved location, the presence read and the only write. The module
 /// itself stays private, so nothing else can name another path.
 pub(crate) use permissions::{
@@ -334,7 +334,7 @@ pub const CODEX_POLICY_GAP: &str = "Codex tool approval policy is not applied in
 /// `harness.codex.tools` when that key carries a mode. The policy is never
 /// rendered into the Claude Code entry and is not a foreign security key:
 /// dalo mcp writes Claude Code permission rules only from an opted-in neutral
-/// `tool_policy` (ADR 0009), never from a native Codex policy, and Claude
+/// `tool_policy` (d-mcp ADR 0009), never from a native Codex policy, and Claude
 /// Code's own permission prompts govern the other tool calls, so no tool
 /// becomes reachable without a check (unlike a lost
 /// `enabled_tools`/`disabled_tools` filter).

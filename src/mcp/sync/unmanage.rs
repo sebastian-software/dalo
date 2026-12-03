@@ -1,6 +1,6 @@
 //! The `unmanage` command: drops write-state records and selections, and
 //! leaves the harness entries as they are. For Claude Code it also drops the
-//! server's permission-rule records (ADR 0009): the rules stay in the
+//! server's permission-rule records (d-mcp ADR 0009): the rules stay in the
 //! settings file as manual rules, and the report names each of them in
 //! `rules_left_behind`, because a leftover `allow` also applies to a later
 //! server with the same name.

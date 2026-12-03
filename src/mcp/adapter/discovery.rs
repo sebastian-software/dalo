@@ -2,7 +2,7 @@
 //!
 //! Writes and the write state stay at [`super::Scope::User`]. Discovery reads
 //! more scopes: the user scope, Claude Code's local scope (entry names and
-//! project paths only, see ADR 0005), and the project scope of the current
+//! project paths only, see d-mcp ADR 0005), and the project scope of the current
 //! repository (`.mcp.json` for Claude Code, `.codex/config.toml` for Codex).
 //! Each scope is read on its own into a [`ScopeRead`]; an unreadable file is
 //! that scope's error and never aborts the discovery of the others.

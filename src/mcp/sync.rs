@@ -283,7 +283,7 @@ pub struct PlannedEntry {
     /// a write of it creates).
     pub meta: RecordMeta,
     /// The neutral `deny` elements a Codex update writes again because they
-    /// were removed from `disabled_tools` outside dalo mcp (ADR 0009,
+    /// were removed from `disabled_tools` outside dalo mcp (d-mcp ADR 0009,
     /// "Hand-removed Codex `deny`"); empty otherwise.
     pub restored_denies: Vec<String>,
 }

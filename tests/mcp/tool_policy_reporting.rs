@@ -1,5 +1,5 @@
 //! What sync, `sync --dry-run`, the approval preview and adoption report
-//! about a neutral `tool_policy` (ADR 0009, phase 4 of #28): conflicting
+//! about a neutral `tool_policy` (d-mcp ADR 0009, phase 4 of #28): conflicting
 //! manual rules in the user and the trusted project settings, shadowing,
 //! widening, the `note` gaps of an excluded client and of a dotted `deny`
 //! / `ask`, the refusal of a settings file two Claude Code targets share,

@@ -1,4 +1,4 @@
-//! The `tool_policy` part of the redacted definition views (ADR 0009,
+//! The `tool_policy` part of the redacted definition views (d-mcp ADR 0009,
 //! "Views and reports"): the neutral policy of a definition and its native
 //! rendering per client, in the approval views (`approve`, `accept-risk`,
 //! the refresh change set) and the adoption preview.

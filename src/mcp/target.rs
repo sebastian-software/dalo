@@ -695,7 +695,7 @@ fn claude_settings(env: &Environment) -> Result<Option<PathBuf>> {
 
 /// Refuses the user settings file of the Claude Code target that `paths`
 /// scopes (the default one without a target) as the destination of
-/// permission-rule records, before sync writes anything (ADR 0009, "Target
+/// permission-rule records, before sync writes anything (d-mcp ADR 0009, "Target
 /// guards"). Sync calls it only when the target receives or holds rule
 /// records, so setups that have not opted in are not affected. The file, as
 /// the writer resolves it (one hop), must not lie in the store or be one of

@@ -126,7 +126,7 @@ pub struct Rendered {
     /// The `disabled_tools` elements a neutral `deny` renders, sorted: Codex
     /// under managed policy ownership only, empty otherwise. A drift whose
     /// only difference from the rendering is a missing one of them is
-    /// re-rendered as an update (ADR 0009, "Hand-removed Codex `deny`").
+    /// re-rendered as an update (d-mcp ADR 0009, "Hand-removed Codex `deny`").
     /// Not part of the entry or its hash.
     pub neutral_denies: Vec<String>,
 }

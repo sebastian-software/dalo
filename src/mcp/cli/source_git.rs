@@ -9,7 +9,7 @@
 //! adds the `approve` warning, whether or not this commit changed the policy.
 //!
 //! It also carries the pin-to-pin diff of the neutral `tool_policy`
-//! (`tool_policy_changes`, ADR 0009): the tools whose permission was added,
+//! (`tool_policy_changes`, d-mcp ADR 0009): the tools whose permission was added,
 //! removed or changed and a changed `limit_to`, `null` unless either valid
 //! definition has `tool_policy` and the two differ. Under a neutral policy
 //! `approval_policy_changes` also carries the Codex `disabled_tools` change

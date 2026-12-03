@@ -23,13 +23,13 @@
 //!
 //! The policy keys are those of the definition's [`PolicyScope`]: under a
 //! native or no policy `default_tools_approval_mode` and `tools`; under a
-//! neutral `tool_policy` (ADR 0009) also `disabled_tools`, which carries its
+//! neutral `tool_policy` (d-mcp ADR 0009) also `disabled_tools`, which carries its
 //! `deny` rules. There, a changed `disabled_tools` is a deny change
 //! ([`crate::mcp::redact::DenyChange`]) and an entry that differs only in the
 //! three keys is a policy-only drift. Without `tool_policy`, every result
 //! stays as it was; the `*_in` variants take the scope explicitly, and sync
 //! passes the scope of the current definition. The JSON shape of a deny
-//! change (`deny_changes`, left out when empty) is the one ADR 0009 decided
+//! change (`deny_changes`, left out when empty) is the one d-mcp ADR 0009 decided
 //! (open question 6).
 //!
 //! A drift whose only difference from the rendering is a missing
@@ -226,7 +226,7 @@ pub(super) fn policy_only_drift_in(
 /// entry lacks, sorted, when that is its only difference from the current
 /// rendering (canonical forms compared): the actual `disabled_tools` is the
 /// rendered one with some elements left out, in order, and nothing else
-/// differs (ADR 0009, "Hand-removed Codex `deny`"). `None` for every other
+/// differs (d-mcp ADR 0009, "Hand-removed Codex `deny`"). `None` for every other
 /// difference (an added or reordered element, a changed `approval_mode`, any
 /// non-policy key) and without a neutral `deny`
 /// ([`Rendered::neutral_denies`] is empty under a native policy and under

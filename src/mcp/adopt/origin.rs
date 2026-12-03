@@ -205,7 +205,7 @@ fn locate_and_import(
         return plan;
     }
     if entry.place.scope == ScopeKind::Local {
-        // Local-scope values are never read (ADR 0005).
+        // Local-scope values are never read (d-mcp ADR 0005).
         refusals.push(Refusal::new(label, "", "local-scope"));
         return plan;
     }

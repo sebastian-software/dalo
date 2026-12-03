@@ -25,7 +25,7 @@
 //! name (see [`safe_key`]) is replaced by [`REDACTED_KEY`].
 //!
 //! **The approval view** ([`approval_view`]) is the one documented exception
-//! (ADR 0006): for a definition from a Git source, the refresh change set,
+//! (d-mcp ADR 0006): for a definition from a Git source, the refresh change set,
 //! `approve`, `accept-risk` and the pending-approval detail additionally
 //! show `command`, `args`, the URL path and the `harness.codex.cwd`
 //! override, so an approval is never blind. These have already passed the

@@ -1,4 +1,4 @@
-//! The only writer of the Claude Code user settings file (ADR 0009): it
+//! The only writer of the Claude Code user settings file (d-mcp ADR 0009): it
 //! adds and removes rules dalo mcp owns in `permissions.allow`,
 //! `permissions.ask` and `permissions.deny`, and nothing else.
 //!
@@ -11,7 +11,7 @@
 //! caller can point them at another path. Project settings are never handled
 //! here.
 //!
-//! **Symlinks** (ADR 0009, "Symlink rules"). A symlinked `settings.json` is
+//! **Symlinks** (d-mcp ADR 0009, "Symlink rules"). A symlinked `settings.json` is
 //! followed exactly one hop (a relative link target resolves against the
 //! link's directory) and its target is read and written; the link itself is
 //! kept. Directory symlinks among the parents are transparent. Refused, fail
@@ -672,7 +672,7 @@ pub(crate) fn apply(
 
 /// The bytes of the user settings file at `location`, read with the same
 /// one-hop symlink rule, size cap and refusals as [`apply`]; `None` for a
-/// missing file. Only the read-only approval read uses it (ADR 0009,
+/// missing file. Only the read-only approval read uses it (d-mcp ADR 0009,
 /// question 10), so the user settings file is resolved by one resolver.
 ///
 /// # Errors
@@ -730,7 +730,7 @@ impl Presence {
 }
 
 /// The rules of one server in a settings file, for the conflict report of
-/// sync (ADR 0009, "Refusals, collisions and conflicts"). Only the naming
+/// sync (d-mcp ADR 0009, "Refusals, collisions and conflicts"). Only the naming
 /// allow-list leaves a read: the elements equal to a form in `shown` (the
 /// forms dalo mcp derives for the server); every other distinct element whose
 /// identifier starts with `mcp__<server>__` is only counted.

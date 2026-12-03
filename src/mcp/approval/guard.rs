@@ -2,7 +2,7 @@
 //! one effective per-client policy of a definition, built from its neutral
 //! form (`tool_policy`, per `limit_to`) and its native Codex form
 //! (`default_tools_approval_mode`, `tools.<tool>.approval_mode`,
-//! `enabled_tools` and `disabled_tools`), ADR 0009 "Rollback guard".
+//! `enabled_tools` and `disabled_tools`), d-mcp ADR 0009 "Rollback guard".
 //!
 //! Per client (Codex and Claude Code) every tool gets one [`Grant`]:
 //!

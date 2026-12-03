@@ -10,7 +10,7 @@
 //!
 //! - the Codex approval policy of an entry (`approval_policy_changes`, see
 //!   [`super::policy`]): validated, non-secret modes and accepted tool
-//!   names; under a neutral `tool_policy` (ADR 0009) also the accepted tool
+//!   names; under a neutral `tool_policy` (d-mcp ADR 0009) also the accepted tool
 //!   names of `disabled_tools` (`before`/`after.disabled_tools` and
 //!   `deny_changes`);
 //! - the Claude Code permission rules of an entry

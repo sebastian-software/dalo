@@ -1,4 +1,4 @@
-//! The permission-rule part of a Claude Code sync (ADR 0009, phase 4): the
+//! The permission-rule part of a Claude Code sync (d-mcp ADR 0009, phase 4): the
 //! owned `permissions.allow` / `ask` / `deny` rules of the target's user
 //! `settings.json` follow the Claude Code entries.
 //!
@@ -48,7 +48,7 @@
 //! the target resolves to now (after `CLAUDE_CONFIG_DIR` changed, or after
 //! `target set-path`) are frozen without `--relocate`, whatever the entry
 //! operation: no loosening and no new rules. A lost owned `deny` / `ask` is
-//! still re-added there (ADR 0009, "Frozen"), for every entry that is not
+//! still re-added there (d-mcp ADR 0009, "Frozen"), for every entry that is not
 //! being removed (`remove`, `orphaned`), so an owned entry never runs without
 //! them. The location of that write comes from [`SettingsLocation::resolve`]
 //! as well, for an environment whose `CLAUDE_CONFIG_DIR` is the recorded

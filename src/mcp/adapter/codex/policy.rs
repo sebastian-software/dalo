@@ -31,7 +31,7 @@
 //! value: field paths are built with [`tool_field`], which falls back to the
 //! bare `tools` path for a name it would not show.
 //!
-//! A neutral `[tool_policy]` (ADR 0009) is rendered by [`neutral_overrides`]
+//! A neutral `[tool_policy]` (d-mcp ADR 0009) is rendered by [`neutral_overrides`]
 //! into the native override keys it is equivalent to: `allow` becomes
 //! `tools.<tool>.approval_mode = "approve"`, `ask` becomes `"prompt"`, and
 //! `deny` lists the tool in `disabled_tools` (sorted, no approval entry).

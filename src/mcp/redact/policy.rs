@@ -33,7 +33,7 @@
 //! definition's view then shows its Codex rendering
 //! ([`policy::neutral_overrides`]). Without `tool_policy` nothing of this
 //! applies, and every output stays as it was. The JSON shape of the deny
-//! parts is the one ADR 0009 decided in phase 4 (open question 6):
+//! parts is the one d-mcp ADR 0009 decided in phase 4 (open question 6):
 //! `disabled_tools` in a view and `deny_changes` of
 //! `{ "tool", "before", "after" }`, both left out when empty.
 

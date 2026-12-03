@@ -1,4 +1,4 @@
-//! The neutral `tool_policy` in Codex sync (ADR 0009, phase 4 of #28): the
+//! The neutral `tool_policy` in Codex sync (d-mcp ADR 0009, phase 4 of #28): the
 //! deny change in `approval_policy_changes` (`disabled_tools`,
 //! `deny_changes`), the inherited-behavior notice, and the re-render of a
 //! hand-removed neutral `deny` (fail closed) next to every other difference,

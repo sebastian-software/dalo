@@ -2,7 +2,7 @@
 //! changes what runs (a preloaded library, interpreter options, a module
 //! path, a package index or registry, the container daemon, Git's SSH
 //! command). Env values stay redacted in every view, the approval view
-//! included (ADR 0006), so such a value would otherwise change the approved
+//! included (d-mcp ADR 0006), so such a value would otherwise change the approved
 //! command unseen. Names are compared case-insensitively.
 
 /// Exact names.

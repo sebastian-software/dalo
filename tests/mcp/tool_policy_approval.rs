@@ -1,4 +1,4 @@
-//! The neutral `tool_policy` in the approval flow of a Git source (ADR 0009,
+//! The neutral `tool_policy` in the approval flow of a Git source (d-mcp ADR 0009,
 //! phase 4 of #28): a policy change is a hash change (`hold(pending-
 //! approval)` until `approve --expect <new hash>`), `source refresh` shows
 //! the pin-to-pin `tool_policy` diff and warns about a new `allow`,
