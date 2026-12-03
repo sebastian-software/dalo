@@ -124,6 +124,34 @@ fn known_option(family: Family, arg: &str) -> Option<usize> {
     .then_some(1)
 }
 
+/// An `execution-env` finding for a registry, index or daemon redirect
+/// option among `names`, in its `--opt value` or `--opt=value` spelling.
+/// Like the variable it mirrors, the finding names the option, never its
+/// value (a registry URL may carry credentials).
+fn push_redirect(names: &[&str], launcher: &str, arg: &str, findings: &mut Vec<Finding>) {
+    let name = arg.split_once('=').map_or(arg, |(name, _)| name);
+    if names.contains(&name) {
+        findings.push(Finding::new(
+            AuditRule::ExecutionEnv,
+            launcher,
+            vec![name.to_owned()],
+        ));
+    }
+}
+
+/// The `execution-env` findings of the redirect options among a runner's
+/// global options (the arguments before its subcommand).
+pub(super) fn audit_globals(
+    family: Family,
+    launcher: &str,
+    globals: &[String],
+    findings: &mut Vec<Finding>,
+) {
+    for arg in globals.iter().filter(|arg| arg.starts_with('-')) {
+        push_redirect(family.redirect_globals(), launcher, arg, findings);
+    }
+}
+
 pub(super) fn audit_runner(
     family: Family,
     launcher: &str,
@@ -169,6 +197,7 @@ pub(super) fn audit_runner(
             index += used;
             continue;
         }
+        push_redirect(family.redirect_options(), launcher, arg, findings);
         let Some(used) = known_option(family, arg) else {
             // The spec is unknown: fail closed.
             findings.push(Finding::new(

@@ -21,6 +21,40 @@ impl Family {
         }
     }
 
+    /// Global options (before the subcommand) that change where packages or
+    /// images come from or which daemon runs them, like the `execution-env`
+    /// variables they mirror (`NPM_CONFIG_REGISTRY`, `UV_CONFIG_FILE`,
+    /// `DOCKER_HOST`, `DOCKER_CONTEXT`, ...).
+    pub(super) fn redirect_globals(self) -> &'static [&'static str] {
+        match self {
+            Family::Npm => NPM_REDIRECTS,
+            Family::Python => &["--config-file"],
+            Family::Container => &["-c", "--context", "-H", "--host", "--url", "--connection"],
+        }
+    }
+
+    /// Options (after the subcommand) that change where packages come from,
+    /// like the `execution-env` variables they mirror (`NPM_CONFIG_*`,
+    /// `UV_INDEX_URL`, `PIP_FIND_LINKS`, ...). `pipx run --pip-args` passes
+    /// arbitrary pip options, an index among them.
+    pub(super) fn redirect_options(self) -> &'static [&'static str] {
+        match self {
+            Family::Npm => NPM_REDIRECTS,
+            Family::Python => &[
+                "--index",
+                "--index-url",
+                "-i",
+                "--extra-index-url",
+                "--default-index",
+                "--find-links",
+                "-f",
+                "--config-file",
+                "--pip-args",
+            ],
+            Family::Container => &[],
+        }
+    }
+
     pub(super) fn rule(self) -> AuditRule {
         match self {
             Family::Npm => AuditRule::UnpinnedNpmPackage,
@@ -91,6 +125,10 @@ const fn runner(
         global_values,
     }
 }
+
+/// npm options that point at another registry or another npm
+/// configuration (which can set one).
+const NPM_REDIRECTS: &[&str] = &["--registry", "--userconfig", "--globalconfig"];
 
 const NPM_GLOBALS: &[&str] = &[
     "--prefix",

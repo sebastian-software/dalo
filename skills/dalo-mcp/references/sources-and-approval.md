@@ -97,9 +97,9 @@ The launcher audit checks `command`, `args` and the names of literal env values.
 | `unpinned-python-package` | The same for `uvx`, `uv tool run` or `pipx run` without an exact version. |
 | `unpinned-vcs-spec` | A Git or URL package spec without a commit, or a plain archive URL. |
 | `unpinned-container-image` | A container image without a digest (`@sha256:...`); a tag alone, `latest` or a version, can be moved upstream at any time. |
-| `opaque-command` | A shell `-c` script, a nested wrapper or an unknown wrapper option: dalo mcp cannot tell what runs; read the arguments with the user. |
+| `opaque-command` | A shell `-c` script, inline interpreter code (such as `python -c`, `node -e` or `deno eval`), a nested wrapper or an unknown wrapper option: dalo mcp cannot tell what runs; read the arguments with the user. |
 | `unparsed-launcher` | The audit could not find the package, because of an option it does not know; the definition can be rewritten with known options, or the risk accepted. |
-| `execution-env` | A literal env value sets a variable that changes what runs (such as `PATH` or `NODE_OPTIONS`). dalo mcp names the variable and hides its value: ask the user to inspect the definition at the pinned commit in the source repository themselves. Do not open the definition yourself. |
+| `execution-env` | A literal env value sets a variable that changes what runs (such as `PATH` or `NODE_OPTIONS`), or a launcher option redirects the same way (such as `--registry`, `--index-url` or `docker --host`). dalo mcp names the variable or option and hides an env value: ask the user to inspect the definition at the pinned commit in the source repository themselves. Do not open the definition yourself. |
 
 **Limits.** The audit is a guard against common unpinned launchers, not a sandbox. It does not
 check arbitrary binaries and scripts, what a remote server does (only its URL is shown), what a

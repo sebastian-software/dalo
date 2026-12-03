@@ -58,7 +58,7 @@ fn runner_table() {
         (
             "npx",
             vec!["--registry", "https://r.test", "pkg@1.2.3"],
-            vec![],
+            vec!["execution-env"],
         ),
         ("npx", vec!["--", "pkg@1.2.3", "--flag"], vec![]),
         ("npx", vec!["-y"], vec![npm]),
@@ -136,7 +136,14 @@ fn runner_table() {
         ("docker", vec!["run", "-i", "--rm", "img:1.2"], vec![image]),
         ("docker", vec!["run", "img:1.2.3-alpine"], vec![image]),
         ("docker", vec!["run", "img@sha256:abc"], vec![image]),
-        ("docker", vec!["run", "@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], vec![image]),
+        (
+            "docker",
+            vec![
+                "run",
+                "@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            ],
+            vec![image],
+        ),
         ("docker", vec!["run", "img"], vec![image]),
         ("docker", vec!["run", "img:latest"], vec![image]),
         ("docker", vec!["run", "img:"], vec![image]),
@@ -145,14 +152,23 @@ fn runner_table() {
         ("docker", vec!["run", PINNED_REGISTRY_IMAGE], vec![]),
         (
             "docker",
-            vec!["run", "-e", "A=1", "--name", "x", "-v", "/a:/b", PINNED_IMAGE],
+            vec![
+                "run",
+                "-e",
+                "A=1",
+                "--name",
+                "x",
+                "-v",
+                "/a:/b",
+                PINNED_IMAGE,
+            ],
             vec![],
         ),
         ("docker", vec!["run", "--env=A", "img"], vec![image]),
         (
             "docker",
             vec!["--context", "remote", "run", PINNED_IMAGE],
-            vec![],
+            vec!["execution-env"],
         ),
         ("docker", vec!["container", "run", "img"], vec![image]),
         ("docker", vec!["ps"], vec![]),
@@ -503,7 +519,11 @@ fn unknown_options_and_value_clusters_are_unparsed() {
         ("nerdctl", vec!["container", "run", PINNED_IMAGE], vec![]),
         ("npx", vec!["--tag", "x@1.0.0", "evil"], vec![npm]),
         ("npx", vec!["--before", "2024-01-01", "evil"], vec![npm]),
-        ("npx", vec!["--globalconfig", "/g", "pkg@1.0.0"], vec![]),
+        (
+            "npx",
+            vec!["--globalconfig", "/g", "pkg@1.0.0"],
+            vec!["execution-env"],
+        ),
         ("npx", vec!["-yq", "pkg@1.0.0"], vec![]),
         (
             "uvx",
@@ -820,4 +840,246 @@ fn command_names_match_case_insensitively() {
     }
     let findings = audit_command("NPX", &args(&["pkg"]));
     assert_eq!(findings[0].launcher, "npx");
+}
+
+/// A runner option that redirects the registry, the package index or the
+/// container daemon is `execution-env`, like the variable it mirrors, in
+/// both spellings; the finding names the option, never its value.
+#[test]
+fn redirect_options_are_execution_env() {
+    let env = "execution-env";
+    let npm = "unpinned-npm-package";
+    let cases: Vec<(&str, Vec<&str>, Vec<&str>)> = vec![
+        (
+            "npx",
+            vec!["--registry", "https://r.test", "pkg@1.2.3"],
+            vec![env],
+        ),
+        (
+            "npx",
+            vec!["--registry=https://r.test", "pkg@1.2.3"],
+            vec![env],
+        ),
+        ("npx", vec!["--userconfig=/u", "pkg@1.2.3"], vec![env]),
+        (
+            "npx",
+            vec!["--registry=https://r.test", "pkg"],
+            vec![env, npm],
+        ),
+        (
+            "npm",
+            vec!["--registry", "https://r.test", "exec", "pkg@1.2.3"],
+            vec![env],
+        ),
+        (
+            "npm",
+            vec!["exec", "--registry=https://r.test", "pkg@1.2.3"],
+            vec![env],
+        ),
+        (
+            "pnpm",
+            vec!["dlx", "--registry", "https://r.test", "pkg@1.2.3"],
+            vec![env],
+        ),
+        (
+            "uvx",
+            vec!["--index-url", "https://i.test", "pkg==1.0"],
+            vec![env],
+        ),
+        (
+            "uvx",
+            vec!["--index-url=https://i.test", "pkg==1.0"],
+            vec![env],
+        ),
+        ("uvx", vec!["-i", "https://i.test", "pkg==1.0"], vec![env]),
+        (
+            "uvx",
+            vec!["--extra-index-url", "https://i.test", "pkg==1.0"],
+            vec![env],
+        ),
+        (
+            "uvx",
+            vec!["--default-index=https://i.test", "pkg==1.0"],
+            vec![env],
+        ),
+        (
+            "uvx",
+            vec!["--index", "https://i.test", "pkg==1.0"],
+            vec![env],
+        ),
+        ("uvx", vec!["--find-links", "/w", "pkg==1.0"], vec![env]),
+        ("uvx", vec!["-f", "/w", "pkg==1.0"], vec![env]),
+        (
+            "uvx",
+            vec!["--config-file", "/c.toml", "pkg==1.0"],
+            vec![env],
+        ),
+        (
+            "uv",
+            vec!["--config-file", "/c.toml", "tool", "run", "pkg==1.0"],
+            vec![env],
+        ),
+        (
+            "pipx",
+            vec![
+                "run",
+                "--pip-args=--index-url=https://i.test",
+                "--spec",
+                "pkg==1.0",
+                "bin",
+            ],
+            vec![env],
+        ),
+        (
+            "docker",
+            vec!["-H", "tcp://h:2375", "run", PINNED_IMAGE],
+            vec![env],
+        ),
+        (
+            "docker",
+            vec!["--host=tcp://h:2375", "run", PINNED_IMAGE],
+            vec![env],
+        ),
+        (
+            "docker",
+            vec!["--context=remote", "run", PINNED_IMAGE],
+            vec![env],
+        ),
+        (
+            "podman",
+            vec!["--url", "ssh://h", "run", PINNED_IMAGE],
+            vec![env],
+        ),
+        (
+            "podman",
+            vec!["--connection", "remote", "container", "run", PINNED_IMAGE],
+            vec![env],
+        ),
+        // Options that do not redirect stay unflagged.
+        ("uvx", vec!["--python", "3.12", "pkg==1.0"], vec![]),
+        ("npx", vec!["--cache", "/c", "pkg@1.2.3"], vec![]),
+        ("docker", vec!["run", "-c", "512", PINNED_IMAGE], vec![]),
+    ];
+    for (command, list, expected) in cases {
+        let mut expected: Vec<&str> = expected;
+        expected.sort_unstable();
+        let mut found = rules(command, &list);
+        found.sort_unstable();
+        assert_eq!(found, expected, "{command} {list:?}");
+    }
+    let canary = "https://user:CANARY@r.test";
+    let registry = format!("--registry={canary}");
+    let findings = audit_command("npx", &args(&[registry.as_str(), "pkg@1.2.3"]));
+    assert_eq!(
+        findings,
+        [Finding {
+            rule: AuditRule::ExecutionEnv,
+            launcher: "npx".to_owned(),
+            args: args(&["--registry"]),
+        }]
+    );
+    let findings = audit_command("docker", &args(&["--host", canary, "run", PINNED_IMAGE]));
+    assert_eq!(findings[0].launcher, "docker run");
+    assert_eq!(findings[0].args, ["--host"]);
+    assert!(!serde_json::to_string(&findings).unwrap().contains("CANARY"));
+}
+
+/// An interpreter running inline code is opaque like `sh -c`; a script
+/// file is not audited.
+#[test]
+fn interpreter_inline_code_is_opaque() {
+    let opaque = "opaque-command";
+    let npm = "unpinned-npm-package";
+    let cases: Vec<(&str, Vec<&str>, Vec<&str>)> = vec![
+        ("python3", vec!["-c", "import os"], vec![opaque]),
+        ("python", vec!["-c", "x"], vec![opaque]),
+        ("python3.12", vec!["-Ic", "x"], vec![opaque]),
+        ("python3", vec!["-W", "ignore", "-c", "x"], vec![opaque]),
+        ("python3", vec!["-Wignore", "-u", "-c", "x"], vec![opaque]),
+        ("python3", vec!["-X", "dev", "-c", "x"], vec![opaque]),
+        ("py", vec!["-3.12", "-c", "x"], vec![opaque]),
+        ("pypy3", vec!["-c", "x"], vec![opaque]),
+        ("python3", vec!["--frob", "x", "-c", "y"], vec![opaque]),
+        ("python3", vec!["server.py", "-c", "config.yml"], vec![]),
+        ("python3", vec!["-m", "mcp_server", "-c", "x"], vec![]),
+        ("python3", vec!["-u", "server.py"], vec![]),
+        ("node", vec!["-e", "require('x')"], vec![opaque]),
+        ("node", vec!["--eval", "x"], vec![opaque]),
+        ("node", vec!["--eval=x"], vec![opaque]),
+        ("node", vec!["-p", "x"], vec![opaque]),
+        ("node", vec!["--print", "x"], vec![opaque]),
+        (
+            "node",
+            vec!["--require", "./hook.js", "-e", "x"],
+            vec![opaque],
+        ),
+        (
+            "node",
+            vec!["--experimental-strip-types", "-e", "x"],
+            vec![opaque],
+        ),
+        ("nodejs", vec!["-e", "x"], vec![opaque]),
+        ("node", vec!["server.js", "-e", "x"], vec![]),
+        ("node", vec!["--enable-source-maps", "server.js"], vec![]),
+        ("bun", vec!["-e", "x"], vec![opaque]),
+        ("bun", vec!["--eval", "x"], vec![opaque]),
+        ("bun", vec!["x", "pkg"], vec![npm]),
+        ("bun", vec!["run", "server.ts"], vec![]),
+        ("deno", vec!["eval", "x"], vec![opaque]),
+        ("deno", vec!["-q", "eval", "x"], vec![opaque]),
+        ("deno", vec!["run", "-A", "server.ts"], vec![]),
+        ("ruby", vec!["-e", "x"], vec![opaque]),
+        ("ruby", vec!["-I", "lib", "-e", "x"], vec![opaque]),
+        ("ruby", vec!["-x", "-e", "x"], vec![opaque]),
+        ("ruby", vec!["server.rb"], vec![]),
+        ("perl", vec!["-e", "x"], vec![opaque]),
+        ("perl", vec!["-E", "say 1"], vec![opaque]),
+        ("perl", vec!["-Ilib", "-Mstrict", "-e", "x"], vec![opaque]),
+        ("perl", vec!["-ne", "print"], vec![opaque]),
+        ("perl", vec!["server.pl"], vec![]),
+        ("php", vec!["-r", "x"], vec![opaque]),
+        ("php", vec!["server.php"], vec![]),
+        ("lua", vec!["-e", "x"], vec![opaque]),
+        ("Rscript", vec!["-e", "x"], vec![opaque]),
+        ("osascript", vec!["-e", "x"], vec![opaque]),
+        ("cmd", vec!["/c", "npx", "pkg@1.0.0"], vec![opaque]),
+        ("cmd.exe", vec!["/d", "/C", "x"], vec![opaque]),
+        ("cmd", vec!["/k", "x"], vec![opaque]),
+        ("pwsh", vec!["-Command", "x"], vec![opaque]),
+        ("pwsh", vec!["-c", "x"], vec![opaque]),
+        (
+            "pwsh",
+            vec!["-NoProfile", "-EncodedCommand", "eAA="],
+            vec![opaque],
+        ),
+        (
+            "powershell.exe",
+            vec!["-ExecutionPolicy", "Bypass", "-e", "eAA="],
+            vec![opaque],
+        ),
+        ("powershell", vec!["Get-Process"], vec![opaque]),
+        (
+            "powershell",
+            vec!["-ExecutionPolicy", "Bypass", "-File", "s.ps1"],
+            vec![],
+        ),
+        ("pwsh", vec!["-NoProfile", "s.ps1"], vec![]),
+        // Through a wrapper, and case-insensitively.
+        ("env", vec!["A=1", "python3", "-c", "x"], vec![opaque]),
+        ("PYTHON3.EXE", vec!["-c", "x"], vec![opaque]),
+    ];
+    for (command, list, expected) in cases {
+        assert_eq!(rules(command, &list), expected, "{command} {list:?}");
+    }
+    let findings = audit_command("python3", &args(&["-c", "import os"]));
+    assert_eq!(findings[0].launcher, "python3 -c");
+    assert_eq!(findings[0].args, ["-c", "import os"]);
+    let findings = audit_command("node", &args(&["--eval", "x"]));
+    assert_eq!(findings[0].launcher, "node --eval");
+    assert_eq!(findings[0].args, ["--eval", "x"]);
+    let findings = audit_command("deno", &args(&["eval", "x"]));
+    assert_eq!(findings[0].launcher, "deno eval");
+    let findings = audit_command("cmd", &args(&["/c", "npx", "pkg"]));
+    assert_eq!(findings[0].launcher, "cmd /c");
+    assert_eq!(findings[0].args, ["/c", "npx", "pkg"]);
 }

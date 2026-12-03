@@ -1,0 +1,6 @@
+name = "npx-registry-option"
+
+[transport]
+type = "stdio"
+command = "npx"
+args = ["-y", "--registry=https://registry.example.test", "pkg@1.2.3"]

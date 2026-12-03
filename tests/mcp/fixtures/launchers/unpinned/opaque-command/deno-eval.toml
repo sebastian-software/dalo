@@ -1,0 +1,6 @@
+name = "deno-eval"
+
+[transport]
+type = "stdio"
+command = "deno"
+args = ["eval", "import './server.ts'"]

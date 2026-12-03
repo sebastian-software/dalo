@@ -38,8 +38,11 @@
 //!   tag, `latest` or any other, is mutable and does not pin.
 //! - **Opaque commands:** a shell (`sh`, `bash`, `zsh`, `dash`, `ksh`,
 //!   `fish` and others) with `-c` among its leading options (also in a
-//!   cluster such as `-lc`, after value options such as `-o pipefail`), a
-//!   runner's shell mode (`npx -c`), and `env -S`.
+//!   cluster such as `-lc`, after value options such as `-o pipefail`), an
+//!   interpreter running inline code (`python -c`, `node -e`/`--eval`/`-p`,
+//!   `bun -e`, `deno eval`, `ruby -e`, `perl -e`, `php -r`, `lua -e`,
+//!   `Rscript -e`, `osascript -e`, `cmd /c`, PowerShell `-Command` and
+//!   `-EncodedCommand`), a runner's shell mode (`npx -c`), and `env -S`.
 //! - **Wrappers:** `env` and the pass-through wrappers `timeout`, `nice`,
 //!   `nohup`, `stdbuf`, `setsid` and `corepack` are unwrapped one level:
 //!   their options (and `env`'s `NAME=value` assignments) are skipped and
@@ -48,8 +51,11 @@
 //! - **Execution environment:** a literal `env` value (or an `env`
 //!   wrapper assignment) for a name on the deny-list (`NODE_OPTIONS`,
 //!   `LD_PRELOAD`, `DYLD_*`, `PYTHONPATH`, `NPM_CONFIG_*`, package index
-//!   variables, ...) is `execution-env`. The finding names the variable,
-//!   never its value.
+//!   variables, ...) is `execution-env`. So is a runner option that
+//!   redirects the same way (`--registry`, `--userconfig`, `--index-url`,
+//!   `--find-links`, `--config-file`, `docker --host`, `--context`, ...), in
+//!   its `--opt value` and `--opt=value` spelling. The finding names the
+//!   variable or option, never its value.
 //!
 //! A finding names its rule and the matched arguments. The findings hash
 //! (domain tag [`FINDINGS_DOMAIN_TAG`]) covers exactly the rule ids and the
@@ -57,6 +63,7 @@
 //! acceptance.
 
 mod env;
+mod interpreter;
 mod runner;
 mod spec;
 mod tables;
@@ -93,15 +100,19 @@ pub enum AuditRule {
     UnpinnedVcsSpec,
     /// A container image without a digest (a tag alone does not pin).
     UnpinnedContainerImage,
-    /// A command the audit cannot see into (a shell `-c` script, a runner's
-    /// shell mode, `env -S`, a nested wrapper, an unknown wrapper option).
+    /// A command the audit cannot see into (a shell `-c` script, an
+    /// interpreter's inline code such as `python -c` or `node -e`, a
+    /// runner's shell mode, `env -S`, a nested wrapper, an unknown wrapper
+    /// option).
     OpaqueCommand,
     /// A runner whose options the audit cannot parse, so its package spec is
     /// unknown (an unknown option, a short option cluster with a letter
     /// that takes a value, an unknown global option before the subcommand).
     UnparsedLauncher,
     /// A literal environment value for a variable that changes what runs
-    /// (`NODE_OPTIONS`, `LD_PRELOAD`, a package index, ...).
+    /// (`NODE_OPTIONS`, `LD_PRELOAD`, a package index, ...), or a runner
+    /// option that redirects the same way (`--registry`, `--index-url`,
+    /// `docker --host`, ...).
     ExecutionEnv,
 }
 
@@ -284,6 +295,15 @@ fn audit_into(command: &str, args: &[String], wrapped: bool, findings: &mut Vec<
         }
         return;
     }
+    // `bun` is both an interpreter (`bun -e`) and a runner (`bun x`).
+    if let Some((option, found)) = interpreter::inline_code(base, args) {
+        findings.push(Finding::new(
+            AuditRule::OpaqueCommand,
+            format!("{base} {option}"),
+            found,
+        ));
+        return;
+    }
     for runner in RUNNERS.iter().filter(|runner| runner.program == base) {
         let launcher = || {
             std::iter::once(runner.program)
@@ -293,6 +313,7 @@ fn audit_into(command: &str, args: &[String], wrapped: bool, findings: &mut Vec<
         };
         match runner::after_subcommand(runner, args) {
             runner::Subcommand::At(rest) => {
+                runner::audit_globals(runner.family, &launcher(), &args[..rest], findings);
                 runner::audit_runner(runner.family, &launcher(), &args[rest..], findings);
                 return;
             }
