@@ -39,8 +39,9 @@ pub const LOCK_RETRY_DELAYS: [Duration; 7] = [
 /// mutating command that finds it missing (see [`crate::mcp::hashkey`]);
 /// `lock.toml` (pinned commits) and `sources/` (Git clones and snapshots) by
 /// `source add-git`; `approvals.toml` by `approve`, `accept-risk` and
-/// `revoke`.
-pub const KNOWN_ENTRIES: [&str; 9] = [
+/// `revoke`; `destination-locks/` by a Claude settings write without a user
+/// runtime directory (see `crate::destination_lock`).
+pub const KNOWN_ENTRIES: [&str; 10] = [
     "config.toml",
     "local",
     ".lock",
@@ -50,6 +51,7 @@ pub const KNOWN_ENTRIES: [&str; 9] = [
     "approvals.toml",
     "inherited-sources.json",
     "sources",
+    crate::destination_lock::STORE_DIRECTORY,
 ];
 
 /// A non-fatal store condition, reported as a `warning:` line on stderr.

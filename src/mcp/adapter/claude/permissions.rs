@@ -560,9 +560,11 @@ fn still_written(location: &SettingsLocation, target: &Target, written: &[u8]) -
     })
 }
 
-/// Applies `edits` to the user settings file at `location`. `hooks` are
-/// test seams (`before_persist`, `after_persist`, `force_verify_failure`);
-/// production passes the default.
+/// Applies `edits` to the user settings file at `location`. `store_root` is
+/// the store whose private lock directory serializes the write when no
+/// user runtime directory is available (see `crate::destination_lock`).
+/// `hooks` are test seams (`before_persist`, `after_persist`,
+/// `force_verify_failure`); production passes the default.
 ///
 /// # Errors
 ///
@@ -572,10 +574,11 @@ fn still_written(location: &SettingsLocation, target: &Target, written: &[u8]) -
 pub(crate) fn apply(
     location: &SettingsLocation,
     edits: &EditSet,
+    store_root: &Path,
     hooks: &Hooks<'_>,
 ) -> std::result::Result<WriteOutcome, PermissionsError> {
     let destination = resolve_target(location)?;
-    let _destination_lock = crate::destination_lock::acquire(&destination.path)
+    let _destination_lock = crate::destination_lock::acquire(&destination.path, store_root)
         .map_err(|error| io_failure("lock native settings", &destination.path, &error))?;
     let (target, original) = read(location)?;
     if target.path != destination.path {

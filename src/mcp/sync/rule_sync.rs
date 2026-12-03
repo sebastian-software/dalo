@@ -1059,7 +1059,7 @@ impl RuleSync {
             RuleHalf::Loosening => &exec.hooks.loosening,
         };
         let keys: Vec<RuleKey> = edits.iter().map(|(key, _, _)| key.clone()).collect();
-        match apply_rules(location, &set, hooks) {
+        match apply_rules(location, &set, &exec.paths.root, hooks) {
             Ok(outcome) => {
                 exec.hooks.step(RuleStep::Persisted(half))?;
                 // The flag follows what the write actually did.

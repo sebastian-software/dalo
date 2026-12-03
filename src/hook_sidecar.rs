@@ -212,7 +212,7 @@ pub fn apply_sidecar(
         return Ok(plan);
     }
     reject_sidecar_symlink(&plan.path)?;
-    let _destination_lock = crate::destination_lock::acquire(&plan.path)?;
+    let _destination_lock = crate::destination_lock::acquire(&plan.path, &paths.root)?;
     fs::create_dir_all(&paths.hooks_dir)?;
     let manifest_path = paths
         .hooks_dir
