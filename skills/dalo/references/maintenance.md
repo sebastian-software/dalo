@@ -96,8 +96,14 @@ pins or syncing client files. For an update request, use this order:
    sources are read in place. A rewrite or a new trust decision requires
    explicit authorization.
 3. Preview `dalo mcp sync --all-targets --dry-run --json` after the source
-   updates. For a request to apply updates, run the real MCP sync for eligible
-   selections and verify with `dalo mcp status --all-targets --json`. Report changed Git definitions that still need review and approval.
+   updates and show the user what it would change, per target. The update
+   request is not a confirmation of this write: follow the `dalo-mcp`
+   preview-confirm-apply rule and ask about this one step, naming the
+   entries, targets and permission rules it changes. Only after the user
+   confirms in this conversation, run the same command without `--dry-run`
+   and verify with `dalo mcp status --all-targets --json`. If
+   another `dalo mcp` command ran since the preview, preview and ask again.
+   Report changed Git definitions that still need review and approval.
    Report held or failed entries and the affected targets. Use an explicit
    target filter when the user requested fewer targets.
 

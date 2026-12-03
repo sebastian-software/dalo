@@ -38,12 +38,38 @@ Explain each action:
 After the user confirms: (ask first) `dalo mcp uninstall --apply --json`. Removing Claude Code
 entries needs `claude` on `PATH` (`harness-cli-not-found` otherwise).
 
+### Named targets
+
+Without target flags, `uninstall` covers only the environment-based default targets. Entries in a
+named target (a fixed configuration root registered with `dalo mcp target add`) stay managed, and
+their selections and records block the purge in step 2. Check them first with
+`dalo mcp target list --json`: every target with `root_mode` `fixed` is a named target, and
+`selections`, `records` and `rule_records` show what it still holds.
+
+For each named target with records, preview `dalo mcp uninstall --target <id> --json` and, after
+the user confirms, apply `dalo mcp uninstall --target <id> --apply --json` (ask first). Repeat
+`--target` for several targets, or use `--all-targets` to cover every registration, the default
+targets included (ask first). Explain the actions exactly as above.
+
+Uninstall drops only the selections of entries it removed, released or forgot. Selections that
+never reached a harness, and those of entries it left, stay. Show the remaining ones with
+`dalo mcp target show <id> --json` and clear them with `dalo mcp unselect <server> --target <id>`
+(ask first). A named target is ready for the purge when `selections` is empty and `records` and
+`rule_records` are 0. Removing the registration with `dalo mcp target remove <id>` (ask first) is
+optional; it never deletes the client directory.
+
 ## 2. Delete the store (optional)
 
 (ask first) Preview with `dalo mcp uninstall --purge --json` and show `purge.entries`: the store's
 configuration, definitions, write state, approvals and Git clones. It cannot be undone. Directory
 sources outside the store are never touched. Then, after explicit consent:
 `dalo mcp uninstall --apply --purge --json` (ask first).
+
+Before anything is deleted, the purge is refused with the error code `target-invalid` (exit 3,
+hint `target operation refused: target-purge-blocked`) while a named target still holds selections
+or records, or any target still holds permission-rule records. Nothing is written then: finish
+[named targets](#named-targets) and the uninstall of step 1, then preview again. `--purge` never
+takes target flags (`target-filtered-purge`); it always covers the whole store.
 
 `purge.blocked` stops the purge:
 
