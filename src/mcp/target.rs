@@ -324,12 +324,12 @@ impl Registry {
                 }
             }
         }
-        self.config.sources = config.sources.clone();
+        self.config.sources = config.native_sources().cloned().collect();
         // A removed native registration must not leave a remembered fallback
         // that could silently bind a later reuse of its id in another target.
         for (_, native) in self.selections.values_mut() {
             if native.as_deref().is_some_and(|id| {
-                id != crate::mcp::config::LOCAL_SOURCE_ID && config.source(id).is_none()
+                id != crate::mcp::config::LOCAL_SOURCE_ID && self.config.source(id).is_none()
             }) {
                 *native = None;
             }
@@ -339,9 +339,7 @@ impl Registry {
 
     /// Canonical schema 2; independent approval and lock schemas stay unchanged.
     pub fn render(&self) -> String {
-        let mut base = self.config.clone();
-        base.selections.clear();
-        let mut doc: DocumentMut = base.render().parse().expect("canonical config");
+        let mut doc = self.config.source_document();
         doc["schema_version"] = value(2);
         array_tables(
             &mut doc,

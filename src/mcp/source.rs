@@ -46,17 +46,31 @@ pub const MAX_DEFINITION_BYTES: u64 = 64 * 1024;
 pub struct SourceSpec {
     /// The id.
     pub id: String,
-    /// The kind.
-    pub kind: SourceKind,
-    /// The scanned root; definitions live in `<root>/servers/`. For a Git
-    /// source this is its snapshot, `<store>/sources/<id>/snapshot`.
-    pub root: PathBuf,
     /// The priority.
     pub priority: u32,
     /// Whether this is the implicit built-in `local` source.
     pub builtin: bool,
-    /// The Git fields and the pin of a Git source.
-    pub git: Option<GitSpec>,
+    /// Where the source is scanned.
+    pub origin: SpecOrigin,
+}
+
+/// The location and scan inputs of a source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpecOrigin {
+    /// A native directory source.
+    Directory {
+        /// Directory containing `servers/`.
+        root: PathBuf,
+    },
+    /// A native Git source with a local, pinned snapshot.
+    Git {
+        /// Directory containing the snapshot's `servers/`.
+        root: PathBuf,
+        /// Git configuration and pin.
+        git: GitSpec,
+    },
+    /// A read-only view of a registered Dalo team checkout.
+    Inherited(inherited::Registration),
 }
 
 /// The Git side of a [`SourceSpec`].
@@ -73,31 +87,58 @@ pub struct GitSpec {
 }
 
 impl SourceSpec {
+    /// The kind used in source listings. Dalo team checkouts are Git-backed.
+    #[must_use]
+    pub fn kind(&self) -> SourceKind {
+        match self.origin {
+            SpecOrigin::Directory { .. } => SourceKind::Directory,
+            SpecOrigin::Git { .. } | SpecOrigin::Inherited(_) => SourceKind::Git,
+        }
+    }
+
+    /// The source root used by the scanner.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        match &self.origin {
+            SpecOrigin::Directory { root } | SpecOrigin::Git { root, .. } => root,
+            SpecOrigin::Inherited(registration) => &registration.checkout,
+        }
+    }
+
     /// The `servers/` directory.
     #[must_use]
     pub fn servers(&self) -> PathBuf {
-        self.root.join("servers")
+        self.root().join("servers")
     }
 
-    /// The location shown to the user: the root of a directory source, or
-    /// `<store>/sources/<id>` of a Git source.
+    /// The location shown to the user: the root of a directory source,
+    /// the store directory of a native Git source, or the directory
+    /// containing the Dalo team checkout.
     #[must_use]
     pub fn location(&self) -> &Path {
-        match &self.git {
-            Some(_) => self.root.parent().unwrap_or(&self.root),
-            None => &self.root,
+        let root = self.root();
+        match self.origin {
+            SpecOrigin::Directory { .. } => root,
+            SpecOrigin::Git { .. } | SpecOrigin::Inherited(_) => root.parent().unwrap_or(root),
+        }
+    }
+
+    pub(crate) fn inherited(&self) -> Option<&inherited::Registration> {
+        match &self.origin {
+            SpecOrigin::Inherited(registration) => Some(registration),
+            SpecOrigin::Directory { .. } | SpecOrigin::Git { .. } => None,
         }
     }
 
     /// Whether a Git source's snapshot is stamped with its pin; always true
     /// for a directory source.
     fn snapshot_current(&self) -> bool {
-        match &self.git {
-            None => true,
-            Some(git) => git
+        match &self.origin {
+            SpecOrigin::Directory { .. } | SpecOrigin::Inherited(_) => true,
+            SpecOrigin::Git { root, git } => git
                 .pin
                 .as_ref()
-                .is_some_and(|pin| snapshot::stamp_matches(&self.root, pin)),
+                .is_some_and(|pin| snapshot::stamp_matches(root, pin)),
         }
     }
 }
@@ -109,35 +150,31 @@ impl SourceSpec {
 pub fn source_specs(paths: &StorePaths, config: &Config, lock: &LockFile) -> Vec<SourceSpec> {
     let mut specs = vec![SourceSpec {
         id: LOCAL_SOURCE_ID.to_owned(),
-        kind: SourceKind::Directory,
-        root: paths.local_root.clone(),
         priority: 0,
         builtin: true,
-        git: None,
+        origin: SpecOrigin::Directory {
+            root: paths.local_root.clone(),
+        },
     }];
     specs.extend(config.sources.iter().map(|source| {
-        let (mut root, git) = match &source.origin {
-            SourceOrigin::Directory { path } => (path.clone(), None),
-            SourceOrigin::Git(git) => (
-                paths.git_source(&source.id).join(git_source::SNAPSHOT_DIR),
-                Some(GitSpec {
+        let origin = match &source.origin {
+            SourceOrigin::Directory { path } => SpecOrigin::Directory { root: path.clone() },
+            SourceOrigin::Git(git) => SpecOrigin::Git {
+                root: paths.git_source(&source.id).join(git_source::SNAPSHOT_DIR),
+                git: GitSpec {
                     url: git.url.clone(),
                     reference: git.reference.clone(),
                     trusted: git.trusted,
                     pin: lock.pin(&source.id).cloned(),
-                }),
-            ),
+                },
+            },
+            SourceOrigin::Inherited(registration) => SpecOrigin::Inherited(registration.clone()),
         };
-        if let Some(checkout) = inherited::root(source) {
-            root = checkout;
-        }
         SourceSpec {
             id: source.id.clone(),
-            kind: source.kind(),
-            root,
             priority: source.priority,
             builtin: false,
-            git,
+            origin,
         }
     }));
     specs
@@ -147,20 +184,18 @@ pub fn source_specs(paths: &StorePaths, config: &Config, lock: &LockFile) -> Vec
 /// directories and, for a Git source, the snapshot matches the pin.
 #[must_use]
 pub fn is_available(spec: &SourceSpec) -> bool {
-    if let Some(snapshot) = inherited::scan(spec) {
-        return snapshot.available;
+    if let Some(registration) = spec.inherited() {
+        return inherited::scan(spec, registration).available;
     }
-    fs::metadata(&spec.root).is_ok_and(|metadata| metadata.is_dir())
-        && fs::read_dir(spec.servers()).is_ok()
-        && spec.snapshot_current()
+    spec.root().is_dir() && fs::read_dir(spec.servers()).is_ok() && spec.snapshot_current()
 }
 
 /// Scans a source. An unavailable source yields an empty snapshot with
 /// `available = false`.
 #[must_use]
 pub fn scan(spec: &SourceSpec) -> SourceSnapshot {
-    if let Some(snapshot) = inherited::scan(spec) {
-        return snapshot;
+    if let Some(registration) = spec.inherited() {
+        return inherited::scan(spec, registration);
     }
     let mut snapshot = SourceSnapshot {
         inherited: false,
@@ -171,8 +206,7 @@ pub fn scan(spec: &SourceSpec) -> SourceSnapshot {
         notices: Vec::new(),
         revoked: std::collections::BTreeSet::new(),
     };
-    if !fs::metadata(&spec.root).is_ok_and(|metadata| metadata.is_dir()) || !spec.snapshot_current()
-    {
+    if !spec.root().is_dir() || !spec.snapshot_current() {
         return snapshot;
     }
     let servers = spec.servers();
@@ -289,11 +323,11 @@ mod tests {
     fn spec(root: &Path) -> SourceSpec {
         SourceSpec {
             id: "team".to_owned(),
-            kind: SourceKind::Directory,
-            root: root.to_path_buf(),
             priority: 1,
             builtin: false,
-            git: None,
+            origin: SpecOrigin::Directory {
+                root: root.to_path_buf(),
+            },
         }
     }
 
@@ -476,18 +510,21 @@ mod tests {
         assert_eq!(specs[0].id, "local");
         assert_eq!(specs[0].priority, 0);
         assert!(specs[0].builtin);
-        assert_eq!(specs[0].root, PathBuf::from("/store/local"));
+        assert_eq!(specs[0].root(), Path::new("/store/local"));
         assert_eq!(specs[0].servers(), PathBuf::from("/store/local/servers"));
         assert_eq!(specs[1].id, "team");
         assert!(!specs[1].builtin);
         assert_eq!(specs[1].location(), Path::new("/srv/team"));
-        assert_eq!(specs[2].kind, SourceKind::Git);
+        assert_eq!(specs[2].kind(), SourceKind::Git);
         assert_eq!(
-            specs[2].root,
-            PathBuf::from("/store/sources/personal/snapshot")
+            specs[2].root(),
+            Path::new("/store/sources/personal/snapshot")
         );
         assert_eq!(specs[2].location(), Path::new("/store/sources/personal"));
-        assert_eq!(specs[2].git.as_ref().unwrap().pin, Some(pin));
+        let SpecOrigin::Git { git, .. } = &specs[2].origin else {
+            panic!("expected native Git spec");
+        };
+        assert_eq!(git.pin, Some(pin));
     }
 
     #[test]
@@ -498,19 +535,24 @@ mod tests {
         fs::write(root.join("servers/github.toml"), VALID).unwrap();
         let pin = CommitId::parse(&"d".repeat(40)).unwrap();
         let mut spec = SourceSpec {
-            kind: SourceKind::Git,
-            git: Some(GitSpec {
-                url: "/srv/x.git".to_owned(),
-                reference: "main".to_owned(),
-                trusted: false,
-                pin: None,
-            }),
+            origin: SpecOrigin::Git {
+                root: root.clone(),
+                git: GitSpec {
+                    url: "/srv/x.git".to_owned(),
+                    reference: "main".to_owned(),
+                    trusted: false,
+                    pin: None,
+                },
+            },
             ..spec(&root)
         };
         // No pin recorded.
         assert!(!scan(&spec).available);
         assert!(!is_available(&spec));
-        spec.git.as_mut().unwrap().pin = Some(pin.clone());
+        let SpecOrigin::Git { git, .. } = &mut spec.origin else {
+            panic!("expected native Git spec");
+        };
+        git.pin = Some(pin.clone());
         // No stamp.
         assert!(!scan(&spec).available);
         fs::write(

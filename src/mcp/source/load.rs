@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use crate::mcp::approval::{self, ApprovalKey, Approvals, Orphan};
 use crate::mcp::audit::audit;
-use crate::mcp::config::{Config, Selection};
+use crate::mcp::config::{Config, Selection, SourceEntry};
 use crate::mcp::error::Result;
 use crate::mcp::lockfile::{self, LockFile};
 use crate::mcp::resolver::{Problem, Resolution, SourceSnapshot, resolve_with_detached};
@@ -42,8 +42,8 @@ impl ReadInputs {
     }
 }
 
-/// Scans every source of the store, Git snapshots included. Never runs
-/// `git`.
+/// Scans local directories, native Git snapshots and inherited Dalo team
+/// checkouts. Only inherited checkouts require a live Git inspection.
 #[must_use]
 pub fn load_snapshots(
     paths: &StorePaths,
@@ -81,7 +81,7 @@ pub fn resolve_snapshots(
     resolution
 }
 
-/// The revoked markers whose source id is not a registered Git source
+/// The revoked markers whose source id is not a registered Git-backed source
 /// (removed, or now a directory source). No snapshot carries them, so the
 /// gate cannot; the resolver revokes their servers when no source offers
 /// the name, so `source remove` never brings a revoked entry back.
@@ -91,7 +91,7 @@ fn detached_revoked(config: &Config, approvals: &Approvals) -> BTreeSet<Approval
         .filter(|key| {
             config
                 .source(&key.source)
-                .and_then(|source| source.git())
+                .and_then(SourceEntry::approval_url)
                 .is_none()
         })
         .cloned()
@@ -99,7 +99,7 @@ fn detached_revoked(config: &Config, approvals: &Approvals) -> BTreeSet<Approval
 }
 
 /// The entries of `approvals` (approvals, accepted risks, revoked markers)
-/// whose source is not a registered Git source with the recorded URL
+/// whose source is not a registered Git-backed source with the recorded URL
 /// (removed, re-added with another URL, or now a directory source). An
 /// orphaned approval or risk stays inactive; an orphaned revoked marker
 /// still blocks its server from a re-added Git source of that id, and,
@@ -107,12 +107,7 @@ fn detached_revoked(config: &Config, approvals: &Approvals) -> BTreeSet<Approval
 /// source offers it. Both are reported as `orphaned-approval`.
 #[must_use]
 pub fn orphaned_approvals(config: &Config, approvals: &Approvals) -> Vec<Orphan> {
-    approvals.orphaned(|id| {
-        config
-            .source(id)
-            .and_then(|source| source.git())
-            .map(|git| git.url.as_str())
-    })
+    approvals.orphaned(|id| config.source(id).and_then(SourceEntry::approval_url))
 }
 
 /// Validates scanned snapshots against every adapter and applies the
@@ -124,15 +119,15 @@ pub fn prepare_snapshots(snapshots: &mut [SourceSnapshot], config: &Config, inpu
 }
 
 /// The approval and audit gate. Every valid definition is audited; a
-/// definition from a Git source of `config` also gets its verdict from
+/// definition from a Git-backed source of `config` also gets its verdict from
 /// `approvals`, bound to the source's current URL. A Git source's snapshot
 /// also gets the names it carries a revoked marker for, valid, invalid or
 /// not offered, so the resolver can remove what was revoked. Directory
 /// sources get findings only (warnings).
 fn apply_gate(snapshots: &mut [SourceSnapshot], config: &Config, approvals: &Approvals) {
     for snapshot in snapshots {
-        let git = config.source(&snapshot.id).and_then(|source| source.git());
-        snapshot.revoked = match git {
+        let url = config.source(&snapshot.id).and_then(SourceEntry::approval_url);
+        snapshot.revoked = match url {
             Some(_) => approvals
                 .revoked_servers(&snapshot.id)
                 .map(str::to_owned)
@@ -144,10 +139,10 @@ fn apply_gate(snapshots: &mut [SourceSnapshot], config: &Config, approvals: &App
                 continue;
             };
             file.findings = audit(definition);
-            file.gate = git.map(|git| {
+            file.gate = url.map(|url| {
                 approvals.verdict(
                     &ApprovalKey::new(&snapshot.id, &definition.name),
-                    &git.url,
+                    url,
                     &definition.definition_hash(),
                     &file.findings,
                 )

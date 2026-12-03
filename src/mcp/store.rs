@@ -388,11 +388,6 @@ impl StorePaths {
     /// [`Error::Io`] when the write fails; the old file then stays intact.
     pub fn save_config(&self, _lock: &StoreLock, config: &Config) -> Result<Option<StoreWarning>> {
         crate::mcp::source::inherited::remember(self, config)?;
-        let mut native = config.clone();
-        native
-            .sources
-            .retain(|s| !crate::mcp::source::inherited::is_inherited(s));
-        let config = &native;
         let mut registry = if self.is_initialized() {
             crate::mcp::target::Registry::load(self)?
         } else {

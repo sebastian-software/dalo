@@ -18,6 +18,7 @@ use toml_edit::{ArrayOfTables, DocumentMut, Table, value};
 
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::rule::Rule;
+use crate::mcp::source::inherited::Registration;
 use crate::mcp::spanned::{self, Entry, Node, NodeKind};
 
 /// The only supported `schema_version` of persisted files.
@@ -26,7 +27,7 @@ pub const SCHEMA_VERSION: i64 = 2;
 /// Id of the built-in local source.
 pub const LOCAL_SOURCE_ID: &str = "local";
 
-/// The parsed `config.toml`.
+/// The parsed `config.toml` and any ephemeral sources projected into it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
     /// User sources; the built-in `local` source is not part of this list.
@@ -41,7 +42,7 @@ pub struct Config {
 pub enum SourceKind {
     /// A local directory, read as it is; no approval.
     Directory,
-    /// A Git repository, cloned into the store and pinned to a commit.
+    /// A Git-backed source, including read-only Dalo team checkouts.
     Git,
 }
 
@@ -66,6 +67,8 @@ pub enum SourceOrigin {
     },
     /// A Git remote.
     Git(GitOrigin),
+    /// A read-only team checkout projected from the parent Dalo store.
+    Inherited(Registration),
 }
 
 /// The `config.toml` fields of a Git source.
@@ -87,7 +90,7 @@ pub struct SourceEntry {
     pub id: String,
     /// Priority, at least 1 and unique. Higher wins.
     pub priority: u32,
-    /// The directory or the Git remote.
+    /// The source origin.
     pub origin: SourceOrigin,
 }
 
@@ -97,25 +100,42 @@ impl SourceEntry {
     pub fn kind(&self) -> SourceKind {
         match self.origin {
             SourceOrigin::Directory { .. } => SourceKind::Directory,
-            SourceOrigin::Git(_) => SourceKind::Git,
+            SourceOrigin::Git(_) | SourceOrigin::Inherited(_) => SourceKind::Git,
         }
     }
 
-    /// The root of a directory source; `None` for a Git source.
+    /// The root of a native directory source.
     #[must_use]
     pub fn path(&self) -> Option<&Path> {
         match &self.origin {
             SourceOrigin::Directory { path } => Some(path),
-            SourceOrigin::Git(_) => None,
+            SourceOrigin::Git(_) | SourceOrigin::Inherited(_) => None,
         }
     }
 
-    /// The fields of a Git source; `None` for a directory source.
+    /// The fields of a native Git source.
     #[must_use]
     pub fn git(&self) -> Option<&GitOrigin> {
         match &self.origin {
-            SourceOrigin::Directory { .. } => None,
             SourceOrigin::Git(git) => Some(git),
+            SourceOrigin::Directory { .. } | SourceOrigin::Inherited(_) => None,
+        }
+    }
+
+    /// The remote identity used to bind approvals for a Git-backed source.
+    #[must_use]
+    pub fn approval_url(&self) -> Option<&str> {
+        match &self.origin {
+            SourceOrigin::Git(git) => Some(&git.url),
+            SourceOrigin::Inherited(registration) => Some(&registration.url),
+            SourceOrigin::Directory { .. } => None,
+        }
+    }
+
+    pub(crate) fn inherited(&self) -> Option<&Registration> {
+        match &self.origin {
+            SourceOrigin::Inherited(registration) => Some(registration),
+            SourceOrigin::Directory { .. } | SourceOrigin::Git(_) => None,
         }
     }
 }
@@ -238,36 +258,49 @@ impl Config {
         Parser { text }.config()
     }
 
-    /// Renders the canonical `config.toml` text: sources sorted by id,
-    /// selections sorted by server name.
-    #[must_use]
-    pub fn render(&self) -> String {
+    pub(crate) fn native_sources(&self) -> impl Iterator<Item = &SourceEntry> {
+        self.sources
+            .iter()
+            .filter(|source| source.inherited().is_none())
+    }
+
+    pub(crate) fn source_document(&self) -> DocumentMut {
         let mut document = DocumentMut::new();
         document["schema_version"] = value(SCHEMA_VERSION);
-        let mut sources: Vec<&SourceEntry> = self.sources.iter().collect();
+        let mut sources: Vec<_> = self.native_sources().collect();
         sources.sort_by(|a, b| a.id.cmp(&b.id));
-        if !sources.is_empty() {
-            let mut array = ArrayOfTables::new();
-            for source in sources {
-                let mut table = Table::new();
-                table["id"] = value(source.id.as_str());
-                table["kind"] = value(source.kind().as_str());
-                match &source.origin {
-                    SourceOrigin::Directory { path } => {
-                        table["path"] = value(path.to_string_lossy().as_ref());
-                        table["priority"] = value(i64::from(source.priority));
-                    }
-                    SourceOrigin::Git(git) => {
-                        table["url"] = value(git.url.as_str());
-                        table["ref"] = value(git.reference.as_str());
-                        table["priority"] = value(i64::from(source.priority));
-                        table["trusted"] = value(git.trusted);
-                    }
+        let mut array = ArrayOfTables::new();
+        for source in sources {
+            let mut table = Table::new();
+            table["id"] = value(source.id.as_str());
+            table["kind"] = value(source.kind().as_str());
+            match &source.origin {
+                SourceOrigin::Directory { path } => {
+                    table["path"] = value(path.to_string_lossy().as_ref());
+                    table["priority"] = value(i64::from(source.priority));
                 }
-                array.push(table);
+                SourceOrigin::Git(git) => {
+                    table["url"] = value(git.url.as_str());
+                    table["ref"] = value(git.reference.as_str());
+                    table["priority"] = value(i64::from(source.priority));
+                    table["trusted"] = value(git.trusted);
+                }
+                SourceOrigin::Inherited(_) => continue,
             }
+            array.push(table);
+        }
+        if !array.is_empty() {
             document["sources"] = toml_edit::Item::ArrayOfTables(array);
         }
+        document
+    }
+
+    /// Renders the canonical `config.toml` text: sources sorted by id,
+    /// selections sorted by server name. Inherited sources are ephemeral.
+    #[cfg(test)]
+    #[must_use]
+    pub fn render(&self) -> String {
+        let mut document = self.source_document();
         let mut selections: Vec<&Selection> = self.selections.iter().collect();
         selections.sort_by(|a, b| a.server.cmp(&b.server));
         if !selections.is_empty() {

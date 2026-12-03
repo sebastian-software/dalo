@@ -39,9 +39,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::mcp::config::{
-    Config, GitOrigin, LOCAL_SOURCE_ID, SourceEntry, SourceKind, SourceOrigin,
-};
+use crate::mcp::config::{Config, GitOrigin, LOCAL_SOURCE_ID, SourceEntry, SourceOrigin};
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::git::{CommitId, Git, GitUrl, validate_ref_syntax, validate_url};
@@ -50,7 +48,7 @@ use crate::mcp::lockfile::{self, LockFile};
 use crate::mcp::resolver::SourceSnapshot;
 use crate::mcp::store::{Environment, StoreLock, StorePaths, StoreWarning, create_dir};
 
-use super::{GitSpec, SourceSpec, scan, snapshot};
+use super::{GitSpec, SourceSpec, SpecOrigin, scan, snapshot};
 
 /// The snapshot directory of a Git source.
 pub const SNAPSHOT_DIR: &str = "snapshot";
@@ -422,16 +420,17 @@ pub(super) fn git_spec(
 ) -> SourceSpec {
     SourceSpec {
         id: id.to_owned(),
-        kind: SourceKind::Git,
-        root,
         priority,
         builtin: false,
-        git: Some(GitSpec {
-            url: origin.url.clone(),
-            reference: origin.reference.clone(),
-            trusted: origin.trusted,
-            pin,
-        }),
+        origin: SpecOrigin::Git {
+            root,
+            git: GitSpec {
+                url: origin.url.clone(),
+                reference: origin.reference.clone(),
+                trusted: origin.trusted,
+                pin,
+            },
+        },
     }
 }
 

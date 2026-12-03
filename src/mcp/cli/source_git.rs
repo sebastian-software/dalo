@@ -243,7 +243,7 @@ pub(super) fn refresh(
                 suggestions: suggest(id, ids.chain([LOCAL_SOURCE_ID])),
             });
         }
-        Some(entry) if entry.git().is_none() => {
+        Some(entry) if entry.path().is_some() => {
             return directory_refresh(paths, ui, id, &config, options.dry_run);
         }
         Some(_) => {}
@@ -321,7 +321,7 @@ pub(super) fn refresh(
     }
     let pins = crate::mcp::lockfile::LockFile::default();
     let mut spec = user_spec(paths, &outcome.entry, &pins);
-    if let Some(git) = &mut spec.git {
+    if let super::SpecOrigin::Git { git, .. } = &mut spec.origin {
         git.pin = Some(outcome.commit.clone());
     }
     let dry_run = options.dry_run;

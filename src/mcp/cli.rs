@@ -40,8 +40,8 @@ use crate::mcp::output::{Report, Ui};
 use crate::mcp::resolver::ServerResolution;
 use crate::mcp::source::git_source;
 use crate::mcp::source::{
-    ReadInputs, SourceSpec, is_available, load_resolution, load_snapshots, offered_names, scan,
-    source_specs,
+    ReadInputs, SourceSpec, SpecOrigin, is_available, load_resolution, load_snapshots, offered_names,
+    scan, source_specs,
 };
 use crate::mcp::status::{StatusOptions, status};
 use crate::mcp::store::{self, Environment, StoreLock, StorePaths, StoreWarning};
@@ -794,22 +794,32 @@ fn source_json(spec: &SourceSpec) -> Value {
 /// The source object; `url`, `ref`, `commit` and `trusted` are `null` for a
 /// directory source.
 fn source_json_with(spec: &SourceSpec, available: bool) -> Value {
-    let git = spec.git.as_ref();
+    let (url, reference, commit, trusted) = match &spec.origin {
+        SpecOrigin::Directory { .. } => (None, None, None, None),
+        SpecOrigin::Git { git, .. } => (
+            Some(git.url.as_str()),
+            Some(git.reference.as_str()),
+            git.pin.as_ref().map(|pin| pin.as_str()),
+            Some(git.trusted),
+        ),
+        SpecOrigin::Inherited(registration) => {
+            (Some(registration.url.as_str()), None, None, Some(false))
+        }
+    };
     let mut value = json!({
         "id": spec.id,
-        "kind": spec.kind.as_str(),
+        "kind": spec.kind().as_str(),
         "path": display(spec.location()),
         "priority": spec.priority,
         "builtin": spec.builtin,
         "available": available,
-        "url": git.map(|git| git.url.as_str()),
-        "ref": git.map(|git| git.reference.as_str()),
-        "commit": git.and_then(|git| git.pin.as_ref().map(|pin| pin.as_str())),
-        "trusted": git.map(|git| git.trusted),
+        "url": url,
+        "ref": reference,
+        "commit": commit,
+        "trusted": trusted,
     });
     if let Some(provenance) = crate::mcp::source::inherited::provenance(spec) {
         value["commit"] = provenance["commit"].clone();
-        value["ref"] = Value::Null;
         value["provenance"] = provenance;
     }
     value

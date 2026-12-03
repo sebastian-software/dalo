@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use crate::mcp::approval::{self, OrphanKind};
-use crate::mcp::config::{Config, LOCAL_SOURCE_ID};
+use crate::mcp::config::{Config, LOCAL_SOURCE_ID, SourceKind};
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::error::Error;
 use crate::mcp::git::Git;
@@ -170,7 +170,7 @@ pub(super) fn leftover_checks(paths: &StorePaths, config: &Config, lock: &LockFi
         .filter(|(id, _)| id != LOCAL_SOURCE_ID)
         .filter_map(|(id, (pin, checkout))| {
             let registered = config.source(&id);
-            if registered.is_some_and(|source| source.git().is_some()) {
+            if registered.is_some_and(|source| source.kind() == SourceKind::Git) {
                 return None;
             }
             let what = match (pin, checkout) {
@@ -204,7 +204,7 @@ pub(super) fn git_check(config: &Config, env: &Environment) -> Check {
     let ids: Vec<String> = config
         .sources
         .iter()
-        .filter(|source| source.git().is_some())
+        .filter(|source| source.kind() == SourceKind::Git)
         .map(|source| format!("`{}`", source.id))
         .collect();
     if ids.is_empty() {

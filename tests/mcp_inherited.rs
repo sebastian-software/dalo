@@ -117,7 +117,18 @@ fn discovery_selection_snapshot_and_source_loss() {
         .success();
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
     assert!(config.contains(&format!("source = \"{id}\"")), "{config}");
-    assert!(!config.contains("dalo-inherited:"));
+    assert!(!config.contains(&format!("id = \"{id}\"")), "{config}");
+    cli(root)
+        .args(["mcp", "source", "trust", &id, "--on"])
+        .assert()
+        .failure();
+    cli(root)
+        .args(["mcp", "approve", "--all-from", &id, "--dry-run"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(format!(
+            "source `{id}` is not trusted"
+        )));
     cli(root)
         .args(["mcp", "source", "refresh", &id])
         .assert()
@@ -134,16 +145,22 @@ fn discovery_selection_snapshot_and_source_loss() {
     assert_eq!(value["files"][0]["file"], "servers/demo.toml");
     assert_eq!(value["files"][0]["key"], "demo");
     assert!(value["files"][0]["hash"].as_str().is_some());
-    let provenance = || {
+    let listed_source = || {
         sources(root)["data"]["sources"]
             .as_array()
             .unwrap()
             .iter()
             .find(|source| source["id"] == id)
-            .unwrap()["provenance"]
+            .unwrap()
             .clone()
     };
-    let current = provenance();
+    let listed = listed_source();
+    assert_eq!(listed["kind"], "git");
+    assert_eq!(listed["url"], value["identity"]["url"]);
+    assert!(listed["ref"].is_null());
+    assert_eq!(listed["trusted"], false);
+    let provenance = || listed_source()["provenance"].clone();
+    let current = &listed["provenance"];
     assert_eq!(current["commit"], value["commit"]);
     assert!(current["stale_snapshot"].is_null());
     assert!(current["unavailable_reason"].is_null());

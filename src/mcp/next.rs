@@ -1304,7 +1304,7 @@ mod tests {
         assert_eq!(invocation(None).as_deref(), Some("dalo mcp"));
         assert_eq!(
             invocation(Some(Path::new("/my store/it's"))).as_deref(),
-            Some("dalo mcp --store '/my store/it'\\''s'")
+            Some(r#"dalo mcp --store '/my store/it'"'"'s'"#)
         );
     }
 

@@ -8,26 +8,29 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{MAX_DEFINITION_BYTES, SourceSpec, snapshot::MAX_ENTRIES};
-use crate::mcp::config::{Config, GitOrigin, SourceEntry, SourceOrigin};
+use crate::mcp::config::{Config, SourceEntry, SourceOrigin};
 use crate::mcp::definition::{OverrideSites, is_valid_name, parse_definition_with_sites};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::git::Git;
 use crate::mcp::resolver::{FileEntry, FileProblem, SourceSnapshot};
 use crate::mcp::rule::Rule;
-use crate::mcp::store::{CappedReadError, Environment, StorePaths, read_regular_capped, write_atomic};
+use crate::mcp::store::{
+    CappedReadError, Environment, StorePaths, read_regular_capped, write_atomic,
+};
 
-const MARKER: &str = "dalo-inherited:";
 const REGISTRY_FILE: &str = "inherited-sources.json";
 const REGISTRY_SCHEMA_VERSION: u32 = 2;
 const MAX_REGISTRY_BYTES: u64 = 10 * 1024 * 1024;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Registration {
+/// Identity and checkout of a Dalo team source. Its serialized form is
+/// shared by the inherited identity registry and snapshot diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Registration {
     parent: PathBuf,
     registration: String,
-    url: String,
+    pub(crate) url: String,
     subpath: String,
-    checkout: PathBuf,
+    pub(crate) checkout: PathBuf,
     enabled: bool,
 }
 
@@ -68,13 +71,9 @@ fn stable_id(parent: &Path, registration: &str, url: &str, subpath: &str) -> Res
 }
 
 pub fn is_inherited(source: &SourceEntry) -> bool {
-    source
-        .git()
-        .is_some_and(|git| git.reference.starts_with(MARKER))
+    source.inherited().is_some()
 }
-fn registration(spec: &SourceSpec) -> Option<Registration> {
-    serde_json::from_str(spec.git.as_ref()?.reference.strip_prefix(MARKER)?).ok()
-}
+
 fn invalid(reason: &str) -> Error {
     Error::GitFailed {
         operation: "inherited-source",
@@ -151,7 +150,7 @@ pub fn extend(paths: &StorePaths, config: &mut Config) -> Result<()> {
         let r = Registration {
             parent: parent.clone(),
             registration: source.id.clone(),
-            url: url.clone(),
+            url,
             subpath,
             checkout: source.path.clone(),
             enabled: source.enabled,
@@ -159,27 +158,13 @@ pub fn extend(paths: &StorePaths, config: &mut Config) -> Result<()> {
         config.sources.push(SourceEntry {
             id,
             priority: 1,
-            origin: SourceOrigin::Git(GitOrigin {
-                url,
-                reference: format!(
-                    "{MARKER}{}",
-                    serde_json::to_string(&r).map_err(|_| invalid("source identity"))?
-                ),
-                trusted: false,
-            }),
+            origin: SourceOrigin::Inherited(r),
         });
     }
     Ok(())
 }
 
-pub fn root(source: &SourceEntry) -> Option<PathBuf> {
-    let r: Registration =
-        serde_json::from_str(source.git()?.reference.strip_prefix(MARKER)?).ok()?;
-    Some(r.checkout)
-}
-
-fn inspect(spec: &SourceSpec) -> Result<(SourceSnapshot, String, Registration)> {
-    let r = registration(spec).ok_or_else(|| invalid("missing inherited identity"))?;
+fn inspect(spec: &SourceSpec, r: &Registration) -> Result<(SourceSnapshot, String)> {
     if !r.enabled {
         return Err(invalid("Dalo source is disabled"));
     }
@@ -201,8 +186,8 @@ fn inspect(spec: &SourceSpec) -> Result<(SourceSnapshot, String, Registration)> 
         revoked: BTreeSet::new(),
     };
     let mut tree = String::new();
-    let subpath = r.subpath.clone();
-    let components: Vec<_> = subpath
+    let components: Vec<_> = r
+        .subpath
         .split('/')
         .filter(|p| !p.is_empty())
         .chain(["servers"])
@@ -211,7 +196,7 @@ fn inspect(spec: &SourceSpec) -> Result<(SourceSnapshot, String, Registration)> 
         let entries = git.ls_tree(&dir, &commit, &tree)?;
         let Some(entry) = entries.iter().find(|e| e.name == component.as_bytes()) else {
             if index + 1 == components.len() {
-                return Ok((snapshot, commit.to_string(), r));
+                return Ok((snapshot, commit.to_string()));
             }
             return Err(invalid("scoped Dalo source root is missing"));
         };
@@ -264,32 +249,32 @@ fn inspect(spec: &SourceSpec) -> Result<(SourceSnapshot, String, Registration)> 
             gate: None,
         });
     }
-    Ok((snapshot, commit.to_string(), r))
+    Ok((snapshot, commit.to_string()))
 }
 
-pub fn scan(spec: &SourceSpec) -> Option<SourceSnapshot> {
-    registration(spec)?;
-    Some(
-        inspect(spec)
-            .map(|(s, _, _)| s)
-            .unwrap_or_else(|_| SourceSnapshot {
-                inherited: true,
-                id: spec.id.clone(),
-                priority: 1,
-                available: false,
-                files: Vec::new(),
-                notices: Vec::new(),
-                revoked: BTreeSet::new(),
-            }),
-    )
+pub(super) fn scan(spec: &SourceSpec, registration: &Registration) -> SourceSnapshot {
+    inspect(spec, registration)
+        .map(|(snapshot, _)| snapshot)
+        .unwrap_or_else(|_| SourceSnapshot {
+            inherited: true,
+            id: spec.id.clone(),
+            priority: 1,
+            available: false,
+            files: Vec::new(),
+            notices: Vec::new(),
+            revoked: BTreeSet::new(),
+        })
 }
 
-fn validated_snapshot(
+fn validated_snapshot<'a>(
     paths: &StorePaths,
-    spec: &SourceSpec,
+    spec: &'a SourceSpec,
     config: &Config,
-) -> Result<(SourceSnapshot, String, Registration)> {
-    let (mut snapshot, commit, identity) = inspect(spec)?;
+) -> Result<(SourceSnapshot, String, &'a Registration)> {
+    let identity = spec
+        .inherited()
+        .ok_or_else(|| invalid("missing inherited identity"))?;
+    let (mut snapshot, commit) = inspect(spec, identity)?;
     super::prepare_snapshots(
         std::slice::from_mut(&mut snapshot),
         config,
@@ -392,9 +377,7 @@ pub fn choose(
 
 pub fn history_location(paths: &StorePaths, id: &str, server: &str) -> Option<(PathBuf, String)> {
     let config = paths.load_config().ok()?;
-    let source = config.source(id)?;
-    let r: Registration =
-        serde_json::from_str(source.git()?.reference.strip_prefix(MARKER)?).ok()?;
+    let r = config.source(id)?.inherited()?;
     let prefix = if r.subpath.is_empty() {
         String::new()
     } else {
@@ -408,8 +391,8 @@ pub fn history_location(paths: &StorePaths, id: &str, server: &str) -> Option<(P
 
 /// Current provenance and explicitly labeled stale snapshot diagnostics.
 pub fn provenance(spec: &SourceSpec) -> Option<serde_json::Value> {
-    let r = registration(spec)?;
-    let current = inspect(spec);
+    let r = spec.inherited()?;
+    let current = inspect(spec, r);
     let last = if current.is_err() {
         #[derive(Deserialize, Serialize)]
         struct DiagnosticSnapshot {
@@ -432,30 +415,29 @@ pub fn provenance(spec: &SourceSpec) -> Option<serde_json::Value> {
         None
     };
     Some(
-        serde_json::json!({"kind":"dalo-team", "parent_store":r.parent, "registration":r.registration, "url":r.url, "subpath":r.subpath, "commit":current.as_ref().ok().map(|(_,c,_)|c), "unavailable_reason":current.as_ref().err().map(|e|e.to_string()), "stale_snapshot": last}),
+        serde_json::json!({"kind":"dalo-team", "parent_store":r.parent, "registration":r.registration, "url":r.url, "subpath":r.subpath, "commit":current.as_ref().ok().map(|(_,c)|c), "unavailable_reason":current.as_ref().err().map(|e|e.to_string()), "stale_snapshot": last}),
     )
 }
 
 /// Retain complete source identities independently of the current Dalo config.
 /// Called only under the MCP lock, before persisting dependent selections or trust.
 pub fn remember(paths: &StorePaths, config: &Config) -> Result<()> {
-    let entries: Vec<_> = config.sources.iter().filter(|s| is_inherited(s)).collect();
-    if entries.is_empty() {
+    let mut entries = config
+        .sources
+        .iter()
+        .filter_map(|source| {
+            source
+                .inherited()
+                .map(|registration| (&source.id, registration))
+        })
+        .peekable();
+    if entries.peek().is_none() {
         return Ok(());
     }
     let path = paths.root.join(REGISTRY_FILE);
     let mut registry = read_registry(&path)?;
-    for source in entries {
-        let r: Registration = serde_json::from_str(
-            source
-                .git()
-                .ok_or_else(|| invalid("source identity"))?
-                .reference
-                .strip_prefix(MARKER)
-                .ok_or_else(|| invalid("source identity"))?,
-        )
-        .map_err(|_| invalid("source identity"))?;
-        registry.sources.insert(source.id.clone(), r);
+    for (id, registration) in entries {
+        registry.sources.insert(id.clone(), registration.clone());
     }
     let bytes = serde_json::to_vec(&registry).map_err(|_| invalid("source registry encoding"))?;
     write_atomic(&path, &bytes)?;
@@ -479,4 +461,42 @@ pub fn remembered_url(paths: &StorePaths, id: &str) -> Result<Option<String>> {
         return Err(invalid("inherited source identity mismatch"));
     }
     Ok(Some(r.url.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mcp::git::CommitId;
+    use crate::mcp::lockfile::LockFile;
+    use crate::mcp::source::{SpecOrigin, source_specs};
+
+    #[test]
+    fn registration_wire_format_and_native_pin_separation() {
+        let wire = r#"{"schema_version":2,"sources":{"dalo-team":{"parent":"/dalo","registration":"team","url":"https://example.test/team.git","subpath":"team","checkout":"/dalo/checkout","enabled":true}}}"#;
+        let mut registry: Registry = serde_json::from_str(wire).unwrap();
+        assert_eq!(serde_json::to_string(&registry).unwrap(), wire);
+        let id = "dalo-team";
+        let registration = registry.sources.remove(id).unwrap();
+        let entry = SourceEntry {
+            id: id.to_owned(),
+            priority: 1,
+            origin: SourceOrigin::Inherited(registration.clone()),
+        };
+        assert_eq!(entry.approval_url(), Some("https://example.test/team.git"));
+        assert!(entry.git().is_none());
+        let config = Config {
+            sources: vec![entry],
+            selections: Vec::new(),
+        };
+        assert!(Config::parse(&config.render()).unwrap().sources.is_empty());
+
+        let mut lock = LockFile::default();
+        lock.set_pin(
+            id,
+            CommitId::parse(&"a".repeat(40)).unwrap(),
+            "refs/heads/main".to_owned(),
+        );
+        let specs = source_specs(&StorePaths::new(PathBuf::from("/dalo/mcp")), &config, &lock);
+        assert_eq!(specs[1].origin, SpecOrigin::Inherited(registration));
+    }
 }

@@ -34,7 +34,7 @@ use crate::mcp::approval::{
     self, AcceptedRisk, ApprovalKey, Approvals, DroppedHash, GuardPolicy, MAX_REASON_CHARS,
 };
 use crate::mcp::audit::findings_hash;
-use crate::mcp::config::{Config, HarnessSet, LOCAL_SOURCE_ID, Selection, SourceOrigin};
+use crate::mcp::config::{Config, HarnessSet, LOCAL_SOURCE_ID, Selection, SourceEntry, SourceOrigin};
 use crate::mcp::credential::secret_value_heuristic;
 use crate::mcp::definition::{Definition, is_valid_name};
 use crate::mcp::error::{Error, Result};
@@ -87,17 +87,14 @@ impl Loaded {
         self.snapshots
             .iter()
             .filter(|snapshot| source.is_none_or(|id| snapshot.id == id))
-            .filter(|snapshot| self.git_url(&snapshot.id).is_some())
+            .filter(|snapshot| self.approval_url(&snapshot.id).is_some())
             .flat_map(offered_names)
             .collect()
     }
 
-    /// The URL of a registered Git source.
-    fn git_url(&self, id: &str) -> Option<&str> {
-        self.config
-            .source(id)
-            .and_then(|source| source.git())
-            .map(|git| git.url.as_str())
+    /// The approval URL of a registered Git-backed source.
+    fn approval_url(&self, id: &str) -> Option<&str> {
+        self.config.source(id).and_then(SourceEntry::approval_url)
     }
 
     fn snapshot(&self, id: &str) -> Option<&SourceSnapshot> {
@@ -150,7 +147,7 @@ fn git_ids(config: &Config) -> impl Iterator<Item = &str> {
     config
         .sources
         .iter()
-        .filter(|source| source.git().is_some())
+        .filter(|source| source.approval_url().is_some())
         .map(|source| source.id.as_str())
 }
 
@@ -284,7 +281,7 @@ fn find_target<'a>(
             (snapshot.id.as_str(), Some(file))
         }
     };
-    let Some(url) = loaded.git_url(id) else {
+    let Some(url) = loaded.approval_url(id) else {
         return Err(not_needed(
             server,
             what,
@@ -794,15 +791,18 @@ pub(super) fn approve_all(
             }
         });
     };
-    let Some(git) = entry.git() else {
-        return Err(not_needed(id, "approval", "it is a directory source"));
+    let git = match &entry.origin {
+        SourceOrigin::Git(git) if git.trusted => git,
+        SourceOrigin::Git(_) | SourceOrigin::Inherited(_) => {
+            return Err(Error::ApprovalBlocked {
+                count: 0,
+                untrusted: Some(id.to_owned()),
+            });
+        }
+        SourceOrigin::Directory { .. } => {
+            return Err(not_needed(id, "approval", "it is a directory source"));
+        }
     };
-    if !git.trusted {
-        return Err(Error::ApprovalBlocked {
-            count: 0,
-            untrusted: Some(id.to_owned()),
-        });
-    }
     if !dry_run && expect.is_none() {
         return Err(Error::ExpectRequired {
             command: "approve --all-from",
@@ -1110,9 +1110,6 @@ pub(super) fn trust(
                 }
             });
         };
-        if crate::mcp::source::inherited::is_inherited(entry) {
-            return Err(Error::SourceIdReserved);
-        }
         let changed = match &mut entry.origin {
             SourceOrigin::Git(git) => {
                 let changed = git.trusted != on;
@@ -1120,6 +1117,7 @@ pub(super) fn trust(
                 changed
             }
             SourceOrigin::Directory { .. } => false,
+            SourceOrigin::Inherited(_) => return Err(Error::SourceIdReserved),
         };
         Ok((entry.clone(), changed))
     })?;
