@@ -20,7 +20,7 @@ use crate::mcp::credential::{
     secret_name_heuristic, secret_value_heuristic,
 };
 use crate::mcp::rule::Rule;
-use crate::mcp::spanned::{self, Entry, Node, NodeKind};
+use crate::mcp::spanned::{self, Entry, Node, NodeKind, find};
 
 type Result<T> = std::result::Result<T, DefinitionError>;
 
@@ -78,10 +78,6 @@ fn join(path: &str, key: &str) -> String {
 
 fn index(path: &str, position: usize) -> String {
     format!("{path}[{position}]")
-}
-
-fn find<'e>(entries: &'e [Entry], key: &str) -> Option<&'e Entry> {
-    entries.iter().find(|entry| entry.key == key)
 }
 
 pub(crate) fn secret_rule(finding: SecretFinding) -> Rule {

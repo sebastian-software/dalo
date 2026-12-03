@@ -36,7 +36,7 @@ const SCHEMA_VERSION: i64 = 1;
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::git::CommitId;
-use crate::mcp::spanned::{self, Entry, NodeKind};
+use crate::mcp::spanned::{self, Corrupt, Entry, NodeKind, corrupt, find};
 use crate::mcp::store::{StoreLock, StorePaths, StoreWarning, write_atomic};
 
 /// The parsed `lock.toml`.
@@ -65,23 +65,6 @@ pub fn is_qualified_ref(reference: &str) -> bool {
         .is_some_and(|name| crate::mcp::git::validate_ref_syntax(name).is_ok())
 }
 
-/// A rule break: the field path and the byte offset.
-struct Corrupt {
-    field: String,
-    offset: Option<usize>,
-}
-
-fn corrupt<T>(field: impl Into<String>, offset: Option<usize>) -> std::result::Result<T, Corrupt> {
-    Err(Corrupt {
-        field: field.into(),
-        offset,
-    })
-}
-
-fn find<'e>(entries: &'e [Entry], key: &str) -> Option<&'e Entry> {
-    entries.iter().find(|entry| entry.key == key)
-}
-
 impl LockFile {
     /// Parses `lock.toml` text.
     ///
@@ -89,22 +72,7 @@ impl LockFile {
     ///
     /// [`Error::LockCorrupt`] or [`Error::SchemaUnsupported`], naming `path`.
     pub fn parse(text: &str, path: &Path) -> Result<Self> {
-        match parse(text) {
-            Ok(lock) => Ok(lock),
-            Err(Ok(found)) => Err(Error::SchemaUnsupported {
-                path: path.to_path_buf(),
-                found,
-            }),
-            Err(Err(Corrupt { field, offset })) => {
-                let (line, column) = spanned::line_column(text, offset.unwrap_or(0));
-                Err(Error::LockCorrupt {
-                    path: path.to_path_buf(),
-                    line,
-                    column,
-                    field,
-                })
-            }
-        }
+        parse(text).map_err(|failure| spanned::versioned_error(text, path, failure, lock_corrupt))
     }
 
     /// Renders the canonical text, pins sorted by source id.
@@ -175,22 +143,17 @@ impl LockFile {
 
 /// `Err(Ok(version))` for an unsupported schema version.
 fn parse(text: &str) -> std::result::Result<LockFile, std::result::Result<i64, Corrupt>> {
-    let root = spanned::parse_document(text).map_err(|offset| {
-        Err(Corrupt {
-            field: String::new(),
-            offset,
-        })
-    })?;
-    let Some(version) = find(&root, "schema_version") else {
-        return Err(corrupt("schema_version", None));
-    };
-    let NodeKind::Integer(found) = version.value.kind else {
-        return Err(corrupt("schema_version", version.value_offset()));
-    };
-    if found != SCHEMA_VERSION {
-        return Err(Ok(found));
-    }
+    let root = spanned::parse_versioned(text, SCHEMA_VERSION)?;
     parse_pins(&root).map_err(Err)
+}
+
+fn lock_corrupt(path: std::path::PathBuf, line: usize, column: usize, field: String) -> Error {
+    Error::LockCorrupt {
+        path,
+        line,
+        column,
+        field,
+    }
 }
 
 fn parse_pins(root: &[Entry]) -> std::result::Result<LockFile, Corrupt> {
@@ -274,20 +237,10 @@ fn parse_pins(root: &[Entry]) -> std::result::Result<LockFile, Corrupt> {
 /// [`Error::LockCorrupt`] (also for a file that is not UTF-8),
 /// [`Error::SchemaUnsupported`] and [`Error::Io`].
 pub fn load(paths: &StorePaths) -> Result<LockFile> {
-    let bytes = match std::fs::read(&paths.pins) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(LockFile::default());
-        }
-        Err(error) => return Err(Error::io("read", &paths.pins, &error)),
-    };
-    let text = String::from_utf8(bytes).map_err(|_| Error::LockCorrupt {
-        path: paths.pins.clone(),
-        line: 1,
-        column: 1,
-        field: String::new(),
-    })?;
-    LockFile::parse(&text, &paths.pins)
+    match spanned::read_store_file(&paths.pins, lock_corrupt)? {
+        Some(text) => LockFile::parse(&text, &paths.pins),
+        None => Ok(LockFile::default()),
+    }
 }
 
 /// Writes `lock.toml` atomically. Call only while holding the lock.

@@ -75,7 +75,7 @@ use crate::mcp::definition::is_valid_name;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::git::validate_url_syntax;
 use crate::mcp::resolver::GateVerdict;
-use crate::mcp::spanned::{self, Entry, Node, NodeKind};
+use crate::mcp::spanned::{self, Corrupt, Entry, Node, NodeKind, Parse, corrupt, find};
 use crate::mcp::store::{StoreLock, StorePaths, StoreWarning, write_atomic};
 
 mod guard;
@@ -451,22 +451,8 @@ impl Approvals {
     /// [`Error::ApprovalsCorrupt`] or [`Error::SchemaUnsupported`], naming
     /// `path`.
     pub fn parse(text: &str, path: &Path) -> Result<Self> {
-        match parse(text) {
-            Ok(approvals) => Ok(approvals),
-            Err(Ok(found)) => Err(Error::SchemaUnsupported {
-                path: path.to_path_buf(),
-                found,
-            }),
-            Err(Err(Corrupt { field, offset })) => {
-                let (line, column) = spanned::line_column(text, offset.unwrap_or(0));
-                Err(Error::ApprovalsCorrupt {
-                    path: path.to_path_buf(),
-                    line,
-                    column,
-                    field,
-                })
-            }
-        }
+        parse(text)
+            .map_err(|failure| spanned::versioned_error(text, path, failure, approvals_corrupt))
     }
 
     /// Renders the canonical text, every list sorted by source and server.
@@ -518,25 +504,6 @@ impl Approvals {
         }
         document.to_string()
     }
-}
-
-/// A rule break: the field path and the byte offset.
-struct Corrupt {
-    field: String,
-    offset: Option<usize>,
-}
-
-type Parse<T> = std::result::Result<T, Corrupt>;
-
-fn corrupt<T>(field: impl Into<String>, offset: Option<usize>) -> Parse<T> {
-    Err(Corrupt {
-        field: field.into(),
-        offset,
-    })
-}
-
-fn find<'e>(entries: &'e [Entry], key: &str) -> Option<&'e Entry> {
-    entries.iter().find(|entry| entry.key == key)
 }
 
 /// One table of an array of tables, with its field path.
@@ -610,22 +577,17 @@ fn items<'e>(root: &'e [Entry], name: &str) -> Parse<Vec<Item<'e>>> {
 
 /// `Err(Ok(version))` for an unsupported schema version.
 fn parse(text: &str) -> std::result::Result<Approvals, std::result::Result<i64, Corrupt>> {
-    let root = spanned::parse_document(text).map_err(|offset| {
-        Err(Corrupt {
-            field: String::new(),
-            offset,
-        })
-    })?;
-    let Some(version) = find(&root, "schema_version") else {
-        return Err(corrupt("schema_version", None));
-    };
-    let NodeKind::Integer(found) = version.value.kind else {
-        return Err(corrupt("schema_version", version.value_offset()));
-    };
-    if found != SCHEMA_VERSION {
-        return Err(Ok(found));
-    }
+    let root = spanned::parse_versioned(text, SCHEMA_VERSION)?;
     parse_tables(&root).map_err(Err)
+}
+
+fn approvals_corrupt(path: std::path::PathBuf, line: usize, column: usize, field: String) -> Error {
+    Error::ApprovalsCorrupt {
+        path,
+        line,
+        column,
+        field,
+    }
 }
 
 fn parse_tables(root: &[Entry]) -> Parse<Approvals> {
@@ -721,20 +683,10 @@ fn accepted_at(item: &Item<'_>) -> Parse<u64> {
 /// [`Error::ApprovalsCorrupt`] (also for a file that is not UTF-8),
 /// [`Error::SchemaUnsupported`] and [`Error::Io`].
 pub fn load(paths: &StorePaths) -> Result<Approvals> {
-    let bytes = match std::fs::read(&paths.approvals) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Approvals::default());
-        }
-        Err(error) => return Err(Error::io("read", &paths.approvals, &error)),
-    };
-    let text = String::from_utf8(bytes).map_err(|_| Error::ApprovalsCorrupt {
-        path: paths.approvals.clone(),
-        line: 1,
-        column: 1,
-        field: String::new(),
-    })?;
-    Approvals::parse(&text, &paths.approvals)
+    match spanned::read_store_file(&paths.approvals, approvals_corrupt)? {
+        Some(text) => Approvals::parse(&text, &paths.approvals),
+        None => Ok(Approvals::default()),
+    }
 }
 
 /// Writes `approvals.toml` atomically. Call only while holding the lock.

@@ -31,7 +31,7 @@ use crate::mcp::config::Harness;
 #[cfg(test)]
 use crate::mcp::config::SCHEMA_VERSION;
 use crate::mcp::error::{Error, Result};
-use crate::mcp::spanned::{self, Entry, Node, NodeKind};
+use crate::mcp::spanned::{self, Entry, Node, NodeKind, find};
 use crate::mcp::store::{self, StoreLock, StorePaths, StoreWarning};
 
 pub(crate) mod release;
@@ -325,10 +325,6 @@ const RECORD_KEYS: &[&str] = &[
 const ORIGIN_KEYS: &[&str] = &["harness", "scope", "root"];
 /// The keys of a `replaced_fields` item.
 const REPLACED_KEYS: &[&str] = &["field", "var"];
-
-fn find<'e>(entries: &'e [Entry], key: &str) -> Option<&'e Entry> {
-    entries.iter().find(|entry| entry.key == key)
-}
 
 fn string<'e>(
     entries: &'e [Entry],
@@ -1293,7 +1289,6 @@ mod tests {
         let lock = StoreLock::acquire(&paths).unwrap();
         save(&paths, &lock, &sample()).unwrap();
         assert_eq!(load(&paths).unwrap(), sample());
-        #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStrExt;
             let mut lossy = sample();

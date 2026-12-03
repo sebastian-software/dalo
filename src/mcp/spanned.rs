@@ -10,8 +10,11 @@
 //! error message.
 
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 use toml_edit::{Array, InlineTable, Item, Table, Value};
+
+use crate::mcp::error::Error;
 
 /// A TOML value with the byte span it was parsed from.
 #[derive(Debug, Clone, PartialEq)]
@@ -102,6 +105,102 @@ pub fn parse_document(text: &str) -> Result<Vec<Entry>, Option<usize>> {
     let document =
         toml_edit::Document::parse(text).map_err(|error| error.span().map(|span| span.start))?;
     Ok(table_entries(text, document.as_table()))
+}
+
+/// The entry with `key`, if the table has one.
+pub(crate) fn find<'e>(entries: &'e [Entry], key: &str) -> Option<&'e Entry> {
+    entries.iter().find(|entry| entry.key == key)
+}
+
+/// A rule break in a versioned store file: the field path and the byte
+/// offset.
+pub(crate) struct Corrupt {
+    pub(crate) field: String,
+    pub(crate) offset: Option<usize>,
+}
+
+/// A parse result of a versioned store file.
+pub(crate) type Parse<T> = Result<T, Corrupt>;
+
+/// Fails with a [`Corrupt`] for `field` at `offset`.
+pub(crate) fn corrupt<T>(field: impl Into<String>, offset: Option<usize>) -> Parse<T> {
+    Err(Corrupt {
+        field: field.into(),
+        offset,
+    })
+}
+
+/// Parses a store file whose root carries an integer `schema_version`.
+///
+/// # Errors
+///
+/// `Err(Ok(found))` for a version other than `expected`, `Err(Err(_))` for
+/// a syntax error or a missing or mistyped version.
+pub(crate) fn parse_versioned(
+    text: &str,
+    expected: i64,
+) -> Result<Vec<Entry>, Result<i64, Corrupt>> {
+    let root = parse_document(text).map_err(|offset| {
+        Err(Corrupt {
+            field: String::new(),
+            offset,
+        })
+    })?;
+    let Some(version) = find(&root, "schema_version") else {
+        return Err(corrupt("schema_version", None));
+    };
+    let NodeKind::Integer(found) = version.value.kind else {
+        return Err(corrupt("schema_version", version.value_offset()));
+    };
+    if found == expected {
+        Ok(root)
+    } else {
+        Err(Ok(found))
+    }
+}
+
+/// Builds the corrupt-file error of one store file from its path, line,
+/// column and field path.
+pub(crate) type CorruptError = fn(PathBuf, usize, usize, String) -> Error;
+
+/// Maps the failure of a versioned parse of `text` from `path` to an error.
+pub(crate) fn versioned_error(
+    text: &str,
+    path: &Path,
+    failure: Result<i64, Corrupt>,
+    corrupt: CorruptError,
+) -> Error {
+    match failure {
+        Ok(found) => Error::SchemaUnsupported {
+            path: path.to_path_buf(),
+            found,
+        },
+        Err(Corrupt { field, offset }) => {
+            let (line, column) = line_column(text, offset.unwrap_or(0));
+            corrupt(path.to_path_buf(), line, column, field)
+        }
+    }
+}
+
+/// Reads a store file as text; `None` when it is missing. A file that is not
+/// UTF-8 is corrupt at its start.
+///
+/// # Errors
+///
+/// The `corrupt` error for a file that is not UTF-8, [`Error::Io`] for a
+/// failed read.
+pub(crate) fn read_store_file(
+    path: &Path,
+    corrupt: CorruptError,
+) -> crate::mcp::error::Result<Option<String>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::io("read", path, &error)),
+    };
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| corrupt(path.to_path_buf(), 1, 1, String::new()))
 }
 
 /// Converts a byte offset into a 1-based line and column (counted in Unicode

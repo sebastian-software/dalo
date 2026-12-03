@@ -19,7 +19,7 @@ use toml_edit::{ArrayOfTables, DocumentMut, Table, value};
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::rule::Rule;
 use crate::mcp::source::inherited::Registration;
-use crate::mcp::spanned::{self, Entry, Node, NodeKind};
+use crate::mcp::spanned::{self, Entry, Node, NodeKind, find};
 
 /// The only supported `schema_version` of persisted files.
 pub const SCHEMA_VERSION: i64 = 2;
@@ -316,10 +316,6 @@ impl Config {
 
 struct Parser<'t> {
     text: &'t str,
-}
-
-fn find<'e>(entries: &'e [Entry], key: &str) -> Option<&'e Entry> {
-    entries.iter().find(|entry| entry.key == key)
 }
 
 impl Parser<'_> {
