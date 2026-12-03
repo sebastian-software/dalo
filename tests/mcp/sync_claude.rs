@@ -330,7 +330,11 @@ fn an_add_that_times_out_after_writing_is_applied() {
     assert_eq!(op(&value, "github"), "add");
     assert_eq!(outcome(&value, "github"), "applied");
     assert!(servers(&env).contains_key("github"));
-    assert!(state(&env).contains("status = \"owned\""), "{}", state(&env));
+    assert!(
+        state(&env).contains("status = \"owned\""),
+        "{}",
+        state(&env)
+    );
     // The settled entry is unchanged on the next sync, without a call.
     env.claude_mode(&[]);
     let adds = calls(&env, "add-json").len();
@@ -384,7 +388,11 @@ fn an_update_whose_re_add_times_out_before_writing_is_lost_without_a_rollback() 
     assert_eq!(calls(&env, "add-json").len(), adds + 1);
     assert!(!servers(&env).contains_key("github"));
     // The record survives, and the next sync re-adds the entry.
-    assert!(state(&env).contains("status = \"owned\""), "{}", state(&env));
+    assert!(
+        state(&env).contains("status = \"owned\""),
+        "{}",
+        state(&env)
+    );
     env.claude_mode(&[]);
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");

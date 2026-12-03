@@ -302,7 +302,13 @@ fn frozen_and_waiting_remove_an_owned_allow_that_is_no_longer_wanted() {
         (RuleMode::Frozen, RuleOutcome::Frozen),
         (RuleMode::Waiting, RuleOutcome::Waiting),
     ] {
-        let rules = plan(Some(&none), &own, &[(Allow, READ), (Deny, DELETE)], mode, false);
+        let rules = plan(
+            Some(&none),
+            &own,
+            &[(Allow, READ), (Deny, DELETE)],
+            mode,
+            false,
+        );
         expect(
             &rules,
             &[
@@ -312,7 +318,12 @@ fn frozen_and_waiting_remove_an_owned_allow_that_is_no_longer_wanted() {
             ],
         );
         // The removal tightens: it runs before the entry step.
-        assert!(rules.iter().filter(|rule| rule.array == Allow).all(PlannedRule::tightening));
+        assert!(
+            rules
+                .iter()
+                .filter(|rule| rule.array == Allow)
+                .all(PlannedRule::tightening)
+        );
     }
 }
 

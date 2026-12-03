@@ -795,7 +795,12 @@ mod symlinks {
             ..Hooks::default()
         };
         assert_eq!(
-            refusal(apply(&fixture.location(), &add(A, "a"), lock_root(), &hooks)),
+            refusal(apply(
+                &fixture.location(),
+                &add(A, "a"),
+                lock_root(),
+                &hooks
+            )),
             "stale"
         );
         assert_eq!(fs::read_to_string(&first).unwrap(), "{}");
@@ -817,7 +822,12 @@ fn a_concurrent_change_is_refused_as_stale() {
         ..Hooks::default()
     };
     assert_eq!(
-        refusal(apply(&fixture.location(), &add(A, "a"), lock_root(), &hooks)),
+        refusal(apply(
+            &fixture.location(),
+            &add(A, "a"),
+            lock_root(),
+            &hooks
+        )),
         "stale"
     );
     assert_eq!(fixture.text(), "{\"a\": 2}");
@@ -828,7 +838,12 @@ fn a_concurrent_change_is_refused_as_stale() {
     // A file that appears while dalo mcp creates one is stale, too.
     fs::remove_file(&path).unwrap();
     assert_eq!(
-        refusal(apply(&fixture.location(), &add(A, "a"), lock_root(), &hooks)),
+        refusal(apply(
+            &fixture.location(),
+            &add(A, "a"),
+            lock_root(),
+            &hooks
+        )),
         "stale"
     );
     assert_eq!(fixture.text(), "{\"a\": 2}");
@@ -880,7 +895,12 @@ fn a_config_root_that_is_a_file_fails_and_stays_untouched() {
     env.claude_config_dir = Some(OsString::from(&root));
     let location = SettingsLocation::resolve(&env).unwrap();
     assert_eq!(
-        failure(apply(&location, &add(A, "a"), lock_root(), &Hooks::default())),
+        failure(apply(
+            &location,
+            &add(A, "a"),
+            lock_root(),
+            &Hooks::default()
+        )),
         "io-error"
     );
     assert_eq!(failure(read_presence(&location)), "io-error");
@@ -916,7 +936,12 @@ fn a_file_replaced_by_a_dangling_link_during_the_write_is_stale() {
         ..Hooks::default()
     };
     assert_eq!(
-        refusal(apply(&fixture.location(), &add(A, "a"), lock_root(), &hooks)),
+        refusal(apply(
+            &fixture.location(),
+            &add(A, "a"),
+            lock_root(),
+            &hooks
+        )),
         "stale"
     );
     assert!(!missing.exists(), "the dangling target is never created");
@@ -1212,7 +1237,10 @@ fn a_config_root_this_write_created_is_removed_again_while_empty() {
         before_persist: Some(&appear),
         ..Hooks::default()
     };
-    assert_eq!(refusal(apply(&location, &add(A, "a"), lock_root(), &hooks)), "stale");
+    assert_eq!(
+        refusal(apply(&location, &add(A, "a"), lock_root(), &hooks)),
+        "stale"
+    );
     assert_eq!(fs::read_to_string(&file).unwrap(), "{\"a\": 1}");
     assert!(root.is_dir(), "a non-empty root stays");
     // A successful write keeps the root.
@@ -1282,7 +1310,13 @@ fn hook_writer_cannot_interleave_between_permission_cas_and_persist() {
         before_persist: Some(&interleave),
         ..Hooks::default()
     };
-    apply(&fixture.location(), &add(A, "mcp__demo__*"), lock_root(), &hooks).unwrap();
+    apply(
+        &fixture.location(),
+        &add(A, "mcp__demo__*"),
+        lock_root(),
+        &hooks,
+    )
+    .unwrap();
     // The pre-permission plan must fail CAS on retry; replanning preserves
     // both the freshly written rules and the non-MCP model setting.
     assert!(apply_sidecar(&paths, &projection, plan, false).is_err());

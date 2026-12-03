@@ -642,7 +642,10 @@ fn a_failed_codex_verification_removes_a_config_dalo_created() {
         })
         .unwrap();
     assert_eq!(verify_failure(error), Some(true), "{report:?}");
-    assert!(fs::symlink_metadata(&file).is_err(), "the created file is removed");
+    assert!(
+        fs::symlink_metadata(&file).is_err(),
+        "the created file is removed"
+    );
 }
 
 #[cfg(unix)]

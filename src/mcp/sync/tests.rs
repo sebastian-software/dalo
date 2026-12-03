@@ -677,7 +677,10 @@ fn an_update_reports_preserved_keys_that_no_longer_fit() {
     let moved = plan(
         rendered(
             vec![
-                ("url".to_owned(), serde_json::json!("https://other.test/mcp")),
+                (
+                    "url".to_owned(),
+                    serde_json::json!("https://other.test/mcp"),
+                ),
                 ("oauth".to_owned(), serde_json::json!({"client_id": "cid"})),
             ],
             vec![manual],

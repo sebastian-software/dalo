@@ -190,7 +190,10 @@ fn explicit_project_is_rejected_for_mcp() {
         let output = cmd.output().unwrap();
         assert_eq!(output.status.code(), Some(2));
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("user-level client configuration"), "{stderr}");
+        assert!(
+            stderr.contains("user-level client configuration"),
+            "{stderr}"
+        );
     }
     assert!(!project.join(".dalo").exists());
     assert!(!home.path().join(".dalo").exists());
