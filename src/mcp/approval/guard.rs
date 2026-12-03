@@ -26,10 +26,10 @@
 //! is the mode comparison the guard always made
 //! ([`ApprovalPolicy::grants_approve_beyond`]), so approval behavior is
 //! unchanged without these keys. The `approves_every_tool` shortcut
-//! ([`GuardPolicy::skips_guard`]) applies only then, and only to the Codex
+//! (`GuardPolicy::skips_guard`) applies only then, and only to the Codex
 //! side: an earlier hash whose neutral `allow` reaches Claude Code beyond
-//! the new hash is still dropped, while an earlier hash that cannot be
-//! resolved is kept, as before.
+//! the new hash is still dropped, and an earlier hash that cannot be
+//! resolved is always dropped (fail closed: it could carry such an `allow`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -263,8 +263,9 @@ impl GuardPolicy {
     /// Whether approving this policy needs no Codex guard: Codex calls
     /// every tool with `approve` and the policy uses no deny, so no earlier
     /// hash can be broader on Codex. The Claude Code side is still compared
-    /// ([`Self::drop_reason`]); an earlier hash that cannot be resolved is
-    /// then kept ([`super::Approvals::rollback_drops`]).
+    /// ([`Self::drop_reason`]), and an earlier hash that cannot be resolved
+    /// is still dropped ([`super::Approvals::rollback_drops`]).
+    #[cfg(test)]
     #[must_use]
     pub fn skips_guard(&self) -> bool {
         !self.uses_denies && self.modes.approves_every_tool()

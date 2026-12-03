@@ -255,7 +255,7 @@ impl Approvals {
     /// (nothing new is recorded) and when the approval starts from scratch
     /// (no record, or one under another URL). They are checked even when
     /// `approved` grants `approve` to every Codex tool and uses no deny
-    /// ([`GuardPolicy::skips_guard`]): nothing can be broader on Codex
+    /// (`GuardPolicy::skips_guard`): nothing can be broader on Codex
     /// then, but an earlier neutral `allow` can still reach Claude Code
     /// ([`Self::rollback_drops`]).
     #[must_use]
@@ -277,12 +277,13 @@ impl Approvals {
     /// `definition_hash` is approved with the policy `approved`, sorted by
     /// hash. `earlier` holds the policies of the resolved definitions behind
     /// [`Self::guarded_hashes`]; a guarded hash missing from it is dropped as
-    /// [`DropReason::Unresolved`] (fail safe). When `approved` grants
-    /// `approve` to every Codex tool and uses no deny
-    /// ([`GuardPolicy::skips_guard`]), only the Claude Code side can be
+    /// [`DropReason::Unresolved`] (fail closed), whatever `approved` grants:
+    /// a definition the guard cannot read could carry a neutral `allow` for
+    /// Claude Code, so restoring it later needs a fresh review. When
+    /// `approved` grants `approve` to every Codex tool and uses no deny
+    /// (`GuardPolicy::skips_guard`), only the Claude Code side can be
     /// broader: a resolved hash is dropped only when its neutral `allow`
-    /// reaches Claude Code beyond `approved`, and an unresolved one is kept,
-    /// as before the guard compared Claude Code.
+    /// reaches Claude Code beyond `approved`.
     #[must_use]
     pub fn rollback_drops(
         &self,
@@ -296,7 +297,6 @@ impl Approvals {
             .into_iter()
             .filter_map(|hash| {
                 let reason = match earlier.get(&hash) {
-                    None if approved.skips_guard() => return None,
                     None => DropReason::Unresolved,
                     Some(policy) => policy.drop_reason(approved)?,
                 };
@@ -897,13 +897,15 @@ mod tests {
         );
         assert_eq!(approvals.approval(&key).unwrap().hashes, [hash('c')].into());
         assert!(approvals.guarded_hashes(&key, URL, &hash('c')).is_empty());
-        // A policy that approves every tool cannot be narrower than any on
-        // Codex: an unresolved earlier hash is kept.
+        // A policy that approves every Codex tool still drops an unresolved
+        // earlier hash: it could carry a Claude Code `allow` (fail closed).
         let all = policy(Some(Approve), &[("web", Approve)]);
-        assert!(
-            approvals
-                .rollback_drops(&key, URL, &hash('d'), &all, &BTreeMap::new())
-                .is_empty()
+        assert_eq!(
+            approvals.rollback_drops(&key, URL, &hash('d'), &all, &BTreeMap::new()),
+            [DroppedHash {
+                definition_hash: hash('c'),
+                reason: DropReason::Unresolved
+            }]
         );
         // Another URL starts from scratch.
         assert!(
@@ -958,17 +960,20 @@ mod tests {
                 .approved_hashes(&key, "https://h/x.git")
                 .is_empty()
         );
-        // `approve` for every tool and no deny: an unresolved earlier hash
-        // is kept, a resolved one without a Claude Code `allow` too.
+        // `approve` for every tool and no deny: a resolved earlier hash
+        // without a Claude Code `allow` is kept, an unresolved one is
+        // dropped (fail closed).
         let all = GuardPolicy::of(&definition("default_tools_approval_mode = \"approve\"\n"));
         assert_eq!(
             approvals.guarded_hashes(&key, URL, &hash('b')),
             [hash('a')].into()
         );
-        assert!(
-            approvals
-                .rollback_drops(&key, URL, &hash('b'), &all, &BTreeMap::new())
-                .is_empty()
+        assert_eq!(
+            approvals.rollback_drops(&key, URL, &hash('b'), &all, &BTreeMap::new()),
+            [DroppedHash {
+                definition_hash: hash('a'),
+                reason: DropReason::Unresolved
+            }]
         );
         let earlier: BTreeMap<String, GuardPolicy> = [(hash('a'), GuardPolicy::default())].into();
         assert!(
