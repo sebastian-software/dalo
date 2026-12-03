@@ -374,8 +374,14 @@ pub(super) fn dispatch(
     paths.target_environment = Some(env.clone());
     let _parent_lock = crate::mcp::source::inherited::parent_lock(&paths)?;
     // Unsupported persisted schemas must fail before even a store lock is
-    // created, or an add-git operation starts staging a checkout.
-    if !matches!(cli.command, Command::Assistant { .. }) {
+    // created, or an add-git operation starts staging a checkout. The
+    // read-only doctor reports a broken config or state itself, with file and
+    // position, so it skips this gate; a target filter still loads the
+    // registry below.
+    if !matches!(
+        cli.command,
+        Command::Assistant { .. } | Command::Doctor { .. }
+    ) {
         if paths.is_initialized() {
             let registry = Registry::load(&paths)?;
             TargetState::load(&paths, &registry)?;

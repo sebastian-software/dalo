@@ -210,3 +210,43 @@ fn all_from_conflicts_with_a_server_name() {
     }
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn doctor_reports_a_corrupt_config_or_state_with_its_file() {
+    for (file, check) in [("config.toml", "store"), ("state.toml", "state")] {
+        let home = tempfile::tempdir().unwrap();
+        command(home.path())
+            .args(["mcp", "init"])
+            .assert()
+            .success();
+        let path = home.path().join(".dalo/mcp").join(file);
+        fs::write(&path, "schema_version = 2\nbroken = [\n").unwrap();
+        let output = command(home.path())
+            .args(["mcp", "doctor", "--json"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let report: serde_json::Value = serde_json::from_str(&stdout)
+            .unwrap_or_else(|_| panic!("{file}: {stdout} {:?}", output.stderr));
+        let found = report["data"]["checks"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{file}: no doctor report: {report:#}"))
+            .iter()
+            .find(|entry| entry["check"] == check && entry["severity"] == "error")
+            .unwrap_or_else(|| panic!("{file}: {report:#}"))
+            .clone();
+        assert!(
+            found["message"].as_str().unwrap().contains(file),
+            "{file}: {found:#}"
+        );
+        // Mutating commands still stop at the schema gate.
+        command(home.path())
+            .args(["mcp", "select", "server"])
+            .assert()
+            .failure();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "schema_version = 2\nbroken = [\n"
+        );
+    }
+}

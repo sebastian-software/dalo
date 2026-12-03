@@ -241,7 +241,15 @@ impl Registry {
             field: String::new(),
             rule: crate::mcp::rule::Rule::NotUtf8,
         })?;
-        let registry = Self::parse(&text)?;
+        let registry = Self::parse(&text).map_err(|error| {
+            syntax_position(&text, &error).map_or(error, |(line, column)| Error::ConfigCorrupt {
+                path: paths.config.clone(),
+                line,
+                column,
+                field: String::new(),
+                rule: crate::mcp::rule::Rule::TomlSyntax,
+            })
+        })?;
         if let Some(target) = &paths.target
             && registry.targets.get(&target.id) != Some(target)
         {
@@ -378,6 +386,23 @@ pub struct TargetState {
     states: BTreeMap<String, State>,
 }
 
+/// The 1-based position of a TOML syntax error behind a generic
+/// `target-store-corrupt` refusal, so the persisted file can name the place to
+/// fix. Structural refusals of valid TOML keep their target code.
+fn syntax_position(text: &str, error: &Error) -> Option<(usize, usize)> {
+    if !matches!(
+        error,
+        Error::TargetInvalid {
+            code: "target-store-corrupt"
+        }
+    ) {
+        return None;
+    }
+    let syntax = toml_edit::Document::parse(text).err()?;
+    let offset = syntax.span().map_or(0, |span| span.start);
+    Some(spanned::line_column(text, offset))
+}
+
 impl TargetState {
     /// Validate every record, even records outside the command filter.
     pub fn load(paths: &StorePaths, registry: &Registry) -> Result<Self> {
@@ -394,7 +419,14 @@ impl TargetState {
             }
             Err(e) => return Err(Error::io("read", &paths.state, &e)),
         };
-        Self::parse(&text, paths, registry)
+        Self::parse(&text, paths, registry).map_err(|error| {
+            syntax_position(&text, &error).map_or(error, |(line, column)| Error::StateCorrupt {
+                path: paths.state.clone(),
+                line,
+                column,
+                field: String::new(),
+            })
+        })
     }
 
     /// Parses `state.toml` text exactly as [`TargetState::load`] does; `save`
