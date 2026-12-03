@@ -130,7 +130,23 @@ fn discovery_selection_snapshot_and_source_loss() {
     let value: serde_json::Value = serde_json::from_slice(&before).unwrap();
     assert!(value["identity"]["subpath"] == "team");
     assert!(value["commit"].as_str().unwrap().len() >= 40);
-    assert!(value["blobs"]["demo.toml"].is_array());
+    assert!(value.get("blobs").is_none());
+    assert_eq!(value["files"][0]["file"], "servers/demo.toml");
+    assert_eq!(value["files"][0]["key"], "demo");
+    assert!(value["files"][0]["hash"].as_str().is_some());
+    let provenance = || {
+        sources(root)["data"]["sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|source| source["id"] == id)
+            .unwrap()["provenance"]
+            .clone()
+    };
+    let current = provenance();
+    assert_eq!(current["commit"], value["commit"]);
+    assert!(current["stale_snapshot"].is_null());
+    assert!(current["unavailable_reason"].is_null());
     fs::write(
         root.join(".dalo/sources/team/checkout/team/servers/demo.toml"),
         "dirty",
@@ -141,6 +157,15 @@ fn discovery_selection_snapshot_and_source_loss() {
         .assert()
         .failure();
     assert_eq!(fs::read(&snapshot).unwrap(), before);
+    let stale = provenance();
+    assert!(stale["commit"].is_null());
+    assert!(
+        stale["unavailable_reason"]
+            .as_str()
+            .unwrap()
+            .contains("dirty")
+    );
+    assert_eq!(stale["stale_snapshot"], value);
     commit(&root.join(".dalo/sources/team/checkout"));
     cli(root)
         .args(["mcp", "source", "refresh", &id])
@@ -158,6 +183,24 @@ fn discovery_selection_snapshot_and_source_loss() {
         .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("hold"), "{text}");
+
+    // Older snapshots stored the raw definitions alongside the same metadata.
+    // They remain usable for diagnostics, without exposing those blobs.
+    let mut legacy = value.clone();
+    legacy["blobs"] = serde_json::json!({
+        "demo.toml": fs::read(root.join("repo/team/servers/demo.toml")).unwrap()
+    });
+    let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+    fs::write(&snapshot, &legacy_bytes).unwrap();
+    // A committed invalid definition is still inspectable; make the source
+    // unavailable again so the CLI reads the legacy diagnostic snapshot.
+    fs::write(
+        root.join(".dalo/sources/team/checkout/team/servers/demo.toml"),
+        "dirty again",
+    )
+    .unwrap();
+    assert_eq!(provenance()["stale_snapshot"], value);
+    assert_eq!(fs::read(&snapshot).unwrap(), legacy_bytes);
 }
 #[test]
 fn explicit_collision_and_parent_lock_contention() {

@@ -276,34 +276,20 @@ pub fn validate(paths: &StorePaths, spec: &SourceSpec, config: &Config) -> Resul
 pub fn publish(paths: &StorePaths, spec: &SourceSpec) -> Result<()> {
     let config = paths.load_config()?;
     let (snapshot, commit, identity) = validated_snapshot(paths, spec, &config)?;
-    let git = Git::locate(&Environment::from_process())?;
-    let pin = crate::mcp::git::CommitId::parse(&commit).ok_or_else(|| invalid("invalid commit"))?;
-    let tree = if identity.subpath.is_empty() {
-        "servers".to_owned()
-    } else {
-        format!("{}/servers", identity.subpath)
-    };
-    let mut blobs = std::collections::BTreeMap::new();
-    if !snapshot.files.is_empty() {
-        for entry in git.ls_tree(&identity.checkout.join(".git"), &pin, &tree)? {
-            if entry.kind == "blob"
-                && matches!(entry.mode.as_str(), "100644" | "100755")
-                && entry.size.is_some_and(|s| s <= MAX_DEFINITION_BYTES)
-                && let Some(bytes) = git.read_blob(
-                    &identity.checkout.join(".git"),
-                    &entry.oid,
-                    MAX_DEFINITION_BYTES as usize,
-                )?
-            {
-                blobs.insert(String::from_utf8_lossy(&entry.name).into_owned(), bytes);
-            }
-        }
-    }
-    let files: Vec<_> = snapshot.files.iter().map(|f| serde_json::json!({"file": f.file, "key": f.key, "hash": f.outcome.as_ref().ok().map(|d| d.definition_hash())})).collect();
-    let bytes = serde_json::to_vec(
-        &serde_json::json!({"identity":identity,"commit":commit,"files":files,"blobs":blobs}),
-    )
-    .map_err(|_| invalid("snapshot encoding"))?;
+    let files: Vec<_> = snapshot
+        .files
+        .iter()
+        .map(|file| {
+            serde_json::json!({
+                "file": file.file,
+                "key": file.key,
+                "hash": file.outcome.as_ref().ok().map(|definition| definition.definition_hash()),
+            })
+        })
+        .collect();
+    let bytes =
+        serde_json::to_vec(&serde_json::json!({"identity":identity,"commit":commit,"files":files}))
+            .map_err(|_| invalid("snapshot encoding"))?;
     remember(paths, &config)?;
     let root = paths.git_source(&spec.id);
     super::git_source::ensure_sources_dir(paths)?;
@@ -391,19 +377,29 @@ pub fn history_location(paths: &StorePaths, id: &str, server: &str) -> Option<(P
 pub fn provenance(spec: &SourceSpec) -> Option<serde_json::Value> {
     let r = registration(spec)?;
     let current = inspect(spec);
-    let snapshot = r
-        .parent
-        .join("mcp/sources")
-        .join(&spec.id)
-        .join("inherited.json");
-    let mut last = crate::mcp::store::read_regular_capped(&snapshot, 96 * 1024 * 1024)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
-    if let Some(value) = last.as_mut().and_then(serde_json::Value::as_object_mut) {
-        value.remove("blobs");
-    }
+    let last = if current.is_err() {
+        #[derive(Deserialize, Serialize)]
+        struct DiagnosticSnapshot {
+            // Legacy snapshots contain raw blobs; skip them during parsing,
+            // before they can allocate a JSON value for each byte.
+            #[serde(rename = "blobs", skip_serializing)]
+            _blobs: Option<serde::de::IgnoredAny>,
+            #[serde(flatten)]
+            metadata: std::collections::BTreeMap<String, serde_json::Value>,
+        }
+        let snapshot = r
+            .parent
+            .join("mcp/sources")
+            .join(&spec.id)
+            .join("inherited.json");
+        crate::mcp::store::read_regular_capped(&snapshot, 96 * 1024 * 1024)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<DiagnosticSnapshot>(&b).ok())
+    } else {
+        None
+    };
     Some(
-        serde_json::json!({"kind":"dalo-team", "parent_store":r.parent, "registration":r.registration, "url":r.url, "subpath":r.subpath, "commit":current.as_ref().ok().map(|(_,c,_)|c), "unavailable_reason":current.as_ref().err().map(|e|e.to_string()), "stale_snapshot": if current.is_err() { last } else { None }}),
+        serde_json::json!({"kind":"dalo-team", "parent_store":r.parent, "registration":r.registration, "url":r.url, "subpath":r.subpath, "commit":current.as_ref().ok().map(|(_,c,_)|c), "unavailable_reason":current.as_ref().err().map(|e|e.to_string()), "stale_snapshot": last}),
     )
 }
 
