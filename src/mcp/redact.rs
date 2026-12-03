@@ -90,7 +90,8 @@ pub fn safe_key(name: &str) -> Cow<'_, str> {
 pub struct UrlView {
     /// The scheme, lower-cased.
     pub scheme: String,
-    /// The host; [`REDACTED_KEY`] when it does not look like a host name.
+    /// The host, lower-cased, with non-ASCII characters escaped as
+    /// `\u{...}`; never hidden.
     pub host: String,
     /// The port, when one is written.
     pub port: Option<u16>,
@@ -129,23 +130,30 @@ pub fn url_view(url: &str) -> Option<UrlView> {
         hidden.push("fragment");
     }
     let port = shape.port.and_then(|port| port.parse::<u16>().ok());
-    let host_shaped = !shape.host.is_empty()
-        && shape.host.len() <= 253
-        && shape
-            .host
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':'));
-    let host = if host_shaped && secret_value_heuristic(shape.host).is_none() {
-        shape.host.to_ascii_lowercase()
-    } else {
-        REDACTED_KEY.to_owned()
-    };
     Some(UrlView {
         scheme: shape.scheme.to_ascii_lowercase(),
-        host,
+        host: visible_host(shape.host),
         port,
         hidden,
     })
+}
+
+/// A URL host as shown: never hidden, because the host is where requests
+/// and credentials go and an approval must not be given blind. ASCII is
+/// lower-cased; every non-ASCII character is escaped as `\u{...}`, so a
+/// homograph (`аpple.test` with a Cyrillic `а`) or a hidden format character
+/// cannot pass for another host. The URL parser already rejects whitespace
+/// and control characters.
+fn visible_host(host: &str) -> String {
+    let mut shown = String::with_capacity(host.len());
+    for c in host.chars() {
+        if c.is_ascii() {
+            shown.push(c.to_ascii_lowercase());
+        } else {
+            shown.extend(c.escape_unicode());
+        }
+    }
+    shown
 }
 
 /// The visible parts of a URL, or a fully hidden one when the value is not
@@ -860,8 +868,17 @@ mod tests {
         let v6 = url_view("http://[::1]:3000/mcp").unwrap();
         assert_eq!(v6.port, Some(3000));
         assert_eq!(url_view("not a url"), None);
+        // The host is never hidden: it is where the credentials go.
         let odd = url_view("https://ghp_abcdefghijklmnopqrstuvwxyz0123456789.test/").unwrap();
-        assert_eq!(odd.host, REDACTED_KEY);
+        assert_eq!(odd.host, "ghp_abcdefghijklmnopqrstuvwxyz0123456789.test");
+        let random = url_view("https://q7Zx9Kp2Lm4Rt8Vw1Yb6Nc3Hd5Fg0Js.example/mcp").unwrap();
+        assert_eq!(random.host, "q7zx9kp2lm4rt8vw1yb6nc3hd5fg0js.example");
+        // A homograph (Cyrillic `а`) and a right-to-left override are
+        // escaped, so they cannot pass for an ASCII host.
+        let homograph = url_view("https://\u{430}pple.test/mcp").unwrap();
+        assert_eq!(homograph.origin(), "https://\\u{430}pple.test");
+        let bidi = url_view("https://a\u{202e}tset.evil/").unwrap();
+        assert_eq!(bidi.host, "a\\u{202e}tset.evil");
     }
 
     #[test]
