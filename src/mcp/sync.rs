@@ -562,10 +562,11 @@ fn plan_desired(
     // Preserved keys that no longer fit the rendering are removed by an
     // Update, so they never satisfy a manual-step gap.
     let dropped = actual.map_or_else(Vec::new, |actual| {
-        adapter.dropped_preserved(rendered, &actual.preserved)
+        adapter.dropped_preserved(rendered, actual)
     });
     let kept = |key: &str| {
-        actual.is_some_and(|actual| actual.preserved.contains(key)) && !dropped.contains(&key)
+        actual.is_some_and(|actual| actual.preserved.contains(key))
+            && !dropped.iter().any(|(name, _)| *name == key)
     };
     let mut gaps: Vec<Gap> = rendered
         .gaps
@@ -630,10 +631,10 @@ fn plan_desired(
         }
     };
     if entry.write == Some(WriteKind::Update) {
-        gaps.extend(dropped.iter().map(|key| Gap {
+        gaps.extend(dropped.iter().map(|(key, why)| Gap {
             field: (*key).to_owned(),
             severity: GapSeverity::Note,
-            reason: format!("{key} removed: no longer used by this definition"),
+            reason: format!("{key} removed: {why}"),
             unless_present: None,
         }));
     }

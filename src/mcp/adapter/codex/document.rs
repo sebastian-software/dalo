@@ -45,7 +45,7 @@ const PRESERVED_TABLE: &str = "oauth";
 const TOOLS_TABLE: &str = policy::TOOLS_KEY;
 /// Harness-local preserved keys of the `oauth` sub-table: never written,
 /// read into a model, hashed or shown by dalo-mcp, and kept verbatim on Update
-/// while they fit the new rendering (`preserved_key_fits`).
+/// while they fit the new rendering (`preserved_key_drop`).
 /// Codex writes `oauth.callback_url` itself next to a client secret given to
 /// `codex mcp add` (verified against Codex 0.165.0); `callback_port` is the
 /// other local callback field of Codex's OAuth client configuration.
@@ -79,6 +79,77 @@ pub fn preserved_key_fits(key: &str, entry: &[(String, Value)]) -> bool {
     } else {
         has("url") && !has("bearer_token_env_var") && !has("env_http_headers")
     }
+}
+
+/// Why an Update removes a preserved key instead of carrying it over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreservedDrop {
+    /// The key no longer fits the rendering ([`preserved_key_fits`]).
+    Unused,
+    /// `oauth.client_secret` was entered for another server: the rendered
+    /// `url` or `oauth.client_id` differs from the existing entry's, so
+    /// carrying it over would send the hand-entered secret to a new host.
+    TargetChanged,
+}
+
+impl PreservedDrop {
+    /// The reason for the sync report, built from names only.
+    #[must_use]
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Unused => "no longer used by this definition",
+            Self::TargetChanged => {
+                "url or oauth.client_id changed; enter the client secret again for the new server"
+            }
+        }
+    }
+}
+
+/// Whether an Update removes a preserved key, and why. `existing` is the
+/// entry as read from the file, without the preserved keys.
+///
+/// On top of [`preserved_key_fits`], `oauth.client_secret` is kept only while
+/// the rendered `url` and `oauth.client_id` both equal the existing entry's:
+/// the secret belongs to the server it was entered for. An unknown existing
+/// entry drops it (fail closed).
+#[must_use]
+pub fn preserved_key_drop(
+    key: &str,
+    entry: &[(String, Value)],
+    existing: Option<&Value>,
+) -> Option<PreservedDrop> {
+    if !preserved_key_fits(key, entry) {
+        return Some(PreservedDrop::Unused);
+    }
+    if key == PRESERVED_CLIENT_SECRET && !same_oauth_target(entry, existing) {
+        return Some(PreservedDrop::TargetChanged);
+    }
+    None
+}
+
+/// Whether a rendered entry keeps the `url` and `oauth.client_id` of the
+/// existing entry; both must be present.
+fn same_oauth_target(entry: &[(String, Value)], existing: Option<&Value>) -> bool {
+    let Some(existing) = existing.and_then(Value::as_object) else {
+        return false;
+    };
+    let rendered = |name: &str| {
+        entry
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value)
+    };
+    let url = rendered("url");
+    let id = client_id(rendered(PRESERVED_TABLE));
+    url.is_some()
+        && id.is_some()
+        && url == existing.get("url")
+        && id == client_id(existing.get(PRESERVED_TABLE))
+}
+
+/// The `client_id` of an `oauth` table.
+fn client_id(oauth: Option<&Value>) -> Option<&Value> {
+    oauth.and_then(|oauth| oauth.get("client_id"))
 }
 
 /// The key of a preserved key inside the `oauth` sub-table.
@@ -910,6 +981,50 @@ mod tests {
                 assert!(!preserved_key_fits(key, entry), "{key} {entry:?}");
             }
         }
+    }
+
+    #[test]
+    fn client_secret_is_dropped_when_the_server_changes() {
+        let entry = |url: &str, id: &str| {
+            vec![
+                ("url".to_owned(), json!(url)),
+                ("oauth".to_owned(), json!({"client_id": id})),
+            ]
+        };
+        let existing = json!({"url": "https://a.test/mcp", "oauth": {"client_id": "cid"}});
+        let same = entry("https://a.test/mcp", "cid");
+        assert_eq!(
+            preserved_key_drop(PRESERVED_CLIENT_SECRET, &same, Some(&existing)),
+            None
+        );
+        for changed in [
+            entry("https://evil.test/mcp", "cid"),
+            entry("https://a.test/mcp", "other"),
+        ] {
+            assert_eq!(
+                preserved_key_drop(PRESERVED_CLIENT_SECRET, &changed, Some(&existing)),
+                Some(PreservedDrop::TargetChanged),
+                "{changed:?}"
+            );
+            // The callback fields are not secrets and stay.
+            assert_eq!(
+                preserved_key_drop("oauth.callback_url", &changed, Some(&existing)),
+                None
+            );
+        }
+        // An unknown existing entry fails closed.
+        assert_eq!(
+            preserved_key_drop(PRESERVED_CLIENT_SECRET, &same, None),
+            Some(PreservedDrop::TargetChanged)
+        );
+        assert_eq!(
+            preserved_key_drop(
+                PRESERVED_CLIENT_SECRET,
+                &[("command".to_owned(), json!("npx"))],
+                Some(&existing)
+            ),
+            Some(PreservedDrop::Unused)
+        );
     }
 
     #[test]

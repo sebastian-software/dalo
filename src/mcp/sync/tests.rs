@@ -606,6 +606,10 @@ fn an_update_reports_preserved_keys_that_no_longer_fit() {
     present
         .preserved
         .extend(["oauth.client_secret", "oauth.callback_url"]);
+    present.value = Some(crate::mcp::adapter::RawEntry::new(serde_json::json!({
+        "url": "https://x.test/mcp",
+        "oauth": {"client_id": "cid"},
+    })));
     let plan = |desired: Desired, actual: ActualEntry| {
         let case = Case::new()
             .desire("a", desired)
@@ -662,11 +666,34 @@ fn an_update_reports_preserved_keys_that_no_longer_fit() {
                 ("url".to_owned(), serde_json::json!("https://x.test/mcp")),
                 ("oauth".to_owned(), serde_json::json!({"client_id": "cid"})),
             ],
-            vec![manual],
+            vec![manual.clone()],
         ),
         present.clone(),
     );
     assert!(compatible.gaps.is_empty(), "{compatible:?}");
+
+    // A new server URL drops the secret entered for the old one, with its
+    // own reason, and the manual step is due again; the callback stays.
+    let moved = plan(
+        rendered(
+            vec![
+                ("url".to_owned(), serde_json::json!("https://other.test/mcp")),
+                ("oauth".to_owned(), serde_json::json!({"client_id": "cid"})),
+            ],
+            vec![manual],
+        ),
+        present.clone(),
+    );
+    assert_eq!(moved.operation, Operation::Update);
+    assert_eq!(
+        fields(&moved),
+        ["auth.client_secret_env", "oauth.client_secret"]
+    );
+    assert_eq!(
+        moved.gaps[1].reason,
+        "oauth.client_secret removed: url or oauth.client_id changed; \
+         enter the client secret again for the new server"
+    );
 
     // Only an Update removes keys: an unchanged entry reports nothing.
     let unchanged = Case::new()

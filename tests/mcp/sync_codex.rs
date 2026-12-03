@@ -628,7 +628,7 @@ fn an_update_removes_preserved_keys_that_no_longer_fit() {
             "name = \"x\"\n[transport]\ntype = \"http\"\nurl = \"https://x.example/mcp\"\n{auth}"
         )
     };
-    let cases: [(&str, String, &[&str]); 5] = [
+    let cases: [(&str, String, &[&str]); 6] = [
         (
             "stdio",
             "name = \"x\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\n".to_owned(),
@@ -666,6 +666,13 @@ fn an_update_removes_preserved_keys_that_no_longer_fit() {
             http("[auth]\ntype = \"oauth\"\nclient_id = \"cid\"\nscopes = [\"read\"]\n"),
             &[],
         ),
+        // The secret was entered for another server: never sent to the new
+        // URL; the callback fields stay.
+        (
+            "moved",
+            OAUTH.replace("https://x.example/mcp", "https://other.example/mcp"),
+            &["oauth.client_secret"],
+        ),
     ];
     for (case, definition, dropped) in cases {
         let env = setup();
@@ -697,10 +704,12 @@ fn an_update_removes_preserved_keys_that_no_longer_fit() {
             .map(|gap| {
                 assert_eq!(gap["severity"], "note", "{case}");
                 let field = gap["field"].as_str().unwrap().to_owned();
-                assert_eq!(
-                    gap["reason"],
-                    format!("{field} removed: no longer used by this definition")
-                );
+                let why = if case == "moved" {
+                    "url or oauth.client_id changed; enter the client secret again for the new server"
+                } else {
+                    "no longer used by this definition"
+                };
+                assert_eq!(gap["reason"], format!("{field} removed: {why}"), "{case}");
                 field
             })
             .collect();

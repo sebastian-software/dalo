@@ -538,14 +538,15 @@ pub trait Adapter: Sync {
     ///
     /// The harness's configuration errors.
     fn read(&self, location: &Location) -> Result<HarnessRead>;
-    /// The harness-local preserved keys among `present` that no longer fit
-    /// `rendered`: an Update removes them instead of carrying them over, and
-    /// the sync engine reports each as a `note` gap. Names only.
+    /// The harness-local preserved keys of `actual` that no longer fit
+    /// `rendered`, each with a reason: an Update removes them instead of
+    /// carrying them over, and the sync engine reports each as a `note` gap.
+    /// Names only.
     fn dropped_preserved(
         &self,
         _rendered: &Rendered,
-        _present: &BTreeSet<&'static str>,
-    ) -> Vec<&'static str> {
+        _actual: &ActualEntry,
+    ) -> Vec<(&'static str, &'static str)> {
         Vec::new()
     }
     /// Renders a resolved definition into a native entry. Gaps for foreign

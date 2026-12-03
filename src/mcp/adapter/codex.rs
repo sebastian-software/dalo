@@ -15,8 +15,10 @@
 //!   it and keeps it on Update. A missing one is a manual step (`note` gap).
 //!   `oauth.callback_url` and `oauth.callback_port` are preserved the same
 //!   way. An Update keeps a preserved key only while it fits the new
-//!   rendering (`document::preserved_key_fits`); otherwise it is removed and
-//!   reported as a `note` gap naming the key.
+//!   rendering (`document::preserved_key_fits`) and, for the client secret,
+//!   while the entry's `url` and `oauth.client_id` stay the same
+//!   (`document::preserved_key_drop`); otherwise it is removed and reported
+//!   as a `note` gap naming the key.
 //! - The allowed `harness.codex` keys are copied in, except default values
 //!   (`enabled = true`, `required = false`, `disabled_tools = []`): Codex
 //!   drops them when it re-saves its file, so dalo mcp never writes them.
@@ -35,7 +37,7 @@ mod import;
 pub mod ownership;
 pub mod policy;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -588,12 +590,16 @@ impl Adapter for CodexAdapter {
     fn dropped_preserved(
         &self,
         rendered: &Rendered,
-        present: &BTreeSet<&'static str>,
-    ) -> Vec<&'static str> {
-        present
+        actual: &ActualEntry,
+    ) -> Vec<(&'static str, &'static str)> {
+        let existing = actual.value.as_ref().map(RawEntry::value);
+        actual
+            .preserved
             .iter()
-            .copied()
-            .filter(|key| !document::preserved_key_fits(key, &rendered.entry))
+            .filter_map(|key| {
+                document::preserved_key_drop(key, &rendered.entry, existing)
+                    .map(|why| (*key, why.reason()))
+            })
             .collect()
     }
 
@@ -660,9 +666,13 @@ impl Adapter for CodexAdapter {
                     // Only preserved keys that still fit the new rendering
                     // are carried over; `dropped_preserved` reports the rest.
                     let preserved = if kind == WriteKind::Update {
+                        let existing = parsed.entries.get(&op.name).map(|entry| entry.value.value());
                         document::preserved_values(&original, &op.name)
                             .into_iter()
-                            .filter(|(key, _)| document::preserved_key_fits(key, &rendered.entry))
+                            .filter(|(key, _)| {
+                                document::preserved_key_drop(key, &rendered.entry, existing)
+                                    .is_none()
+                            })
                             .collect()
                     } else {
                         Vec::new()
