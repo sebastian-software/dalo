@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use crate::common::state;
 use crate::common::{TestEnv, snapshot, stdio};
 use serde_json::{Value, json};
 
@@ -58,10 +59,6 @@ fn entry<'a>(value: &'a Value, harness: &str, name: &str) -> &'a Value {
 fn claude_servers(env: &TestEnv) -> Value {
     let text = fs::read_to_string(env.claude_config()).unwrap_or_else(|_| "{}".to_owned());
     serde_json::from_str::<Value>(&text).unwrap()["mcpServers"].clone()
-}
-
-fn state(env: &TestEnv) -> String {
-    fs::read_to_string(env.default_store().join("state.toml")).unwrap_or_default()
 }
 
 fn config(env: &TestEnv) -> String {

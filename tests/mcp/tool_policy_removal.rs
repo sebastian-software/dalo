@@ -1,17 +1,18 @@
 //! CLI regression coverage for Dalo MCP.
 //! Internal hook tests and obsolete V1 compatibility are outside this CLI suite.
 
+use crate::common::claude::{
+    TOOLS, definition, entry, notice, opted_in, row, rules, select, servers, setup,
+};
 use crate::common::{self, TestEnv, stdio};
+use crate::common::{settings, state};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::PathBuf;
 const READ: &str = "mcp__gh__read";
 
 const WRITE: &str = "mcp__gh__write";
 
 const DELETE: &str = "mcp__gh__delete";
-
-const TOOLS: &str = "read = \"allow\"\nwrite = \"ask\"\ndelete = \"deny\"\n";
 
 const INHERITED: &str = "removed permission rules fall back to Claude Code's own prompting";
 
@@ -21,32 +22,6 @@ const SEEDED: &str = r#"{
 }
 "#;
 
-fn setup() -> TestEnv {
-    let env = TestEnv::new();
-    let bin = env.fake_claude_dir();
-    let env = env.with_path(&[bin]);
-    env.init();
-    env
-}
-
-fn definition(name: &str, tools: &str) -> String {
-    format!(
-        "{}[tool_policy.tools]\n{tools}",
-        stdio(name, "/usr/local/bin/gh-mcp")
-    )
-}
-
-fn select(env: &TestEnv, name: &str) {
-    env.cmd()
-        .args(["select", name, "--harness", "claude"])
-        .assert()
-        .success();
-}
-
-fn settings(env: &TestEnv) -> PathBuf {
-    env.claude_dir().join("settings.json")
-}
-
 fn settings_text(env: &TestEnv) -> String {
     fs::read_to_string(settings(env)).expect("settings.json")
 }
@@ -55,20 +30,8 @@ fn settings_json(env: &TestEnv) -> Value {
     serde_json::from_str(&settings_text(env)).unwrap()
 }
 
-fn state(env: &TestEnv) -> String {
-    fs::read_to_string(env.default_store().join("state.toml")).unwrap_or_default()
-}
-
 fn rule_records(env: &TestEnv) -> usize {
     state(env).matches("kind = \"permission-rule\"").count()
-}
-
-fn servers(env: &TestEnv) -> serde_json::Map<String, Value> {
-    fs::read_to_string(env.claude_config())
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| value["mcpServers"].as_object().cloned())
-        .unwrap_or_default()
 }
 
 /// Runs a command with `--json`; no canary of the settings file reaches
@@ -84,58 +47,6 @@ fn sync_json(env: &TestEnv, args: &[&str]) -> (i32, Value) {
     let mut all = vec!["sync"];
     all.extend_from_slice(args);
     run(env, &all)
-}
-
-/// The Claude Code harness of a sync document (`data` of the envelope, or
-/// the `sync` document of `uninstall`).
-fn claude(value: &Value) -> &Value {
-    let harnesses = value
-        .get("data")
-        .map_or(&value["harnesses"], |data| &data["harnesses"]);
-    harnesses
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|harness| harness["harness"] == "claude")
-        .unwrap_or_else(|| panic!("no claude harness in {value:#}"))
-}
-
-fn entry<'a>(value: &'a Value, name: &str) -> &'a Value {
-    claude(value)["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["name"] == name)
-        .unwrap_or_else(|| panic!("no entry `{name}` in {value:#}"))
-}
-
-/// `(array, rule, change, outcome)` of every rule of an entry.
-fn rules(value: &Value, name: &str) -> Vec<(String, String, String, String)> {
-    entry(value, name)["permission_rule_changes"]["rules"]
-        .as_array()
-        .unwrap_or_else(|| panic!("no rules for `{name}` in {value:#}"))
-        .iter()
-        .map(|rule| {
-            let text = |key: &str| rule[key].as_str().unwrap_or("").to_owned();
-            (text("array"), text("rule"), text("change"), text("outcome"))
-        })
-        .collect()
-}
-
-fn row(array: &str, rule: &str, change: &str, outcome: &str) -> (String, String, String, String) {
-    (
-        array.to_owned(),
-        rule.to_owned(),
-        change.to_owned(),
-        outcome.to_owned(),
-    )
-}
-
-fn notice(value: &Value, name: &str) -> String {
-    entry(value, name)["notice"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned()
 }
 
 /// Writes [`SEEDED`] and syncs: the `allow` is a rule-level collision (left
@@ -189,13 +100,6 @@ fn assert_only_owned_removed(env: &TestEnv) {
         })
     );
     assert_eq!(rule_records(env), 0, "{}", state(env));
-}
-
-fn opted_in() -> TestEnv {
-    let env = setup();
-    env.write_local("gh", &definition("gh", TOOLS));
-    select(&env, "gh");
-    env
 }
 
 #[test]

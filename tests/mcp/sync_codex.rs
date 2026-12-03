@@ -1,6 +1,7 @@
 //! CLI regression coverage for Dalo MCP.
 //! Internal hook tests and obsolete V1 compatibility are outside this CLI suite.
 
+use crate::common::state;
 use crate::common::{TestEnv, snapshot};
 use serde_json::{Value, json};
 use std::fs;
@@ -34,10 +35,6 @@ fn write_config(env: &TestEnv, text: &str) {
 
 fn config(env: &TestEnv) -> String {
     fs::read_to_string(env.codex_config()).unwrap()
-}
-
-fn state(env: &TestEnv) -> String {
-    fs::read_to_string(env.default_store().join("state.toml")).unwrap_or_default()
 }
 
 fn select(env: &TestEnv, name: &str) {

@@ -7,8 +7,8 @@
 use super::common;
 
 use std::fs;
-use std::path::PathBuf;
 
+use crate::common::{ok, store};
 use common::{Remote, TestEnv, snapshot};
 use serde_json::Value;
 
@@ -44,16 +44,6 @@ fn setup() -> (TestEnv, Remote) {
         ok(&env, &["select", name, "--harness", "codex"]);
     }
     (env, remote)
-}
-
-fn store(env: &TestEnv) -> PathBuf {
-    env.default_store()
-}
-
-fn ok(env: &TestEnv, args: &[&str]) -> Value {
-    let (code, value, err) = env.json(args);
-    assert_eq!(code, 0, "{args:?}: {value:#}\n{err}");
-    value
 }
 
 fn hash_of(env: &TestEnv, name: &str) -> String {

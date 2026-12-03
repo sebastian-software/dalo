@@ -29,8 +29,10 @@ use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
 use assert_cmd::cargo::cargo_bin_cmd;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
+
+pub mod claude;
 
 /// The marker file in the temporary root; the fake `claude` runs only when
 /// its `HOME` is a child of a directory that holds it.
@@ -775,4 +777,59 @@ pub fn age(path: &Path) {
         .expect("open to age")
         .set_modified(old)
         .expect("set modification time");
+}
+
+pub fn state(env: &TestEnv) -> String {
+    fs::read_to_string(env.default_store().join("state.toml")).unwrap_or_default()
+}
+
+pub fn store(env: &TestEnv) -> PathBuf {
+    env.default_store()
+}
+
+pub fn error_code(value: &Value) -> &str {
+    value["error"]["code"].as_str().unwrap_or_default()
+}
+
+pub fn ok(env: &TestEnv, args: &[&str]) -> Value {
+    let (code, value, err) = env.json(args);
+    assert_eq!(code, 0, "{args:?}: {value:#}\n{err}");
+    value
+}
+
+pub fn settings(env: &TestEnv) -> PathBuf {
+    env.claude_dir().join("settings.json")
+}
+
+pub fn toml_to_json(item: &toml_edit::Item) -> Value {
+    fn value(item: &toml_edit::Value) -> Value {
+        match item {
+            toml_edit::Value::String(text) => json!(text.value()),
+            toml_edit::Value::Integer(number) => json!(number.value()),
+            toml_edit::Value::Float(number) => json!(number.value()),
+            toml_edit::Value::Boolean(flag) => json!(flag.value()),
+            toml_edit::Value::Datetime(time) => json!(time.value().to_string()),
+            toml_edit::Value::Array(items) => Value::Array(items.iter().map(value).collect()),
+            toml_edit::Value::InlineTable(table) => Value::Object(
+                table
+                    .iter()
+                    .map(|(key, inner)| (key.to_owned(), value(inner)))
+                    .collect(),
+            ),
+        }
+    }
+    match item {
+        toml_edit::Item::Value(inner) => value(inner),
+        toml_edit::Item::Table(table) => Value::Object(
+            table
+                .iter()
+                .map(|(key, item)| (key.to_owned(), toml_to_json(item)))
+                .collect(),
+        ),
+        toml_edit::Item::ArrayOfTables(_) | toml_edit::Item::None => Value::Null,
+    }
+}
+
+pub fn codex_config(env: &TestEnv) -> String {
+    fs::read_to_string(env.codex_config()).unwrap()
 }

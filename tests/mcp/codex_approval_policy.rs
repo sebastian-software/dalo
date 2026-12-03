@@ -12,6 +12,7 @@ use super::common;
 
 use std::fs;
 
+use crate::common::toml_to_json;
 use common::TestEnv;
 use serde_json::{Value, json};
 
@@ -145,35 +146,6 @@ fn codex_entry(env: &TestEnv, name: &str) -> Value {
     let value: toml_edit::DocumentMut = text.parse().unwrap();
     let json = toml_to_json(value.as_item());
     json["mcp_servers"][name].clone()
-}
-
-fn toml_to_json(item: &toml_edit::Item) -> Value {
-    fn value(item: &toml_edit::Value) -> Value {
-        match item {
-            toml_edit::Value::String(text) => json!(text.value()),
-            toml_edit::Value::Integer(number) => json!(number.value()),
-            toml_edit::Value::Float(number) => json!(number.value()),
-            toml_edit::Value::Boolean(flag) => json!(flag.value()),
-            toml_edit::Value::Datetime(time) => json!(time.value().to_string()),
-            toml_edit::Value::Array(items) => Value::Array(items.iter().map(value).collect()),
-            toml_edit::Value::InlineTable(table) => Value::Object(
-                table
-                    .iter()
-                    .map(|(key, inner)| (key.to_owned(), value(inner)))
-                    .collect(),
-            ),
-        }
-    }
-    match item {
-        toml_edit::Item::Value(inner) => value(inner),
-        toml_edit::Item::Table(table) => Value::Object(
-            table
-                .iter()
-                .map(|(key, item)| (key.to_owned(), toml_to_json(item)))
-                .collect(),
-        ),
-        toml_edit::Item::ArrayOfTables(_) | toml_edit::Item::None => Value::Null,
-    }
 }
 
 fn sync_operations(env: &TestEnv) -> Vec<(String, String, String)> {

@@ -8,6 +8,7 @@ use super::common;
 use std::fs;
 use std::path::PathBuf;
 
+use crate::common::{error_code, store};
 use common::{Remote, TestEnv, snapshot, stdio};
 use serde_json::Value;
 
@@ -19,14 +20,6 @@ fn setup() -> (TestEnv, Remote) {
     remote.write("servers/github.toml", stdio("github", "npx"));
     remote.commit("first");
     (env, remote)
-}
-
-fn store(env: &TestEnv) -> PathBuf {
-    env.default_store()
-}
-
-fn error_code(value: &Value) -> &str {
-    value["error"]["code"].as_str().unwrap_or_default()
 }
 
 fn run(env: &TestEnv, base: &[&str], args: &[&str]) -> (i32, Value, String) {

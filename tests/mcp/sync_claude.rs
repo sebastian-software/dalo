@@ -1,6 +1,8 @@
 //! CLI regression coverage for Dalo MCP.
 //! Internal hook tests and obsolete V1 compatibility are outside this CLI suite.
 
+use crate::common::claude::{select, setup};
+use crate::common::state;
 use crate::common::{self, TestEnv, snapshot};
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -32,27 +34,10 @@ fn http(name: &str, auth: &str) -> String {
     )
 }
 
-/// An initialized environment with the fake `claude` as the only program on
-/// `PATH`.
-fn setup() -> TestEnv {
-    let env = TestEnv::new();
-    let bin = env.fake_claude_dir();
-    let env = env.with_path(&[bin]);
-    env.init();
-    env
-}
-
 fn install(env: &TestEnv, text: &str) {
     let file = env.claude_config();
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, text).unwrap();
-}
-
-fn select(env: &TestEnv, name: &str) {
-    env.cmd()
-        .args(["select", name, "--harness", "claude"])
-        .assert()
-        .success();
 }
 
 fn sync_json(env: &TestEnv, args: &[&str]) -> (i32, Value, String) {
@@ -107,10 +92,6 @@ fn servers(env: &TestEnv) -> Map<String, Value> {
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default()
-}
-
-fn state(env: &TestEnv) -> String {
-    fs::read_to_string(env.default_store().join("state.toml")).unwrap_or_default()
 }
 
 /// The fake's calls of one subcommand.

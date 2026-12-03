@@ -7,6 +7,7 @@ use super::common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::common::{error_code, store};
 use common::{Remote, TestEnv, snapshot, stdio, system_git};
 use serde_json::Value;
 
@@ -29,14 +30,6 @@ fn add_git(env: &TestEnv, args: &[&str]) -> (i32, Value, String) {
     let mut all = vec!["source", "add-git"];
     all.extend_from_slice(args);
     env.json(&all)
-}
-
-fn error_code(value: &Value) -> &str {
-    value["error"]["code"].as_str().unwrap_or_default()
-}
-
-fn store(env: &TestEnv) -> PathBuf {
-    env.default_store()
 }
 
 /// The entries of `<store>/sources`, sorted; empty when it is missing.

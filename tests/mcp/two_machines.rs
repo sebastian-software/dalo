@@ -11,6 +11,7 @@ use super::common;
 use std::collections::BTreeMap;
 use std::fs;
 
+use crate::common::{codex_config, ok};
 use common::{Remote, TestEnv};
 use serde_json::Value;
 
@@ -34,12 +35,6 @@ fn machine() -> TestEnv {
     env.init();
     fs::write(env.codex_config(), "").unwrap();
     env
-}
-
-fn ok(env: &TestEnv, args: &[&str]) -> Value {
-    let (code, value, err) = env.json(args);
-    assert_eq!(code, 0, "{args:?}: {value:#}\n{err}");
-    value
 }
 
 /// Machine 1: two definitions in `local`, selected for every harness and
@@ -90,10 +85,6 @@ fn desired(env: &TestEnv) -> BTreeMap<String, (Value, Value, Value)> {
 fn claude_servers(env: &TestEnv) -> Value {
     let text = fs::read_to_string(env.claude_config()).unwrap();
     serde_json::from_str::<Value>(&text).unwrap()["mcpServers"].clone()
-}
-
-fn codex_config(env: &TestEnv) -> String {
-    fs::read_to_string(env.codex_config()).unwrap()
 }
 
 #[test]

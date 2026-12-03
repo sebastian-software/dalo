@@ -11,8 +11,9 @@
 use super::common;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use crate::common::{ok, settings, state};
 use common::{TestEnv, snapshot, stdio};
 use serde_json::{Value, json};
 
@@ -37,23 +38,9 @@ fn tools(name: &str, tools: &str) -> String {
     definition(name, &format!("[tool_policy.tools]\n{tools}"))
 }
 
-fn ok(env: &TestEnv, args: &[&str]) -> Value {
-    let (code, value, err) = env.json(args);
-    assert_eq!(code, 0, "{args:?}: {value:#}\n{err}");
-    value
-}
-
-fn settings(env: &TestEnv) -> PathBuf {
-    env.claude_dir().join("settings.json")
-}
-
 fn write_json(path: &Path, value: &Value) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
-}
-
-fn state(env: &TestEnv) -> String {
-    fs::read_to_string(env.default_store().join("state.toml")).unwrap_or_default()
 }
 
 /// `dalo mcp --json sync <args>`, checked for leaked canaries.

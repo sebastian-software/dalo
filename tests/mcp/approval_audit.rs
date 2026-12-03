@@ -6,8 +6,8 @@
 use super::common;
 
 use std::fs;
-use std::path::PathBuf;
 
+use crate::common::{codex_config, error_code, store};
 use common::{Remote, TestEnv, snapshot, stdio};
 use serde_json::Value;
 
@@ -39,14 +39,6 @@ fn setup() -> (TestEnv, Remote) {
     let (code, value, err) = env.json(&["source", "add-git", &remote.url(), "--id", "personal"]);
     assert_eq!(code, 0, "{value} {err}");
     (env, remote)
-}
-
-fn store(env: &TestEnv) -> PathBuf {
-    env.default_store()
-}
-
-fn error_code(value: &Value) -> &str {
-    value["error"]["code"].as_str().unwrap_or_default()
 }
 
 fn server<'v>(value: &'v Value, name: &str) -> &'v Value {
@@ -118,10 +110,6 @@ fn approve(env: &TestEnv, name: &str) {
     let hash = hash_of(env, name);
     let (code, value, err) = env.json(&["approve", name, "--expect", &hash]);
     assert_eq!(code, 0, "{value} {err}");
-}
-
-fn codex_config(env: &TestEnv) -> String {
-    fs::read_to_string(env.codex_config()).unwrap()
 }
 
 /// Runs a command and asserts that the store stays byte-identical.
