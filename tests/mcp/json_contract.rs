@@ -65,6 +65,15 @@ fn assert_shape(documented: &Value, actual: &Value, path: &str) {
 }
 
 /// Checks the envelope and the `data` shape of a successful run.
+/// Runs a command with `--json`, expects exit 0 and checks the success
+/// document against the contract example `name`.
+fn success(env: &TestEnv, args: &[&str], name: &str) -> Value {
+    let (code, value, stderr) = env.json(args);
+    assert_eq!(code, 0, "{args:?}: {stderr}");
+    check_success(&value, name);
+    value
+}
+
 fn check_success(value: &Value, name: &str) {
     assert_shape(example("envelope"), value, "envelope");
     assert_eq!(value["schema_version"], 1);
@@ -84,12 +93,8 @@ fn check_success(value: &Value, name: &str) {
 #[test]
 fn every_command_matches_the_contract() {
     let env = TestEnv::new();
-    let (code, value, _) = env.json(&["--dry-run", "init"]);
-    assert_eq!(code, 0);
-    check_success(&value, "init");
-    let (code, value, _) = env.json(&["init"]);
-    assert_eq!(code, 0);
-    check_success(&value, "init");
+    success(&env, &["--dry-run", "init"], "init");
+    success(&env, &["init"], "init");
 
     let team = env.source_dir("team");
     fs::write(
@@ -105,22 +110,22 @@ fn every_command_matches_the_contract() {
     );
     fs::write(env.default_store().join("local/servers/notes.txt"), "x").unwrap();
 
-    let (code, value, _) = env.json(&[
-        "source",
-        "add",
-        team.to_str().unwrap(),
-        "--id",
-        "team",
-        "--priority",
-        "10",
-    ]);
-    assert_eq!(code, 0);
-    check_success(&value, "source add");
+    let value = success(
+        &env,
+        &[
+            "source",
+            "add",
+            team.to_str().unwrap(),
+            "--id",
+            "team",
+            "--priority",
+            "10",
+        ],
+        "source add",
+    );
     assert_shape(example("source"), &value["data"]["source"], "source");
 
-    let (code, value, _) = env.json(&["source", "list"]);
-    assert_eq!(code, 0);
-    check_success(&value, "source list");
+    success(&env, &["source", "list"], "source list");
 
     for args in [
         vec!["select", "github"],
@@ -128,14 +133,10 @@ fn every_command_matches_the_contract() {
         vec!["select", "broken"],
         vec!["select", "ghost"],
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0);
-        check_success(&value, "select");
+        success(&env, &args, "select");
     }
 
-    let (code, value, _) = env.json(&["resolve"]);
-    assert_eq!(code, 0);
-    check_success(&value, "resolve");
+    let value = success(&env, &["resolve"], "resolve");
     let problem_codes: BTreeSet<&str> = value["problems"]
         .as_array()
         .unwrap()
@@ -179,13 +180,9 @@ fn every_command_matches_the_contract() {
         assert!(!text.contains(hidden), "resolve output shows `{hidden}`");
     }
 
-    let (code, value, _) = env.json(&["unselect", "ghost"]);
-    assert_eq!(code, 0);
-    check_success(&value, "unselect");
+    success(&env, &["unselect", "ghost"], "unselect");
 
-    let (code, value, _) = env.json(&["source", "remove", "team"]);
-    assert_eq!(code, 0);
-    check_success(&value, "source remove");
+    success(&env, &["source", "remove", "team"], "source remove");
 }
 
 #[test]
@@ -212,9 +209,7 @@ fn dry_run_documents_match_the_contract() {
     let env = TestEnv::new();
     let team = env.source_dir("team");
     env.write_local("github", &stdio("github", "npx"));
-    let (code, value, _) = env.json(&["--dry-run", "init"]);
-    assert_eq!(code, 0);
-    check_success(&value, "init");
+    success(&env, &["--dry-run", "init"], "init");
     env.init();
     let team_arg = team.to_str().unwrap();
     let steps: Vec<(Vec<&str>, &str)> = vec![
@@ -245,9 +240,7 @@ fn dry_run_documents_match_the_contract() {
         (vec!["--dry-run", "resolve"], "resolve"),
         (vec!["--dry-run", "source", "list"], "source list"),
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0, "{args:?}");
-        check_success(&value, name);
+        success(&env, &args, name);
     }
 }
 
@@ -267,9 +260,7 @@ fn source_unavailable_problem_and_hold_match_the_contract() {
     ]);
     env.json(&["select", "github"]);
     fs::remove_dir_all(team.join("servers")).unwrap();
-    let (code, value, _) = env.json(&["resolve"]);
-    assert_eq!(code, 0);
-    check_success(&value, "resolve");
+    let value = success(&env, &["resolve"], "resolve");
     let codes: Vec<&str> = value["problems"]
         .as_array()
         .unwrap()
@@ -277,9 +268,7 @@ fn source_unavailable_problem_and_hold_match_the_contract() {
         .map(|problem| problem["code"].as_str().unwrap())
         .collect();
     assert!(codes.contains(&"source-unavailable"), "{codes:?}");
-    let (code, value, _) = env.json(&["source", "list"]);
-    assert_eq!(code, 0);
-    check_success(&value, "source list");
+    success(&env, &["source", "list"], "source list");
 }
 
 #[test]
@@ -362,9 +351,7 @@ fn sync_and_unmanage_documents_match_the_contract() {
     );
     env.write_local("github", &github);
     env.json(&["select", "github"]);
-    let (code, value, _) = env.json(&["sync"]);
-    assert_eq!(code, 0);
-    check_success(&value, "sync");
+    let value = success(&env, &["sync"], "sync");
     assert_eq!(value["data"]["harnesses"][0]["status"], "not-present");
 
     fs::create_dir_all(env.codex_home()).unwrap();
@@ -379,9 +366,7 @@ fn sync_and_unmanage_documents_match_the_contract() {
         (vec!["sync"], json!("add")),
         (vec!["sync"], Value::Null),
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0, "{args:?}");
-        check_success(&value, "sync");
+        let value = success(&env, &args, "sync");
         let entries = &value["data"]["harnesses"][0]["entries"];
         assert_eq!(entries[0]["approval_policy_changes"]["kind"], kind);
         let gaps = &entries[1]["gaps"];
@@ -424,13 +409,9 @@ fn sync_and_unmanage_documents_match_the_contract() {
         vec!["--dry-run", "unmanage", "github"],
         vec!["unmanage", "github"],
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0, "{args:?}");
-        check_success(&value, "unmanage");
+        success(&env, &args, "unmanage");
     }
-    let (code, value, _) = env.json(&["unmanage", "linear"]);
-    assert_eq!(code, 0);
-    check_success(&value, "unmanage");
+    let value = success(&env, &["unmanage", "linear"], "unmanage");
     assert_eq!(value["data"]["selection"], Value::Null);
     assert_eq!(value["data"]["selection_removed"], true);
 
@@ -463,9 +444,7 @@ fn claude_sync_and_unmanage_documents_match_the_contract() {
         vec!["sync", "--harness", "claude"],
         vec!["sync", "--harness", "claude"],
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0, "{args:?}: {value:#}");
-        check_success(&value, "sync");
+        let value = success(&env, &args, "sync");
         let harnesses = value["data"]["harnesses"].as_array().unwrap();
         assert_eq!(harnesses.len(), 1);
         assert_eq!(harnesses[0]["harness"], "claude");
@@ -524,9 +503,7 @@ fn claude_sync_and_unmanage_documents_match_the_contract() {
         vec!["--dry-run", "unmanage", "linear", "--harness", "claude"],
         vec!["unmanage", "linear", "--harness", "claude"],
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0, "{args:?}");
-        check_success(&value, "unmanage");
+        let value = success(&env, &args, "unmanage");
         assert_eq!(value["data"]["harnesses"], serde_json::json!(["claude"]));
     }
 }
@@ -566,9 +543,7 @@ fn claude_tool_policy_sync_matches_the_contract() {
         vec!["sync", "--harness", "claude"],
         vec!["sync", "--harness", "claude"],
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0, "{args:?}: {value:#}");
-        check_success(&value, "sync");
+        let value = success(&env, &args, "sync");
         let entry = changes_of(&value, "gh");
         let changes = &entry["permission_rule_changes"];
         assert_shape(example(rules), changes, "permission_rule_changes");
@@ -627,9 +602,7 @@ fn claude_tool_policy_sync_matches_the_contract() {
 
     // `unmanage` names the rules it leaves behind, without reading or
     // writing the (still refused) settings file.
-    let (code, value, _) = env.json(&["unmanage", "gh"]);
-    assert_eq!(code, 0, "{value:#}");
-    check_success(&value, "unmanage");
+    let value = success(&env, &["unmanage", "gh"], "unmanage");
     let left = value["data"]["rules_left_behind"].as_array().unwrap();
     assert_eq!(left.len(), 3, "{value:#}");
     let arrays = allowed("permission_rules.rule_array");
@@ -1060,9 +1033,7 @@ fn permission_rules_match_the_contract() {
     let states = allowed("status.state");
     assert_eq!(states, ["ok", "missing", "cannot-verify"]);
     let arrays = allowed("status.array");
-    let (code, value, _) = env.json(&["status"]);
-    assert_eq!(code, 0, "{value:#}");
-    check_success(&value, name);
+    let value = success(&env, &["status"], name);
     let mut seen = 0;
     for harness in value["data"]["harnesses"].as_array().unwrap() {
         for entry in harness["entries"].as_array().unwrap() {
@@ -1099,9 +1070,7 @@ fn permission_rules_match_the_contract() {
         }
     }
     assert_eq!(seen, 1, "{value:#}");
-    let (code, value, _) = env.json(&["doctor"]);
-    assert_eq!(code, 0, "{value:#}");
-    check_success(&value, "doctor");
+    let value = success(&env, &["doctor"], "doctor");
     let checks = allowed("doctor.check");
     assert!(checks.contains(&"permission-rules"));
     let found: Vec<&Value> = value["data"]["checks"]
@@ -1189,9 +1158,7 @@ fn next_matches_the_contract() {
     let actions = allowed("next.action");
     assert_eq!(actions.len(), 14, "{actions:?}");
     let check = |env: &TestEnv, expected: &str| {
-        let (code, value, _) = env.json(&["next"]);
-        assert_eq!(code, 0, "{value:#}");
-        check_success(&value, name);
+        let value = success(env, &["next"], name);
         assert_in(&actions, &value["data"]["action"], "action");
         assert_eq!(value["data"]["action"], expected, "{value:#}");
     };
@@ -1247,9 +1214,7 @@ fn uninstall_matches_the_contract() {
             assert_shape(example("sync"), &value["data"]["sync"], "sync");
         }
     };
-    let (code, value, _) = env.json(&["uninstall", "--purge"]);
-    assert_eq!(code, 0, "{value:#}");
-    check_success(&value, "uninstall");
+    let value = success(&env, &["uninstall", "--purge"], "uninstall");
     check_all(&value);
     // A drifted entry is left: exit 1 with the document and the sync of
     // the removal.
@@ -1278,18 +1243,12 @@ fn git_source_documents_match_the_contract() {
         vec!["--dry-run", "source", "add-git", url.as_str(), "--trusted"],
         vec!["source", "add-git", url.as_str(), "--trusted"],
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0, "{value}");
-        check_success(&value, "source add-git");
+        let value = success(&env, &args, "source add-git");
         assert_shape(example("source"), &value["data"]["source"], "source");
     }
-    let (code, value, _) = env.json(&["source", "list"]);
-    assert_eq!(code, 0);
-    check_success(&value, "source list");
+    let value = success(&env, &["source", "list"], "source list");
     assert_eq!(value["data"]["sources"][0]["kind"], "git");
-    let (code, value, _) = env.json(&["source", "remove", "personal"]);
-    assert_eq!(code, 0);
-    check_success(&value, "source remove");
+    success(&env, &["source", "remove", "personal"], "source remove");
     let (code, value, _) = env.json(&["source", "add-git", "https://u:p@github.com/x.git"]);
     assert_eq!(code, 1);
     assert_shape(example("envelope"), &value, "envelope");
@@ -1320,24 +1279,16 @@ fn approval_documents_match_the_contract() {
     let url = remote.url();
     let (code, _, _) = env.json(&["source", "add-git", url.as_str(), "--id", "personal"]);
     assert_eq!(code, 0);
-    let (code, value, _) = env.json(&["select", "github"]);
-    assert_eq!(code, 0);
-    check_success(&value, "select");
-    let (code, value, _) = env.json(&["resolve"]);
-    assert_eq!(code, 0);
-    check_success(&value, "resolve");
+    success(&env, &["select", "github"], "select");
+    let value = success(&env, &["resolve"], "resolve");
     assert_eq!(value["data"]["servers"][0]["reason"], "pending-approval");
 
-    let (code, value, _) = env.json(&["--dry-run", "approve", "github"]);
-    assert_eq!(code, 0);
-    check_success(&value, "approve");
+    let value = success(&env, &["--dry-run", "approve", "github"], "approve");
     let hash = value["data"]["definition_hash"]
         .as_str()
         .unwrap()
         .to_owned();
-    let (code, value, _) = env.json(&["approve", "github", "--expect", &hash]);
-    assert_eq!(code, 0);
-    check_success(&value, "approve");
+    success(&env, &["approve", "github", "--expect", &hash], "approve");
     let (code, value, _) = env.json(&["--dry-run", "approve", "broken"]);
     assert_eq!(code, 1);
     check_with_error(&value, "approve", "approval-blocked");
@@ -1361,17 +1312,13 @@ fn approval_documents_match_the_contract() {
             &fetch,
         ],
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0, "{value}");
-        check_success(&value, "accept-risk");
+        success(&env, &args, "accept-risk");
     }
     for args in [
         vec!["--dry-run", "source", "trust", "personal", "--on"],
         vec!["source", "trust", "personal", "--on"],
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0);
-        check_success(&value, "source trust");
+        success(&env, &args, "source trust");
     }
     let (code, value, _) = env.json(&["--dry-run", "approve", "--all-from", "personal"]);
     assert_eq!(code, 1);
@@ -1384,9 +1331,7 @@ fn approval_documents_match_the_contract() {
         vec!["--dry-run", "select", "--all-from", "personal"],
         vec!["select", "--all-from", "personal"],
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0);
-        check_success(&value, "select --all-from");
+        success(&env, &args, "select --all-from");
     }
     remote.write("servers/github.toml", stdio("github", "npx"));
     remote.write("servers/linear.toml", stdio("linear", "npx"));
@@ -1396,26 +1341,18 @@ fn approval_documents_match_the_contract() {
         vec!["--dry-run", "source", "refresh", "personal"],
         vec!["source", "refresh", "personal"],
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0, "{value}");
-        check_success(&value, "source refresh");
+        let value = success(&env, &args, "source refresh");
         assert_shape(example("source"), &value["data"]["source"], "source");
         assert_eq!(value["data"]["changes"].as_array().unwrap().len(), 3);
     }
-    let (code, value, _) = env.json(&["resolve"]);
-    assert_eq!(code, 0);
-    check_success(&value, "resolve");
+    success(&env, &["resolve"], "resolve");
     for args in [
         vec!["--dry-run", "revoke", "fetch"],
         vec!["revoke", "fetch"],
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0);
-        check_success(&value, "revoke");
+        success(&env, &args, "revoke");
     }
-    let (code, value, _) = env.json(&["resolve"]);
-    assert_eq!(code, 0);
-    check_success(&value, "resolve");
+    success(&env, &["resolve"], "resolve");
     for (args, code) in [
         (vec!["approve", "github"], "expect-required"),
         (
@@ -1438,12 +1375,8 @@ fn approval_documents_match_the_contract() {
     }
     // A removed Git source leaves orphaned approvals: a documented problem
     // in `resolve` and an `approvals` warning in `doctor`.
-    let (code, value, _) = env.json(&["source", "remove", "personal"]);
-    assert_eq!(code, 0);
-    check_success(&value, "source remove");
-    let (code, value, _) = env.json(&["resolve"]);
-    assert_eq!(code, 0);
-    check_success(&value, "resolve");
+    success(&env, &["source", "remove", "personal"], "source remove");
+    let value = success(&env, &["resolve"], "resolve");
     let orphaned: Vec<&Value> = value["problems"]
         .as_array()
         .unwrap()
@@ -1464,9 +1397,7 @@ fn approval_documents_match_the_contract() {
     for problem in orphaned {
         assert_eq!(problem["source"], "personal");
     }
-    let (code, value, _) = env.json(&["doctor"]);
-    assert_eq!(code, 0, "{value:#}");
-    check_success(&value, "doctor");
+    let value = success(&env, &["doctor"], "doctor");
     let approvals: Vec<&Value> = value["data"]["checks"]
         .as_array()
         .unwrap()
@@ -1532,9 +1463,7 @@ fn approval_policy_documents_match_the_contract() {
         vec!["--dry-run", "source", "refresh", "personal"],
         vec!["source", "refresh", "personal"],
     ] {
-        let (code, value, _) = env.json(&args);
-        assert_eq!(code, 0, "{value}");
-        check_success(&value, "source refresh");
+        let value = success(&env, &args, "source refresh");
         let change = &value["data"]["changes"][0];
         assert_eq!(change["server"], "web");
         assert!(change["approval_policy_changes"].is_object(), "{change}");
@@ -1544,18 +1473,14 @@ fn approval_policy_documents_match_the_contract() {
     assert_eq!(code, 1);
     check_with_error(&value, "approve --all-from", "approval-blocked");
     assert!(value["data"]["approved"][0]["dropped_hashes"][0].is_object());
-    let (code, value, _) = env.json(&["--dry-run", "approve", "web"]);
-    assert_eq!(code, 0);
-    check_success(&value, "approve");
+    let value = success(&env, &["--dry-run", "approve", "web"], "approve");
     assert!(value["data"]["view"]["approval_policy"].is_object());
     assert!(value["data"]["dropped_hashes"][0].is_object());
     let hash = value["data"]["definition_hash"]
         .as_str()
         .unwrap()
         .to_owned();
-    let (code, value, _) = env.json(&["approve", "web", "--expect", &hash]);
-    assert_eq!(code, 0);
-    check_success(&value, "approve");
+    let value = success(&env, &["approve", "web", "--expect", &hash], "approve");
     assert_eq!(
         value["data"]["dropped_hashes"][0]["reason"],
         "broader-approve"

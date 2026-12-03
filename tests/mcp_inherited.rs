@@ -17,6 +17,12 @@ fn cli(home: &Path) -> assert_cmd::Command {
         .current_dir(home);
     cmd
 }
+fn ok(home: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
+    cli(home).args(args).assert().success()
+}
+fn fails(home: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
+    cli(home).args(args).assert().failure()
+}
 fn git(repo: &Path, args: &[&str]) {
     let result = Command::new("git")
         .args(args)
@@ -111,28 +117,15 @@ fn discovery_selection_snapshot_and_source_loss() {
     let root = home.path();
     let id = inherited(root);
     assert!(!root.join(".dalo/mcp/sources").exists());
-    cli(root)
-        .args(["mcp", "select", "demo", "--source", &id])
-        .assert()
-        .success();
+    ok(root, &["mcp", "select", "demo", "--source", &id]);
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
     assert!(config.contains(&format!("source = \"{id}\"")), "{config}");
     assert!(!config.contains(&format!("id = \"{id}\"")), "{config}");
-    cli(root)
-        .args(["mcp", "source", "trust", &id, "--on"])
-        .assert()
-        .failure();
-    cli(root)
-        .args(["mcp", "approve", "--all-from", &id, "--dry-run"])
-        .assert()
-        .failure()
-        .stderr(predicates::str::contains(format!(
-            "source `{id}` is not trusted"
-        )));
-    let refresh = cli(root)
-        .args(["mcp", "source", "refresh", &id, "--json"])
-        .assert()
-        .success();
+    fails(root, &["mcp", "source", "trust", &id, "--on"]);
+    fails(root, &["mcp", "approve", "--all-from", &id, "--dry-run"]).stderr(
+        predicates::str::contains(format!("source `{id}` is not trusted")),
+    );
+    let refresh = ok(root, &["mcp", "source", "refresh", &id, "--json"]);
     let refresh: serde_json::Value = serde_json::from_slice(&refresh.get_output().stdout).unwrap();
     let refreshed = &refresh["data"]["source"];
     assert_eq!(refreshed["available"], true);
@@ -176,10 +169,7 @@ fn discovery_selection_snapshot_and_source_loss() {
         "dirty",
     )
     .unwrap();
-    cli(root)
-        .args(["mcp", "source", "refresh", &id])
-        .assert()
-        .failure();
+    fails(root, &["mcp", "source", "refresh", &id]);
     assert_eq!(fs::read(&snapshot).unwrap(), before);
     let listed = listed_source();
     assert_eq!(listed["available"], false);
@@ -194,15 +184,9 @@ fn discovery_selection_snapshot_and_source_loss() {
     );
     assert_eq!(stale["stale_snapshot"], value);
     commit(&root.join(".dalo/sources/team/checkout"));
-    cli(root)
-        .args(["mcp", "source", "refresh", &id])
-        .assert()
-        .failure();
+    fails(root, &["mcp", "source", "refresh", &id]);
     assert_eq!(fs::read(&snapshot).unwrap(), before);
-    cli(root)
-        .args(["mcp", "source", "refresh", &id, "--dry-run"])
-        .assert()
-        .failure();
+    fails(root, &["mcp", "source", "refresh", &id, "--dry-run"]);
     assert_eq!(fs::read(&snapshot).unwrap(), before);
     let output = cli(root)
         .args(["mcp", "resolve", "--json"])
@@ -240,21 +224,12 @@ fn explicit_collision_and_parent_lock_contention() {
     )
     .unwrap();
     cli(root).args(["mcp", "select", "demo"]).assert().failure();
-    cli(root)
-        .args(["mcp", "select", "demo", "--source", &id])
-        .assert()
-        .success();
+    ok(root, &["mcp", "select", "demo", "--source", &id]);
     let paths = dalo::store::StorePaths::new(root.join(".dalo"));
     let lock = dalo::store::StoreLock::acquire(&paths).unwrap();
-    cli(root)
-        .args(["mcp", "select", "demo", "--source", &id])
-        .assert()
-        .failure();
+    fails(root, &["mcp", "select", "demo", "--source", &id]);
     drop(lock);
-    cli(root)
-        .args(["mcp", "select", "demo", "--source", &id])
-        .assert()
-        .success();
+    ok(root, &["mcp", "select", "demo", "--source", &id]);
 }
 fn hash(value: &serde_json::Value) -> Option<String> {
     if let Some(h) = value.get("definition_hash").and_then(|v| v.as_str()) {
@@ -271,10 +246,7 @@ fn approval_survives_skills_commit_and_never_crosses_identity() {
     let home = setup();
     let root = home.path();
     let id = inherited(root);
-    cli(root)
-        .args(["mcp", "select", "demo", "--source", &id])
-        .assert()
-        .success();
+    ok(root, &["mcp", "select", "demo", "--source", &id]);
     let preview = cli(root)
         .args([
             "mcp",
@@ -289,17 +261,14 @@ fn approval_survives_skills_commit_and_never_crosses_identity() {
         .unwrap();
     let value: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
     let expected = hash(&value).expect("approval hash");
-    cli(root)
-        .args([
+    ok(
+        root,
+        &[
             "mcp", "approve", "demo", "--source", &id, "--expect", &expected,
-        ])
-        .assert()
-        .success();
+        ],
+    );
     fs::create_dir_all(root.join(".codex")).unwrap();
-    cli(root)
-        .args(["mcp", "sync", "--harness", "codex"])
-        .assert()
-        .success();
+    ok(root, &["mcp", "sync", "--harness", "codex"]);
     let client = root.join(".codex/config.toml");
     let before = fs::read(&client).unwrap();
     cli(root).arg("sync").assert().success();
@@ -307,10 +276,7 @@ fn approval_survives_skills_commit_and_never_crosses_identity() {
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("README.md"), "skills documentation\n").unwrap();
     commit(&checkout);
-    cli(root)
-        .args(["mcp", "sync", "--harness", "codex"])
-        .assert()
-        .success();
+    ok(root, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(fs::read(&client).unwrap(), before);
     let state = fs::read_to_string(root.join(".dalo/mcp/state.toml")).unwrap();
     assert!(state.contains(&format!("source = \"{id}\"")), "{state}");
@@ -321,10 +287,7 @@ fn approval_survives_skills_commit_and_never_crosses_identity() {
         config.replace("enabled = true", "enabled = false"),
     )
     .unwrap();
-    cli(root)
-        .args(["mcp", "sync", "--harness", "codex"])
-        .assert()
-        .success();
+    ok(root, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(fs::read(&client).unwrap(), before);
     fs::write(
         &config_file,
@@ -342,10 +305,7 @@ fn approval_survives_skills_commit_and_never_crosses_identity() {
         .unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("hold"), "{text}");
-    cli(root)
-        .args(["mcp", "sync", "--harness", "codex"])
-        .assert()
-        .success();
+    ok(root, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(fs::read(&client).unwrap(), before);
 }
 
@@ -454,31 +414,19 @@ fn native_affiliation_survives_a_later_inherited_offer() {
     let root = home.path();
     let definition = "name = \"native\"\n[transport]\ntype = \"stdio\"\ncommand = \"native\"\n";
     fs::write(root.join(".dalo/mcp/local/servers/native.toml"), definition).unwrap();
-    cli(root)
-        .args(["mcp", "select", "native"])
-        .assert()
-        .success();
-    cli(root)
-        .args(["mcp", "sync", "--harness", "codex"])
-        .assert()
-        .success();
+    ok(root, &["mcp", "select", "native"]);
+    ok(root, &["mcp", "sync", "--harness", "codex"]);
     let client = root.join(".codex/config.toml");
     let before = fs::read(&client).unwrap();
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("team/servers/native.toml"), definition).unwrap();
     commit(&checkout);
-    cli(root)
-        .args(["mcp", "sync", "--harness", "codex"])
-        .assert()
-        .success();
+    ok(root, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(fs::read(&client).unwrap(), before);
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
     assert!(config.contains("source = \"local\""), "{config}");
     let id = inherited(root);
-    cli(root)
-        .args(["mcp", "select", "native", "--source", &id])
-        .assert()
-        .failure();
+    fails(root, &["mcp", "select", "native", "--source", &id]);
     assert_eq!(fs::read(&client).unwrap(), before);
 }
 
@@ -488,17 +436,11 @@ fn native_selection_is_preserved_when_duplicate_appears_before_first_sync() {
     let root = home.path();
     let definition = "name = \"native\"\n[transport]\ntype = \"stdio\"\ncommand = \"native\"\n";
     fs::write(root.join(".dalo/mcp/local/servers/native.toml"), definition).unwrap();
-    cli(root)
-        .args(["mcp", "select", "native"])
-        .assert()
-        .success();
+    ok(root, &["mcp", "select", "native"]);
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("team/servers/native.toml"), definition).unwrap();
     commit(&checkout);
-    cli(root)
-        .args(["mcp", "sync", "--harness", "codex"])
-        .assert()
-        .success();
+    ok(root, &["mcp", "sync", "--harness", "codex"]);
     let client = fs::read_to_string(root.join(".codex/config.toml")).unwrap();
     assert!(client.contains("native"), "{client}");
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
@@ -510,10 +452,7 @@ fn lost_inherited_identity_can_only_be_revoked() {
     let home = setup();
     let root = home.path();
     let id = inherited(root);
-    cli(root)
-        .args(["mcp", "select", "demo", "--source", &id])
-        .assert()
-        .success();
+    ok(root, &["mcp", "select", "demo", "--source", &id]);
     let output = cli(root)
         .args(["mcp", "approve", "demo", "--json", "--dry-run"])
         .output()
@@ -521,22 +460,17 @@ fn lost_inherited_identity_can_only_be_revoked() {
     assert!(output.status.success());
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let expected = hash(&value).unwrap();
-    cli(root)
-        .args(["mcp", "approve", "demo", "--expect", &expected])
-        .assert()
-        .success();
-    cli(root)
-        .args(["source", "remove", "team"])
-        .assert()
-        .success();
-    cli(root)
-        .args([
+    ok(root, &["mcp", "approve", "demo", "--expect", &expected]);
+    ok(root, &["source", "remove", "team"]);
+    fails(
+        root,
+        &[
             "mcp", "approve", "demo", "--source", &id, "--expect", &expected,
-        ])
-        .assert()
-        .failure();
-    cli(root)
-        .args([
+        ],
+    );
+    fails(
+        root,
+        &[
             "mcp",
             "accept-risk",
             "demo",
@@ -546,14 +480,10 @@ fn lost_inherited_identity_can_only_be_revoked() {
             &expected,
             "--reason",
             "test",
-        ])
-        .assert()
-        .failure();
+        ],
+    );
     cli(root).args(["mcp", "revoke", "demo"]).assert().success();
-    cli(root)
-        .args(["mcp", "revoke", "demo", "--source", &id])
-        .assert()
-        .success();
+    ok(root, &["mcp", "revoke", "demo", "--source", &id]);
     let approvals = fs::read_to_string(root.join(".dalo/mcp/approvals.toml")).unwrap();
     assert!(approvals.contains(&id), "{approvals}");
 }
@@ -604,10 +534,7 @@ args = ["example-mcp"]
     ] {
         cli(root).args(args).assert().failure();
     }
-    cli(root)
-        .args(["mcp", "select", "demo", "--source", &id])
-        .assert()
-        .success();
+    ok(root, &["mcp", "select", "demo", "--source", &id]);
     let output = cli(root)
         .args([
             "mcp",
@@ -644,10 +571,7 @@ args = ["example-mcp"]
     );
     let risk: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(risk["data"]["source"], id);
-    cli(root)
-        .args(["mcp", "approve", "demo", "--expect", &expected])
-        .assert()
-        .success();
+    ok(root, &["mcp", "approve", "demo", "--expect", &expected]);
     let approvals = fs::read_to_string(root.join(".dalo/mcp/approvals.toml")).unwrap();
     assert!(approvals.contains(&id), "{approvals}");
     assert!(!approvals.contains("source = \"native\""), "{approvals}");
@@ -679,10 +603,7 @@ fn approval_and_reselection_use_the_latest_native_owner_after_a_collision() {
             .assert()
             .success();
         if id == "first" {
-            cli(root)
-                .args(["mcp", "select", "native"])
-                .assert()
-                .success();
+            ok(root, &["mcp", "select", "native"]);
         }
         let output = cli(root)
             .args([
@@ -703,10 +624,7 @@ fn approval_and_reselection_use_the_latest_native_owner_after_a_collision() {
             .arg(hash(&preview).unwrap())
             .assert()
             .success();
-        cli(root)
-            .args(["mcp", "sync", "--harness", "codex"])
-            .assert()
-            .success();
+        ok(root, &["mcp", "sync", "--harness", "codex"]);
     }
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("team/servers/native.toml"), definition).unwrap();
@@ -721,10 +639,7 @@ fn approval_and_reselection_use_the_latest_native_owner_after_a_collision() {
         let preview: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(preview["data"]["source"], "second", "{preview:#}");
     }
-    cli(root)
-        .args(["mcp", "select", "native"])
-        .assert()
-        .success();
+    ok(root, &["mcp", "select", "native"]);
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
     assert!(config.contains("source = \"second\""), "{config}");
 }
