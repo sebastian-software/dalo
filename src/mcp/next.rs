@@ -26,8 +26,9 @@
 //! 7. a selected server waits for approval: `approve`;
 //! 8. a selected server's audit findings are not accepted: `accept-risk`
 //!    (no command; the reason holds a template, the reason is the user's);
-//! 9. the next sync would add, update, remove, re-add a vanished entry or
-//!    drop an orphaned record: `sync`;
+//! 9. the next sync would add, update, remove, re-add a vanished entry,
+//!    drop an orphaned record, or re-add a missing owned `deny` or `ask`
+//!    permission rule of a Claude Code entry: `sync`;
 //! 10. a selected server misses variables in this shell: `set-variables`
 //!     (no command; names only, never values);
 //! 11. a selection is not offered and is no likely typo (a deliberate
@@ -62,7 +63,9 @@ use crate::mcp::inventory::{self, Class, InventoryOptions, StoreView};
 use crate::mcp::output::Report;
 use crate::mcp::resolver::{HoldReason, Resolution, Status as Resolved};
 use crate::mcp::source::{load_snapshots, offered_names, resolve_snapshots};
-use crate::mcp::status::{LocationState, RecordedState, Status, StatusOptions, build_from};
+use crate::mcp::status::{
+    LocationState, PermissionRules, RecordedState, Status, StatusOptions, build_from,
+};
 use crate::mcp::store::{Environment, StorePaths};
 use crate::mcp::suggest::{did_you_mean, likely_typo, suggest};
 use crate::mcp::sync::Operation;
@@ -214,6 +217,9 @@ pub struct Summary {
     pub risk_not_accepted: Vec<Held>,
     /// Entries the next sync would add, update, remove, re-add or drop.
     pub sync: Vec<Operated>,
+    /// Claude Code entries whose owned `deny` or `ask` permission rules are
+    /// missing from the settings file; the next sync re-adds them.
+    pub permission_rules: Vec<Located>,
     /// Selected servers missing variables in this shell.
     pub missing: Vec<Missing>,
     /// Whether anything is selected.
@@ -505,6 +511,18 @@ pub fn decide(
         )
         .about(&item.server);
     }
+    if let Some(item) = first_by(&summary.permission_rules, located_key) {
+        return Advice::new(
+            Action::Sync,
+            sync,
+            format!(
+                "the next sync would re-add missing `deny` or `ask` permission rules of `{}` in {}; preview it",
+                item.server,
+                item.harness.as_str()
+            ),
+        )
+        .about(&item.server);
+    }
     // 10.
     if let Some(item) = summary
         .missing
@@ -662,6 +680,12 @@ fn summarize(
                     | Operation::Orphaned),
                 ) => summary.sync.push(operated(operation)),
                 _ => {}
+            }
+            if matches!(
+                &entry.permission_rules,
+                Some(PermissionRules::Missing(rules)) if !rules.is_empty()
+            ) {
+                summary.permission_rules.push(located());
             }
             missing
                 .entry(entry.name.as_str())
@@ -842,7 +866,7 @@ mod tests {
     use crate::mcp::adapter::Scope;
     use crate::mcp::config::HarnessSet;
     use crate::mcp::resolver::ServerResolution;
-    use crate::mcp::status::{ActualState, DesiredState, EntryStatus, HarnessStatus};
+    use crate::mcp::status::{ActualState, DesiredState, EntryStatus, HarnessStatus, MissingRule};
 
     fn located(server: &str, harness: Harness) -> Located {
         Located {
@@ -907,6 +931,7 @@ mod tests {
             pending_approval: vec![held("a", HoldReason::PendingApproval, Some("personal"))],
             risk_not_accepted: vec![held("r", HoldReason::RiskNotAccepted, Some("personal"))],
             sync: vec![operated("s", Harness::Codex, Operation::Add)],
+            permission_rules: vec![located("q", Harness::Claude)],
             missing: vec![Missing {
                 server: "m".to_owned(),
                 variables: vec!["M_TOKEN".to_owned()],
@@ -929,7 +954,7 @@ mod tests {
     fn rules_apply_in_order() {
         // Remove the first matching fact each time; the next rule takes over.
         let mut summary = everything();
-        let steps: [fn(&mut Summary); 12] = [
+        let steps: [fn(&mut Summary); 13] = [
             |s| s.pending.clear(),
             |s| s.locations.clear(),
             |s| s.drift.clear(),
@@ -939,6 +964,7 @@ mod tests {
             |s| s.pending_approval.clear(),
             |s| s.risk_not_accepted.clear(),
             |s| s.sync.clear(),
+            |s| s.permission_rules.clear(),
             |s| s.missing.clear(),
             |s| s.not_offered.clear(),
             |s| s.absent.clear(),
@@ -960,6 +986,7 @@ mod tests {
             (Action::Approve, Some("a")),
             (Action::AcceptRisk, Some("r")),
             (Action::Sync, Some("s")),
+            (Action::Sync, Some("q")),
             (Action::SetVariables, Some("m")),
             (Action::NotOffered, Some("ghost")),
             (Action::Doctor, None),
@@ -1504,6 +1531,29 @@ mod tests {
             (
                 "unchanged",
                 operation("n", Operation::Unchanged),
+                Vec::new(),
+                Action::None,
+                "nothing to do",
+            ),
+            (
+                "missing permission rule",
+                read(vec![EntryStatus {
+                    permission_rules: Some(PermissionRules::Missing(vec![MissingRule {
+                        array: "deny",
+                        rule: "mcp__r__delete".to_owned(),
+                    }])),
+                    ..entry("r", RecordedState::Owned, Some(Operation::Unchanged))
+                }]),
+                Vec::new(),
+                Action::Sync,
+                "re-add missing `deny` or `ask` permission rules of `r`",
+            ),
+            (
+                "present permission rules",
+                read(vec![EntryStatus {
+                    permission_rules: Some(PermissionRules::Ok),
+                    ..entry("r", RecordedState::Owned, Some(Operation::Unchanged))
+                }]),
                 Vec::new(),
                 Action::None,
                 "nothing to do",
