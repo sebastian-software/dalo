@@ -1,5 +1,5 @@
 //! The span-locating parse and splice of the Claude Code user settings file
-//! (d-mcp ADR 0009, "JSON splice decision"). Pure: no file access.
+//! Pure: no file access.
 //!
 //! [`parse`] validates the whole file with `serde_json` (strict RFC 8259: no
 //! comments, no trailing commas) and borrows every member value of the top

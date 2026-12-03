@@ -1,4 +1,4 @@
-//! CLI coverage ported from the upstream uninstall suite.
+//! CLI coverage of `dalo mcp uninstall`.
 
 use std::fs;
 

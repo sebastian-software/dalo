@@ -571,8 +571,7 @@ fn vanish_checks(state: &State) -> Vec<Check> {
 /// Claude Code says so.
 const INVALID_SETTINGS_HINT: &str = "Claude Code ignores the whole user settings file when a key fails its schema, and owned rules then have no effect; run `claude doctor` and check its \"Invalid settings\" section";
 
-/// What the next sync does with a missing owned `deny` or `ask` (d-mcp ADR 0009,
-/// managed-rule table): it re-adds it in every entry state, fail closed;
+/// What the next sync does with a missing owned `deny` or `ask`: it re-adds it in every entry state, fail closed;
 /// only a rule the `tool_policy` no longer sets, for an entry that is
 /// synced normally, is released instead.
 const RE_ADD_HINT: &str = "the next `dalo mcp sync` re-adds a missing owned `deny` or `ask` rule; only when the server's `tool_policy` no longer sets it and its entry syncs normally does the sync drop the record instead";

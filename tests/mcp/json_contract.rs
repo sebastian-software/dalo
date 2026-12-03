@@ -334,7 +334,7 @@ fn check_sync_failure(value: &Value, exit: i32, code: i32, error: &str) {
 }
 
 /// Without `tool_policy`, every sync entry carries `permission_rule_changes`
-/// and `widening`, both `null` (d-mcp ADR 0009: the only change to the output).
+/// and `widening`, both `null`: the only change to the output.
 fn assert_rule_fields_null(value: &Value) {
     let mut seen = 0;
     for harness in value["data"]["harnesses"].as_array().unwrap() {

@@ -1,7 +1,7 @@
 //! The definition serializer: a [`Definition`] as the text of
 //! `servers/<name>.toml`, in the field order of the normative examples.
 //!
-//! Adoption (WP4) writes imported definitions with it into the built-in
+//! Adoption writes imported definitions with it into the built-in
 //! `local` source. The output parses back into an equal definition with
 //! [`super::parse_definition`]; adoption checks that before it writes.
 //! Defaults are written only where the model cannot omit them (`auth` of an

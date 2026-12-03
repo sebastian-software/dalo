@@ -26,7 +26,7 @@
 //!   dropped as the declared `approval-policy-empty` normalization.
 //! - The preserved keys (`oauth.client_secret`, `oauth.callback_url`,
 //!   `oauth.callback_port`) never reach the entry value; they are not
-//!   literals to replace and stay harness-local (d-mcp ADR 0005).
+//!   literals to replace and stay harness-local.
 //!
 //! Unsorted or duplicate `env_vars` are declared as the `env-vars-sorted`
 //! normalization, because the rendering lists forwards sorted by name.

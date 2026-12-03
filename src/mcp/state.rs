@@ -57,10 +57,10 @@ pub struct Hashes {
     pub sent: String,
     /// The semantic hash of the entry as read back.
     pub readback: String,
-    /// The hash of the source definition (WP5 binds approvals to it).
+    /// The hash of the source definition (approvals are bound to it).
     pub definition_hash: String,
     /// Provenance: whether dalo mcp itself wrote the entry with these hashes.
-    /// Set on every promoted dalo mcp write; cleared by a take-over (and by WP4
+    /// Set on every promoted dalo mcp write; cleared by a take-over (and by
     /// adoption). A harness-CLI adapter rolls back only entries dalo mcp wrote,
     /// so foreign content never reaches a command line.
     pub written: bool,
@@ -94,7 +94,7 @@ pub enum OriginScope {
     },
 }
 
-/// Where `dalo mcp adopt` took an entry from (WP4).
+/// Where `dalo mcp adopt` took an entry from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdoptedFrom {
     /// The harness of the origin entry.

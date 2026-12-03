@@ -21,7 +21,7 @@
 //! harness with removals and no `claude` on `PATH` fails with
 //! `harness-cli-not-found` (exit 4), removes nothing and blocks `--purge`.
 //!
-//! **Permission rules** (d-mcp ADR 0009). The owned Claude Code permission rules
+//! **Permission rules**. The owned Claude Code permission rules
 //! of every server whose Claude Code entry is removed, released or
 //! forgotten, and of every server that holds rule records without an entry
 //! record, are removed through the same scoped sync as the removals, in its

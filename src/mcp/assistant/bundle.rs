@@ -3,7 +3,7 @@
 //! crate version.
 //!
 //! The skill's directory name is the one literal of `skill_name!`, so a
-//! rename of the product (WP7b) is a single change here plus the directory
+//! rename of the product is a single change here plus the directory
 //! itself. To add a file to the skill, create it under `skills/dalo-mcp/` and
 //! add its path (relative to that directory, with `/` separators) to
 //! [`FILES`]; a unit test fails when the list and the directory differ.

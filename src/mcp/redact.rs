@@ -24,12 +24,12 @@
 //! there is content without showing it. A name that does not look like a
 //! name (see [`safe_key`]) is replaced by [`REDACTED_KEY`].
 //!
-//! **The approval view** ([`approval_view`]) is the one documented exception
-//! (d-mcp ADR 0006): for a definition from a Git source, the refresh change set,
+//! **The approval view** ([`approval_view`]) is the one documented exception:
+//! for a definition from a Git source, the refresh change set,
 //! `approve`, `accept-risk` and the pending-approval detail additionally
 //! show `command`, `args`, the URL path and the `harness.codex.cwd`
 //! override, so an approval is never blind. These have already passed the
-//! WP1 secret rules. The Codex approval policy is part of every view and is
+//! secret rules. The Codex approval policy is part of every view and is
 //! shown there too, with the same validated modes. Env values, header
 //! values, every other override value, `description`, the client id and
 //! scopes stay redacted.

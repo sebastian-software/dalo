@@ -1,5 +1,5 @@
 //! The neutral per-tool permission policy: the optional top-level
-//! `[tool_policy]` section of a definition (d-mcp ADR 0009).
+//! `[tool_policy]` section of a definition.
 //!
 //! ```toml
 //! [tool_policy]
@@ -38,8 +38,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::mcp::config::Harness;
 
 /// The longest full Claude Code tool name, `mcp__<server>__<tool>`: Claude
-/// Code leaves a longer tool out of the tool list it sends to the model
-/// (d-mcp ADR 0009, question 7).
+/// Code leaves a longer tool out of the tool list it sends to the model.
 pub const MAX_CLAUDE_FULL_NAME: usize = 128;
 
 /// The native Codex override keys a definition with `tool_policy` must not
@@ -118,7 +117,7 @@ pub fn harness_of(text: &str) -> Option<Harness> {
 }
 
 /// A tool name as Claude Code normalizes it: every character outside
-/// `[A-Za-z0-9_-]` becomes `_`, one for one (d-mcp ADR 0009, appendix 2). For an
+/// `[A-Za-z0-9_-]` becomes `_`, one for one. For an
 /// accepted name (`is_accepted_tool_name`) only `.` changes, and the
 /// length stays the same.
 #[must_use]

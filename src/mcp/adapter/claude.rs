@@ -51,7 +51,7 @@ pub use cli::{PROGRAM, uses_oauth};
 pub use file::{Parsed, canonical_entry, entry_hash};
 /// The rule arrays, keyed in the write state's rule records.
 pub(crate) use permissions::RuleArray;
-/// The settings writer's crate-visible face for sync (d-mcp ADR 0009, phase 4):
+/// The settings writer's crate-visible face for sync:
 /// the resolved location, the presence read and the only write. The module
 /// itself stays private, so nothing else can name another path.
 pub(crate) use permissions::{
@@ -64,9 +64,8 @@ pub(crate) use settings::ProjectRules;
 /// The read-only check of owned permission rules, for `status` and `doctor`.
 pub(crate) use verify::{LOCATION_CHANGED, RuleCheck, SettingsView};
 
-/// The Claude Code versions this adapter was verified against: 2.1.310 in
-/// the verification spike of WP3, 2.1.312 and 2.1.316 in release-gate step
-/// (e) of WP7a, 2.1.292 in release-gate step (e) of the internal test
+/// The Claude Code versions this adapter was verified against in manual
+/// checks with real installations, most recently 2.1.292 in the internal test
 /// (2026-11-02).
 pub const VERIFIED_VERSIONS: &[&str] = &[
     "2.1.292 (Claude Code)",
@@ -334,7 +333,7 @@ pub const CODEX_POLICY_GAP: &str = "Codex tool approval policy is not applied in
 /// `harness.codex.tools` when that key carries a mode. The policy is never
 /// rendered into the Claude Code entry and is not a foreign security key:
 /// dalo mcp writes Claude Code permission rules only from an opted-in neutral
-/// `tool_policy` (d-mcp ADR 0009), never from a native Codex policy, and Claude
+/// `tool_policy`, never from a native Codex policy, and Claude
 /// Code's own permission prompts govern the other tool calls, so no tool
 /// becomes reachable without a check (unlike a lost
 /// `enabled_tools`/`disabled_tools` filter).

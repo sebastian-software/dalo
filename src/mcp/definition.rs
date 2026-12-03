@@ -25,7 +25,7 @@ pub(crate) use walk::secret_rule;
 /// The limit stays at 32 characters. It was derived from a 64-character
 /// model tool-name limit minus `mcp__` and `__`: the pattern
 /// `^[a-zA-Z0-9_-]{1,64}$` occurs in the Claude Code binaries, but what it
-/// validates is unverified (d-mcp ADR 0009, question 7). The neutral tool policy
+/// validates is unverified. The neutral tool policy
 /// instead applies the one verified Claude Code limit, 128 characters for
 /// the full name `mcp__<server>__<tool>`
 /// ([`tool_policy::MAX_CLAUDE_FULL_NAME`]).

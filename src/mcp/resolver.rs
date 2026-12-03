@@ -25,7 +25,7 @@
 //!   gone upstream or unreadable;
 //! - `not-offered`: no source offers the name.
 //!
-//! WP2 turns `hold` into its *Held* operation (keep the existing managed entry
+//! Sync turns `hold` into its *Held* operation (keep the existing managed entry
 //! unchanged); `revoked` is left out of the desired map, so sync removes an
 //! owned entry. The approval and audit verdicts are inputs: the gate in
 //! [`crate::mcp::source::load_resolution`] sets [`FileEntry::gate`] and

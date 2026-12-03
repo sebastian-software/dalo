@@ -1,4 +1,4 @@
-//! The `widening` of a sync entry (d-mcp ADR 0009, "Widening"): a `tool_policy`
+//! The `widening` of a sync entry: a `tool_policy`
 //! whose rules (Claude Code) or approval policy (Codex) this run applies,
 //! or a dry run would apply, to a (harness, target) pair that holds no
 //! records for the server, while the server's `definition_hash` is

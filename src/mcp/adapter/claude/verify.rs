@@ -1,5 +1,5 @@
 //! Read-only verification of owned permission rules for `status` and
-//! `doctor` (d-mcp ADR 0009, phase 3 of #28): whether the `deny` and `ask` rules
+//! `doctor`: whether the `deny` and `ask` rules
 //! dalo mcp owns are still in one target's user `settings.json`.
 //!
 //! This is the narrow, crate-visible face of the private `permissions`

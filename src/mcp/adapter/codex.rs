@@ -58,9 +58,9 @@ use crate::mcp::store::{self, Environment, StoreWarning};
 
 pub use document::{ENTRY_HASH_TAG, PRESERVED_CLIENT_SECRET, canonical_entry, entry_hash};
 
-/// The Codex versions this adapter was verified against: 0.165.0 in the
-/// Codex verification gate of WP2, 0.166.0 in release-gate step (e) of the
-/// internal test (2026-11-02).
+/// The Codex versions this adapter was verified against in manual checks
+/// with real installations, most recently 0.166.0 in the internal test
+/// (2026-11-02).
 pub const VERIFIED_VERSIONS: &[&str] = &["codex-cli 0.165.0", "codex-cli 0.166.0"];
 
 /// The program name of the Codex CLI, looked up on `PATH`.

@@ -347,7 +347,7 @@ pub enum Error {
         count: usize,
     },
     /// The Claude Code user settings file of a target was refused while
-    /// reading or writing its permission rules (d-mcp ADR 0009): the entry and its
+    /// reading or writing its permission rules: the entry and its
     /// rules are not written. `refusal` is the writer's stable refusal code;
     /// no part of the file is ever shown.
     #[error(

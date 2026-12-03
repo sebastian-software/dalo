@@ -1,7 +1,7 @@
 //! The skill folders: where each harness reads the dalo mcp skill, and what a
 //! folder on disk is (missing, own, modified, foreign or a Dalo link).
 //!
-//! Targets (verified in the WP6 spike with Claude Code 2.1.312 and Codex
+//! Targets (verified with Claude Code 2.1.312 and Codex
 //! 0.165.0):
 //!
 //! - Claude Code: `$CLAUDE_CONFIG_DIR/skills/dalo-mcp` when the variable holds
@@ -345,8 +345,8 @@ pub(super) fn hash_file(path: &Path) -> Option<String> {
     (bytes.len() as u64 <= MAX_FILE_LEN).then(|| file_hash(&bytes))
 }
 
-/// Whether a symlinked skill folder is a Dalo delivery (WP6 spike, Dalo
-/// 1.10.0): its link target `P` is absolute and lexically plain, and some
+/// Whether a symlinked skill folder is a Dalo delivery (verified with
+/// Dalo 1.10.0): its link target `P` is absolute and lexically plain, and some
 /// ancestor `S` of `P` holds Dalo's `config.toml`, `state.toml` and
 /// `lock.toml`, with `P` below `S` at `sources/<id>/checkout/[<subpath>/]dalo-mcp`
 /// or `local/skills/dalo-mcp`. Only reads; the link is never followed for a

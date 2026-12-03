@@ -332,19 +332,19 @@ pub fn binary_command() -> clap::Command {
             .about(format!("{about} (beta)"))
             .mut_subcommands(beta)
     }
-    let upstream = crate::mcp::Cli::command();
+    let mcp_cli = crate::mcp::Cli::command();
     let mcp = clap::Command::new("mcp")
         .version(env!("CARGO_PKG_VERSION"))
         .about("Manage MCP server definitions")
         .arg_required_else_help(true)
         .args(
-            upstream
+            mcp_cli
                 .get_arguments()
                 .filter(|arg| matches!(arg.get_id().as_str(), "targets" | "all_targets"))
                 .cloned(),
         )
-        .subcommands(upstream.get_subcommands().cloned())
-        .after_help(upstream.get_after_help().cloned().unwrap_or_default());
+        .subcommands(mcp_cli.get_subcommands().cloned())
+        .after_help(mcp_cli.get_after_help().cloned().unwrap_or_default());
     let mut command = Cli::command().subcommand(beta(mcp));
     let commands = grouped_commands_help(&command);
     command = command.help_template(help_template(&commands));

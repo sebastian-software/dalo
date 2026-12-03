@@ -1,6 +1,6 @@
 //! Discovery of the Claude Code scopes: the user scope of its configuration
 //! file, the local scope of every project in it (names and project paths
-//! only, d-mcp ADR 0005), and the project scope of the current repository
+//! only; local-scope values are never read), and the project scope of the current repository
 //! (`<repository>/.mcp.json`), with each entry's approval (see `settings`).
 
 use std::collections::{BTreeMap, BTreeSet};

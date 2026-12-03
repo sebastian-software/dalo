@@ -12,7 +12,7 @@
 //! journals each intent right before its call, and reports a separate
 //! [`EntryOutcome`] per entry.
 //!
-//! Discovery and import are part of the contract as well (WP4, see
+//! Discovery and import are part of the contract as well (see
 //! `discovery`): [`Adapter::discover`] reads every scope the adapter can see
 //! (user, Claude Code's local scope by name only, and the project scope of
 //! the current repository) into [`ScopeRead`]s, and [`Adapter::import`] turns
@@ -126,7 +126,7 @@ pub struct Rendered {
     /// The `disabled_tools` elements a neutral `deny` renders, sorted: Codex
     /// under managed policy ownership only, empty otherwise. A drift whose
     /// only difference from the rendering is a missing one of them is
-    /// re-rendered as an update (d-mcp ADR 0009, "Hand-removed Codex `deny`").
+    /// re-rendered as an update, so a hand-removed `deny` is restored.
     /// Not part of the entry or its hash.
     pub neutral_denies: Vec<String>,
 }

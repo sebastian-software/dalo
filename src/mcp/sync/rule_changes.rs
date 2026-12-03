@@ -1,5 +1,4 @@
-//! The permission-rule part of the sync report (d-mcp ADR 0009, open question 6,
-//! decided in phase 4): per Claude Code entry, how the owned
+//! The permission-rule part of the sync report: per Claude Code entry, how the owned
 //! `permissions.allow` / `ask` / `deny` rules of its server change
 //! (`permission_rule_changes`), and per entry of either harness whether a
 //! `tool_policy` reaches a (harness, target) pair for the first time without
@@ -54,7 +53,7 @@ pub(super) enum RuleChangeKind {
     TakeOver,
 }
 
-/// The write phase of a change (d-mcp ADR 0009, "Write order").
+/// The write phase of a change, in the order sync writes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum RulePhase {
@@ -310,8 +309,7 @@ pub(super) const CODEX_INHERITED: &str =
     "removed approval rules fall back to the server default mode or the tool annotations";
 
 /// The entry notice part of a Codex `update` that writes a neutral `deny`
-/// again after it was removed from `disabled_tools` by hand (d-mcp ADR 0009,
-/// "Hand-removed Codex `deny`").
+/// again after it was removed from `disabled_tools` by hand.
 pub(super) const DENY_RESTORED: &str = "a denied tool was removed from `disabled_tools` outside dalo mcp and is denied again; change `tool_policy` to allow it";
 
 /// The entry notice part for a re-added lost owned `deny` / `ask`.

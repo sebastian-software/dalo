@@ -1,5 +1,5 @@
-//! The pure permission-rule planner of a Claude Code sync (d-mcp ADR 0009, "Claude
-//! Code rules follow the state of the matching Claude Code entry"). No I/O:
+//! The pure permission-rule planner of a Claude Code sync: Claude Code rules
+//! follow the state of the matching Claude Code entry. No I/O:
 //! the executor (`rule_sync`) reads the settings file, settles pending
 //! records, runs the writes in the write order and fills in the outcomes.
 //!

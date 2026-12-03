@@ -925,8 +925,8 @@ fn compatibility_commands_leave_named_owned_and_pending_records_untouched() {
 
 #[test]
 fn unmanage_retry_keeps_native_bytes_and_pending_target_interlocks() {
-    // Persist the two interruption points from the upstream unmanage recovery
-    // tests: ownership saved before config, and config saved before cleanup.
+    // Persist the two interruption points of an interrupted unmanage:
+    // ownership saved before config, and config saved before cleanup.
     for config_saved in [false, true] {
         let env = setup();
         let root = add(&env, "work", "codex");

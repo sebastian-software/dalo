@@ -1,4 +1,4 @@
-//! Permission-rule records (d-mcp ADR 0009, open question 5): which Claude Code
+//! Permission-rule records: which Claude Code
 //! `permissions.allow` / `ask` / `deny` elements of a user `settings.json`
 //! dalo mcp owns.
 //!

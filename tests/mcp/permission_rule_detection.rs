@@ -1,5 +1,4 @@
-//! Read-only detection of missing owned permission rules (d-mcp ADR 0009, phase 3
-//! of #28): `status` reports `permission_rules` per Claude Code entry and
+//! Read-only detection of missing owned permission rules: `status` reports `permission_rules` per Claude Code entry and
 //! `doctor` a `permission-rules` check, from rule records in `state.toml`
 //! and the target's user `settings.json`. Sync cannot write rules yet, so
 //! the tests write both files directly. Nothing is ever written to the

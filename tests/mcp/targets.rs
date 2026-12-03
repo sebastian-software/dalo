@@ -1,4 +1,4 @@
-//! CLI coverage ported from the upstream target registry suite.
+//! CLI coverage of the target registry.
 
 use std::{fs, path::PathBuf};
 

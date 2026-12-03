@@ -9,7 +9,7 @@
 //! `mcpServers`; every other key is skipped with [`IgnoredAny`]. Parse errors
 //! are reported by line and column only, never with serde's message.
 //!
-//! For project-scope discovery (WP4) it also reads two kinds of flags of a
+//! For project-scope discovery it also reads two kinds of flags of a
 //! project, names and booleans only: the workspace trust
 //! (`hasTrustDialogAccepted`) and the legacy `.mcp.json` approval keys
 //! (`enabledMcpjsonServers`, `disabledMcpjsonServers`,

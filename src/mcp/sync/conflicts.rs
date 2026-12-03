@@ -1,5 +1,4 @@
-//! Conflicting manual permission rules of a server (d-mcp ADR 0009, "Refusals,
-//! collisions and conflicts"): reported in sync, `sync --dry-run` and the
+//! Conflicting manual permission rules of a server: reported in sync, `sync --dry-run` and the
 //! approval preview, never blocking.
 //!
 //! The settings file the server's rules are read from (the target's user

@@ -26,7 +26,7 @@
 //! directly, except for identical-collision detection in adapters that
 //! declare the two hashes comparable.
 //!
-//! Adoption (WP4) runs the executor as a *scoped sync*: under the caller's
+//! Adoption runs the executor as a *scoped sync*: under the caller's
 //! store lock ([`sync_under_lock`]), limited to the adopted servers
 //! ([`SyncOptions::only`]), and with take-overs bound to the entry hash the
 //! caller saw ([`BoundTakeOver`]); an entry that changed since is refused
@@ -283,8 +283,8 @@ pub struct PlannedEntry {
     /// a write of it creates).
     pub meta: RecordMeta,
     /// The neutral `deny` elements a Codex update writes again because they
-    /// were removed from `disabled_tools` outside dalo mcp (d-mcp ADR 0009,
-    /// "Hand-removed Codex `deny`"); empty otherwise.
+    /// were removed from `disabled_tools` outside dalo mcp; empty
+    /// otherwise.
     pub restored_denies: Vec<String>,
 }
 
