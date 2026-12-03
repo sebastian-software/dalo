@@ -644,3 +644,35 @@ fn a_failed_codex_verification_removes_a_config_dalo_created() {
     assert_eq!(verify_failure(error), Some(true), "{report:?}");
     assert!(fs::symlink_metadata(&file).is_err(), "the created file is removed");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_codex_config_that_appears_during_creation_is_never_replaced() {
+    let setup = Setup::new("[mcp_servers.x]\ncommand = 'first'\n");
+    setup.adopt(false);
+    install_codex_binary(&setup);
+    let file = setup.env.codex_home().unwrap().join("config.toml");
+    fs::remove_file(&file).unwrap();
+    let theirs = "[other]\nk = 'created concurrently'\n";
+    let race = || {
+        setup.write_native(theirs);
+        Ok(())
+    };
+    let (report, error) = setup
+        .run(&SyncOptions {
+            hooks: SyncHooks {
+                adapter: Hooks {
+                    before_persist: Some(&race),
+                    ..Hooks::default()
+                },
+                ..SyncHooks::default()
+            },
+            ..SyncOptions::default()
+        })
+        .unwrap();
+    assert!(
+        matches!(error, Some(Error::HarnessFileChanged { .. })),
+        "{report:?} {error:?}"
+    );
+    assert_eq!(setup.native_text(), theirs);
+}

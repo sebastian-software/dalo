@@ -779,8 +779,20 @@ impl Adapter for CodexAdapter {
                 None => Ok(()),
             }
         };
-        let warning =
-            store::write_atomic_file(&target, updated.as_bytes(), read.private.mode, recheck)?;
+        let warning = if read.private.target.is_some() {
+            store::write_atomic_file(&target, updated.as_bytes(), read.private.mode, recheck)?
+        } else {
+            // A new file is persisted without replacing anything: a file that
+            // appears after the re-check is kept and reported as a change.
+            store::write_atomic_new_file(&target, updated.as_bytes(), read.private.mode, recheck)
+                .map_err(|error| match error {
+                    Error::Io {
+                        kind: std::io::ErrorKind::AlreadyExists,
+                        ..
+                    } => Error::HarnessFileChanged { path: file.clone() },
+                    other => other,
+                })?
+        };
         if owner_changed {
             result
                 .warnings
