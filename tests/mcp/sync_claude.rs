@@ -307,7 +307,7 @@ fn an_add_that_times_out_before_writing_fails_with_the_timeout() {
     select(&env, "github");
     env.claude_mode(&["sleep add-json github"]);
     let (code, value, _) = sync_json(&env, &[]);
-    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(code, 4, "{value:#}");
     assert_eq!(op(&value, "github"), "add");
     assert_eq!(outcome(&value, "github"), "failed");
     assert_eq!(
@@ -368,7 +368,7 @@ fn an_update_whose_re_add_times_out_before_writing_is_lost_without_a_rollback() 
     env.claude_mode(&["sleep add-json github"]);
     let adds = calls(&env, "add-json").len();
     let (code, value, _) = sync_json(&env, &[]);
-    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(code, 4, "{value:#}");
     assert_eq!(op(&value, "github"), "update");
     assert_eq!(outcome(&value, "github"), "lost");
     assert_eq!(
