@@ -30,7 +30,7 @@ use crate::mcp::hashkey::{self, HashKey};
 use crate::mcp::output::Report;
 use crate::mcp::process::ProcessRunner;
 use crate::mcp::resolver::{HoldReason, Resolution, Status};
-use crate::mcp::source::{ReadInputs, load_resolution};
+use crate::mcp::source::{ReadInputs, inherited, load_resolution, load_snapshots};
 use crate::mcp::state::{self, Hashes, Record, RecordKey, RecordState, Settled, State};
 use crate::mcp::store::{Environment, StoreLock, StorePaths};
 use crate::mcp::suggest::suggest;
@@ -1068,7 +1068,9 @@ fn run(
                     .and_then(|(_, r)| r.meta.source.clone())
                     .or_else(|| config.selections[index].native_source.clone())
                     .or_else(|| {
-                        crate::mcp::source::inherited::choose(paths, &config, &server, None)
+                        let inputs = ReadInputs::load(paths).ok()?;
+                        let snapshots = load_snapshots(paths, &config, &inputs);
+                        inherited::choose(paths, &config, &snapshots, &server, None)
                             .ok()
                             .flatten()
                     });

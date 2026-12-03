@@ -3,8 +3,7 @@
 //!
 //! The skill ships inside the binary ([`bundle`]). `assistant install`
 //! writes it only where no dalo mcp skill exists or where dalo-mcp's own,
-//! unmodified folder is outdated, and never while a `dalo` binary is on
-//! `PATH` ([`dalo`]); `assistant uninstall` removes only own, unmodified
+//! unmodified folder is outdated. `assistant uninstall` removes only own, unmodified
 //! folders; `assistant status` reports per folder:
 //!
 //! | State | Meaning |
@@ -26,7 +25,6 @@
 //! configuration or the store.
 
 pub mod bundle;
-pub mod dalo;
 pub mod deliver;
 pub mod leftover;
 pub mod receipt;

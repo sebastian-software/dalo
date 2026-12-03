@@ -40,7 +40,8 @@ use crate::mcp::output::{Report, Ui};
 use crate::mcp::resolver::ServerResolution;
 use crate::mcp::source::git_source;
 use crate::mcp::source::{
-    ReadInputs, SourceSpec, is_available, load_resolution, offered_names, scan, source_specs,
+    ReadInputs, SourceSpec, is_available, load_resolution, load_snapshots, offered_names, scan,
+    source_specs,
 };
 use crate::mcp::status::{StatusOptions, status};
 use crate::mcp::store::{self, Environment, StoreLock, StorePaths, StoreWarning};
@@ -1117,19 +1118,25 @@ fn select(
     };
     let (replaced, names) = mutate(paths, ui, dry_run, |config| {
         crate::mcp::sync::release::guard(paths, &[server.to_owned()].into(), &BTreeSet::new())?;
-        let pins = lockfile::load(paths)?;
-        let names: BTreeSet<String> = source_specs(paths, config, &pins)
-            .iter()
-            .flat_map(|spec| offered_names(&scan(spec)))
-            .collect();
+        let inputs = ReadInputs::load(paths)?;
+        let snapshots = load_snapshots(paths, config, &inputs);
+        let names: BTreeSet<String> = snapshots.iter().flat_map(offered_names).collect();
         selection.source = crate::mcp::source::inherited::choose(
             paths,
             config,
+            &snapshots,
             server,
             selection.source.as_deref(),
         )?;
-        selection.native_source =
-            crate::mcp::source::inherited::native_winner(paths, config, server)?;
+        selection.native_source = snapshots
+            .iter()
+            .filter(|s| {
+                !s.inherited
+                    && s.available
+                    && s.files.iter().any(|f| f.key.as_deref() == Some(server))
+            })
+            .min_by_key(|s| (std::cmp::Reverse(s.priority), s.id.as_str()))
+            .map(|s| s.id.clone());
         let state = crate::mcp::state::load(paths)?;
         if state.records.iter().any(|(key, record)| {
             key.name == server

@@ -1,8 +1,8 @@
 //! Read-only projection of registered Dalo team checkouts into MCP sources.
 //! IDs bind the canonical parent store, registration, remote and scoped root.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -14,9 +14,13 @@ use crate::mcp::error::{Error, Result};
 use crate::mcp::git::Git;
 use crate::mcp::resolver::{FileEntry, FileProblem, SourceSnapshot};
 use crate::mcp::rule::Rule;
-use crate::mcp::store::{Environment, StorePaths, write_atomic};
+use crate::mcp::store::{CappedReadError, Environment, StorePaths, read_regular_capped, write_atomic};
 
 const MARKER: &str = "dalo-inherited:";
+const REGISTRY_FILE: &str = "inherited-sources.json";
+const REGISTRY_SCHEMA_VERSION: u32 = 2;
+const MAX_REGISTRY_BYTES: u64 = 10 * 1024 * 1024;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Registration {
     parent: PathBuf,
@@ -25,6 +29,42 @@ struct Registration {
     subpath: String,
     checkout: PathBuf,
     enabled: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Registry {
+    schema_version: u32,
+    sources: BTreeMap<String, Registration>,
+}
+
+fn read_registry(path: &Path) -> Result<Registry> {
+    let bytes = match read_regular_capped(path, MAX_REGISTRY_BYTES) {
+        Ok(bytes) => bytes,
+        Err(CappedReadError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Registry {
+                schema_version: REGISTRY_SCHEMA_VERSION,
+                sources: BTreeMap::new(),
+            });
+        }
+        Err(_) => return Err(invalid("cannot read inherited source registry")),
+    };
+    let registry: Registry = serde_json::from_slice(&bytes)
+        .map_err(|_| invalid("inherited source registry is corrupt"))?;
+    if registry.schema_version != REGISTRY_SCHEMA_VERSION {
+        return Err(invalid("unsupported inherited source registry schema"));
+    }
+    Ok(registry)
+}
+
+fn stable_id(parent: &Path, registration: &str, url: &str, subpath: &str) -> Result<String> {
+    let identity = serde_json::to_vec(&(parent, registration, url, subpath))
+        .map_err(|_| invalid("source identity"))?;
+    let hash: String = Sha256::digest(identity)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(format!("dalo-{}", &hash[..27]))
 }
 
 pub fn is_inherited(source: &SourceEntry) -> bool {
@@ -104,13 +144,7 @@ pub fn extend(paths: &StorePaths, config: &mut Config) -> Result<()> {
             .ok_or_else(|| invalid("non-UTF-8 inherited subpath"))?
             .replace('\\', "/");
         let url = source.url.clone().unwrap_or_default();
-        let identity = serde_json::to_vec(&(&parent, &source.id, &url, &subpath))
-            .map_err(|_| invalid("source identity"))?;
-        let hash: String = Sha256::digest(identity)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let id = format!("dalo-{}", &hash[..27]);
+        let id = stable_id(&parent, &source.id, &url, &subpath)?;
         if config.source(&id).is_some() {
             return Err(invalid("inherited/native source ID collision"));
         }
@@ -306,11 +340,10 @@ pub fn publish(paths: &StorePaths, spec: &SourceSpec) -> Result<()> {
 pub fn choose(
     paths: &StorePaths,
     config: &Config,
+    snapshots: &[SourceSnapshot],
     server: &str,
     explicit: Option<&str>,
 ) -> Result<Option<String>> {
-    let inputs = super::ReadInputs::load(paths)?;
-    let snapshots = super::load_snapshots(paths, config, &inputs);
     let offers: Vec<_> = snapshots
         .iter()
         .filter(|s| s.files.iter().any(|f| f.key.as_deref() == Some(server)))
@@ -410,30 +443,8 @@ pub fn remember(paths: &StorePaths, config: &Config) -> Result<()> {
     if entries.is_empty() {
         return Ok(());
     }
-    let path = paths.root.join("inherited-sources.json");
-    let mut identities: std::collections::BTreeMap<String, Registration> =
-        match crate::mcp::store::read_regular_capped(&path, 10 * 1024 * 1024) {
-            Ok(bytes) => {
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Registry {
-                    schema_version: u32,
-                    sources: std::collections::BTreeMap<String, Registration>,
-                }
-                let registry: Registry = serde_json::from_slice(&bytes)
-                    .map_err(|_| invalid("inherited source registry is corrupt"))?;
-                if registry.schema_version != 2 {
-                    return Err(invalid("unsupported inherited source registry schema"));
-                }
-                registry.sources
-            }
-            Err(crate::mcp::store::CappedReadError::Io(error))
-                if error.kind() == std::io::ErrorKind::NotFound =>
-            {
-                Default::default()
-            }
-            Err(_) => return Err(invalid("cannot read inherited source registry")),
-        };
+    let path = paths.root.join(REGISTRY_FILE);
+    let mut registry = read_registry(&path)?;
     for source in entries {
         let r: Registration = serde_json::from_str(
             source
@@ -444,51 +455,17 @@ pub fn remember(paths: &StorePaths, config: &Config) -> Result<()> {
                 .ok_or_else(|| invalid("source identity"))?,
         )
         .map_err(|_| invalid("source identity"))?;
-        identities.insert(source.id.clone(), r);
+        registry.sources.insert(source.id.clone(), r);
     }
-    let bytes = serde_json::to_vec(&serde_json::json!({"schema_version":2,"sources":identities}))
-        .map_err(|_| invalid("source registry encoding"))?;
+    let bytes = serde_json::to_vec(&registry).map_err(|_| invalid("source registry encoding"))?;
     write_atomic(&path, &bytes)?;
     Ok(())
-}
-
-/// Remember the native priority winner without pinning native-only resolution.
-pub fn native_winner(paths: &StorePaths, config: &Config, server: &str) -> Result<Option<String>> {
-    let inputs = super::ReadInputs::load(paths)?;
-    let snapshots = super::load_snapshots(paths, config, &inputs);
-    Ok(snapshots
-        .iter()
-        .filter(|s| {
-            !s.inherited && s.available && s.files.iter().any(|f| f.key.as_deref() == Some(server))
-        })
-        .min_by_key(|s| (std::cmp::Reverse(s.priority), s.id.as_str()))
-        .map(|s| s.id.clone()))
 }
 
 /// Resolve a lost identity for revocation only. Never used to authorize a new
 /// approval or to load definitions from a stale checkout or snapshot.
 pub fn remembered_url(paths: &StorePaths, id: &str) -> Result<Option<String>> {
-    let path = paths.root.join("inherited-sources.json");
-    let bytes = match crate::mcp::store::read_regular_capped(&path, 10 * 1024 * 1024) {
-        Ok(bytes) => bytes,
-        Err(crate::mcp::store::CappedReadError::Io(e))
-            if e.kind() == std::io::ErrorKind::NotFound =>
-        {
-            return Ok(None);
-        }
-        Err(_) => return Err(invalid("cannot read inherited source registry")),
-    };
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Registry {
-        schema_version: u32,
-        sources: std::collections::BTreeMap<String, Registration>,
-    }
-    let registry: Registry = serde_json::from_slice(&bytes)
-        .map_err(|_| invalid("inherited source registry is corrupt"))?;
-    if registry.schema_version != 2 {
-        return Err(invalid("unsupported inherited source registry schema"));
-    }
+    let registry = read_registry(&paths.root.join(REGISTRY_FILE))?;
     let Some(r) = registry.sources.get(id) else {
         return Ok(None);
     };
@@ -497,13 +474,8 @@ pub fn remembered_url(paths: &StorePaths, id: &str) -> Result<Option<String>> {
         .parent()
         .ok_or_else(|| invalid("missing parent store"))?;
     let parent = fs::canonicalize(parent).map_err(|_| invalid("missing parent store"))?;
-    let identity = serde_json::to_vec(&(&parent, &r.registration, &r.url, &r.subpath))
-        .map_err(|_| invalid("source identity"))?;
-    let hash: String = Sha256::digest(identity)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if r.parent != parent || id != format!("dalo-{}", &hash[..27]) {
+    let expected_id = stable_id(&parent, &r.registration, &r.url, &r.subpath)?;
+    if r.parent != parent || id != expected_id {
         return Err(invalid("inherited source identity mismatch"));
     }
     Ok(Some(r.url.clone()))

@@ -32,7 +32,7 @@ pub(crate) fn retry(paths: &StorePaths, release: &Release) -> String {
     };
     format!(
         "dalo --store {} mcp unmanage {}{targets}",
-        crate::mcp::assistant::dalo::shell_quote(parent),
+        crate::error::shell_quote_argument(parent),
         release.server,
     )
 }

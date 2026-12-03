@@ -53,8 +53,8 @@ use std::path::Path;
 
 use serde_json::json;
 
+use crate::error::shell_quote_argument;
 use crate::mcp::adapter::{DiscoveredScope, registry};
-use crate::mcp::assistant::dalo::shell_quote;
 use crate::mcp::config::Harness;
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::error::{Error, Result};
@@ -758,14 +758,14 @@ fn inventory_facts(paths: &StorePaths, env: &Environment) -> Option<InventoryFac
     Some(facts)
 }
 
-/// `dalo-mcp`, with the user's own `--store` shell-quoted; `None` when that
+/// `dalo mcp`, with the user's own `--store` shell-quoted; `None` when that
 /// path is not valid UTF-8, so no command can carry it.
 fn invocation(store_flag: Option<&Path>) -> Option<String> {
     match store_flag {
         None => Some("dalo mcp".to_owned()),
         Some(path) => path
             .to_str()
-            .map(|path| format!("dalo mcp --store {}", shell_quote(path))),
+            .map(|path| format!("dalo mcp --store {}", shell_quote_argument(path))),
     }
 }
 
@@ -1267,16 +1267,16 @@ mod tests {
 
     #[test]
     fn commands_carry_only_valid_names_and_the_store() {
-        let quoted = "dalo mcp --store 'my store'";
+        let quoted = invocation(Some(Path::new("my team's $(store)")));
         let summary = Summary {
             sync: vec![operated("s", Harness::Codex, Operation::Add)],
             ..base()
         };
         assert_eq!(
-            decide(&summary, Some(quoted), no_inventory)
+            decide(&summary, quoted.as_deref(), no_inventory)
                 .command
                 .as_deref(),
-            Some("dalo mcp --store 'my store' sync --dry-run")
+            Some(r#"dalo mcp --store 'my team'"'"'s $(store)' sync --dry-run"#)
         );
         let summary = Summary {
             not_offered: vec![unoffered("Bad;name", &["bad-name"])],
