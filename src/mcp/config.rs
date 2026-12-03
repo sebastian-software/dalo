@@ -208,30 +208,14 @@ pub struct Selection {
     pub harnesses: HarnessSet,
 }
 
-/// A malformed source entry, reported without the rejected value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ConfigError {
-    /// A source entry violates the config schema.
-    Corrupt {
-        /// The broken rule.
-        rule: Rule,
-        /// The field path.
-        field: String,
-        /// 1-based line.
-        line: usize,
-        /// 1-based column.
-        column: usize,
-    },
-}
-
-type Result<T> = std::result::Result<T, ConfigError>;
-
-pub(super) fn parse_sources(text: &str, table: &Table) -> Result<Vec<SourceEntry>> {
+/// Parses the `sources` array of `config.toml`; a failure names the broken
+/// rule only, never the rejected value.
+pub(super) fn parse_sources(text: &str, table: &Table) -> Result<Vec<SourceEntry>, Rule> {
     match table
         .get("sources")
         .and_then(|item| spanned::item_node(text, item))
     {
-        Some(node) => Parser { text }.sources(&node),
+        Some(node) => sources(&node),
         None => Ok(Vec::new()),
     }
 }
@@ -304,203 +288,119 @@ impl Config {
     }
 }
 
-struct Parser<'t> {
-    text: &'t str,
+type Parse<T> = Result<T, Rule>;
+
+fn check_keys(entries: &[Entry], allowed: &[&str]) -> Parse<()> {
+    if entries
+        .iter()
+        .all(|entry| allowed.contains(&entry.key.as_str()))
+    {
+        Ok(())
+    } else {
+        Err(Rule::UnknownKey)
+    }
 }
 
-impl Parser<'_> {
-    fn corrupt(&self, rule: Rule, field: &str, offset: Option<usize>) -> ConfigError {
-        let (line, column) = spanned::line_column(self.text, offset.unwrap_or(0));
-        ConfigError::Corrupt {
-            rule,
-            field: field.to_owned(),
-            line,
-            column,
-        }
-    }
+fn required<'e>(entries: &'e [Entry], key: &str) -> Parse<&'e Node> {
+    find(entries, key)
+        .map(|entry| &entry.value)
+        .ok_or(Rule::MissingField)
+}
 
-    fn check_keys(&self, entries: &[Entry], path: &str, allowed: &[&str]) -> Result<()> {
-        match entries
-            .iter()
-            .find(|entry| !allowed.contains(&entry.key.as_str()))
-        {
-            // The key is not echoed: the field path names the table only.
-            Some(entry) => Err(self.corrupt(Rule::UnknownKey, path, entry.key_offset())),
-            None => Ok(()),
-        }
+fn string<'e>(entries: &'e [Entry], key: &str) -> Parse<&'e str> {
+    match &required(entries, key)?.kind {
+        NodeKind::String(text) => Ok(text),
+        _ => Err(Rule::WrongType),
     }
+}
 
-    fn required<'e>(
-        &self,
-        entries: &'e [Entry],
-        field: &str,
-        key: &str,
-        parent: Option<usize>,
-    ) -> Result<&'e Entry> {
-        find(entries, key).ok_or_else(|| self.corrupt(Rule::MissingField, field, parent))
-    }
+/// Fails with `rule` unless `valid`.
+fn check(valid: bool, rule: Rule) -> Parse<()> {
+    if valid { Ok(()) } else { Err(rule) }
+}
 
-    fn string<'n>(&self, node: &'n Node, field: &str) -> Result<&'n str> {
-        match &node.kind {
-            NodeKind::String(text) => Ok(text),
-            _ => Err(self.corrupt(Rule::WrongType, field, node.offset())),
-        }
-    }
-
-    fn tables<'n>(&self, node: &'n Node, field: &str) -> Result<Vec<(&'n [Entry], Option<usize>)>> {
-        let NodeKind::Array(items) = &node.kind else {
-            return Err(self.corrupt(Rule::WrongType, field, node.offset()));
+fn sources(node: &Node) -> Parse<Vec<SourceEntry>> {
+    let NodeKind::Array(items) = &node.kind else {
+        return Err(Rule::WrongType);
+    };
+    let mut ids = BTreeSet::new();
+    let mut paths = BTreeSet::new();
+    let mut priorities = BTreeSet::new();
+    let mut sources = Vec::new();
+    for item in items {
+        let NodeKind::Table(entries) = &item.kind else {
+            return Err(Rule::WrongType);
         };
-        items
-            .iter()
-            .enumerate()
-            .map(|(position, item)| match &item.kind {
-                NodeKind::Table(entries) => Ok((entries.as_slice(), item.offset())),
-                _ => Err(self.corrupt(
-                    Rule::WrongType,
-                    &format!("{field}[{position}]"),
-                    item.offset(),
-                )),
-            })
-            .collect()
-    }
-
-    fn sources(&self, node: &Node) -> Result<Vec<SourceEntry>> {
-        let mut ids = BTreeSet::new();
-        let mut paths = BTreeSet::new();
-        let mut priorities = BTreeSet::new();
-        let mut sources = Vec::new();
-        for (position, (entries, offset)) in self.tables(node, "sources")?.into_iter().enumerate() {
-            let base = format!("sources[{position}]");
-            let git = find(entries, "kind").is_some_and(
-                |kind| matches!(&kind.value.kind, NodeKind::String(text) if text == "git"),
-            );
-            let allowed: &[&str] = if git {
+        let git = find(entries, "kind").is_some_and(
+            |kind| matches!(&kind.value.kind, NodeKind::String(text) if text == "git"),
+        );
+        check_keys(
+            entries,
+            if git {
                 &["id", "kind", "url", "ref", "priority", "trusted"]
             } else {
                 &["id", "kind", "path", "priority"]
-            };
-            self.check_keys(entries, &base, allowed)?;
-            let field = |key: &str| format!("{base}.{key}");
-
-            let id_entry = self.required(entries, &field("id"), "id", offset)?;
-            let id = self.string(&id_entry.value, &field("id"))?;
-            if !is_valid_name(id) || id == LOCAL_SOURCE_ID {
-                return Err(self.corrupt(Rule::NameRule, &field("id"), id_entry.value_offset()));
-            }
-            if !ids.insert(id.to_owned()) {
-                return Err(self.corrupt(
-                    Rule::DuplicateEntry,
-                    &field("id"),
-                    id_entry.value_offset(),
-                ));
-            }
-
-            let kind_entry = self.required(entries, &field("kind"), "kind", offset)?;
-            let kind = self.string(&kind_entry.value, &field("kind"))?;
-            if kind != "directory" && kind != "git" {
-                return Err(self.corrupt(
-                    Rule::InvalidValue,
-                    &field("kind"),
-                    kind_entry.value_offset(),
-                ));
-            }
-
-            let origin = if git {
-                SourceOrigin::Git(self.git_origin(entries, &field, offset)?)
-            } else {
-                let path_entry = self.required(entries, &field("path"), "path", offset)?;
-                let path = self.string(&path_entry.value, &field("path"))?;
-                if !Path::new(path).is_absolute() {
-                    return Err(self.corrupt(
-                        Rule::InvalidValue,
-                        &field("path"),
-                        path_entry.value_offset(),
-                    ));
-                }
-                if !paths.insert(path.to_owned()) {
-                    return Err(self.corrupt(
-                        Rule::DuplicateEntry,
-                        &field("path"),
-                        path_entry.value_offset(),
-                    ));
-                }
-                SourceOrigin::Directory {
-                    path: PathBuf::from(path),
-                }
-            };
-
-            let priority_entry = self.required(entries, &field("priority"), "priority", offset)?;
-            let NodeKind::Integer(priority) = priority_entry.value.kind else {
-                return Err(self.corrupt(
-                    Rule::WrongType,
-                    &field("priority"),
-                    priority_entry.value_offset(),
-                ));
-            };
-            let priority = u32::try_from(priority)
-                .ok()
-                .filter(|priority| *priority >= 1)
-                .ok_or_else(|| {
-                    self.corrupt(
-                        Rule::InvalidValue,
-                        &field("priority"),
-                        priority_entry.value_offset(),
-                    )
-                })?;
-            if !priorities.insert(priority) {
-                return Err(self.corrupt(
-                    Rule::DuplicateEntry,
-                    &field("priority"),
-                    priority_entry.value_offset(),
-                ));
-            }
-
-            sources.push(SourceEntry {
-                id: id.to_owned(),
-                priority,
-                origin,
-            });
-        }
-        Ok(sources)
-    }
-
-    /// The `url`, `ref` and `trusted` fields of a Git source.
-    fn git_origin(
-        &self,
-        entries: &[Entry],
-        field: &dyn Fn(&str) -> String,
-        offset: Option<usize>,
-    ) -> Result<GitOrigin> {
-        let url_entry = self.required(entries, &field("url"), "url", offset)?;
-        let url = self.string(&url_entry.value, &field("url"))?;
-        if crate::mcp::git::validate_url_syntax(url).is_err() {
-            return Err(self.corrupt(Rule::InvalidValue, &field("url"), url_entry.value_offset()));
-        }
-        let ref_entry = self.required(entries, &field("ref"), "ref", offset)?;
-        let reference = self.string(&ref_entry.value, &field("ref"))?;
-        if crate::mcp::git::validate_ref_syntax(reference).is_err() {
-            return Err(self.corrupt(Rule::InvalidValue, &field("ref"), ref_entry.value_offset()));
-        }
-        let trusted = match find(entries, "trusted") {
-            None => false,
-            Some(entry) => match entry.value.kind {
-                NodeKind::Boolean(trusted) => trusted,
-                _ => {
-                    return Err(self.corrupt(
-                        Rule::WrongType,
-                        &field("trusted"),
-                        entry.value_offset(),
-                    ));
-                }
             },
+        )?;
+
+        let id = string(entries, "id")?;
+        check(is_valid_name(id) && id != LOCAL_SOURCE_ID, Rule::NameRule)?;
+        check(ids.insert(id.to_owned()), Rule::DuplicateEntry)?;
+
+        let kind = string(entries, "kind")?;
+        check(kind == "directory" || kind == "git", Rule::InvalidValue)?;
+
+        let origin = if git {
+            SourceOrigin::Git(git_origin(entries)?)
+        } else {
+            let path = string(entries, "path")?;
+            check(Path::new(path).is_absolute(), Rule::InvalidValue)?;
+            check(paths.insert(path.to_owned()), Rule::DuplicateEntry)?;
+            SourceOrigin::Directory {
+                path: PathBuf::from(path),
+            }
         };
-        Ok(GitOrigin {
-            url: url.to_owned(),
-            reference: reference.to_owned(),
-            trusted,
-        })
+
+        let NodeKind::Integer(priority) = required(entries, "priority")?.kind else {
+            return Err(Rule::WrongType);
+        };
+        let priority = u32::try_from(priority)
+            .ok()
+            .filter(|priority| *priority >= 1)
+            .ok_or(Rule::InvalidValue)?;
+        check(priorities.insert(priority), Rule::DuplicateEntry)?;
+
+        sources.push(SourceEntry {
+            id: id.to_owned(),
+            priority,
+            origin,
+        });
     }
+    Ok(sources)
+}
+
+/// The `url`, `ref` and `trusted` fields of a Git source.
+fn git_origin(entries: &[Entry]) -> Parse<GitOrigin> {
+    let url = string(entries, "url")?;
+    check(
+        crate::mcp::git::validate_url_syntax(url).is_ok(),
+        Rule::InvalidValue,
+    )?;
+    let reference = string(entries, "ref")?;
+    check(
+        crate::mcp::git::validate_ref_syntax(reference).is_ok(),
+        Rule::InvalidValue,
+    )?;
+    let trusted = match find(entries, "trusted").map(|entry| &entry.value.kind) {
+        None => false,
+        Some(NodeKind::Boolean(trusted)) => *trusted,
+        Some(_) => return Err(Rule::WrongType),
+    };
+    Ok(GitOrigin {
+        url: url.to_owned(),
+        reference: reference.to_owned(),
+        trusted,
+    })
 }
 
 #[cfg(test)]
@@ -510,8 +410,7 @@ mod tests {
 
     fn corrupt_rule(text: &str) -> Rule {
         let doc = toml_edit::Document::parse(text).unwrap();
-        let ConfigError::Corrupt { rule, .. } = parse_sources(text, doc.as_table()).unwrap_err();
-        rule
+        parse_sources(text, doc.as_table()).unwrap_err()
     }
 
     fn round_trip(config: &Config) -> (String, Config) {
