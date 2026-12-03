@@ -20,16 +20,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(test)]
-use toml_edit::DocumentMut;
 use toml_edit::{Array, ArrayOfTables, InlineTable, Table, value};
 
 use crate::mcp::adapter::codex::ownership::{CONNECTION_DOMAIN, PolicyOwnership};
 use crate::mcp::adapter::{Scope, WriteKind};
 use crate::mcp::canonical::is_digest;
 use crate::mcp::config::Harness;
-#[cfg(test)]
-use crate::mcp::config::SCHEMA_VERSION;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::spanned::{self, Entry, Node, NodeKind, find};
 use crate::mcp::store::{self, StoreLock, StorePaths, StoreWarning};
@@ -275,8 +271,6 @@ enum StateError {
         field: String,
         offset: Option<usize>,
     },
-    #[cfg(test)]
-    Schema(i64),
 }
 
 type Parse<T> = std::result::Result<T, StateError>;
@@ -624,36 +618,6 @@ fn parse_record(
     ))
 }
 
-#[cfg(test)]
-fn parse_state(text: &str) -> Parse<State> {
-    let root = spanned::parse_document(text).map_err(|offset| StateError::Corrupt {
-        field: String::new(),
-        offset,
-    })?;
-    let Some(version) = find(&root, "schema_version") else {
-        return corrupt("schema_version", None);
-    };
-    let NodeKind::Integer(found) = version.value.kind else {
-        return corrupt("schema_version", version.value_offset());
-    };
-    if found != SCHEMA_VERSION {
-        return Err(StateError::Schema(found));
-    }
-    if let Some(entry) = root.iter().find(|entry| {
-        !["schema_version", "records", "pending_releases"].contains(&entry.key.as_str())
-    }) {
-        return corrupt("", entry.key_offset());
-    }
-    let records = match find(&root, "records") {
-        None => &[][..],
-        Some(records) => match &records.value.kind {
-            NodeKind::Array(items) => items.as_slice(),
-            _ => return corrupt("records", records.value_offset()),
-        },
-    };
-    parse_parts(records.iter().enumerate(), find(&root, "pending_releases"))
-}
-
 fn parse_parts<'a>(
     records: impl IntoIterator<Item = (usize, &'a Node)>,
     releases: Option<&Entry>,
@@ -762,12 +726,6 @@ fn put_hashes(table: &mut Table, prefix: &str, hashes: &Hashes) {
 }
 
 impl State {
-    /// Parses `state.toml` text.
-    #[cfg(test)]
-    pub fn parse(text: &str, path: &Path) -> Result<Self> {
-        Self::map_parse(parse_state(text), text, path)
-    }
-
     fn map_parse(parsed: Parse<Self>, text: &str, path: &Path) -> Result<Self> {
         parsed.map_err(|error| match error {
             StateError::Corrupt { field, offset } => {
@@ -779,11 +737,6 @@ impl State {
                     field,
                 }
             }
-            #[cfg(test)]
-            StateError::Schema(found) => Error::SchemaUnsupported {
-                path: path.to_path_buf(),
-                found,
-            },
         })
     }
 
@@ -795,24 +748,6 @@ impl State {
         path: &Path,
     ) -> Result<Self> {
         Self::map_parse(parse_parts(records, releases), text, path)
-    }
-
-    /// Renders the canonical text: entry records sorted by harness, scope
-    /// and name, then rule records sorted by settings path, array and rule.
-    #[cfg(test)]
-    pub fn render(&self) -> String {
-        let mut document = DocumentMut::new();
-        document["schema_version"] = value(SCHEMA_VERSION);
-        if !self.releases.is_empty() {
-            document["pending_releases"] = value(
-                serde_json::to_string(&self.releases).expect("release metadata is serializable"),
-            );
-        }
-        let records = self.record_tables();
-        if !records.is_empty() {
-            document["records"] = toml_edit::Item::ArrayOfTables(records);
-        }
-        document.to_string()
     }
 
     /// Canonical record tables, shared with the target-aware state writer.
@@ -869,14 +804,6 @@ impl State {
             .map(|key| key.settings.as_path())
             .collect()
     }
-
-    /// The records of one harness.
-    #[cfg(test)]
-    pub fn of(&self, harness: Harness) -> impl Iterator<Item = (&RecordKey, &Record)> {
-        self.records
-            .iter()
-            .filter(move |(key, _)| key.harness == harness)
-    }
 }
 
 /// Loads `state.toml`; a missing file is an empty state.
@@ -929,6 +856,8 @@ pub fn save(paths: &StorePaths, _lock: &StoreLock, state: &State) -> Result<Opti
     store::write_atomic(&paths.state, text.as_bytes())
 }
 
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests {
     use super::*;
