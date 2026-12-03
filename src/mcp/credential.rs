@@ -315,9 +315,12 @@ pub fn contains_userinfo(token: &str) -> bool {
 fn inner_scheme_starts(token: &str) -> impl Iterator<Item = usize> + '_ {
     token.match_indices("://").filter_map(|(index, _)| {
         let before = &token[..index];
+        // Step past the whole delimiter character: it may be multi-byte, and
+        // slicing inside it would panic.
         let run_start = before
-            .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
-            .map_or(0, |position| position + 1);
+            .char_indices()
+            .rfind(|&(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+            .map_or(0, |(position, c)| position + c.len_utf8());
         // A leading digit or sign is not part of a scheme; skip it.
         let skipped = before[run_start..]
             .find(|c: char| c.is_ascii_alphabetic())
@@ -554,6 +557,23 @@ fn shannon_entropy(text: &str) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_ascii_before_scheme_separator_does_not_panic() {
+        for value in [
+            "é://x",
+            "aé://x",
+            "€https://u:p@x",
+            "😀://x see é://host/path",
+            "Ünïcödé://x?token=1",
+        ] {
+            let _ = secret_value_heuristic(value);
+            let _ = secret_shape_heuristic(value);
+            let _ = contains_userinfo(value);
+        }
+        assert!(contains_userinfo("€https://user:pass@host"));
+        assert_eq!(secret_value_heuristic("é://x"), None);
+    }
 
     #[test]
     fn name_heuristic_matches_segments_case_insensitively() {
