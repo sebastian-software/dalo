@@ -24,7 +24,11 @@ const MAX_REGISTRY_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Identity and checkout of a Dalo team source. Its serialized form is
 /// shared by the inherited identity registry and snapshot diagnostics.
+/// Unknown fields are refused (fail closed), like every other persisted MCP
+/// format: a field this version does not know would be dropped on the next
+/// write.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Registration {
     parent: PathBuf,
     registration: String,
@@ -150,6 +154,17 @@ pub fn extend(paths: &StorePaths, config: &mut Config) -> Result<()> {
     Ok(())
 }
 
+/// The stem of a server definition file name, or `None` for a hidden file
+/// or one without the `.toml` suffix. Exactly one suffix is stripped, as for
+/// a directory source: `github.toml.toml` has the stem `github.toml`, which
+/// fails the name rule instead of offering `github`.
+fn definition_stem(name: &str) -> Option<&str> {
+    if name.starts_with('.') {
+        return None;
+    }
+    name.strip_suffix(".toml")
+}
+
 fn inspect(spec: &SourceSpec, r: &Registration) -> Result<(SourceSnapshot, String)> {
     if !r.enabled {
         return Err(invalid("Dalo source is disabled"));
@@ -202,10 +217,9 @@ fn inspect(spec: &SourceSpec, r: &Registration) -> Result<(SourceSnapshot, Strin
         let Ok(name) = std::str::from_utf8(&entry.name) else {
             continue;
         };
-        if name.starts_with('.') || !name.ends_with(".toml") {
+        let Some(stem) = definition_stem(name) else {
             continue;
-        }
-        let stem = name.trim_end_matches(".toml");
+        };
         let key = is_valid_name(stem).then(|| stem.to_owned());
         let parsed = if key.is_none() {
             Err(FileProblem::file(Rule::InvalidStem))
@@ -496,5 +510,27 @@ mod tests {
         );
         let specs = source_specs(&StorePaths::new(PathBuf::from("/dalo/mcp")), &config, &lock);
         assert_eq!(specs[1].origin, SpecOrigin::Inherited(registration));
+    }
+
+    #[test]
+    fn definition_stems_strip_exactly_one_suffix() {
+        assert_eq!(definition_stem("github.toml"), Some("github"));
+        assert_eq!(definition_stem("github.toml.toml"), Some("github.toml"));
+        assert!(!is_valid_name("github.toml"));
+        assert_eq!(definition_stem(".hidden.toml"), None);
+        assert_eq!(definition_stem("README.md"), None);
+        assert_eq!(definition_stem("github.TOML"), None);
+    }
+
+    #[test]
+    fn registry_with_unknown_fields_is_refused() {
+        let registration = r#"{"parent":"/dalo","registration":"team","url":"https://example.test/team.git","subpath":"team","checkout":"/dalo/checkout","enabled":true,"future":1}"#;
+        assert!(serde_json::from_str::<Registration>(registration).is_err());
+        let wire = format!(r#"{{"schema_version":2,"sources":{{"dalo-team":{registration}}}}}"#);
+        assert!(serde_json::from_str::<Registry>(&wire).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(REGISTRY_FILE);
+        fs::write(&path, &wire).unwrap();
+        assert!(read_registry(&path).is_err());
     }
 }
