@@ -13,6 +13,7 @@ use super::common;
 use std::fs;
 use std::path::Path;
 
+use crate::common::{harness, harness_entry as entry};
 use crate::common::{ok, settings, state};
 use common::{TestEnv, snapshot, stdio};
 use serde_json::{Value, json};
@@ -51,24 +52,6 @@ fn sync(env: &TestEnv, args: &[&str]) -> (i32, Value) {
     let text = format!("{value}{stderr}{}", state(env));
     assert!(!text.contains("CANARY"), "a canary leaked: {text}");
     (code, value)
-}
-
-fn harness<'a>(value: &'a Value, name: &str) -> &'a Value {
-    value["data"]["harnesses"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|harness| harness["harness"] == name)
-        .unwrap_or_else(|| panic!("no {name} harness in {value:#}"))
-}
-
-fn entry<'a>(value: &'a Value, harness_name: &str, name: &str) -> &'a Value {
-    harness(value, harness_name)["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["name"] == name)
-        .unwrap_or_else(|| panic!("no entry `{name}` in {value:#}"))
 }
 
 fn notices(value: &Value, harness_name: &str) -> Vec<String> {

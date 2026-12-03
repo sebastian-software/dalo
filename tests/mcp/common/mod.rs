@@ -833,3 +833,25 @@ pub fn toml_to_json(item: &toml_edit::Item) -> Value {
 pub fn codex_config(env: &TestEnv) -> String {
     fs::read_to_string(env.codex_config()).unwrap()
 }
+
+/// The harness `name` of a JSON document's `data.harnesses`.
+pub fn harness<'a>(value: &'a Value, name: &str) -> &'a Value {
+    value["data"]["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|harness| harness["harness"] == name)
+        .unwrap_or_else(|| panic!("no harness `{name}` in {value:#}"))
+}
+
+/// The entry `name` of any scope of the harness `harness`.
+pub fn harness_entry<'a>(value: &'a Value, harness: &str, name: &str) -> &'a Value {
+    value["data"]["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["harness"] == harness)
+        .flat_map(|item| item["entries"].as_array().unwrap())
+        .find(|entry| entry["name"] == name)
+        .unwrap_or_else(|| panic!("no {harness} entry {name}: {value:#}"))
+}

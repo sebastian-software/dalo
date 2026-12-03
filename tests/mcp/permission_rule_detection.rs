@@ -10,6 +10,7 @@ use super::common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::common::harness_entry as entry;
 use common::{CANARY, TestEnv, stdio};
 use serde_json::{Value, json};
 
@@ -104,17 +105,6 @@ fn tree(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     }
     entries.sort();
     entries
-}
-
-fn entry<'a>(value: &'a Value, harness: &str, name: &str) -> &'a Value {
-    value["data"]["harnesses"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|item| item["harness"] == harness)
-        .flat_map(|item| item["entries"].as_array().unwrap())
-        .find(|entry| entry["name"] == name)
-        .unwrap_or_else(|| panic!("no {harness} entry {name}: {value:#}"))
 }
 
 fn rule_checks(value: &Value) -> Vec<&Value> {

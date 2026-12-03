@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use crate::common::harness_entry as entry;
 use crate::common::state;
 use crate::common::{TestEnv, snapshot, stdio};
 use serde_json::{Value, json};
@@ -38,22 +39,6 @@ fn ok(env: &TestEnv, args: &[&str]) -> Value {
     let (code, value, stderr) = run(env, &[], args);
     assert_eq!(code, 0, "{args:?}: {value:#}\n{stderr}");
     value
-}
-
-fn entry<'a>(value: &'a Value, harness: &str, name: &str) -> &'a Value {
-    value["data"]["harnesses"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["harness"] == harness)
-        .and_then(|item| {
-            item["entries"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|entry| entry["name"] == name)
-        })
-        .unwrap_or_else(|| panic!("no {harness} entry {name}: {value:#}"))
 }
 
 fn claude_servers(env: &TestEnv) -> Value {

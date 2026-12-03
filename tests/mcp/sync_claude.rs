@@ -2,6 +2,7 @@
 //! Internal hook tests and obsolete V1 compatibility are outside this CLI suite.
 
 use crate::common::claude::{select, setup};
+use crate::common::harness;
 use crate::common::state;
 use crate::common::{self, TestEnv, snapshot};
 use serde_json::{Map, Value, json};
@@ -47,15 +48,6 @@ fn sync_json(env: &TestEnv, args: &[&str]) -> (i32, Value, String) {
     let text = format!("{value}{stderr}");
     assert!(!text.contains("CANARY"), "a canary leaked: {text}");
     (code, value, stderr)
-}
-
-fn harness<'a>(value: &'a Value, name: &str) -> &'a Value {
-    value["data"]["harnesses"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|harness| harness["harness"] == name)
-        .unwrap_or_else(|| panic!("no harness `{name}` in {value:#}"))
 }
 
 fn claude(value: &Value) -> &Value {
