@@ -2080,6 +2080,10 @@ and binary paths are created lazily, not by <code>dalo init</code>:</p>
 <td>The first native plugin projection is applied; the state file records projection ownership.</td>
 </tr>
 <tr>
+<td><code>destination-locks/</code></td>
+<td>A native settings write (hook sidecar, or a Claude permission rule from <code>dalo mcp sync</code> in the MCP store) needs a destination lock and <code>XDG_RUNTIME_DIR</code> is not a private directory of the current user; with one, the locks live in <code>$XDG_RUNTIME_DIR/dalo/destination-locks/</code> and every store shares them. The directory must be a real directory owned by the current user with mode 0700; anything else blocks the write.</td>
+</tr>
+<tr>
 <td><code>binaries/&lt;sha256&gt;/&lt;id&gt;</code></td>
 <td>Created by the first <code>dalo approve binary</code> for that digest: the verified asset, read-only, addressed by its pinned SHA-256. Later approvals of the same bytes reuse it. Removed once no approved declaration references the digest (<code>approve revoke binary</code>, <code>source unselect</code>, <code>source remove</code>).</td>
 </tr>
