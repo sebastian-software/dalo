@@ -1,6 +1,6 @@
 # Add MCP management to Dalo as beta
 
-**Plan status:** Not implemented
+**Plan status:** Implemented
 **Source:** effective-flow plan
 **Recommended workflow:** Feature (`effective-flow build`)
 
