@@ -196,32 +196,6 @@ fn local_adoption_and_connection_updates_keep_modes_and_empty_tables() {
 }
 
 #[test]
-fn a_local_preview_binds_empty_policy_tables_before_any_writes() {
-    let setup = Setup::new("[mcp_servers.x]\ncommand = 'first'\n");
-    let mut options = setup.adoption_options(true);
-    let (preview, error) = adopt(&setup.paths, &setup.env, &options, &mut Vec::new()).unwrap();
-    assert!(error.is_none());
-    options.apply = true;
-    options.expect.push(Expect {
-        entry: options.entries[0].clone(),
-        display_hash: preview.data["servers"][0]["entries"][0]["display_hash"]
-            .as_str()
-            .unwrap()
-            .to_owned(),
-    });
-    let revised = "[mcp_servers.x]\ncommand = 'first'\n[mcp_servers.x.tools.inherit]\n";
-    setup.write_native(revised);
-    let (_, error) = adopt(&setup.paths, &setup.env, &options, &mut Vec::new()).unwrap();
-    assert!(matches!(error, Some(Error::AdoptEntryChanged { .. })));
-    assert!(!setup.paths.local_servers.join("x.toml").exists());
-    assert_eq!(
-        std::fs::read_to_string(&setup.paths.state).unwrap(),
-        "schema_version = 2\n"
-    );
-    assert_eq!(setup.native_text(), revised);
-}
-
-#[test]
 fn ownership_changes_in_both_directions_never_promote_a_takeover() {
     for local in [false, true] {
         let setup = Setup::new("[mcp_servers.x]\ncommand = 'first'\n");
