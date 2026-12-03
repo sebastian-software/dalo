@@ -396,8 +396,8 @@ pub enum Error {
         count: usize,
     },
     /// `uninstall --purge` was blocked (a location-changed record, a
-    /// missing harness CLI, a failed harness, or a symlinked store root
-    /// without `--follow-store-link`); nothing was purged.
+    /// missing harness CLI, a failed harness, or a `local/` Git repository
+    /// without `--include-local-repo`); nothing was purged.
     #[error(
         "{count} {} `--purge`; nothing was purged; see the report",
         if *count == 1 { "condition blocks" } else { "conditions block" }

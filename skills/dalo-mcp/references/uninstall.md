@@ -18,7 +18,7 @@ Preview: `dalo mcp uninstall --json`.
 - `harnesses[].entries[].notice`
 - `purge.entries`
 - `purge.local_is_git`
-- `purge.blocked[].reason`: `location-changed`, `harness-cli-not-found`, `harness-failed`, `store-root-symlink`, `local-is-git`
+- `purge.blocked[].reason`: `location-changed`, `harness-cli-not-found`, `harness-failed`, `local-is-git`
 
 Explain each action:
 
@@ -76,9 +76,6 @@ takes target flags (`target-filtered-purge`); it always covers the whole store.
 - `local-is-git`: the store's `local/` is a Git repository that may hold unpushed work.
   (ask first) The user pushes it with `git push` first. (ask first) Only if the user wants it
   deleted anyway: add `--include-local-repo`.
-- `store-root-symlink`: the store is a symlink (managed with dotfiles). (ask first)
-  `--follow-store-link` deletes the store files inside the link target; the link and the target
-  directory stay.
 - `location-changed`, `harness-cli-not-found`, `harness-failed`: resolve the harness problem first,
   then preview again.
 

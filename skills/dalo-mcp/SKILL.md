@@ -224,8 +224,6 @@ the user saw that preview, and it covers that one apply.
   undone.
 - (ask first) `--include-local-repo` also deletes a `local/` Git repository with any unpushed
   work.
-- (ask first) `--follow-store-link` deletes the store files inside the target of a symlinked
-  store.
 - (ask first) `dalo mcp revoke <server> --source <id> --json` makes the next sync remove the server's
   entries; no lower-priority definition takes its place. For a local-policy entry, revocation
   disables the complete native entry (`enabled = false`), preserves the entry and approvals, and

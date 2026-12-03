@@ -42,10 +42,8 @@
 //! `--purge` (only when nothing blocks it) deletes the known store entries
 //! ([`crate::mcp::store::KNOWN_ENTRIES`], `.hash-key` included) inside the resolved store root
 //! and then the root itself when it is empty. It never follows a symlink
-//! inside the store, and registered sources live outside the store. A store
-//! root that is a symlink is purged only with `--follow-store-link`, after
-//! a warning naming the link target; the link and its target directory are
-//! left. `sources/` (the Git clones and snapshots) is deleted with the
+//! inside the store, and registered sources live outside the store. The CLI
+//! refuses a symlinked store root before any command runs. `sources/` (the Git clones and snapshots) is deleted with the
 //! store; a `local/` that is a Git repository blocks the purge
 //! (`local-is-git`) unless `--include-local-repo` is given. The error
 //! precedence is 3, 4, 1, 0, as for `sync`.
@@ -212,8 +210,6 @@ pub enum BlockReason {
     HarnessCliNotFound,
     /// A harness failed, or a removal failed.
     HarnessFailed,
-    /// The store root is a symlink and `--follow-store-link` is missing.
-    StoreRootSymlink,
     /// `local/` is a Git repository and `--include-local-repo` is missing.
     LocalIsGit,
 }
@@ -225,7 +221,6 @@ impl BlockReason {
             BlockReason::LocationChanged => "location-changed",
             BlockReason::HarnessCliNotFound => "harness-cli-not-found",
             BlockReason::HarnessFailed => "harness-failed",
-            BlockReason::StoreRootSymlink => "store-root-symlink",
             BlockReason::LocalIsGit => "local-is-git",
         }
     }
@@ -260,8 +255,6 @@ pub struct UninstallOptions {
     pub dry_run: bool,
     /// Delete the store afterwards.
     pub purge: bool,
-    /// Purge the target of a symlinked store root.
-    pub follow_store_link: bool,
     /// Purge a `local/` that is a Git repository.
     pub include_local_repo: bool,
 }
@@ -848,17 +841,9 @@ pub fn uninstall(
             harnesses.push(plan_harness(*adapter, env, *scope, &mut state, preview));
         }
     }
-    let mut purge = PurgePlan::new(
-        paths,
-        options.purge,
-        options.follow_store_link,
-        options.include_local_repo,
-    )?;
+    let mut purge = PurgePlan::new(paths, options.purge, options.include_local_repo);
     for (reason, harness) in blocked_by(&harnesses) {
         purge.block(reason, harness);
-    }
-    if let Some(warning) = purge.symlink_warning(preview) {
-        warnings.push(warning);
     }
     if let Some(warning) = purge.local_repo_warning(preview) {
         warnings.push(warning);

@@ -318,10 +318,6 @@ pub enum Command {
         /// touched; `assistant uninstall` removes them.
         #[arg(long)]
         purge: bool,
-        /// With `--purge` on a store root that is a symlink: delete the
-        /// store files inside its target.
-        #[arg(long, requires = "purge")]
-        follow_store_link: bool,
         /// With `--purge` when `local/` is a Git repository: delete it too,
         /// unpushed work included.
         #[arg(long, requires = "purge")]
@@ -584,14 +580,12 @@ fn dispatch_one(
         Command::Uninstall {
             apply,
             purge,
-            follow_store_link,
             include_local_repo,
         } => {
             let options = UninstallOptions {
                 apply: *apply,
                 dry_run,
                 purge: *purge,
-                follow_store_link: *follow_store_link,
                 include_local_repo: *include_local_repo,
             };
             let mut warnings = Vec::new();

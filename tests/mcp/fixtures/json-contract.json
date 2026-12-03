@@ -225,7 +225,6 @@
       "location-changed",
       "harness-cli-not-found",
       "harness-failed",
-      "store-root-symlink",
       "local-is-git"
     ],
     "uninstall.status": ["ready", "not-present", "failed", "location-changed", "unsupported"]
@@ -1119,11 +1118,9 @@
         "blocked": [{"reason": "location-changed", "harness": "codex"}],
         "deleted": false,
         "entries": ["/home/me/.dalo/mcp/config.toml", "/home/me/.dalo/mcp/local", "/home/me/.dalo/mcp/.lock"],
-        "follow_store_link": false,
         "include_local_repo": false,
         "local_is_git": false,
         "requested": true,
-        "store_root_symlink": false,
         "target": "/home/me/.dalo/mcp"
       },
       "store": "/home/me/.dalo/mcp",
