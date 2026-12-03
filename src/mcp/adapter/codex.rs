@@ -666,7 +666,8 @@ impl Adapter for CodexAdapter {
                     // Only preserved keys that still fit the new rendering
                     // are carried over; `dropped_preserved` reports the rest.
                     let preserved = if kind == WriteKind::Update {
-                        let existing = parsed.entries.get(&op.name).map(|entry| entry.value.value());
+                        let existing =
+                            parsed.entries.get(&op.name).map(|entry| entry.value.value());
                         document::preserved_values(&original, &op.name)
                             .into_iter()
                             .filter(|(key, _)| {
