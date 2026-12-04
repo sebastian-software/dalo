@@ -180,7 +180,11 @@ fn not_offered(loaded: &Loaded, server: &str, what: &'static str) -> Error {
 /// (`require_file` false) when `approvals.toml` already holds an entry for
 /// that (source, server); the same holds for a source id that is no longer
 /// configured, refused as `source-not-found`. So a mistyped name or id
-/// never records a permanent marker. Several offering sources, or
+/// never records a permanent marker. When no available source offers the
+/// server and nothing selects a source, the source the server was synced
+/// or approved from is used when it cannot be read
+/// ([`unreadable_sources`]), so the same rules name its `source-held` or
+/// `inherited-source-unavailable`. Several offering sources, or
 /// conflicting saved affiliations, without `--source` are
 /// `source-selection-required`; `has_source_option` is false for a command
 /// without `--source` (`accept-risk`), whose hint then names `select`.
@@ -268,10 +272,23 @@ fn find_target<'a>(
                         .collect(),
                 ));
             }
-            let Some((snapshot, file)) = offers.first() else {
-                return Err(not_offered(loaded, server, what));
-            };
-            (snapshot.id.as_str(), Some(*file))
+            match offers.first() {
+                Some((snapshot, file)) => (snapshot.id.as_str(), Some(*file)),
+                None => {
+                    // No available source offers it: a source it was synced
+                    // or approved from may be one that cannot be read now.
+                    let remembered = unreadable_sources(loaded, server)?;
+                    if remembered.len() > 1 {
+                        return Err(selection_required(
+                            remembered.into_iter().map(str::to_owned).collect(),
+                        ));
+                    }
+                    let Some(id) = remembered.first() else {
+                        return Err(not_offered(loaded, server, what));
+                    };
+                    (*id, None)
+                }
+            }
         }
     };
     if !loaded.needs_approval(id) {
@@ -300,6 +317,35 @@ fn find_target<'a>(
             .map(str::to_owned),
         file,
     })
+}
+
+/// The configured Git sources that cannot be read now (held, or
+/// unavailable for another reason) and that `server` was synced from (a
+/// state record names it) or has an entry for in `approvals.toml`, sorted
+/// by id. Without a selection, these are the sources the approval
+/// commands act on when no available source offers the server.
+fn unreadable_sources<'a>(loaded: &'a Loaded, server: &str) -> Result<Vec<&'a str>> {
+    let recorded: BTreeSet<String> = state::load(&loaded.paths)?
+        .records
+        .into_iter()
+        .filter(|(key, _)| key.name == server)
+        .filter_map(|(_, record)| record.meta.source)
+        .collect();
+    Ok(loaded
+        .snapshots
+        .iter()
+        .filter(|snapshot| loaded.needs_approval(&snapshot.id))
+        .filter(|snapshot| unavailable_error(snapshot).is_some())
+        .filter(|snapshot| {
+            recorded.contains(&snapshot.id)
+                || loaded
+                    .approvals
+                    .has_entry(&ApprovalKey::new(&snapshot.id, server))
+        })
+        .map(|snapshot| snapshot.id.as_str())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect())
 }
 
 /// The preview fields every single-server command shares.

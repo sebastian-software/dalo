@@ -1015,6 +1015,54 @@ fn a_held_source_names_source_held_and_its_release_command() {
 }
 
 #[test]
+fn a_held_source_without_a_selection_is_named_and_its_approval_can_be_revoked() {
+    let env = setup();
+    let root = &env.home();
+    let id = inherited(&env);
+    // Approved without `select`: no selection names the source.
+    let (_, preview, _) = json(&env, &["mcp", "approve", "demo", "--dry-run"]);
+    let expected = hash(&preview).expect("approval hash");
+    ok(&env, &["mcp", "approve", "demo", "--expect", &expected]);
+    let checkout = root.join(".dalo/sources/team/checkout");
+    fs::write(checkout.join("README.md"), "second\n").unwrap();
+    commit(&env, &checkout);
+    ok(&env, &["mcp", "source", "refresh", &id]);
+    git(&env, &checkout, &["reset", "--hard", "HEAD~1"]);
+    assert_eq!(source(&env, &id)["available"], false);
+    let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
+    assert!(!config.contains("demo"), "{config}");
+
+    let release = format!("`dalo mcp source refresh {id}`");
+    for args in [
+        vec!["mcp", "approve", "demo", "--dry-run"],
+        vec!["mcp", "approve", "demo", "--expect", expected.as_str()],
+        vec!["mcp", "accept-risk", "demo", "--reason", "r", "--dry-run"],
+    ] {
+        let (code, value, _) = json(&env, &args);
+        assert_eq!(code, 3, "{args:?}: {value:#}");
+        assert_eq!(value["error"]["code"], "source-held", "{args:?}");
+        assert!(
+            value["error"]["hint"].as_str().unwrap().contains(&release),
+            "{value:#}"
+        );
+    }
+    // A server nothing approved or synced is still not offered.
+    let (code, value, _) = json(&env, &["mcp", "approve", "other", "--dry-run"]);
+    assert_ne!(code, 0, "{value:#}");
+    assert_eq!(value["error"]["code"], "approval-not-needed", "{value:#}");
+
+    // Revoking the existing approval stays possible.
+    let value = json_ok(&env, &["mcp", "revoke", "demo", "--dry-run"]);
+    assert_eq!(value["data"]["source"], id, "{value:#}");
+    assert_eq!(value["data"]["had_approval"], true, "{value:#}");
+    let value = json_ok(&env, &["mcp", "revoke", "demo"]);
+    assert_eq!(value["data"]["had_approval"], true, "{value:#}");
+    let approvals = fs::read_to_string(root.join(".dalo/mcp/approvals.toml")).unwrap();
+    assert!(approvals.contains(&id), "{approvals}");
+    assert!(!approvals.contains(&expected), "{approvals}");
+}
+
+#[test]
 fn a_corrupt_record_holds_the_source_until_a_refresh_rewrites_it() {
     let env = setup();
     let root = &env.home();

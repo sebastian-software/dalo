@@ -77,7 +77,9 @@ that is not approved is held (`pending-approval`): sync leaves its existing entr
   step 1.
 - `approval-not-needed`: the definition comes from a directory source, which needs no approval,
   or no source offers the server.
-- `source-held` (exit 3): the selected or named source is held; see [Refresh](#refresh).
+- `source-held` (exit 3): the selected or named source is held, or, when no source is selected
+  and no available source offers the server, the held source it was synced or approved from;
+  see [Refresh](#refresh). `revoke` of an approval `approvals.toml` lists still works.
 - `source-selection-required`: several sources offer the server, or earlier syncs recorded
   different sources for it. Ask the user which source they mean, then repeat the command with
   `--source <id>`. `accept-risk` has no `--source`: (ask first) select the source with
