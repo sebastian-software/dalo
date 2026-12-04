@@ -41,16 +41,10 @@
 //! `hold(risk-not-accepted)` or `revoked`, and which reports approvals of
 //! sources that are gone as `orphaned-approval`. `doctor` checks `lock.toml`,
 //! `approvals.toml`, `git` on `PATH` and the servers waiting for approval.
-//!
-//! [`assistant`] delivers the agent skill embedded in the binary to the
-//! harnesses' skill folders when Dalo does not; it depends only on the
-//! store's environment, the process runner and the embedded files, and never
-//! touches harness MCP configuration or the store.
 
 pub mod adapter;
 pub mod adopt;
 pub mod approval;
-pub mod assistant;
 pub mod audit;
 pub mod canonical;
 pub mod cli;

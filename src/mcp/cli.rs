@@ -9,8 +9,8 @@
 //! take the lock. Read-only
 //! commands (`resolve`, `source list`, `inventory`, `status`, `doctor`,
 //! `next`, `adopt` and `uninstall` without `--apply`) and every `--dry-run`
-//! take no lock and write nothing in the store. The `assistant` commands never touch
-//! the store; they write only skill folders (see [`crate::mcp::assistant`]).
+//! take no lock and write nothing in the store. The `assistant` commands write only
+//! the `dalo-mcp` skill in the Dalo store's local source.
 
 mod approval;
 mod assistant;
@@ -315,8 +315,8 @@ pub enum Command {
         apply: bool,
         /// Afterwards delete the known store files (config, state, `local/`,
         /// `sources/`, `.hash-key`, ...) inside the store root; this cannot
-        /// be undone. Skill folders are never
-        /// touched; `assistant uninstall` removes them.
+        /// be undone. The `dalo-mcp` skill is not touched; `assistant
+        /// uninstall` removes it.
         #[arg(long)]
         purge: bool,
         /// With `--purge` when `local/` is a Git repository: delete it too,
@@ -324,9 +324,8 @@ pub enum Command {
         #[arg(long, requires = "purge")]
         include_local_repo: bool,
     },
-    /// Install, check or remove the bundled dalo mcp agent skill in the
-    /// harnesses' skill folders (Claude Code and Codex). With Dalo
-    /// installed, dalo mcp writes no skill folder and prints the Dalo commands.
+    /// Install, check or remove the bundled `dalo-mcp` agent skill in the
+    /// Dalo store's local source; `dalo sync` links it into every target.
     Assistant {
         /// The assistant command.
         #[command(subcommand)]
@@ -347,13 +346,12 @@ pub enum Command {
 /// The `assistant` subcommands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
 pub enum AssistantSubcommand {
-    /// Write the skill where no dalo mcp skill exists, or update dalo-mcp's own,
-    /// unmodified folder; never while `dalo` is on `PATH`.
+    /// Write `local/skills/dalo-mcp`, or update its unmodified earlier
+    /// version; a modified or foreign folder is refused.
     Install,
-    /// Show the state of every skill folder (read-only).
+    /// Show the state of the skill (read-only).
     Status,
-    /// Remove dalo-mcp's own, unmodified skill folders; foreign, modified and
-    /// Dalo-delivered folders are left.
+    /// Remove the unmodified skill; a modified or foreign folder is refused.
     Uninstall,
 }
 
@@ -480,7 +478,7 @@ fn dispatch_one(
         ui.warn("--dry-run has no effect on read-only commands");
     }
     if let Command::Assistant { command } = command {
-        return assistant::run(env, *command, cli.dry_run);
+        return assistant::run(&paths, *command, cli.dry_run);
     }
     let dry_run = cli.dry_run;
     let report = match command {

@@ -48,8 +48,7 @@ Relay `error.hint` in plain words, then take the next step:
 | `store-path-invalid` | When the message names the store path itself, it holds something else: choose another path. When it names `local/` or `sources/` inside the store, that entry is a symlink or not a directory, and dalo mcp never follows it: the user replaces it with a real directory. |
 | `invalid-name`, `source-id-reserved`, `source-id-taken`, `priority-taken`, `priority-invalid` | Choose another name, id or priority. |
 | `source-not-found`, `source-path-not-found`, `source-path-not-directory`, `source-path-registered`, `source-path-in-store` | Check the id or path with `dalo mcp source list --json`. |
-| `assistant-target-foreign`, `assistant-target-modified`, `claude-target-unknown`, `dalo-present`, `dalo-unknown` | See the skill installation in [setup](setup.md). |
-| `assistant-target-changed` | Another dalo mcp run changed the skill folder during the command: run `dalo mcp assistant status --json` again, then repeat the step with its preview. |
+| `assistant-blocked` | The skill in `local/skills/dalo-mcp` was left unchanged: relay the hint. See the skill installation in [setup](setup.md). |
 
 ## Next step
 

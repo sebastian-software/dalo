@@ -406,40 +406,11 @@ pub enum Error {
         /// The number of blocking conditions.
         count: usize,
     },
-    /// `CLAUDE_CONFIG_DIR` is set but empty, or relative, so Claude Code's
-    /// skill folder is unknown.
-    #[error(
-        "CLAUDE_CONFIG_DIR is empty or a relative path, so Claude Code resolves its skills folder against its own working directory; nothing was done for Claude Code (unset it or set it to an absolute path)"
-    )]
-    ClaudeTargetUnknown,
-    /// A skill folder holds something dalo mcp did not write, is a symlink, or
-    /// lies in a symlinked `skills` folder.
-    #[error(
-        "{} holds a skill dalo mcp did not write, is a symlink, or lies in a symlinked skills folder; dalo mcp leaves it as it is",
-        path.display()
-    )]
-    AssistantTargetForeign {
-        /// The folder.
-        path: PathBuf,
-    },
-    /// dalo-mcp's skill folder was changed after dalo mcp wrote it.
-    #[error(
-        "{} was changed after dalo mcp wrote it; dalo mcp leaves it as it is (review it and remove it by hand)",
-        path.display()
-    )]
-    AssistantTargetModified {
-        /// The folder.
-        path: PathBuf,
-    },
-    /// A skill folder appeared, disappeared or was replaced by another
-    /// dalo mcp run while this command was writing it.
-    #[error(
-        "{} changed while dalo mcp was writing it (another dalo mcp run?); nothing was changed there; run the command again",
-        path.display()
-    )]
-    AssistantTargetChanged {
-        /// The folder.
-        path: PathBuf,
+    /// Dalo's bundle installer refused to change the `dalo-mcp` skill.
+    #[error("the dalo-mcp skill was left unchanged: {reason}")]
+    AssistantBlocked {
+        /// Why.
+        reason: String,
     },
     /// `<store>/.hash-key` is not a regular file or does not hold a key.
     #[error(
@@ -725,10 +696,7 @@ impl Error {
             Error::DoctorFailed { .. } => "doctor-failed",
             Error::UninstallIncomplete { .. } => "uninstall-incomplete",
             Error::PurgeBlocked { .. } => "purge-blocked",
-            Error::ClaudeTargetUnknown => "claude-target-unknown",
-            Error::AssistantTargetForeign { .. } => "assistant-target-foreign",
-            Error::AssistantTargetModified { .. } => "assistant-target-modified",
-            Error::AssistantTargetChanged { .. } => "assistant-target-changed",
+            Error::AssistantBlocked { .. } => "assistant-blocked",
             Error::HomeUnset => "home-unset",
             Error::CurrentDirUnavailable => "cwd-unavailable",
             Error::HashKeyCorrupt { .. } => "hash-key-corrupt",
@@ -784,10 +752,7 @@ impl Error {
             | Error::DoctorFailed { .. }
             | Error::UninstallIncomplete { .. }
             | Error::PurgeBlocked { .. }
-            | Error::ClaudeTargetUnknown
-            | Error::AssistantTargetForeign { .. }
-            | Error::AssistantTargetModified { .. }
-            | Error::AssistantTargetChanged { .. }
+            | Error::AssistantBlocked { .. }
             | Error::HarnessCliFailed { .. }
             | Error::HarnessNoNeutralDir { .. }
             | Error::SourceUrlInvalid { .. }

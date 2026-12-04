@@ -17,13 +17,17 @@ The MCP store is the `mcp/` subdirectory of the selected Dalo store, normally
 `--project`, because it writes user-level client configuration.
 `init` is idempotent and initializes MCP config and state at schema 2.
 
-## Install this skill (fallback to Dalo)
+## Install this skill
 
-The installed Dalo binary includes this skill. Run `dalo mcp assistant status
---json` to inspect its availability. Preview with `dalo mcp assistant install
---dry-run --json`, then install with `dalo mcp assistant install --json` after
-the user confirms. If a folder is reported as modified or foreign, tell the user
-which folder needs attention before proceeding.
+The installed Dalo binary includes this skill. `dalo mcp assistant install`
+writes it to `local/skills/dalo-mcp` in the Dalo store, which needs an
+initialized store (`dalo init`). Run `dalo mcp assistant status --json` to
+inspect it. Preview with `dalo mcp assistant install --dry-run --json`, then
+install with `dalo mcp assistant install --json` after the user confirms, and
+run `dalo sync` to link it into the agent skill folders. Later Dalo commands
+keep an unmodified copy current. On `assistant-blocked`, relay the hint: a
+modified or foreign `local/skills/dalo-mcp` stays as it is until the user
+decides.
 
 ## First run
 

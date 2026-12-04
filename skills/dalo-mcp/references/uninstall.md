@@ -81,16 +81,15 @@ takes target flags (`target-filtered-purge`); it always covers the whole store.
 
 ## 3. Remove this skill
 
-Deleting the store never touches skill folders. Remove the skill as a separate step:
+Deleting the MCP store never touches the skill. Remove it as a separate step:
 
-1. `dalo mcp assistant uninstall --dry-run --json` shows which folders dalo mcp would remove: only its
-   own, unmodified ones.
-2. After the user confirms, `dalo mcp assistant uninstall --json`. This removes these instructions as
-   well, so do it last.
+1. `dalo mcp assistant uninstall --dry-run --json` shows whether the unmodified skill in
+   `local/skills/dalo-mcp` would be removed.
+2. After the user confirms, `dalo mcp assistant uninstall --json`, then `dalo sync` to remove its
+   links from the agent skill folders. This removes these instructions as well, so do it last.
 
-A skill that Dalo delivers (`superseded` in `dalo mcp assistant status --json`) is removed through
-Dalo, not through dalo mcp. Folders that are `modified` or `foreign` are left; the user removes them
-by hand if they want.
+A modified or foreign `local/skills/dalo-mcp` is refused with `assistant-blocked` and left; the user
+removes it by hand if they want.
 
 ## The CLI itself
 

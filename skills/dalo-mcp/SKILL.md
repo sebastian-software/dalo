@@ -112,7 +112,7 @@ Always add `--json`. Stdout then holds exactly one JSON document:
 - `error.code`: the stable error code ([troubleshooting](references/troubleshooting.md)).
 - `error.hint`: what dalo mcp suggests next; relay it in plain words.
 - `data`: the command's document. On a failure, `sync`, `adopt`, `uninstall`, `doctor`, a blocked
-  `approve` (also with `--all-from`) and the `assistant` commands still carry it.
+  `approve` (also with `--all-from`) still carry it.
 - `problems`: definition and source problems (from `resolve` and `sync`).
 
 Warnings arrive on stderr as `warning: ...` lines; pass them on to the user. A usage error
@@ -384,7 +384,7 @@ commands that reach the network even as a preview or read:
 `dalo mcp doctor --auth --json`. The justification names what the command writes or reaches: the
 MCP store (`mcp/` under the selected Dalo store), the harness file it changes (Codex's `config.toml`, or Claude
 Code's configuration through the `claude` CLI, plus Claude Code's user settings file for a server
-with a `tool_policy`), the skill folders (`assistant install` and
+with a `tool_policy`), the Dalo store's local source (`assistant install` and
 `assistant uninstall`), the Git host (`source add-git` and `source refresh`) or the OAuth servers
 (`--auth`). Exit 4 with `io-error` (permission denied, read-only file system) or `git-unreachable`
 inside a sandbox is the trigger, not a reason to change flags. A narrow prefix rule such as

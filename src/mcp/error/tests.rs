@@ -285,10 +285,9 @@ fn samples() -> Vec<Error> {
         Error::DoctorFailed { count: 1 },
         Error::UninstallIncomplete { count: 2 },
         Error::PurgeBlocked { count: 1 },
-        Error::ClaudeTargetUnknown,
-        Error::AssistantTargetForeign { path: path.clone() },
-        Error::AssistantTargetModified { path: path.clone() },
-        Error::AssistantTargetChanged { path: path.clone() },
+        Error::AssistantBlocked {
+            reason: "the bundled assistant has local changes".to_owned(),
+        },
         Error::HomeUnset,
         Error::CurrentDirUnavailable,
         Error::HashKeyCorrupt { path: path.clone() },
@@ -402,10 +401,7 @@ fn samples() -> Vec<Error> {
             | Error::DoctorFailed { .. }
             | Error::UninstallIncomplete { .. }
             | Error::PurgeBlocked { .. }
-            | Error::ClaudeTargetUnknown
-            | Error::AssistantTargetForeign { .. }
-            | Error::AssistantTargetModified { .. }
-            | Error::AssistantTargetChanged { .. }
+            | Error::AssistantBlocked { .. }
             | Error::HomeUnset
             | Error::CurrentDirUnavailable
             | Error::HashKeyCorrupt { .. }

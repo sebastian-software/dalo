@@ -432,6 +432,85 @@ const FILES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Slot of the `dalo-mcp` skill. It is installed into the local source like
+/// the assistant, but only on request (`dalo mcp assistant install`), and
+/// `dalo sync` links it into targets like any other local skill.
+pub(crate) const MCP_SLOT: &str = "dalo-mcp";
+
+const MCP_FILES: &[(&str, &str)] = &[
+    ("SKILL.md", include_str!("../skills/dalo-mcp/SKILL.md")),
+    (
+        "agents/openai.yaml",
+        include_str!("../skills/dalo-mcp/agents/openai.yaml"),
+    ),
+    (
+        "references/setup.md",
+        include_str!("../skills/dalo-mcp/references/setup.md"),
+    ),
+    (
+        "references/adoption.md",
+        include_str!("../skills/dalo-mcp/references/adoption.md"),
+    ),
+    (
+        "references/sources-and-approval.md",
+        include_str!("../skills/dalo-mcp/references/sources-and-approval.md"),
+    ),
+    (
+        "references/auth-and-logins.md",
+        include_str!("../skills/dalo-mcp/references/auth-and-logins.md"),
+    ),
+    (
+        "references/conflicts-and-drift.md",
+        include_str!("../skills/dalo-mcp/references/conflicts-and-drift.md"),
+    ),
+    (
+        "references/uninstall.md",
+        include_str!("../skills/dalo-mcp/references/uninstall.md"),
+    ),
+    (
+        "references/troubleshooting.md",
+        include_str!("../skills/dalo-mcp/references/troubleshooting.md"),
+    ),
+];
+
+/// Install or update the `dalo-mcp` skill in the local source, with the same
+/// receipt and recovery rules as the assistant. A write needs the store
+/// lock, which `dalo mcp` holds for every writing command.
+pub(crate) fn install_mcp(paths: &StorePaths, dry_run: bool) -> DaloResult<AssistantInstallReport> {
+    store::read_config(paths)?;
+    let version = env!("CARGO_PKG_VERSION");
+    install_bundle_using(paths, MCP_SLOT, dry_run, version, MCP_FILES, publish)
+}
+
+/// Remove the unmodified `dalo-mcp` skill from the local source and return
+/// its recorded version; `None` when it is absent. A modified or foreign
+/// slot is refused. The next `dalo sync` withdraws its links. A removal
+/// needs the store lock, like [`install_mcp`].
+pub(crate) fn uninstall_mcp(paths: &StorePaths, dry_run: bool) -> DaloResult<Option<String>> {
+    store::read_config(paths)?;
+    let skill_path = paths.local_skills_dir.join(MCP_SLOT);
+    let Some(receipt) = read_existing(&skill_path)? else {
+        return Ok(None);
+    };
+    if !dry_run {
+        fs::remove_dir_all(&skill_path)?;
+    }
+    Ok(Some(receipt.dalo_version))
+}
+
+/// Bring an installed, unmodified `dalo-mcp` skill to this binary's version
+/// under the caller's store lock. Anything else stays for `dalo mcp
+/// assistant status` to report.
+fn refresh_mcp(paths: &StorePaths) {
+    let version = env!("CARGO_PKG_VERSION");
+    if paths.local_skills_dir.join(MCP_SLOT).exists()
+        && install_bundle_using(paths, MCP_SLOT, true, version, MCP_FILES, publish)
+            .is_ok_and(|report| report.action == AssistantInstallAction::Update)
+    {
+        let _ = install_bundle_using(paths, MCP_SLOT, false, version, MCP_FILES, publish);
+    }
+}
+
 /// Outcome of preparing the assistant in the local source.
 #[derive(Debug, Serialize)]
 pub struct AssistantInstallReport {
@@ -483,11 +562,12 @@ struct BundleEntry {
 /// Existing bundles are replaced only when their complete tree still matches
 /// their versioned receipt. Interrupted transactions are retained for recovery.
 pub fn install(paths: &StorePaths, dry_run: bool) -> DaloResult<AssistantInstallReport> {
-    install_bundle(paths, dry_run, env!("CARGO_PKG_VERSION"), FILES)
+    install_bundle(paths, "dalo", dry_run, env!("CARGO_PKG_VERSION"), FILES)
 }
 
 fn install_bundle(
     paths: &StorePaths,
+    slot: &str,
     dry_run: bool,
     version: &str,
     files: &[(&str, &str)],
@@ -498,7 +578,7 @@ fn install_bundle(
     } else {
         Some(store::StoreLock::acquire(paths)?)
     };
-    install_bundle_using(paths, dry_run, version, files, publish)
+    install_bundle_using(paths, slot, dry_run, version, files, publish)
 }
 
 /// Whether ordinary setup should prepare the bundled skill. Explicit assistant
@@ -511,6 +591,7 @@ pub(crate) fn automatic_setup_enabled() -> bool {
 /// A blocked assistant is advisory: the requested store operation can still
 /// succeed, and its report explains why conversational setup needs attention.
 pub(crate) fn prepare_automatic(paths: &StorePaths) -> AssistantStatusReport {
+    refresh_mcp(paths);
     let mut report = status(paths);
     if matches!(
         report.state,
@@ -585,9 +666,14 @@ pub(crate) fn prepare_automatic(paths: &StorePaths) -> AssistantStatusReport {
     if matches!(
         report.state,
         AssistantState::Missing | AssistantState::UpdateAvailable
-    ) && let Err(error) =
-        install_bundle_using(paths, false, env!("CARGO_PKG_VERSION"), FILES, publish)
-    {
+    ) && let Err(error) = install_bundle_using(
+        paths,
+        "dalo",
+        false,
+        env!("CARGO_PKG_VERSION"),
+        FILES,
+        publish,
+    ) {
         report.state = AssistantState::Blocked;
         report.next_command = None;
         report.reason = Some(error.to_string());
@@ -651,6 +737,7 @@ pub(crate) fn setup_target(paths: &StorePaths, target: &str) -> AssistantStatusR
 
 fn install_bundle_using(
     paths: &StorePaths,
+    slot: &str,
     dry_run: bool,
     version: &str,
     files: &[(&str, &str)],
@@ -671,8 +758,12 @@ fn install_bundle_using(
     }
     require_real_directory(&paths.local_dir)?;
     require_real_directory(&paths.local_skills_dir)?;
-    let skill_path = paths.local_skills_dir.join("dalo");
-    let transaction = paths.root.join(".assistant-installing");
+    let skill_path = paths.local_skills_dir.join(slot);
+    let transaction = paths.root.join(if slot == "dalo" {
+        ".assistant-installing".to_owned()
+    } else {
+        format!(".assistant-installing-{slot}")
+    });
     if entry_exists(&transaction)? {
         return Err(blocked(format!(
             "an interrupted assistant installation exists at `{}`; inspect its `previous` and `new` directories and recover them before retrying",
@@ -919,7 +1010,7 @@ mod tests {
             ("SKILL.md", "# Original"),
             ("references/old.md", "Old reference"),
         ];
-        let first = install_bundle(&paths, false, "0.1.0", &old).unwrap();
+        let first = install_bundle(&paths, "dalo", false, "0.1.0", &old).unwrap();
         assert_eq!(first.action, AssistantInstallAction::Install);
         let old_receipt = fs::read(first.skill_path.join(RECEIPT)).unwrap();
         let preview = install(&paths, true).unwrap();
@@ -1026,6 +1117,29 @@ mod tests {
     }
 
     #[test]
+    fn mcp_bundle_lists_every_skill_file_and_installs_beside_the_assistant() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("skills")
+            .join(MCP_SLOT);
+        let mut on_disk = BTreeMap::new();
+        snapshot(&root, &root, &mut on_disk).unwrap();
+        let listed = bundle_receipt("0", MCP_FILES).entries;
+        assert_eq!(
+            on_disk.keys().collect::<Vec<_>>(),
+            listed.keys().collect::<Vec<_>>()
+        );
+        let (_temporary, paths) = store();
+        install(&paths, false).unwrap();
+        let report = install_mcp(&paths, false).unwrap();
+        assert_eq!(report.action, AssistantInstallAction::Install);
+        assert_eq!(report.skill_path, paths.local_skills_dir.join(MCP_SLOT));
+        assert!(!paths.root.join(".assistant-installing-dalo-mcp").exists());
+        fs::write(report.skill_path.join("SKILL.md"), "My changes").unwrap();
+        assert!(uninstall_mcp(&paths, false).is_err());
+        assert!(report.skill_path.join("SKILL.md").exists());
+    }
+
+    #[test]
     fn publishing_never_replaces_even_an_empty_concurrent_directory() {
         let temporary = tempfile::tempdir().unwrap();
         let staged = temporary.path().join("staged");
@@ -1045,9 +1159,9 @@ mod tests {
             ("SKILL.md", "# Original"),
             ("references/old.md", "Keep this"),
         ];
-        let installed = install_bundle(&paths, false, "0.1.0", &old).unwrap();
+        let installed = install_bundle(&paths, "dalo", false, "0.1.0", &old).unwrap();
         let receipt = fs::read(installed.skill_path.join(RECEIPT)).unwrap();
-        let failure = install_bundle_using(&paths, false, "0.2.0", FILES, |from, to| {
+        let failure = install_bundle_using(&paths, "dalo", false, "0.2.0", FILES, |from, to| {
             if from.file_name().unwrap() == "new" {
                 Err(std::io::Error::other("injected publication failure").into())
             } else {
@@ -1070,7 +1184,9 @@ mod tests {
         );
         assert!(!paths.root.join(".assistant-installing").exists());
         assert_eq!(
-            install_bundle(&paths, false, "0.1.0", &old).unwrap().action,
+            install_bundle(&paths, "dalo", false, "0.1.0", &old)
+                .unwrap()
+                .action,
             AssistantInstallAction::Existing
         );
     }
@@ -1079,8 +1195,8 @@ mod tests {
     fn concurrent_occupation_preserves_both_recovery_and_foreign_content() {
         let (_temporary, paths) = store();
         let old = [("SKILL.md", "# Original")];
-        let installed = install_bundle(&paths, false, "0.1.0", &old).unwrap();
-        let failure = install_bundle_using(&paths, false, "0.2.0", FILES, |from, to| {
+        let installed = install_bundle(&paths, "dalo", false, "0.1.0", &old).unwrap();
+        let failure = install_bundle_using(&paths, "dalo", false, "0.2.0", FILES, |from, to| {
             if from.file_name().unwrap() == "new" {
                 fs::create_dir(to)?;
                 fs::write(to.join("SKILL.md"), "# Concurrent custom skill")?;

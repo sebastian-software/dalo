@@ -108,32 +108,63 @@ fn unsupported_orphan_state_is_untouched() {
     assert_eq!(fs::read_dir(store).unwrap().count(), 1);
 }
 
-#[test]
-fn bundled_assistant_preserves_edited_content() {
-    let home = tempfile::tempdir().unwrap();
-    command(home.path())
-        .args(["mcp", "assistant", "install"])
-        .assert()
-        .success();
-    let status = command(home.path())
-        .args(["mcp", "assistant", "status", "--json"])
+fn assistant(home: &std::path::Path, command: &str) -> (bool, serde_json::Value) {
+    let output = self::command(home)
+        .args(["mcp", "assistant", command, "--json"])
         .output()
         .unwrap();
-    assert!(status.status.success());
-    let report: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
-    assert_eq!(report["data"]["dalo"]["state"], "present");
-    assert_eq!(report["data"]["dalo"]["version"], env!("CARGO_PKG_VERSION"));
-    let skill = home.path().join(".agents/skills/dalo-mcp/SKILL.md");
-    assert!(skill.is_file());
-    fs::write(&skill, "user-authored content\n").unwrap();
-    command(home.path())
-        .args(["mcp", "assistant", "uninstall"])
-        .assert()
-        .failure();
+    (
+        output.status.success(),
+        serde_json::from_slice(&output.stdout).unwrap(),
+    )
+}
+
+#[test]
+fn bundled_skill_lives_in_the_local_source_and_preserves_edited_content() {
+    let home = tempfile::tempdir().unwrap();
+    let (ok, report) = assistant(home.path(), "install");
+    assert!(!ok);
+    assert_eq!(report["error"]["code"], "assistant-blocked");
+    command(home.path()).arg("init").assert().success();
+    let (ok, report) = assistant(home.path(), "status");
+    assert!(ok);
+    assert_eq!(report["data"]["state"], "missing");
+    let (ok, report) = assistant(home.path(), "install");
+    assert!(ok);
+    assert_eq!(report["data"]["action"], "install");
+    assert_eq!(report["data"]["next_command"], "dalo --dry-run sync");
+    let (_, report) = assistant(home.path(), "status");
+    assert_eq!(report["data"]["state"], "current");
     assert_eq!(
-        fs::read_to_string(skill).unwrap(),
+        report["data"]["installed_version"],
+        env!("CARGO_PKG_VERSION")
+    );
+    let skill = home.path().join(".dalo/local/skills/dalo-mcp/SKILL.md");
+    assert!(skill.is_file());
+    let target = home.path().join("agent-skills");
+    command(home.path())
+        .args(["target", "link", "generic"])
+        .arg(&target)
+        .assert()
+        .success();
+    command(home.path()).arg("sync").assert().success();
+    assert!(target.join("dalo-mcp/SKILL.md").is_file());
+    fs::write(&skill, "user-authored content\n").unwrap();
+    let (ok, report) = assistant(home.path(), "uninstall");
+    assert!(!ok);
+    assert_eq!(report["error"]["code"], "assistant-blocked");
+    assert_eq!(
+        fs::read_to_string(&skill).unwrap(),
         "user-authored content\n"
     );
+    fs::remove_dir_all(skill.parent().unwrap()).unwrap();
+    assistant(home.path(), "install");
+    let (ok, report) = assistant(home.path(), "uninstall");
+    assert!(ok);
+    assert_eq!(report["data"]["action"], "remove");
+    assert!(!skill.exists());
+    command(home.path()).arg("sync").assert().success();
+    assert!(!target.join("dalo-mcp").exists());
 }
 
 #[test]
