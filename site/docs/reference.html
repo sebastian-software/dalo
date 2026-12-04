@@ -1545,6 +1545,17 @@ write the Dalo store, so without <code>--dry-run</code> they take that lock
 exclusively, as core writers do, with the same retry window and the same
 <code>store-locked</code>. They refuse, dry runs included, when the MCP store is not
 the <code>mcp</code> directory of the Dalo store.</p>
+<p>When several sources offer a server and a command needs one of them, it fails
+with <code>source-selection-required</code> and lists the offering IDs; repeat it with
+<code>--source &lt;id&gt;</code>. <code>server-not-offered</code> means the source named with <code>--source</code>
+does not offer the server. <code>dalo mcp assistant status</code> and the dry runs of
+<code>install</code> and <code>uninstall</code> report <code>pending_removal</code>, the path of a
+<code>.assistant-removing-&lt;slot&gt;/</code> directory an interrupted removal left, or
+<code>null</code>.</p>
+<p>Text output of <code>dalo mcp</code> prints names, paths, notices and hints taken from
+files with control characters, bidirectional controls, invisible format
+characters, unusual spaces and line separators escaped as <code>\u{…}</code> or <code>\n</code>, so
+such a value cannot forge a line or reorder text. JSON output is unchanged.</p>
 <p>An inherited source ID is derived from the parent store, the registration,
 its URL and its subpath, and that ID is what approvals bind to. Registering
 the repository again with another URL or subpath creates a new ID that

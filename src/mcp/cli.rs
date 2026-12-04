@@ -361,7 +361,8 @@ pub enum SourceCommand {
         #[arg(long)]
         priority: u32,
     },
-    /// Validate an inherited Dalo source and record its snapshot; a
+    /// Validate an inherited Dalo source and record its snapshot; this
+    /// accepts the checkout's current HEAD and releases a held source. A
     /// directory source has nothing to refresh.
     Refresh {
         /// The source id.
