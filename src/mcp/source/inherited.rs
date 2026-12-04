@@ -11,7 +11,7 @@ use super::{MAX_DEFINITION_BYTES, MAX_ENTRIES, SourceSpec};
 use crate::mcp::config::{Config, SourceEntry, SourceOrigin};
 use crate::mcp::definition::{OverrideSites, is_valid_name, parse_definition_with_sites};
 use crate::mcp::error::{Error, Result};
-use crate::mcp::git::Git;
+use crate::mcp::git::{CommitId, Git};
 use crate::mcp::resolver::{FileEntry, FileProblem, SourceSnapshot};
 use crate::mcp::rule::Rule;
 use crate::mcp::store::{
@@ -165,7 +165,68 @@ fn definition_stem(name: &str) -> Option<&str> {
     name.strip_suffix(".toml")
 }
 
-fn inspect(spec: &SourceSpec, r: &Registration) -> Result<(SourceSnapshot, String)> {
+/// `inherited.json` of a source: the definitions and the commit dalo mcp
+/// last published, inside the MCP store of the registration's parent.
+fn record(spec: &SourceSpec, r: &Registration) -> PathBuf {
+    r.parent
+        .join("mcp/sources")
+        .join(&spec.id)
+        .join("inherited.json")
+}
+
+/// The commit dalo mcp last published for this source, when `head` does not
+/// descend from it: someone moved the checkout back or onto another
+/// history. Dalo itself only fast-forwards a team checkout.
+fn moved_from(
+    git: &Git,
+    spec: &SourceSpec,
+    r: &Registration,
+    head: &CommitId,
+) -> Result<Option<CommitId>> {
+    let path = record(spec, r);
+    let bytes = match read_regular_capped(&path, 96 * 1024 * 1024) {
+        Ok(bytes) => bytes,
+        Err(CappedReadError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
+        Err(_) => return Err(invalid("inherited.json is unreadable")),
+    };
+    #[derive(Deserialize)]
+    struct Seen {
+        commit: String,
+    }
+    let seen = serde_json::from_slice::<Seen>(&bytes)
+        .ok()
+        .and_then(|seen| CommitId::parse(&seen.commit))
+        .ok_or_else(|| invalid("inherited.json is corrupt"))?;
+    if seen == *head || git.is_ancestor(&r.checkout.join(".git"), &seen, head)? {
+        Ok(None)
+    } else {
+        Ok(Some(seen))
+    }
+}
+
+/// The last published commit of an inherited source whose checkout no
+/// longer descends from it; `source refresh` accepts the new HEAD.
+pub fn moved(spec: &SourceSpec) -> Result<Option<String>> {
+    let Some(r) = spec.inherited() else {
+        return Ok(None);
+    };
+    let git = Git::locate(&Environment::from_process())?;
+    let head = git
+        .rev_parse_commit(&r.checkout.join(".git"), "HEAD")?
+        .ok_or_else(|| invalid("Dalo checkout has no commit"))?;
+    Ok(moved_from(&git, spec, r, &head)?.map(|commit| commit.to_string()))
+}
+
+/// Reads the definitions at the checkout's HEAD. Unless `accept_moved`, a
+/// HEAD that does not descend from the last published commit makes the
+/// source unavailable until `source refresh` accepts it.
+fn inspect(
+    spec: &SourceSpec,
+    r: &Registration,
+    accept_moved: bool,
+) -> Result<(SourceSnapshot, String)> {
     if !r.enabled {
         return Err(invalid("Dalo source is disabled"));
     }
@@ -177,6 +238,12 @@ fn inspect(spec: &SourceSpec, r: &Registration) -> Result<(SourceSnapshot, Strin
     let commit = git
         .rev_parse_commit(&dir, "HEAD")?
         .ok_or_else(|| invalid("Dalo checkout has no commit"))?;
+    if !accept_moved && moved_from(&git, spec, r, &commit)?.is_some() {
+        return Err(invalid(&format!(
+            "the checkout's HEAD does not descend from the commit dalo mcp last saw; review it, then accept it with `dalo mcp source refresh {}`",
+            spec.id
+        )));
+    }
     let mut snapshot = SourceSnapshot {
         inherited: true,
         id: spec.id.clone(),
@@ -253,7 +320,7 @@ fn inspect(spec: &SourceSpec, r: &Registration) -> Result<(SourceSnapshot, Strin
 }
 
 pub(super) fn scan(spec: &SourceSpec, registration: &Registration) -> SourceSnapshot {
-    inspect(spec, registration)
+    inspect(spec, registration, false)
         .map(|(snapshot, _)| snapshot)
         .unwrap_or_else(|_| SourceSnapshot {
             inherited: true,
@@ -274,7 +341,7 @@ fn validated_snapshot<'a>(
     let identity = spec
         .inherited()
         .ok_or_else(|| invalid("missing inherited identity"))?;
-    let (mut snapshot, commit) = inspect(spec, identity)?;
+    let (mut snapshot, commit) = inspect(spec, identity, true)?;
     super::prepare_snapshots(
         std::slice::from_mut(&mut snapshot),
         config,
@@ -415,7 +482,7 @@ pub fn history_location(paths: &StorePaths, id: &str, server: &str) -> Option<(P
 /// Availability and provenance from the same inspection, with stale diagnostics.
 pub fn inspect_provenance(spec: &SourceSpec) -> Option<(bool, serde_json::Value)> {
     let r = spec.inherited()?;
-    let current = inspect(spec, r).map(|(_, commit)| commit);
+    let current = inspect(spec, r, false).map(|(_, commit)| commit);
     let last = if current.is_err() {
         #[derive(Deserialize, Serialize)]
         struct DiagnosticSnapshot {
@@ -426,11 +493,7 @@ pub fn inspect_provenance(spec: &SourceSpec) -> Option<(bool, serde_json::Value)
             #[serde(flatten)]
             metadata: std::collections::BTreeMap<String, serde_json::Value>,
         }
-        let snapshot = r
-            .parent
-            .join("mcp/sources")
-            .join(&spec.id)
-            .join("inherited.json");
+        let snapshot = record(spec, r);
         crate::mcp::store::read_regular_capped(&snapshot, 96 * 1024 * 1024)
             .ok()
             .and_then(|b| serde_json::from_slice::<DiagnosticSnapshot>(&b).ok())

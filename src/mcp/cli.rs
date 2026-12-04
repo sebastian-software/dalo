@@ -839,6 +839,12 @@ fn source_refresh(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) 
             suggestions: Vec::new(),
         })?;
     if spec.inherited().is_some() {
+        if let Some(previous) = crate::mcp::source::inherited::moved(&spec)? {
+            let verb = if dry_run { "would accept" } else { "accepts" };
+            ui.warn(&format!(
+                "the checkout of `{id}` no longer descends from commit {previous}, which dalo mcp last saw; this refresh {verb} its current HEAD"
+            ));
+        }
         if dry_run {
             crate::mcp::source::inherited::validate(paths, &spec, &config)?;
         } else {

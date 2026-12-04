@@ -144,7 +144,14 @@ core Dalo checked out (for example after `dalo sync`; see the `dalo` skill). dal
 fetches. `dalo mcp source refresh <id> --dry-run --json` only checks the checkout and its
 definitions; after the user confirms, `dalo mcp source refresh <id> --json` also records that
 state as the source's last known snapshot, which `dalo mcp source list --json` reports when the
-checkout later becomes unavailable. For `local` and directory sources there is nothing to refresh.
+checkout later becomes unavailable. `dalo mcp sync` records it too.
+
+Core Dalo only fast-forwards a team checkout. When its HEAD no longer descends from the recorded
+commit (someone reset it or checked out older or rewritten history), the source becomes
+unavailable and `source list` names the reason; its servers are held. Tell the user what moved and
+let them check the checkout with core Dalo. Only after they confirm, `dalo mcp source refresh <id>
+--json` accepts the current HEAD (the preview warns about it first). For `local` and directory
+sources there is nothing to refresh.
 A new commit approves nothing: a changed definition stays held, and sync keeps its existing entry
 until the user approves the new version.
 

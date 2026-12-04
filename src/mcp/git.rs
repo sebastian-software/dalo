@@ -224,6 +224,27 @@ impl Git {
         }
     }
 
+    /// Whether `ancestor` is reachable from `descendant`; also `false` when
+    /// `ancestor` is no longer in the repository (a rewritten history).
+    pub fn is_ancestor(
+        &self,
+        git_dir: &Path,
+        ancestor: &CommitId,
+        descendant: &CommitId,
+    ) -> Result<bool> {
+        let invocation = self
+            .invocation(work_dir(git_dir), Some(git_dir))
+            .args(["merge-base", "--is-ancestor", "--end-of-options"])
+            .arg(ancestor.to_string())
+            .arg(descendant.to_string());
+        let output = self.run("merge-base", invocation, DEFAULT_MAX_OUTPUT)?;
+        match output.exit {
+            Exit::Code(0) => Ok(true),
+            Exit::Code(1 | 128) => Ok(false),
+            _ => Err(failure("merge-base", &output)),
+        }
+    }
+
     /// Lists the tree `<commit>:<dir>` non-recursively, with the size of
     /// every blob (`--long`, so no blob needs a call of its own to be
     /// sized); an empty `dir` is the root tree.

@@ -619,3 +619,46 @@ fn approval_commands_and_reselection_use_the_latest_native_owner_after_a_collisi
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
     assert!(config.contains("source = \"second\""), "{config}");
 }
+
+fn source(home: &Path, id: &str) -> serde_json::Value {
+    sources(home)["data"]["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["id"] == id)
+        .cloned()
+        .unwrap()
+}
+
+#[test]
+fn a_checkout_moved_off_the_last_seen_commit_waits_for_an_explicit_refresh() {
+    let home = setup();
+    let root = home.path();
+    let id = inherited(root);
+    let checkout = root.join(".dalo/sources/team/checkout");
+    fs::write(
+        checkout.join("team/servers/demo.toml"),
+        "name = \"demo\"\n[transport]\ntype = \"stdio\"\ncommand = \"fixed\"\n",
+    )
+    .unwrap();
+    commit(&checkout);
+    ok(root, &["mcp", "source", "refresh", &id]);
+    assert_eq!(source(root, &id)["available"], true);
+
+    git(&checkout, &["reset", "--hard", "HEAD~1"]);
+    let moved = source(root, &id);
+    assert_eq!(moved["available"], false);
+    assert!(
+        moved["provenance"]["unavailable_reason"]
+            .as_str()
+            .unwrap()
+            .contains("does not descend from the commit dalo mcp last saw"),
+        "{moved}"
+    );
+    ok(root, &["mcp", "source", "refresh", &id, "--dry-run"])
+        .stderr(predicates::str::contains("would accept its current HEAD"));
+    assert_eq!(source(root, &id)["available"], false);
+    ok(root, &["mcp", "source", "refresh", &id])
+        .stderr(predicates::str::contains("accepts its current HEAD"));
+    assert_eq!(source(root, &id)["available"], true);
+}
