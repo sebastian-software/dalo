@@ -517,6 +517,13 @@ fn a_noop_edit_set_writes_nothing() {
             .unwrap(),
         before
     );
+    // Every lock call would fail: a no-op takes no lock, so it neither
+    // waits nor fails, and a real edit still locks.
+    let _forced = crate::destination_lock::force_lock_error(rustix::io::Errno::IO);
+    let outcome = fixture.apply(&add(Q, "q")).unwrap();
+    assert!(!outcome.written);
+    assert!(outcome.warnings.is_empty());
+    assert!(fixture.apply(&add(Q, "r")).is_err());
 }
 
 #[test]

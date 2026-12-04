@@ -49,7 +49,8 @@
 //! or fails or the created file is removed by the restore. The whole
 //! transaction holds the destination lock (see `crate::destination_lock`):
 //! on the target's directory, or on the nearest existing ancestor until the
-//! config root exists, which is locked before its file is written.
+//! config root exists, which is locked before its file is written. Edits
+//! that leave the file as it is take no lock.
 //!
 //! **Read-only query.** [`read_presence`] resolves and parses the same way
 //! and answers only whether a rule string is in a rule array; a missing file
@@ -560,6 +561,24 @@ fn still_written(location: &SettingsLocation, target: &Target, written: &[u8]) -
     })
 }
 
+/// The parsed settings document; a missing file reads as an empty object.
+fn parse_settings(original: Option<&[u8]>) -> std::result::Result<splice::Document<'_>, Refusal> {
+    splice::parse(original.unwrap_or(splice::EMPTY_OBJECT.as_bytes()))
+}
+
+/// The outcome of `plan` for `target` before anything is written.
+fn unwritten(target: &Target, plan: &splice::Plan) -> WriteOutcome {
+    WriteOutcome {
+        written: false,
+        created: false,
+        target: target.path.clone(),
+        rules: plan.rules.clone(),
+        inserted_arrays: plan.inserted.clone(),
+        removed_arrays: plan.removed.clone(),
+        warnings: Vec::new(),
+    }
+}
+
 /// Applies `edits` to the user settings file at `location`, under the lock
 /// of its destination directory (see `crate::destination_lock`); a write
 /// that proceeded without that lock carries its warning in
@@ -571,26 +590,28 @@ pub(crate) fn apply(
     hooks: &Hooks<'_>,
 ) -> std::result::Result<WriteOutcome, PermissionsError> {
     let destination = resolve_target(location)?;
+    // A file the edits leave as it is needs no lock: nothing is written, so
+    // there is nothing to wait for and no unlocked write to warn about.
+    {
+        let (target, original) = read(location)?;
+        if target.path != destination.path {
+            return Err(Refusal::Stale.into());
+        }
+        let document = parse_settings(original.as_deref())?;
+        let plan = splice::plan(&document, edits);
+        if splice::render(&document, &plan).is_none() {
+            return Ok(unwritten(&target, &plan));
+        }
+    }
     let mut destination_lock = crate::destination_lock::acquire(&destination.path)
         .map_err(|error| io_failure("lock native settings", &destination.path, &error))?;
     let (target, original) = read(location)?;
     if target.path != destination.path {
         return Err(Refusal::Stale.into());
     }
-    let source = original
-        .as_deref()
-        .unwrap_or(splice::EMPTY_OBJECT.as_bytes());
-    let document = splice::parse(source)?;
+    let document = parse_settings(original.as_deref())?;
     let plan = splice::plan(&document, edits);
-    let mut outcome = WriteOutcome {
-        written: false,
-        created: false,
-        target: target.path.clone(),
-        rules: plan.rules.clone(),
-        inserted_arrays: plan.inserted.clone(),
-        removed_arrays: plan.removed.clone(),
-        warnings: Vec::new(),
-    };
+    let mut outcome = unwritten(&target, &plan);
     let Some(mut updated) = splice::render(&document, &plan) else {
         return Ok(outcome);
     };
