@@ -416,70 +416,46 @@ fn on_use_from(
     }
     Ok(report)
 }
-const FILES: &[(&str, &str)] = &[
-    ("SKILL.md", include_str!("../skills/dalo/SKILL.md")),
-    (
+
+/// The files of a bundled skill: each path relative to `skills/<slot>/`,
+/// with its contents embedded at build time.
+macro_rules! skill_files {
+    ($slot:literal, [$($file:literal),+ $(,)?]) => {
+        &[$(($file, include_str!(concat!("../skills/", $slot, "/", $file)))),+]
+    };
+}
+
+const FILES: &[(&str, &str)] = skill_files!(
+    "dalo",
+    [
+        "SKILL.md",
         "agents/openai.yaml",
-        include_str!("../skills/dalo/agents/openai.yaml"),
-    ),
-    (
         "references/inventory.md",
-        include_str!("../skills/dalo/references/inventory.md"),
-    ),
-    (
         "references/setup.md",
-        include_str!("../skills/dalo/references/setup.md"),
-    ),
-    (
         "references/migration.md",
-        include_str!("../skills/dalo/references/migration.md"),
-    ),
-    (
         "references/maintenance.md",
-        include_str!("../skills/dalo/references/maintenance.md"),
-    ),
-];
+    ]
+);
 
 /// Slot of the `dalo-mcp` skill. It is installed into the local source like
 /// the assistant, but only on request (`dalo mcp assistant install`), and
 /// `dalo sync` links it into targets like any other local skill.
 pub(crate) const MCP_SLOT: &str = "dalo-mcp";
 
-const MCP_FILES: &[(&str, &str)] = &[
-    ("SKILL.md", include_str!("../skills/dalo-mcp/SKILL.md")),
-    (
+const MCP_FILES: &[(&str, &str)] = skill_files!(
+    "dalo-mcp",
+    [
+        "SKILL.md",
         "agents/openai.yaml",
-        include_str!("../skills/dalo-mcp/agents/openai.yaml"),
-    ),
-    (
         "references/setup.md",
-        include_str!("../skills/dalo-mcp/references/setup.md"),
-    ),
-    (
         "references/adoption.md",
-        include_str!("../skills/dalo-mcp/references/adoption.md"),
-    ),
-    (
         "references/sources-and-approval.md",
-        include_str!("../skills/dalo-mcp/references/sources-and-approval.md"),
-    ),
-    (
         "references/auth-and-logins.md",
-        include_str!("../skills/dalo-mcp/references/auth-and-logins.md"),
-    ),
-    (
         "references/conflicts-and-drift.md",
-        include_str!("../skills/dalo-mcp/references/conflicts-and-drift.md"),
-    ),
-    (
         "references/uninstall.md",
-        include_str!("../skills/dalo-mcp/references/uninstall.md"),
-    ),
-    (
         "references/troubleshooting.md",
-        include_str!("../skills/dalo-mcp/references/troubleshooting.md"),
-    ),
-];
+    ]
+);
 
 /// Install or update the `dalo-mcp` skill in the local source, with the same
 /// receipt and recovery rules as the assistant. The caller holds the
