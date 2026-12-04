@@ -2113,6 +2113,10 @@ and binary paths are created lazily, not by <code>dalo init</code>:</p>
 <td>An assistant installation stages <code>new/</code> and temporarily preserves <code>previous/</code>; retained if recovery is needed.</td>
 </tr>
 <tr>
+<td><code>.assistant-removing-&lt;slot&gt;/</code></td>
+<td><code>dalo mcp assistant uninstall</code> moves the unmodified <code>dalo-mcp</code> skill here, checks it against its receipt again and deletes it; a changed skill is moved back and kept. An interrupted removal leaves this directory: <code>dalo mcp assistant status</code> and dry runs report it, and the next <code>dalo mcp assistant install</code> or <code>uninstall</code> deletes it first, but only when everything left in it still matches the receipt it carries. A changed or unrecorded entry, a missing receipt next to other content, or anything at this path that is not a real directory blocks both and is kept for you to recover.</td>
+</tr>
+<tr>
 <td><code>hooks/</code>, <code>hooks/state.json</code></td>
 <td>The first native hook projection is applied; the state file records dispatcher ownership.</td>
 </tr>

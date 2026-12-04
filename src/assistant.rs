@@ -480,6 +480,7 @@ const MCP_FILES: &[(&str, &str)] = &[
 /// lock other `dalo mcp` commands take. A dry run needs no lock.
 pub(crate) fn install_mcp(paths: &StorePaths, dry_run: bool) -> DaloResult<AssistantInstallReport> {
     store::read_config(paths)?;
+    finish_removal(paths, MCP_SLOT, dry_run)?;
     let version = env!("CARGO_PKG_VERSION");
     install_bundle_using(paths, MCP_SLOT, dry_run, version, MCP_FILES, publish)
 }
@@ -489,16 +490,152 @@ pub(crate) fn install_mcp(paths: &StorePaths, dry_run: bool) -> DaloResult<Assis
 /// slot is refused. The next `dalo sync` withdraws its links. The caller
 /// holds the exclusive store lock of `paths` for a removal, like
 /// [`install_mcp`]; a dry run needs no lock.
+///
+/// The slot is first moved out of source discovery into
+/// `.assistant-removing-dalo-mcp` in the store root, checked there against
+/// its receipt again, and only then deleted. An interrupted removal leaves
+/// that directory, which the next install or uninstall deletes first while
+/// everything in it still matches its receipt, and keeps otherwise.
 pub(crate) fn uninstall_mcp(paths: &StorePaths, dry_run: bool) -> DaloResult<Option<String>> {
+    uninstall_bundle_using(paths, MCP_SLOT, dry_run, publish)
+}
+
+fn uninstall_bundle_using(
+    paths: &StorePaths,
+    slot: &str,
+    dry_run: bool,
+    mut move_out: impl FnMut(&Path, &Path) -> DaloResult<()>,
+) -> DaloResult<Option<String>> {
     store::read_config(paths)?;
-    let skill_path = paths.local_skills_dir.join(MCP_SLOT);
+    finish_removal(paths, slot, dry_run)?;
+    let skill_path = paths.local_skills_dir.join(slot);
     let Some(receipt) = read_existing(&skill_path)? else {
         return Ok(None);
     };
-    if !dry_run {
-        fs::remove_dir_all(&skill_path)?;
+    if dry_run {
+        return Ok(Some(receipt.dalo_version));
     }
+    let removal = removal_directory(paths, slot);
+    move_out(&skill_path, &removal)?;
+    // A change made between the check above and the move went along with the
+    // slot. Such a slot goes back where it was, and nothing is deleted.
+    if !matches!(read_existing(&removal), Ok(Some(moved)) if moved == receipt) {
+        if let Err(error) = publish(&removal, &skill_path) {
+            return Err(blocked(format!(
+                "the {slot} skill changed during its removal and could not be moved back: {error}; it is preserved at `{}`; move it back to `{}` yourself; install and uninstall refuse while it is there",
+                removal.display(),
+                skill_path.display()
+            )));
+        }
+        return Err(blocked(format!(
+            "the {slot} skill at `{}` changed during its removal; it was left in place and nothing was deleted",
+            skill_path.display()
+        )));
+    }
+    delete_removal(&removal)?;
     Ok(Some(receipt.dalo_version))
+}
+
+/// Where a removal of `slot` moves the slot before deleting it, beside the
+/// installation transaction and outside source discovery.
+fn removal_directory(paths: &StorePaths, slot: &str) -> PathBuf {
+    paths.root.join(format!(".assistant-removing-{slot}"))
+}
+
+/// The directory an interrupted removal of the `dalo-mcp` skill left behind,
+/// if any. Only a real directory counts: a symlink, file or other entry with
+/// that name is refused as blocked and left alone. Nothing is changed.
+pub(crate) fn mcp_pending_removal(paths: &StorePaths) -> DaloResult<Option<PathBuf>> {
+    pending_removal(paths, MCP_SLOT)
+}
+
+fn pending_removal(paths: &StorePaths, slot: &str) -> DaloResult<Option<PathBuf>> {
+    let removal = removal_directory(paths, slot);
+    if !entry_exists(&removal)? {
+        return Ok(None);
+    }
+    if !fs::symlink_metadata(&removal)?.is_dir() {
+        return Err(blocked(format!(
+            "`{}` is not the directory an interrupted removal of the {slot} skill leaves; preserve it and move it out of the store before retrying",
+            removal.display()
+        )));
+    }
+    Ok(Some(removal))
+}
+
+/// Finish an interrupted removal of `slot` by deleting what it left behind,
+/// but only when everything left still matches the receipt it carries. A
+/// leftover that holds a change, an unrecorded entry, or no readable receipt
+/// next to other content is blocked and kept: it can be an edit that moved
+/// with the slot just before a crash, or a changed slot that could not be
+/// moved back. A dry run checks the leftover the same way and changes
+/// nothing.
+fn finish_removal(paths: &StorePaths, slot: &str, dry_run: bool) -> DaloResult<()> {
+    let Some(removal) = pending_removal(paths, slot)? else {
+        return Ok(());
+    };
+    if !removal_is_unmodified(&removal) {
+        return Err(blocked(format!(
+            "an interrupted removal of the {slot} skill left `{}`, and its content no longer matches its receipt; it may hold changes, so it was kept; recover what you need from it and move it out of the store before retrying",
+            removal.display()
+        )));
+    }
+    if !dry_run {
+        delete_removal(&removal)?;
+    }
+    Ok(())
+}
+
+/// Whether every entry left in a removal directory is recorded, unchanged,
+/// in the receipt the directory carries. This is the receipt comparison of
+/// the removal itself, applied to what a deletion interrupted by
+/// [`delete_removal`] can leave: a complete tree or a part of it with the
+/// receipt still in place, or an empty directory once the receipt is gone.
+/// Every doubt, including an unreadable entry, counts as modified.
+fn removal_is_unmodified(removal: &Path) -> bool {
+    let receipt_path = removal.join(RECEIPT);
+    if !entry_exists(&receipt_path).unwrap_or(true) {
+        return fs::read_dir(removal).is_ok_and(|mut entries| entries.next().is_none());
+    }
+    if !fs::symlink_metadata(&receipt_path).is_ok_and(|metadata| metadata.is_file()) {
+        return false;
+    }
+    let Ok(receipt) = fs::read_to_string(&receipt_path)
+        .map_err(DaloError::from)
+        .and_then(|text| {
+            toml::from_str::<BundleReceipt>(&text).map_err(|error| blocked(error.to_string()))
+        })
+    else {
+        return false;
+    };
+    let mut entries = BTreeMap::new();
+    receipt.schema_version == RECEIPT_VERSION
+        && snapshot(removal, removal, &mut entries).is_ok()
+        && entries
+            .iter()
+            .all(|(path, entry)| receipt.entries.get(path) == Some(entry))
+}
+
+/// Delete a verified removal directory with its receipt last, so that an
+/// interruption leaves only recorded entries beside the receipt, which the
+/// next install or uninstall can verify and finish.
+fn delete_removal(removal: &Path) -> DaloResult<()> {
+    for entry in fs::read_dir(removal)? {
+        let entry = entry?;
+        if entry.file_name() == RECEIPT {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    if entry_exists(&removal.join(RECEIPT))? {
+        fs::remove_file(removal.join(RECEIPT))?;
+    }
+    fs::remove_dir(removal)?;
+    Ok(())
 }
 
 /// Bring an installed, unmodified `dalo-mcp` skill to this binary's version
@@ -1228,5 +1365,212 @@ mod tests {
                 .to_string()
                 .contains("interrupted assistant installation")
         );
+    }
+
+    /// Leaves what a removal of the installed `dalo-mcp` skill leaves when
+    /// it is killed while deleting the moved slot.
+    fn interrupt_mcp_removal(paths: &StorePaths) -> PathBuf {
+        let removal = removal_directory(paths, MCP_SLOT);
+        fs::rename(paths.local_skills_dir.join(MCP_SLOT), &removal).unwrap();
+        fs::remove_file(removal.join("SKILL.md")).unwrap();
+        removal
+    }
+
+    #[test]
+    fn the_next_mcp_install_or_uninstall_finishes_an_interrupted_removal() {
+        let (_temporary, paths) = store();
+        let skill = paths.local_skills_dir.join(MCP_SLOT);
+        install_mcp(&paths, false).unwrap();
+        let removal = interrupt_mcp_removal(&paths);
+        // Dry runs report the leftover and leave it.
+        assert_eq!(
+            install_mcp(&paths, true).unwrap().action,
+            AssistantInstallAction::Install
+        );
+        assert_eq!(uninstall_mcp(&paths, true).unwrap(), None);
+        assert_eq!(mcp_pending_removal(&paths).unwrap(), Some(removal.clone()));
+        assert!(removal.join(RECEIPT).is_file());
+        let installed = install_mcp(&paths, false).unwrap();
+        assert_eq!(installed.action, AssistantInstallAction::Install);
+        assert!(!removal.exists());
+        assert!(skill.join("SKILL.md").is_file());
+
+        interrupt_mcp_removal(&paths);
+        assert_eq!(uninstall_mcp(&paths, false).unwrap(), None);
+        assert!(!removal.exists());
+        assert_eq!(mcp_pending_removal(&paths).unwrap(), None);
+
+        // A leftover beside an installed slot goes first, then the slot.
+        install_mcp(&paths, false).unwrap();
+        interrupt_mcp_removal(&paths);
+        let version = env!("CARGO_PKG_VERSION");
+        install_bundle_using(&paths, MCP_SLOT, false, version, MCP_FILES, publish).unwrap();
+        assert_eq!(
+            uninstall_mcp(&paths, false).unwrap().as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+        assert!(!removal.exists());
+        assert!(!skill.exists());
+    }
+
+    #[test]
+    fn an_interrupted_mcp_installation_still_refuses() {
+        let (_temporary, paths) = store();
+        let transaction = paths.root.join(".assistant-installing-dalo-mcp");
+        fs::create_dir_all(transaction.join("new")).unwrap();
+        for dry_run in [true, false] {
+            assert!(
+                install_mcp(&paths, dry_run)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("interrupted assistant installation")
+            );
+        }
+        assert!(transaction.join("new").is_dir());
+        assert!(!paths.local_skills_dir.join(MCP_SLOT).exists());
+    }
+
+    #[test]
+    fn a_removal_leftover_that_is_not_a_directory_is_blocked_and_kept() {
+        for kind in ["symlink", "file"] {
+            let (temporary, paths) = store();
+            install_mcp(&paths, false).unwrap();
+            let outside = temporary.path().join("outside");
+            fs::create_dir(&outside).unwrap();
+            fs::write(outside.join("SKILL.md"), "Keep this").unwrap();
+            let removal = removal_directory(&paths, MCP_SLOT);
+            match kind {
+                "symlink" => symlink(&outside, &removal).unwrap(),
+                "file" => fs::write(&removal, "Keep this").unwrap(),
+                _ => unreachable!(),
+            }
+            for dry_run in [true, false] {
+                assert!(install_mcp(&paths, dry_run).is_err(), "{kind}");
+                assert!(uninstall_mcp(&paths, dry_run).is_err(), "{kind}");
+            }
+            assert!(mcp_pending_removal(&paths).is_err(), "{kind}");
+            let metadata = fs::symlink_metadata(&removal).unwrap();
+            assert_eq!(metadata.is_symlink(), kind == "symlink");
+            assert_eq!(
+                fs::read_to_string(outside.join("SKILL.md")).unwrap(),
+                "Keep this"
+            );
+            assert!(
+                paths
+                    .local_skills_dir
+                    .join(MCP_SLOT)
+                    .join(RECEIPT)
+                    .is_file()
+            );
+        }
+    }
+
+    #[test]
+    fn an_edited_or_unverifiable_removal_leftover_is_kept_and_blocks() {
+        for change in ["edited", "added", "no-receipt"] {
+            let (_temporary, paths) = store();
+            install_mcp(&paths, false).unwrap();
+            let removal = interrupt_mcp_removal(&paths);
+            let kept = match change {
+                "edited" => {
+                    fs::write(removal.join("references/setup.md"), "My edit").unwrap();
+                    removal.join("references/setup.md")
+                }
+                "added" => {
+                    fs::write(removal.join("notes.md"), "My edit").unwrap();
+                    removal.join("notes.md")
+                }
+                "no-receipt" => {
+                    fs::remove_file(removal.join(RECEIPT)).unwrap();
+                    fs::write(removal.join("references/setup.md"), "My edit").unwrap();
+                    removal.join("references/setup.md")
+                }
+                _ => unreachable!(),
+            };
+            for dry_run in [true, false] {
+                for result in [
+                    install_mcp(&paths, dry_run).map(|_| ()),
+                    uninstall_mcp(&paths, dry_run).map(|_| ()),
+                ] {
+                    let message = result.unwrap_err().to_string();
+                    assert!(
+                        message.contains(&format!("`{}`", removal.display())),
+                        "{change}: {message}"
+                    );
+                    assert!(
+                        message.contains("no longer matches its receipt"),
+                        "{change}: {message}"
+                    );
+                }
+            }
+            assert_eq!(fs::read_to_string(&kept).unwrap(), "My edit", "{change}");
+            assert_eq!(removal.join(RECEIPT).is_file(), change != "no-receipt");
+            assert!(!paths.local_skills_dir.join(MCP_SLOT).exists());
+        }
+    }
+
+    #[test]
+    fn an_empty_removal_leftover_is_finished() {
+        let (_temporary, paths) = store();
+        let removal = removal_directory(&paths, MCP_SLOT);
+        fs::create_dir(&removal).unwrap();
+        assert_eq!(
+            install_mcp(&paths, false).unwrap().action,
+            AssistantInstallAction::Install
+        );
+        assert!(!removal.exists());
+    }
+
+    #[test]
+    fn an_mcp_slot_edited_just_before_its_removal_is_moved_back_and_kept() {
+        let (_temporary, paths) = store();
+        let skill = install_mcp(&paths, false).unwrap().skill_path;
+        let failure = uninstall_bundle_using(&paths, MCP_SLOT, false, |from, to| {
+            fs::write(from.join("SKILL.md"), "Edited just now")?;
+            publish(from, to)
+        });
+        assert!(
+            failure
+                .unwrap_err()
+                .to_string()
+                .contains("changed during its removal")
+        );
+        assert_eq!(
+            fs::read_to_string(skill.join("SKILL.md")).unwrap(),
+            "Edited just now"
+        );
+        assert!(skill.join(RECEIPT).is_file());
+        assert!(!removal_directory(&paths, MCP_SLOT).exists());
+    }
+
+    #[test]
+    fn mcp_uninstall_refuses_a_slot_without_receipt_or_behind_a_symlink() {
+        for slot in ["unrecorded", "symlink"] {
+            let (temporary, paths) = store();
+            let outside = temporary.path().join("outside");
+            fs::create_dir(&outside).unwrap();
+            fs::write(outside.join("SKILL.md"), "Keep this").unwrap();
+            let skill = paths.local_skills_dir.join(MCP_SLOT);
+            match slot {
+                "unrecorded" => {
+                    fs::create_dir(&skill).unwrap();
+                    fs::write(skill.join("SKILL.md"), "Keep this").unwrap();
+                }
+                "symlink" => symlink(&outside, &skill).unwrap(),
+                _ => unreachable!(),
+            }
+            for dry_run in [true, false] {
+                assert!(uninstall_mcp(&paths, dry_run).is_err(), "{slot}");
+            }
+            assert_eq!(
+                fs::read_to_string(skill.join("SKILL.md")).unwrap(),
+                "Keep this"
+            );
+            assert_eq!(
+                fs::symlink_metadata(&skill).unwrap().is_symlink(),
+                slot == "symlink"
+            );
+            assert!(!removal_directory(&paths, MCP_SLOT).exists());
+        }
     }
 }

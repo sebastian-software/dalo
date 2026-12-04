@@ -11,7 +11,9 @@
 
 use serde_json::json;
 
-use crate::assistant::{AssistantInstallAction, MCP_SLOT, install_mcp, uninstall_mcp};
+use crate::assistant::{
+    AssistantInstallAction, MCP_SLOT, install_mcp, mcp_pending_removal, uninstall_mcp,
+};
 use crate::error::DaloError;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::output::{Report, display};
@@ -111,6 +113,15 @@ pub(super) fn run(
         };
         (state, report.previous_version, action)
     };
+    // `status` and dry runs report what an interrupted removal left and leave
+    // it; `install` and `uninstall` have deleted it by now.
+    let pending_removal = if dry_run {
+        mcp_pending_removal(&parent)
+            .map_err(blocked)?
+            .map(|path| display(&path))
+    } else {
+        None
+    };
     let skill_path = display(&parent.local_skills_dir.join(MCP_SLOT));
     let next = match (command, action, dry_run) {
         (AssistantSubcommand::Status, ..) => {
@@ -130,10 +141,16 @@ pub(super) fn run(
         "installed_version": installed,
         "action": action,
         "next_command": next,
+        "pending_removal": pending_removal,
     });
     let mut text = format!("dalo-mcp skill: {state} at {skill_path}");
     if let Some(installed) = &installed {
         text.push_str(&format!(" (Dalo {installed})"));
+    }
+    if let Some(pending_removal) = &pending_removal {
+        text.push_str(&format!(
+            "\nan interrupted removal left {pending_removal}; the next install or uninstall deletes it"
+        ));
     }
     if action != "none" {
         let done = match action {

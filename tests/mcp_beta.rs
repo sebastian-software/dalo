@@ -168,6 +168,39 @@ fn bundled_skill_lives_in_the_local_source_and_preserves_edited_content() {
 }
 
 #[test]
+fn an_interrupted_skill_removal_is_reported_then_finished_by_install() {
+    let home = tempfile::tempdir().unwrap();
+    command(home.path()).arg("init").assert().success();
+    assert!(assistant(home.path(), "install").0);
+    let store = home.path().join(".dalo");
+    let removal = store.join(".assistant-removing-dalo-mcp");
+    // What a removal killed while deleting the moved skill leaves behind.
+    fs::rename(store.join("local/skills/dalo-mcp"), &removal).unwrap();
+    fs::remove_file(removal.join("SKILL.md")).unwrap();
+    let (ok, report) = assistant(home.path(), "status");
+    assert!(ok, "{report:#}");
+    assert_eq!(report["data"]["state"], "missing");
+    assert_eq!(
+        report["data"]["pending_removal"],
+        removal.display().to_string()
+    );
+    let output = command(home.path())
+        .args(["mcp", "assistant", "install", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("an interrupted removal left"), "{text}");
+    assert!(removal.join(".dalo-bundle.toml").is_file());
+    let (ok, report) = assistant(home.path(), "install");
+    assert!(ok, "{report:#}");
+    assert_eq!(report["data"]["action"], "install");
+    assert_eq!(report["data"]["pending_removal"], serde_json::Value::Null);
+    assert!(!removal.exists());
+    assert!(store.join("local/skills/dalo-mcp/SKILL.md").is_file());
+}
+
+#[test]
 fn nested_store_alias_cannot_escape_its_reserved_subtree() {
     for alias_parent in [true, false] {
         let home = tempfile::tempdir().unwrap();
