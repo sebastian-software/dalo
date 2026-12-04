@@ -90,7 +90,7 @@ impl TestEnv {
 
     /// Puts only the resolved `git` binary on `PATH` (a symlink in
     /// `<root>/git-bin`) and gives dalo-mcp's git the isolated global
-    /// configuration [`TestEnv::git_config`] (an empty file) and no system
+    /// configuration `<root>/gitconfig` (an empty file) and no system
     /// configuration.
     pub fn with_git(mut self) -> Self {
         let bin = self.git_bin();
@@ -110,12 +110,6 @@ impl TestEnv {
         self.root().join("git-bin")
     }
 
-    /// The global git configuration dalo-mcp's git reads with
-    /// [`TestEnv::with_git`].
-    pub fn git_config(&self) -> PathBuf {
-        self.root().join("gitconfig")
-    }
-
     /// A bare repository `<root>/remotes/<name>.git` with a work tree
     /// `<root>/remotes/<name>-work` whose `origin` it is.
     pub fn remote(&self, name: &str) -> Remote {
@@ -133,12 +127,6 @@ impl TestEnv {
     pub fn without_codex(self) -> Self {
         let empty = self.root().join("empty-bin");
         self.with_path(&[empty])
-    }
-
-    /// Sets `PATH` to an empty directory, so no `claude` binary is found (the
-    /// default).
-    pub fn without_claude(self) -> Self {
-        self.without_codex()
     }
 
     /// Unsets `CLAUDE_CONFIG_DIR`, so Claude Code falls back to
@@ -226,23 +214,6 @@ impl TestEnv {
         bin
     }
 
-    /// The Claude Code skill folder: `$CLAUDE_CONFIG_DIR/skills/dalo-mcp`, or
-    /// `$HOME/.claude/skills/dalo-mcp` without `CLAUDE_CONFIG_DIR`.
-    pub fn claude_skill(&self) -> PathBuf {
-        if self.claude_config_dir {
-            self.claude_dir().join("skills/dalo-mcp")
-        } else {
-            self.home().join(".claude/skills/dalo-mcp")
-        }
-    }
-
-    /// The Codex skill folder, `$HOME/.agents/skills/dalo-mcp`.
-    pub fn codex_skill(&self) -> PathBuf {
-        self.home().join(".agents/skills/dalo-mcp")
-    }
-
-    /// The library environment matching [`TestEnv::cmd`], for in-process
-    /// tests of the sync engine.
     /// The temporary root, canonicalized.
     pub fn root(&self) -> &Path {
         &self.root
@@ -470,10 +441,6 @@ pub fn fake_claude_binary() -> PathBuf {
     })
 }
 
-/// The directories that may hold a `fake_claude` build: the test
-/// executable's own directory and, when that is
-/// `<…>/build/<package>/<hash>/out` (Cargo 1.100 and later), every other
-/// `<…>/build/<package>/*/out` directory.
 /// Writes `bytes` to `target` (mode 0755) from a child process: a
 /// concurrent test's fork could otherwise inherit a writable descriptor and
 /// make the next exec fail with ETXTBSY. Piping the bytes also avoids
@@ -497,6 +464,10 @@ fn install_executable(target: &Path, bytes: &[u8]) {
     fs::set_permissions(target, fs::Permissions::from_mode(0o755)).expect("make it executable");
 }
 
+/// The directories that may hold a `fake_claude` build: the test
+/// executable's own directory and, when that is
+/// `<…>/build/<package>/<hash>/out` (Cargo 1.100 and later), every other
+/// `<…>/build/<package>/*/out` directory.
 fn fake_claude_dirs(own: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![own.to_path_buf()];
     if own.file_name().is_some_and(|name| name == "out")
@@ -739,11 +710,6 @@ impl Remote {
         remote
     }
 
-    /// The URL to clone: the bare repository's absolute path.
-    pub fn url(&self) -> String {
-        self.bare.to_str().expect("utf-8 path").to_owned()
-    }
-
     /// The isolated `git` command of the builders, run in `dir`.
     pub fn command(&self, dir: &Path) -> std::process::Command {
         let mut command = std::process::Command::new(system_git());
@@ -784,11 +750,6 @@ impl Remote {
         fs::write(target, bytes).expect("write work-tree file");
     }
 
-    /// Removes a file from the work tree.
-    pub fn remove(&self, path: &str) {
-        fs::remove_file(self.work.join(path)).expect("remove work-tree file");
-    }
-
     /// Stages every change, commits and returns the new commit id (without
     /// pushing).
     pub fn commit_local(&self, message: &str) -> String {
@@ -825,11 +786,6 @@ impl Remote {
     /// The commit id of `HEAD` in the work tree.
     pub fn head(&self) -> String {
         self.git(&["rev-parse", "HEAD"]).trim().to_owned()
-    }
-
-    /// Runs `git <args>` on the bare repository.
-    pub fn bare_git(&self, args: &[&str]) -> String {
-        self.git_in(&self.bare, args)
     }
 }
 
@@ -875,18 +831,6 @@ impl Team {
     pub fn head(&self) -> String {
         self.git(&["rev-parse", "HEAD"]).trim().to_owned()
     }
-}
-
-/// Sets the modification time of `path` (a file or a directory; a symlink
-/// is followed) to an hour ago, so that a
-/// skill leftover counts as an interrupted write rather than another run's
-/// write in progress.
-pub fn age(path: &Path) {
-    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 60);
-    fs::File::open(path)
-        .expect("open to age")
-        .set_modified(old)
-        .expect("set modification time");
 }
 
 pub fn state(env: &TestEnv) -> String {
