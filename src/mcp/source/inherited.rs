@@ -18,6 +18,11 @@ use crate::mcp::store::{
     CappedReadError, Environment, StorePaths, read_regular_capped, write_atomic,
 };
 
+/// Read cap of the per-source record `inherited.json`, as for the other
+/// small store files. The record holds the identity, the commit and one
+/// short entry per definition file, far below this.
+const MAX_RECORD_BYTES: u64 = 10 * 1024 * 1024;
+
 /// Identity and checkout of a Dalo team source, taken from the current Dalo
 /// registration on every load and never stored on its own. Its serialized
 /// form is the `identity` of the per-source record `inherited.json` and of
@@ -162,7 +167,7 @@ fn moved_from(
     head: &CommitId,
 ) -> Result<Option<CommitId>> {
     let path = record(spec, r);
-    let bytes = match read_regular_capped(&path, 96 * 1024 * 1024) {
+    let bytes = match read_regular_capped(&path, MAX_RECORD_BYTES) {
         Ok(bytes) => bytes,
         Err(CappedReadError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(None);
@@ -461,17 +466,15 @@ pub fn inspect_provenance(spec: &SourceSpec) -> Option<(bool, serde_json::Value)
     let r = spec.inherited()?;
     let current = inspect(spec, r, false).map(|(_, commit)| commit);
     let last = if current.is_err() {
+        // The fields `publish` writes; anything else is skipped unread.
         #[derive(Deserialize, Serialize)]
         struct DiagnosticSnapshot {
-            // Legacy snapshots contain raw blobs; skip them during parsing,
-            // before they can allocate a JSON value for each byte.
-            #[serde(rename = "blobs", skip_serializing)]
-            _blobs: Option<serde::de::IgnoredAny>,
-            #[serde(flatten)]
-            metadata: std::collections::BTreeMap<String, serde_json::Value>,
+            identity: serde_json::Value,
+            commit: serde_json::Value,
+            files: serde_json::Value,
         }
         let snapshot = record(spec, r);
-        crate::mcp::store::read_regular_capped(&snapshot, 96 * 1024 * 1024)
+        read_regular_capped(&snapshot, MAX_RECORD_BYTES)
             .ok()
             .and_then(|b| serde_json::from_slice::<DiagnosticSnapshot>(&b).ok())
     } else {

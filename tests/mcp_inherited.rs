@@ -195,23 +195,24 @@ fn discovery_selection_snapshot_and_source_loss() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("hold"), "{text}");
 
-    // Older snapshots stored the raw definitions alongside the same metadata.
-    // They remain usable for diagnostics, without exposing those blobs.
-    let mut legacy = value.clone();
-    legacy["blobs"] = serde_json::json!({
-        "demo.toml": fs::read(root.join("repo/team/servers/demo.toml")).unwrap()
-    });
-    let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
-    fs::write(&snapshot, &legacy_bytes).unwrap();
+    // Diagnostics show the fields `publish` writes and nothing else.
+    let mut extended = value.clone();
+    extended["extra"] = serde_json::json!("not shown");
+    let extended_bytes = serde_json::to_vec(&extended).unwrap();
+    fs::write(&snapshot, &extended_bytes).unwrap();
     // A committed invalid definition is still inspectable; make the source
-    // unavailable again so the CLI reads the legacy diagnostic snapshot.
+    // unavailable again so the CLI reads the diagnostic snapshot.
     fs::write(
         root.join(".dalo/sources/team/checkout/team/servers/demo.toml"),
         "dirty again",
     )
     .unwrap();
     assert_eq!(provenance()["stale_snapshot"], value);
-    assert_eq!(fs::read(&snapshot).unwrap(), legacy_bytes);
+    assert_eq!(fs::read(&snapshot).unwrap(), extended_bytes);
+    // A record above the 10 MiB read cap is not read.
+    extended["extra"] = serde_json::json!("x".repeat(10 * 1024 * 1024));
+    fs::write(&snapshot, serde_json::to_vec(&extended).unwrap()).unwrap();
+    assert!(provenance()["stale_snapshot"].is_null());
 }
 #[test]
 fn explicit_collision_and_parent_lock_contention() {
