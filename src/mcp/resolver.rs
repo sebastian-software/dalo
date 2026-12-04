@@ -1050,7 +1050,7 @@ mod tests {
                 inherited: true,
                 available: false,
                 unavailable: Some(Unavailable::Held {
-                    record: held.clone(),
+                    record: held,
                 }),
                 ..source("dalo-team", 1, Vec::new())
             };

@@ -801,7 +801,7 @@ mod tests {
         )
         .unwrap();
         let git = |args: &[&str]| git_in(&checkout, &home, args);
-        if git(&["init", "-q", "-b", "main"]).is_none() {
+        if git(&["-c", "init.defaultBranch=main", "init", "-q"]).is_none() {
             return;
         }
         let commit_all = |message: &str| {
