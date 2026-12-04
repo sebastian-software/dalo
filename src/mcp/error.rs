@@ -614,137 +614,91 @@ impl Error {
         }
     }
 
+    /// The stable error code and the documented exit code, decided
+    /// together in one exhaustive match so a new variant needs both.
+    fn classify(&self) -> (&'static str, u8) {
+        match self {
+            Error::ReleaseIncomplete { phase, .. } => {
+                let code = match *phase {
+                    "initial state save failed (ownership unchanged)" => {
+                        "release-state-save-failed"
+                    }
+                    "config save failed (ownership released)" => "release-config-incomplete",
+                    "cleanup save failed (config persisted)" => "release-cleanup-incomplete",
+                    _ => "release-conflict",
+                };
+                (code, EXIT_UNSAFE)
+            }
+            Error::TargetInvalid { .. } => ("target-invalid", EXIT_UNSAFE),
+            Error::StoreNotInitialized { .. } => ("store-not-initialized", EXIT_FAILURE),
+            Error::StorePathInvalid { .. } => ("store-path-invalid", EXIT_FAILURE),
+            Error::ForeignDirectory { .. } => ("foreign-directory", EXIT_FAILURE),
+            Error::InvalidName { .. } => ("invalid-name", EXIT_FAILURE),
+            Error::SourceIdReserved => ("source-id-reserved", EXIT_FAILURE),
+            Error::SourceIdTaken { .. } => ("source-id-taken", EXIT_FAILURE),
+            Error::PriorityInvalid => ("priority-invalid", EXIT_FAILURE),
+            Error::PriorityTaken { .. } => ("priority-taken", EXIT_FAILURE),
+            Error::SourcePathNotFound { .. } => ("source-path-not-found", EXIT_FAILURE),
+            Error::SourcePathNotDirectory { .. } => ("source-path-not-directory", EXIT_FAILURE),
+            Error::SourcePathNotUtf8 => ("source-path-not-utf8", EXIT_FAILURE),
+            Error::SourcePathRegistered { .. } => ("source-path-registered", EXIT_FAILURE),
+            Error::SourcePathInStore { .. } => ("source-path-in-store", EXIT_FAILURE),
+            Error::SourceNotFound { .. } => ("source-not-found", EXIT_FAILURE),
+            Error::NotSelected { .. } => ("not-selected", EXIT_FAILURE),
+            Error::ConfigCorrupt { .. } => ("config-corrupt", EXIT_UNSAFE),
+            Error::SchemaUnsupported { .. } => ("schema-unsupported", EXIT_UNSAFE),
+            Error::StoreLocked { .. } => ("store-locked", EXIT_UNSAFE),
+            Error::SourceHeld { .. } => ("source-held", EXIT_UNSAFE),
+            Error::SourceSelectionRequired { .. } => ("source-selection-required", EXIT_FAILURE),
+            Error::ServerNotOffered { .. } => ("server-not-offered", EXIT_FAILURE),
+            Error::InheritedSourceUnavailable { .. } => {
+                ("inherited-source-unavailable", EXIT_ENVIRONMENT)
+            }
+            Error::HarnessFileChanged { .. } => ("harness-file-changed", EXIT_UNSAFE),
+            Error::HarnessConfigInvalid { .. } => ("harness-config-invalid", EXIT_UNSAFE),
+            Error::HarnessVerifyFailed { .. } => ("harness-verify-failed", EXIT_UNSAFE),
+            Error::HarnessEditFailed { .. } => ("harness-edit-failed", EXIT_UNSAFE),
+            Error::HarnessPathNotUtf8 { .. } => ("harness-path-not-utf8", EXIT_ENVIRONMENT),
+            Error::HarnessCliNotFound { .. } => ("harness-cli-not-found", EXIT_ENVIRONMENT),
+            Error::HarnessCliFailed { .. } => ("harness-cli-failed", EXIT_FAILURE),
+            Error::HarnessCliTimeout { .. } => ("harness-cli-timeout", EXIT_ENVIRONMENT),
+            Error::HarnessNoNeutralDir { .. } => ("harness-no-neutral-dir", EXIT_FAILURE),
+            Error::StateCorrupt { .. } => ("state-corrupt", EXIT_UNSAFE),
+            Error::SyncBlocked { .. } => ("sync-blocked", EXIT_FAILURE),
+            Error::NotManaged { .. } => ("not-managed", EXIT_FAILURE),
+            Error::UnknownTakeOver { .. } => ("unknown-take-over", EXIT_FAILURE),
+            Error::AdoptRefused { .. } => ("adopt-refused", EXIT_FAILURE),
+            Error::AdoptEntryChanged { .. } => ("adopt-entry-changed", EXIT_UNSAFE),
+            Error::ClaudeSettingsRefused { .. } => ("claude-settings-refused", EXIT_UNSAFE),
+            Error::DoctorFailed { .. } => ("doctor-failed", EXIT_FAILURE),
+            Error::UninstallIncomplete { .. } => ("uninstall-incomplete", EXIT_FAILURE),
+            Error::PurgeBlocked { .. } => ("purge-blocked", EXIT_FAILURE),
+            Error::AssistantBlocked { .. } => ("assistant-blocked", EXIT_FAILURE),
+            Error::HomeUnset => ("home-unset", EXIT_ENVIRONMENT),
+            Error::CurrentDirUnavailable => ("cwd-unavailable", EXIT_ENVIRONMENT),
+            Error::HashKeyCorrupt { .. } => ("hash-key-corrupt", EXIT_UNSAFE),
+            Error::HashKeyUnavailable => ("hash-key-unavailable", EXIT_ENVIRONMENT),
+            Error::ApprovalBlocked { .. } => ("approval-blocked", EXIT_FAILURE),
+            Error::ApprovalNotNeeded { .. } => ("approval-not-needed", EXIT_FAILURE),
+            Error::ExpectRequired { .. } => ("expect-required", EXIT_FAILURE),
+            Error::ReasonInvalid { .. } => ("reason-invalid", EXIT_FAILURE),
+            Error::ApprovalChanged { .. } => ("approval-changed", EXIT_UNSAFE),
+            Error::ApprovalsCorrupt { .. } => ("approvals-corrupt", EXIT_UNSAFE),
+            Error::GitNotFound => ("git-not-found", EXIT_ENVIRONMENT),
+            Error::GitTimeout { .. } => ("git-timeout", EXIT_ENVIRONMENT),
+            Error::GitFailed { .. } => ("git-failed", EXIT_ENVIRONMENT),
+            Error::Io { .. } => ("io-error", EXIT_ENVIRONMENT),
+        }
+    }
+
     /// The stable error code.
     pub fn code(&self) -> &'static str {
-        match self {
-            Error::ReleaseIncomplete { phase, .. } => match *phase {
-                "initial state save failed (ownership unchanged)" => "release-state-save-failed",
-                "config save failed (ownership released)" => "release-config-incomplete",
-                "cleanup save failed (config persisted)" => "release-cleanup-incomplete",
-                _ => "release-conflict",
-            },
-            Error::TargetInvalid { .. } => "target-invalid",
-            Error::StoreNotInitialized { .. } => "store-not-initialized",
-            Error::StorePathInvalid { .. } => "store-path-invalid",
-            Error::ForeignDirectory { .. } => "foreign-directory",
-            Error::InvalidName { .. } => "invalid-name",
-            Error::SourceIdReserved => "source-id-reserved",
-            Error::SourceIdTaken { .. } => "source-id-taken",
-            Error::PriorityInvalid => "priority-invalid",
-            Error::PriorityTaken { .. } => "priority-taken",
-            Error::SourcePathNotFound { .. } => "source-path-not-found",
-            Error::SourcePathNotDirectory { .. } => "source-path-not-directory",
-            Error::SourcePathNotUtf8 => "source-path-not-utf8",
-            Error::SourcePathRegistered { .. } => "source-path-registered",
-            Error::SourcePathInStore { .. } => "source-path-in-store",
-            Error::SourceNotFound { .. } => "source-not-found",
-            Error::NotSelected { .. } => "not-selected",
-            Error::ConfigCorrupt { .. } => "config-corrupt",
-            Error::SchemaUnsupported { .. } => "schema-unsupported",
-            Error::StoreLocked { .. } => "store-locked",
-            Error::SourceHeld { .. } => "source-held",
-            Error::SourceSelectionRequired { .. } => "source-selection-required",
-            Error::ServerNotOffered { .. } => "server-not-offered",
-            Error::InheritedSourceUnavailable { .. } => "inherited-source-unavailable",
-            Error::HarnessFileChanged { .. } => "harness-file-changed",
-            Error::HarnessConfigInvalid { .. } => "harness-config-invalid",
-            Error::HarnessVerifyFailed { .. } => "harness-verify-failed",
-            Error::HarnessEditFailed { .. } => "harness-edit-failed",
-            Error::HarnessPathNotUtf8 { .. } => "harness-path-not-utf8",
-            Error::HarnessCliNotFound { .. } => "harness-cli-not-found",
-            Error::HarnessCliFailed { .. } => "harness-cli-failed",
-            Error::HarnessCliTimeout { .. } => "harness-cli-timeout",
-            Error::HarnessNoNeutralDir { .. } => "harness-no-neutral-dir",
-            Error::StateCorrupt { .. } => "state-corrupt",
-            Error::SyncBlocked { .. } => "sync-blocked",
-            Error::NotManaged { .. } => "not-managed",
-            Error::UnknownTakeOver { .. } => "unknown-take-over",
-            Error::AdoptRefused { .. } => "adopt-refused",
-            Error::AdoptEntryChanged { .. } => "adopt-entry-changed",
-            Error::ClaudeSettingsRefused { .. } => "claude-settings-refused",
-            Error::DoctorFailed { .. } => "doctor-failed",
-            Error::UninstallIncomplete { .. } => "uninstall-incomplete",
-            Error::PurgeBlocked { .. } => "purge-blocked",
-            Error::AssistantBlocked { .. } => "assistant-blocked",
-            Error::HomeUnset => "home-unset",
-            Error::CurrentDirUnavailable => "cwd-unavailable",
-            Error::HashKeyCorrupt { .. } => "hash-key-corrupt",
-            Error::HashKeyUnavailable => "hash-key-unavailable",
-            Error::ApprovalBlocked { .. } => "approval-blocked",
-            Error::ApprovalNotNeeded { .. } => "approval-not-needed",
-            Error::ExpectRequired { .. } => "expect-required",
-            Error::ReasonInvalid { .. } => "reason-invalid",
-            Error::ApprovalChanged { .. } => "approval-changed",
-            Error::ApprovalsCorrupt { .. } => "approvals-corrupt",
-            Error::GitNotFound => "git-not-found",
-            Error::GitTimeout { .. } => "git-timeout",
-            Error::GitFailed { .. } => "git-failed",
-            Error::Io { .. } => "io-error",
-        }
+        self.classify().0
     }
 
     /// The documented exit code.
     pub fn exit_code(&self) -> u8 {
-        match self {
-            Error::ReleaseIncomplete { .. } => EXIT_UNSAFE,
-            Error::TargetInvalid { .. } => EXIT_UNSAFE,
-            Error::StoreNotInitialized { .. }
-            | Error::StorePathInvalid { .. }
-            | Error::ForeignDirectory { .. }
-            | Error::InvalidName { .. }
-            | Error::SourceIdReserved
-            | Error::SourceIdTaken { .. }
-            | Error::PriorityInvalid
-            | Error::PriorityTaken { .. }
-            | Error::SourcePathNotFound { .. }
-            | Error::SourcePathNotDirectory { .. }
-            | Error::SourcePathNotUtf8
-            | Error::SourcePathRegistered { .. }
-            | Error::SourcePathInStore { .. }
-            | Error::SourceNotFound { .. }
-            | Error::NotSelected { .. }
-            | Error::SourceSelectionRequired { .. }
-            | Error::ServerNotOffered { .. }
-            | Error::SyncBlocked { .. }
-            | Error::NotManaged { .. }
-            | Error::UnknownTakeOver { .. }
-            | Error::AdoptRefused { .. }
-            | Error::DoctorFailed { .. }
-            | Error::UninstallIncomplete { .. }
-            | Error::PurgeBlocked { .. }
-            | Error::AssistantBlocked { .. }
-            | Error::HarnessCliFailed { .. }
-            | Error::HarnessNoNeutralDir { .. }
-            | Error::ApprovalBlocked { .. }
-            | Error::ApprovalNotNeeded { .. }
-            | Error::ExpectRequired { .. }
-            | Error::ReasonInvalid { .. } => EXIT_FAILURE,
-            Error::ConfigCorrupt { .. }
-            | Error::SchemaUnsupported { .. }
-            | Error::StoreLocked { .. }
-            | Error::SourceHeld { .. }
-            | Error::HarnessFileChanged { .. }
-            | Error::HarnessConfigInvalid { .. }
-            | Error::HarnessVerifyFailed { .. }
-            | Error::HarnessEditFailed { .. }
-            | Error::StateCorrupt { .. }
-            | Error::AdoptEntryChanged { .. }
-            | Error::ClaudeSettingsRefused { .. }
-            | Error::HashKeyCorrupt { .. }
-            | Error::ApprovalChanged { .. }
-            | Error::ApprovalsCorrupt { .. } => EXIT_UNSAFE,
-            Error::HomeUnset
-            | Error::CurrentDirUnavailable
-            | Error::HarnessPathNotUtf8 { .. }
-            | Error::HarnessCliNotFound { .. }
-            | Error::HarnessCliTimeout { .. }
-            | Error::HashKeyUnavailable
-            | Error::GitNotFound
-            | Error::GitTimeout { .. }
-            | Error::GitFailed { .. }
-            | Error::InheritedSourceUnavailable { .. }
-            | Error::Io { .. } => EXIT_ENVIRONMENT,
-        }
+        self.classify().1
     }
 
     /// The human-readable hint; the same text as [`std::fmt::Display`].
