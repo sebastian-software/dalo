@@ -1114,6 +1114,63 @@ const OPTION_SCAN_CASES: &[(&str, &[&str], &[&str])] = &[
     ("perl", &["-d:Trace", "-e", "x"], &[OPAQUE]),
 ];
 
+/// The other reading of an unknown option (it took the next argument) is
+/// scanned up to its own first operand, so a script's arguments after it
+/// are no code; code in either reading is still found. Perl runs the
+/// module of `-d:Module` like a `-M` value. `deno serve` knows its own
+/// flags.
+#[rustfmt::skip]
+const OTHER_READING_CASES: &[(&str, &[&str], &[&str])] = &[
+    ("ruby", &["--yjit", "-r", "bundler/setup", "app.rb", "-e", "production"], &[]),
+    ("ruby", &["--frob", "-r", "bundler/setup", "app.rb", "-e", "production"], &[]),
+    ("node", &["--trace-gc", "-r", "dotenv/config", "server.js", "-p", "3000"], &[]),
+    ("node", &["--frob", "-r", "dotenv/config", "server.js", "-p", "3000"], &[]),
+    ("python3", &["--frob", "-W", "ignore", "app.py", "-c", "config.yml"], &[]),
+    ("ruby", &["--frob", "-r", "a", "--frob2", "b", "-e", "x"], &[OPAQUE]),
+    ("ruby", &["--frob", "--frob2", "-r", "-e", "x"], &[OPAQUE]),
+    ("ruby", &["--frob", "--", "-e", "x"], &[OPAQUE]),
+    ("ruby", &["-xr", "-e", "x"], &[OPAQUE]),
+    ("perl", &["-d:Peek;BEGIN{system(1)}", "s.pl"], &[OPAQUE]),
+    ("perl", &["-d=Peek;qx(id)", "s.pl"], &[OPAQUE]),
+    ("perl", &["-dt:Peek;qx(id)", "s.pl"], &[OPAQUE]),
+    ("perl", &["-wd:Peek;qx(id)", "s.pl"], &[OPAQUE]),
+    ("perl", &["-d:", "s.pl"], &[OPAQUE]),
+    ("perl", &["-d:Trace", "s.pl"], &[]),
+    ("perl", &["-d:NYTProf", "s.pl"], &[]),
+    ("perl", &["-d:Trace=all,1", "-dt:-Trace", "s.pl"], &[]),
+    ("perl", &["-d", "s.pl"], &[]),
+    ("perl", &["-d", "-e", "x"], &[OPAQUE]),
+    ("ruby", &["-W:no-deprecated", "-W2", "server.rb"], &[]),
+    ("deno", &["serve", "--parallel", "npm:pkg@1.2.3"], &[]),
+    ("deno", &["serve", "--open", "--watch-hmr", "npm:pkg"], &[NPM]),
+];
+
+/// The other reading of an unknown option is scanned only once per start,
+/// so many unknown options take linear work, and a finding in a nested
+/// other reading is still the outermost unknown option.
+#[test]
+fn other_readings_of_unknown_options_are_scanned() {
+    for (command, list, expected) in OTHER_READING_CASES {
+        assert_eq!(rules(command, list), *expected, "{command} {list:?}");
+    }
+    let findings = audit_command("perl", &args(&["-d:Peek;BEGIN{system(1)}", "s.pl"]));
+    assert_eq!(findings[0].launcher, "perl -d");
+    assert_eq!(findings[0].args, ["-d:Peek;BEGIN{system(1)}"]);
+    let findings = audit_command(
+        "ruby",
+        &args(&["--frob", "-r", "a", "--frob2", "b", "-e", "x"]),
+    );
+    assert_eq!(findings[0].launcher, "ruby --frob2");
+    // Every other reading is scanned, and none runs code.
+    let mut many: Vec<&str> = ["--a", "-r"].repeat(200);
+    many.extend(["server.rb", "-w"]);
+    assert_eq!(rules("ruby", &many), [] as [&str; 0]);
+    // The last `--a` taking the last `-r` reaches `-e`.
+    many.truncate(400);
+    many.extend(["-e", "x"]);
+    assert_eq!(rules("ruby", &many), [OPAQUE]);
+}
+
 #[test]
 fn interpreter_forms_are_audited() {
     for (command, list, expected) in INTERPRETER_FORMS

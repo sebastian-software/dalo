@@ -147,10 +147,13 @@ const DENO: OptionSpec = OptionSpec {
         "--no-prompt",
         "--no-remote",
         "--node-modules-dir",
+        "--open",
+        "--parallel",
         "--reload",
         "--vendor",
         "--watch",
         "--watch-exclude",
+        "--watch-hmr",
     ],
     long_flag_prefixes: &["--allow-", "--deny-", "--unstable-"],
     long_script: &["--eval"],
@@ -164,8 +167,8 @@ const DENO: OptionSpec = OptionSpec {
 // an inline-code option after it is still found (fail closed). Letters
 // with an optional attached value (`ruby -x[dir]`, `perl -l[octal]`) are
 // left unknown on purpose. Only a value that starts with `:` or a digit
-// (`ruby -W:no-deprecated`, `perl -d:Trace`) ends the cluster, for the
-// letters that take such a value.
+// (`ruby -W:no-deprecated`) ends the cluster, for the letters that take
+// such a value; Perl's `-d:Module` is a module letter (see `PERL`).
 
 const RUBY: OptionSpec = OptionSpec {
     script_letters: "e",
@@ -189,14 +192,16 @@ const RUBY: OptionSpec = OptionSpec {
     ..option_spec()
 };
 
-// Perl turns a `-M`/`-m` value into a `use` statement and runs it: only a
-// plain module name with an optional import list is no code.
+// Perl turns a `-M`/`-m` value into a `use` statement and runs it, and so
+// the module of `-d:Module` (also `-d=Module`, `-dt:Module`) into `use
+// Devel::Module`, with `=` an import list: only a plain module name with an
+// optional import list is no code. A `-d` without a module is unknown.
 const PERL: OptionSpec = OptionSpec {
     script_letters: "eE",
     value_letters: "I",
     code_letters: "Mm",
     flag_letters: "acfhnpsStTuUvwWX",
-    optional_letters: "d",
+    module_letters: "d",
     check_value: perl_code,
     ..option_spec()
 };
@@ -241,14 +246,15 @@ fn inline_data_url(specifier: &str) -> Option<AuditRule> {
     is_data_url(specifier).then_some(AuditRule::OpaqueCommand)
 }
 
-/// A `perl -M`/`-m` value is code unless it is a plain module.
+/// A `perl -M`/`-m` value or `-d:` module is code unless it is a plain
+/// module.
 fn perl_code(value: &str) -> Option<AuditRule> {
     (!is_perl_module(value)).then_some(AuditRule::OpaqueCommand)
 }
 
-/// Whether a `perl -M`/`-m` value is a plain module: `[-]Name(::Name)*`,
-/// optionally with `=` and an import list of letters, digits, `_`, `,`,
-/// `:`, `.` and `-`.
+/// Whether a `perl -M`/`-m` value or `-d:` module is a plain module:
+/// `[-]Name(::Name)*`, optionally with `=` and an import list of letters,
+/// digits, `_`, `,`, `:`, `.` and `-`.
 fn is_perl_module(value: &str) -> bool {
     let value = value.strip_prefix('-').unwrap_or(value);
     let (name, imports) = match value.split_once('=') {
