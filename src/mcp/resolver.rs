@@ -1,6 +1,6 @@
 //! Pure, deterministic resolution of selections against source snapshots.
 //!
-//! [`resolve`] does no I/O. It sorts its inputs itself, so the result does not
+//! [`resolve_with_detached`] does no I/O. It sorts its inputs itself, so the result does not
 //! depend on the order of sources, files or selections. For every selected
 //! server it returns exactly one status:
 //!
@@ -437,15 +437,10 @@ struct Candidate<'a> {
     file: &'a FileEntry,
 }
 
-/// Resolves the selections against the source snapshots.
-#[cfg(test)]
-pub fn resolve(sources: &[SourceSnapshot], selections: &[Selection]) -> Resolution {
-    resolve_with_detached(sources, selections, &BTreeSet::new())
-}
-
-/// Resolves like [`resolve`], with the *detached* revoked markers: those
-/// whose source id is not a registered Git source (removed, or now a
-/// directory source), so no snapshot carries them. A detached marker makes
+/// Resolves the selections against the source snapshots, with the
+/// *detached* revoked markers: those whose source id is not a registered
+/// Git source (removed, or now a directory source), so no snapshot carries
+/// them. A detached marker makes
 /// its server `revoked` only when no source offers the name, so a server
 /// revoked before its source was removed is still removed by sync instead
 /// of being kept as `not-offered`.
@@ -806,6 +801,11 @@ fn apply_verdict(
 mod tests {
     use super::*;
     use crate::mcp::definition::parse_definition;
+
+    /// [`resolve_with_detached`] without detached markers.
+    fn resolve(sources: &[SourceSnapshot], selections: &[Selection]) -> Resolution {
+        resolve_with_detached(sources, selections, &BTreeSet::new())
+    }
 
     fn definition(name: &str, command: &str) -> Definition {
         parse_definition(

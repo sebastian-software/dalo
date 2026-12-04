@@ -20,16 +20,15 @@
 //! An earlier hash is dropped as `broader-approve` when it grants `allow` to
 //! a tool, on either client, that the new hash does not, and as `lost-deny`
 //! when the new hash denies a tool, on either client, that it does not deny.
-//! Both are compared only when the new hash *uses denies*: it has
-//! `tool_policy`, a non-empty native `disabled_tools` or a native
-//! `enabled_tools`. Otherwise the Codex side
-//! is the mode comparison the guard always made
-//! ([`ApprovalPolicy::grants_approve_beyond`]), so approval behavior is
-//! unchanged without these keys. The `approves_every_tool` shortcut
-//! (`GuardPolicy::skips_guard`) applies only then, and only to the Codex
-//! side: an earlier hash whose neutral `allow` reaches Claude Code beyond
-//! the new hash is still dropped, and an earlier hash that cannot be
-//! resolved is always dropped (fail closed: it could carry such an `allow`).
+//! On the Codex side both are compared only when the new hash *uses
+//! denies*: it has `tool_policy`, a non-empty native `disabled_tools` or a
+//! native `enabled_tools`. Otherwise the Codex side is the mode comparison
+//! the guard always made ([`ApprovalPolicy::grants_approve_beyond`]), so
+//! approval behavior is unchanged without these keys. The Claude Code side
+//! is always compared: an earlier hash whose neutral `allow` reaches Claude
+//! Code beyond the new hash is dropped even when the new hash approves
+//! every Codex tool, and an earlier hash that cannot be resolved is always
+//! dropped (fail closed: it could carry such an `allow`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -236,43 +235,6 @@ impl GuardPolicy {
         (guard, complete)
     }
 
-    /// A policy of Codex approval modes only, as the guard of a definition
-    /// without denies sees it.
-    #[cfg(test)]
-    pub(crate) fn from_modes(modes: ApprovalPolicy) -> Self {
-        let codex = codex_client(&modes, &[], None);
-        GuardPolicy {
-            modes,
-            codex,
-            ..GuardPolicy::default()
-        }
-    }
-
-    /// Whether the definition has `tool_policy`, a non-empty native
-    /// `disabled_tools` or a native `enabled_tools`: only then does the
-    /// guard compare Codex denies, and only then is the
-    /// `approves_every_tool` shortcut bypassed.
-    #[cfg(test)]
-    pub fn uses_denies(&self) -> bool {
-        self.uses_denies
-    }
-
-    /// Whether approving this policy needs no Codex guard: Codex calls
-    /// every tool with `approve` and the policy uses no deny, so no earlier
-    /// hash can be broader on Codex. The Claude Code side is still compared
-    /// ([`Self::drop_reason`]), and an earlier hash that cannot be resolved
-    /// is still dropped ([`super::Approvals::rollback_drops`]).
-    #[cfg(test)]
-    pub fn skips_guard(&self) -> bool {
-        !self.uses_denies && self.modes.approves_every_tool()
-    }
-
-    /// Whether a neutral `allow` is part of the policy.
-    #[cfg(test)]
-    pub fn has_neutral_allow(&self) -> bool {
-        !self.neutral_allows.is_empty()
-    }
-
     /// Why the guard drops this earlier policy when `new` is approved, or
     /// `None` when it keeps it: `broader-approve` before `lost-deny`.
     pub fn drop_reason(&self, new: &GuardPolicy) -> Option<DropReason> {
@@ -342,7 +304,7 @@ mod tests {
     fn a_new_native_deny_drops_an_older_policy_without_it() {
         let old = neutral("x = \"ask\"\n");
         let new = native("default_tools_approval_mode = \"approve\"\ndisabled_tools = [\"x\"]\n");
-        assert!(new.uses_denies() && !new.skips_guard());
+        assert!(new.uses_denies);
         assert_eq!(old.drop_reason(&new), Some(DropReason::LostDeny));
         // The same deny in the older policy keeps it.
         assert_eq!(neutral("x = \"deny\"\n").drop_reason(&new), None);
@@ -351,7 +313,7 @@ mod tests {
     #[test]
     fn enabled_tools_deny_every_tool_they_do_not_list() {
         let new = native("enabled_tools = [\"a\"]\n");
-        assert!(new.uses_denies());
+        assert!(new.uses_denies);
         // `b` is allowed by the older policy: broader, and its deny is lost.
         let old = neutral("a = \"ask\"\nb = \"allow\"\n");
         assert_eq!(old.drop_reason(&new), Some(DropReason::BroaderApprove));
@@ -407,7 +369,7 @@ mod tests {
     #[test]
     fn without_denies_the_guard_is_the_mode_comparison() {
         let new = native("default_tools_approval_mode = \"prompt\"\n");
-        assert!(!new.uses_denies());
+        assert!(!new.uses_denies);
         // An older `enabled_tools` still counts its default `approve` as
         // broader, as before.
         let old = native("default_tools_approval_mode = \"approve\"\nenabled_tools = [\"a\"]\n");
@@ -419,13 +381,8 @@ mod tests {
             Some(DropReason::BroaderApprove)
         );
         assert_eq!(native("disabled_tools = [\"a\"]\n").drop_reason(&new), None);
-        assert!(native("default_tools_approval_mode = \"approve\"\n").skips_guard());
-        assert!(
-            !native("default_tools_approval_mode = \"approve\"\ndisabled_tools = [\"a\"]\n")
-                .skips_guard()
-        );
         // An empty `disabled_tools` uses no deny.
-        assert!(!native("disabled_tools = []\n").uses_denies());
+        assert!(!native("disabled_tools = []\n").uses_denies);
     }
 
     #[test]
@@ -439,7 +396,7 @@ mod tests {
             .unwrap()
             .insert("disabled_tools".to_owned(), Value::from(3));
         assert!(GuardPolicy::resolved(&broken).is_none());
-        assert!(!GuardPolicy::of(&broken).uses_denies());
+        assert!(!GuardPolicy::of(&broken).uses_denies);
         let mut bad_mode = definition(text);
         bad_mode
             .overrides
@@ -452,7 +409,7 @@ mod tests {
     #[test]
     fn new_allows_compare_per_client() {
         let new = neutral("a = \"allow\"\nb = \"allow\"\nc = \"ask\"\n");
-        assert!(new.has_neutral_allow());
+        assert!(!new.neutral_allows.is_empty());
         assert_eq!(new.new_allows([]), ["a", "b"]);
         // `a` was allowed on both clients before; `b` only on Codex.
         let old = neutral("a = \"allow\"\n");
@@ -460,6 +417,10 @@ mod tests {
         assert_eq!(new.new_allows([&old, &codex]), ["b"]);
         let both = neutral("a = \"allow\"\nb = \"allow\"\n");
         assert!(new.new_allows([&both]).is_empty());
-        assert!(!native("disabled_tools = [\"a\"]\n").has_neutral_allow());
+        assert!(
+            native("disabled_tools = [\"a\"]\n")
+                .neutral_allows
+                .is_empty()
+        );
     }
 }

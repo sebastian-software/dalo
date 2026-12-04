@@ -137,21 +137,10 @@ fn view(value: Option<&Value>, scope: PolicyScope) -> ApprovalPolicyView {
         .unwrap_or_default()
 }
 
-/// The policy change of a Codex entry for its final operation. `actual` is
-/// the entry as read, `rendering` the current rendering of a desired
-/// server, `desired` whether the server is still desired. Sync passes the
-/// definition's scope through [`policy_changes_in`].
-#[cfg(test)]
-pub(super) fn policy_changes(
-    operation: Operation,
-    actual: Option<&RawEntry>,
-    rendering: Option<&Rendered>,
-    desired: bool,
-) -> Option<PolicyChanges> {
-    policy_changes_in(operation, actual, rendering, desired, PolicyScope::Native)
-}
-
-/// [`policy_changes`] for the policy keys of `scope`.
+/// The policy change of a Codex entry for its final operation, for the
+/// policy keys of `scope`. `actual` is the entry as read, `rendering` the
+/// current rendering of a desired server, `desired` whether the server is
+/// still desired.
 pub(super) fn policy_changes_in(
     operation: Operation,
     actual: Option<&RawEntry>,
@@ -195,19 +184,9 @@ fn without_policy(mut value: Value, scope: PolicyScope) -> Value {
 }
 
 /// Whether a drifted Codex entry differs from the current rendering only in
-/// `default_tools_approval_mode` and `tools` (canonical forms compared).
-/// Sync passes the definition's scope through [`policy_only_drift_in`].
-#[cfg(test)]
-pub(super) fn policy_only_drift(
-    adapter: &dyn Adapter,
-    actual: Option<&RawEntry>,
-    rendering: Option<&Rendered>,
-) -> bool {
-    policy_only_drift_in(adapter, actual, rendering, PolicyScope::Native)
-}
-
-/// [`policy_only_drift`] for the policy keys of `scope`: under a neutral
-/// policy, a difference in `disabled_tools` is policy-only as well.
+/// the policy keys of `scope` (canonical forms compared):
+/// `default_tools_approval_mode` and `tools`, and under a neutral policy
+/// `disabled_tools` as well.
 pub(super) fn policy_only_drift_in(
     adapter: &dyn Adapter,
     actual: Option<&RawEntry>,
@@ -304,6 +283,25 @@ pub(super) fn actual_pairs(changes: &PolicyChanges) -> Vec<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// [`policy_changes_in`] for the native policy keys.
+    fn policy_changes(
+        operation: Operation,
+        actual: Option<&RawEntry>,
+        rendering: Option<&Rendered>,
+        desired: bool,
+    ) -> Option<PolicyChanges> {
+        policy_changes_in(operation, actual, rendering, desired, PolicyScope::Native)
+    }
+
+    /// [`policy_only_drift_in`] for the native policy keys.
+    fn policy_only_drift(
+        adapter: &dyn Adapter,
+        actual: Option<&RawEntry>,
+        rendering: Option<&Rendered>,
+    ) -> bool {
+        policy_only_drift_in(adapter, actual, rendering, PolicyScope::Native)
+    }
 
     fn rendering(value: Value) -> Rendered {
         Rendered {

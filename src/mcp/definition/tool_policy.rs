@@ -135,12 +135,6 @@ pub fn claude_rule_name(server: &str, tool: &str) -> String {
     format!("mcp__{server}__{}", claude_tool_name(tool))
 }
 
-/// The length of [`claude_rule_name`], in characters.
-#[cfg(test)]
-pub fn claude_full_name_len(server: &str, tool: &str) -> usize {
-    claude_rule_name(server, tool).chars().count()
-}
-
 /// A `note` of a policy on one harness's entry: the field
 /// (`tool_policy.tools.<tool>`) and the reason. Tool names are accepted
 /// names, so they may be shown.
@@ -213,6 +207,11 @@ pub fn policy_notes(server: &str, policy: &ToolPolicy, harness: Harness) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The length of [`claude_rule_name`], in characters.
+    fn claude_full_name_len(server: &str, tool: &str) -> usize {
+        claude_rule_name(server, tool).chars().count()
+    }
 
     #[test]
     fn permissions_round_trip() {

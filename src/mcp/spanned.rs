@@ -75,20 +75,6 @@ impl Node {
     pub fn offset(&self) -> Option<usize> {
         self.span.as_ref().map(|span| span.start)
     }
-
-    /// The name of this node's kind, for diagnostics.
-    #[cfg(test)]
-    pub fn kind_name(&self) -> &'static str {
-        match self.kind {
-            NodeKind::String(_) => "string",
-            NodeKind::Integer(_) => "integer",
-            NodeKind::Float(_) => "float",
-            NodeKind::Boolean(_) => "boolean",
-            NodeKind::Datetime(_) => "datetime",
-            NodeKind::Array(_) => "array",
-            NodeKind::Table(_) => "table",
-        }
-    }
 }
 
 /// Parses TOML text into a spanned root table.
@@ -289,6 +275,19 @@ fn value_node(text: &str, value: &Value) -> Node {
 mod tests {
     use super::*;
 
+    /// The name of a node's kind.
+    fn kind_name(node: &Node) -> &'static str {
+        match node.kind {
+            NodeKind::String(_) => "string",
+            NodeKind::Integer(_) => "integer",
+            NodeKind::Float(_) => "float",
+            NodeKind::Boolean(_) => "boolean",
+            NodeKind::Datetime(_) => "datetime",
+            NodeKind::Array(_) => "array",
+            NodeKind::Table(_) => "table",
+        }
+    }
+
     #[test]
     fn line_column_counts_from_one() {
         let text = "a = 1\nbé = 2\n";
@@ -342,7 +341,7 @@ mod tests {
         .unwrap();
         let kinds: Vec<_> = entries
             .iter()
-            .map(|entry| entry.value.kind_name())
+            .map(|entry| kind_name(&entry.value))
             .collect();
         assert_eq!(
             kinds,

@@ -140,18 +140,6 @@ impl ApprovalPolicy {
             .unwrap_or(ApprovalMode::Auto)
     }
 
-    /// Whether Codex calls every tool under this policy with `approve`:
-    /// the server default and every tool mode are `approve`. No policy can
-    /// then grant `approve` beyond it.
-    #[cfg(test)]
-    pub fn approves_every_tool(&self) -> bool {
-        self.default_mode == Some(ApprovalMode::Approve)
-            && self
-                .tools
-                .values()
-                .all(|mode| *mode == ApprovalMode::Approve)
-    }
-
     /// Whether this policy grants `approve` to a tool that `other` does not:
     /// compared by the effective mode ([`Self::effective_mode`]) of every
     /// tool either policy names, and of every other tool (the server
@@ -587,10 +575,6 @@ mod tests {
         // The same `approve`, and changes between the other modes.
         assert!(!web.grants_approve_beyond(&policy(Some(Writes), &[("web", Approve)])));
         assert!(!policy(Some(Prompt), &[("a", Auto)]).grants_approve_beyond(&none));
-        assert!(all.approves_every_tool());
-        assert!(policy(Some(Approve), &[("web", Approve)]).approves_every_tool());
-        assert!(!policy(Some(Approve), &[("web", Auto)]).approves_every_tool());
-        assert!(!web.approves_every_tool());
     }
 
     const LONG: &str = "search_the_complete_product_documentation_and_the_public_knowledge_base_by_keyword_and_return_the_best_matching_docs_sections_v2";

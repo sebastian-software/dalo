@@ -239,9 +239,9 @@ impl Approvals {
     /// set, sorted. Empty when the hash is approved already (nothing new is
     /// recorded) and when the approval starts from scratch (no record).
     /// They are checked even when `approved` grants `approve` to every
-    /// Codex tool and uses no deny (`GuardPolicy::skips_guard`): nothing
-    /// can be broader on Codex then, but an earlier neutral `allow` can
-    /// still reach Claude Code ([`Self::rollback_drops`]).
+    /// Codex tool and uses no deny: nothing can be broader on Codex then,
+    /// but an earlier neutral `allow` can still reach Claude Code
+    /// ([`Self::rollback_drops`]).
     pub fn guarded_hashes(&self, key: &ApprovalKey, definition_hash: &str) -> BTreeSet<String> {
         match self.approvals.get(key) {
             Some(approval) if !approval.hashes.contains(definition_hash) => approval.hashes.clone(),
@@ -256,10 +256,9 @@ impl Approvals {
     /// [`DropReason::Unresolved`] (fail closed), whatever `approved` grants:
     /// a definition the guard cannot read could carry a neutral `allow` for
     /// Claude Code, so restoring it later needs a fresh review. When
-    /// `approved` grants `approve` to every Codex tool and uses no deny
-    /// (`GuardPolicy::skips_guard`), only the Claude Code side can be
-    /// broader: a resolved hash is dropped only when its neutral `allow`
-    /// reaches Claude Code beyond `approved`.
+    /// `approved` grants `approve` to every Codex tool and uses no deny,
+    /// only the Claude Code side can be broader: a resolved hash is dropped
+    /// only when its neutral `allow` reaches Claude Code beyond `approved`.
     pub fn rollback_drops(
         &self,
         key: &ApprovalKey,
@@ -697,14 +696,23 @@ mod tests {
 
     #[test]
     fn the_rollback_guard_drops_earlier_hashes_with_a_broader_approve() {
-        use crate::mcp::adapter::codex::policy::ApprovalMode::{Approve, Auto, Prompt};
-        let policy =
-            |default, tools: &[(&str, crate::mcp::adapter::codex::policy::ApprovalMode)]| {
-                GuardPolicy::from_modes(crate::mcp::adapter::codex::policy::ApprovalPolicy {
-                    default_mode: default,
-                    tools: tools.iter().map(|(t, m)| ((*t).to_owned(), *m)).collect(),
-                })
-            };
+        use crate::mcp::adapter::codex::policy::ApprovalMode::{self, Approve, Auto, Prompt};
+        // A definition with native Codex approval modes only.
+        let policy = |default: Option<ApprovalMode>, tools: &[(&str, ApprovalMode)]| {
+            let mut text = "name = \"web\"\n[transport]\ntype = \"stdio\"\n\
+                            command = \"/usr/bin/web\"\n[harness.codex]\n"
+                .to_owned();
+            if let Some(mode) = default {
+                text += &format!("default_tools_approval_mode = \"{}\"\n", mode.as_str());
+            }
+            for (tool, mode) in tools {
+                text += &format!(
+                    "[harness.codex.tools.{tool}]\napproval_mode = \"{}\"\n",
+                    mode.as_str()
+                );
+            }
+            GuardPolicy::of(&crate::mcp::definition::parse_definition(&text, "web").unwrap())
+        };
         let key = ApprovalKey::new("personal", "github");
         let mut approvals = Approvals::default();
         let broad = policy(None, &[("web", Approve), ("search", Approve)]);
@@ -799,7 +807,7 @@ mod tests {
     }
 
     #[test]
-    fn denies_bypass_the_approve_everything_shortcut() {
+    fn a_new_deny_compares_the_codex_grants_of_earlier_hashes() {
         let definition = |codex: &str| {
             crate::mcp::definition::parse_definition(
                 &format!(
@@ -839,8 +847,9 @@ mod tests {
                 .rollback_drops(&key, &hash('b'), &all, &earlier)
                 .is_empty()
         );
-        // A deny bypasses the shortcut: the unresolved earlier hash is
-        // dropped (fail safe), a resolved one without the deny as
+        // With a deny the Codex grants are compared: the unresolved earlier
+        // hash is dropped (fail safe), a resolved one that approves the
+        // denied tool as `broader-approve`, one without the deny as
         // `lost-deny`.
         let denies = GuardPolicy::of(&definition(
             "default_tools_approval_mode = \"approve\"\ndisabled_tools = [\"x\"]\n",
@@ -889,7 +898,6 @@ mod tests {
         let all = GuardPolicy::of(&definition(
             "[harness.codex]\ndefault_tools_approval_mode = \"approve\"\n",
         ));
-        assert!(all.skips_guard());
         let codex_only = GuardPolicy::of(&definition(
             "[tool_policy]\nlimit_to = [\"codex\"]\n[tool_policy.tools]\nx = \"allow\"\n",
         ));
