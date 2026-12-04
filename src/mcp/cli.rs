@@ -599,7 +599,7 @@ fn source_json(spec: &SourceSpec) -> Value {
 fn source_json_with(spec: &SourceSpec, available: bool) -> Value {
     let url = match &spec.origin {
         SpecOrigin::Directory { .. } => None,
-        SpecOrigin::Inherited(registration) => Some(registration.url.as_str()),
+        SpecOrigin::Inherited(registration) => registration.url.as_deref(),
     };
     json!({
         "id": spec.id,
@@ -839,22 +839,64 @@ fn source_refresh(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) 
             suggestions: Vec::new(),
         })?;
     if spec.inherited().is_some() {
-        if let Some(previous) = crate::mcp::source::inherited::moved(&spec)? {
-            let verb = if dry_run { "would accept" } else { "accepts" };
+        use crate::mcp::source::inherited::{self, Hold};
+        let _lock = if dry_run {
+            None
+        } else {
+            Some(StoreLock::acquire(paths)?)
+        };
+        let published = inherited::refresh(paths, &spec, &config, dry_run)?;
+        let accept = if dry_run { "would accept" } else { "accepts" };
+        match &published.released {
+            Some(Hold::Moved { from }) => ui.warn(&format!(
+                "the checkout of `{id}` no longer descends from commit {from}, which dalo mcp last saw; this refresh {accept} its current HEAD"
+            )),
+            Some(Hold::Record { path }) => ui.warn(&format!(
+                "the record {} of `{id}` is unreadable or corrupt, so the commit dalo mcp last saw is unknown; this refresh {accept} the current HEAD and {} the record",
+                display(path),
+                if dry_run { "would rewrite" } else { "rewrites" }
+            )),
+            None => {}
+        }
+        let invalid: Vec<Value> = published
+            .invalid
+            .iter()
+            .map(|definition| json!({"file": definition.file, "rule": definition.rule}))
+            .collect();
+        if !published.invalid.is_empty() {
+            let files: Vec<String> = published
+                .invalid
+                .iter()
+                .map(|definition| format!("{} ({})", definition.file, definition.rule))
+                .collect();
             ui.warn(&format!(
-                "the checkout of `{id}` no longer descends from commit {previous}, which dalo mcp last saw; this refresh {verb} its current HEAD"
+                "`{id}` has {} invalid definition{} at its current HEAD: {}; {} recorded without a hash, and `dalo mcp resolve` names the problems",
+                files.len(),
+                if files.len() == 1 { "" } else { "s" },
+                files.join(", "),
+                if files.len() == 1 { "it is" } else { "they are" }
             ));
         }
-        if dry_run {
-            crate::mcp::source::inherited::validate(paths, &spec, &config)?;
-        } else {
-            let _lock = StoreLock::acquire(paths)?;
-            crate::mcp::source::inherited::publish(paths, &spec)?;
-        }
         let source = source_json(&spec);
+        let text = if published.invalid.is_empty() {
+            format!("{}Validated inherited Dalo source `{id}`", prefix(dry_run))
+        } else {
+            format!(
+                "{}{} inherited Dalo source `{id}` with {} invalid definition{}",
+                prefix(dry_run),
+                if dry_run { "refreshed" } else { "Refreshed" },
+                invalid.len(),
+                if invalid.len() == 1 { "" } else { "s" }
+            )
+        };
         return Ok(Report::new(
-            json!({"provenance": source["provenance"], "source": source, "dry_run": dry_run}),
-            format!("{}Validated inherited Dalo source `{id}`", prefix(dry_run)),
+            json!({
+                "provenance": source["provenance"],
+                "source": source,
+                "invalid_definitions": invalid,
+                "dry_run": dry_run,
+            }),
+            text,
         ));
     }
     ui.warn(&format!(

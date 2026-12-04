@@ -1715,15 +1715,46 @@ Applying its MCP definitions remains an explicit MCP operation. A definition
 that stays identical across commits keeps its approval for the same source.
 Changes to the endpoint, launcher or tool permissions require review again.
 If the selected team source becomes unavailable, MCP reports the affected
-servers and holds their existing entries in the client.
+servers and holds their existing entries in the client. A command that
+needs such a source fails with `inherited-source-unavailable` and a fixed
+reason, such as a disabled source or a dirty checkout; `git-failed` means
+only that a `git` process failed.
+
+`dalo mcp` records the commit it last read from a team source in
+`mcp/sources/<id>/inherited.json`. That commit is the hold anchor: every
+`dalo mcp source refresh <id>` and every `dalo mcp sync` (not their dry runs)
+advances it, also when some definitions at the commit are invalid; such a
+definition holds a selected server as `invalid-winner`, and `source refresh`
+lists it in `invalid_definitions`. Dalo fast-forwards a tracking checkout or detaches a
+pinned one at its commit. When the checkout's HEAD no longer descends from
+the anchor, because someone reset it or checked out older or rewritten
+history, or when the record is unreadable or corrupt, the source is held:
+its servers report the hold reason `source-held`, a command that needs the
+source fails with `source-held`, and `dalo mcp next` recommends the action
+`refresh-source`. Review the checkout, then run `dalo mcp source refresh
+<id>` to accept its current HEAD and rewrite the record; its dry run reports
+the same without writing. The hold needs a record to compare with: a source
+seen for the first time, a source whose record was deleted, and every source
+after `dalo mcp uninstall --purge` take their current HEAD as the new anchor.
+Approvals stay bound to the definition hash, so an unapproved definition is
+still held for approval.
+
+`dalo mcp` reads team sources under a shared lock on the Dalo store lock
+file, the same file core Dalo locks while it changes sources. A command waits
+up to about four seconds, the retry window of core Dalo, for a running core
+command to finish, then fails with the retryable `store-locked` that names
+the lock file. A longer core `dalo sync` therefore makes `dalo mcp` commands
+fail until it has finished.
 
 An inherited source ID is derived from the parent store, the registration,
 its URL and its subpath, and that ID is what approvals bind to. Registering
 the repository again with another URL or subpath creates a new ID that
 needs fresh approvals; the old approvals remain as orphans, which
 `dalo mcp revoke <server> --source <old-id>` can still revoke. A team source
-without a URL in the Dalo configuration binds no location, so `dalo mcp`
-commands report an error that names it instead of offering its servers.
+without a URL in the Dalo configuration binds no location: `dalo mcp source
+list` shows it as unavailable, it offers no servers and cannot be approved,
+and `dalo mcp source refresh` reports `inherited-source-unavailable` for it.
+The other sources keep working.
 `mcp/approvals.toml` uses schema 2: each entry names the source ID and the
 server, without a URL. A schema 1 file from an earlier beta is refused with
 `schema-unsupported`.

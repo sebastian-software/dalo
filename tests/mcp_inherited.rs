@@ -23,6 +23,21 @@ fn ok(home: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
 fn fails(home: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
     cli(home).args(args).assert().failure()
 }
+/// Runs a command with `--json`: exit code, document and stderr.
+fn json(home: &Path, args: &[&str]) -> (i32, serde_json::Value, String) {
+    let output = cli(home).args(args).arg("--json").output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let value = serde_json::from_str(&stdout).unwrap_or_else(|_| panic!("{args:?}: {stdout}"));
+    (
+        output.status.code().unwrap(),
+        value,
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+/// The text output (stdout) of a successful command.
+fn text(home: &Path, args: &[&str]) -> String {
+    String::from_utf8(ok(home, args).get_output().stdout.clone()).unwrap()
+}
 fn git(repo: &Path, args: &[&str]) {
     let result = Command::new("git")
         .args(args)
@@ -184,10 +199,18 @@ fn discovery_selection_snapshot_and_source_loss() {
     );
     assert_eq!(stale["stale_snapshot"], value);
     commit(&root.join(".dalo/sources/team/checkout"));
-    fails(root, &["mcp", "source", "refresh", &id]);
+    // An invalid definition does not stop a refresh: it is listed, and the
+    // record advances with a null hash for it.
+    ok(root, &["mcp", "source", "refresh", &id, "--dry-run"])
+        .stderr(predicates::str::contains("1 invalid definition"));
     assert_eq!(fs::read(&snapshot).unwrap(), before);
-    fails(root, &["mcp", "source", "refresh", &id, "--dry-run"]);
-    assert_eq!(fs::read(&snapshot).unwrap(), before);
+    let refreshed = ok(root, &["mcp", "source", "refresh", &id])
+        .stderr(predicates::str::contains("servers/demo.toml (toml-syntax)"));
+    let refreshed = String::from_utf8_lossy(&refreshed.get_output().stdout).into_owned();
+    assert!(!refreshed.contains("Validated"), "{refreshed}");
+    let after: serde_json::Value = serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
+    assert_ne!(after["commit"], value["commit"]);
+    assert!(after["files"][0]["hash"].is_null(), "{after:#}");
     let output = cli(root)
         .args(["mcp", "resolve", "--json"])
         .output()
@@ -224,10 +247,41 @@ fn explicit_collision_and_parent_lock_contention() {
         "name = \"demo\"\n[transport]\ntype = \"stdio\"\ncommand = \"local\"\n",
     )
     .unwrap();
-    cli(root).args(["mcp", "select", "demo"]).assert().failure();
+    let (code, value, _) = json(root, &["mcp", "select", "demo"]);
+    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(value["error"]["code"], "source-selection-required");
+    let hint = value["error"]["hint"].as_str().unwrap();
+    assert!(
+        hint.contains(&format!("`{id}`")) && hint.contains("`local`"),
+        "{hint}"
+    );
+    let (code, value, _) = json(root, &["mcp", "select", "ghost", "--source", &id]);
+    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(value["error"]["code"], "server-not-offered");
     ok(root, &["mcp", "select", "demo", "--source", &id]);
+
+    // A core Dalo command holding the parent store lock is waited for: a
+    // lock released within the retry window lets the command succeed.
     let paths = dalo::store::StorePaths::new(root.join(".dalo"));
     let lock = dalo::store::StoreLock::acquire(&paths).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        drop(lock);
+    });
+    let started = std::time::Instant::now();
+    ok(root, &["mcp", "status"]);
+    assert!(started.elapsed() >= std::time::Duration::from_millis(300));
+    release.join().unwrap();
+    // A lock held longer than the window fails with the retryable code.
+    let lock = dalo::store::StoreLock::acquire(&paths).unwrap();
+    let (code, value, _) = json(root, &["mcp", "status"]);
+    assert_eq!(code, 3, "{value:#}");
+    assert_eq!(value["error"]["code"], "store-locked");
+    let hint = value["error"]["hint"].as_str().unwrap();
+    assert!(
+        hint.contains(&paths.lock_guard_file.display().to_string()),
+        "{hint}"
+    );
     fails(root, &["mcp", "select", "demo", "--source", &id]);
     drop(lock);
     ok(root, &["mcp", "select", "demo", "--source", &id]);
@@ -584,22 +638,55 @@ fn a_team_source_without_a_url_is_refused_as_unavailable() {
         .collect();
     assert_ne!(without_url, config, "{config}");
     fs::write(&config_file, &without_url).unwrap();
-    let output = cli(root)
-        .args(["mcp", "source", "list", "--json"])
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    // The code for an unavailable inherited source.
-    assert_eq!(value["error"]["code"], "git-failed", "{value:#}");
+    // Only that source is unavailable; the other sources keep working.
+    let id = inherited(root);
+    let listed = source(root, &id);
+    assert_eq!(listed["available"], false, "{listed:#}");
+    assert!(listed["url"].is_null(), "{listed:#}");
     assert!(
-        value["error"]["hint"]
+        listed["provenance"]["unavailable_reason"]
             .as_str()
             .unwrap()
             .contains("team source has no URL"),
+        "{listed:#}"
+    );
+    for args in [
+        vec!["mcp", "source", "refresh", id.as_str()],
+        vec!["mcp", "source", "refresh", id.as_str(), "--dry-run"],
+    ] {
+        let (code, value, _) = json(root, &args);
+        assert_eq!(code, 4, "{value:#}");
+        assert_eq!(value["error"]["code"], "inherited-source-unavailable");
+        assert!(
+            value["error"]["hint"]
+                .as_str()
+                .unwrap()
+                .contains("team source has no URL"),
+            "{value:#}"
+        );
+    }
+    // It offers nothing, so nothing from it can be selected or approved.
+    let (code, value, _) = json(root, &["mcp", "select", "demo", "--source", &id]);
+    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(value["error"]["code"], "server-not-offered");
+    fails(
+        root,
+        &["mcp", "approve", "demo", "--source", &id, "--dry-run"],
+    );
+    fs::write(
+        root.join(".dalo/mcp/local/servers/native.toml"),
+        "name = \"native\"\n[transport]\ntype = \"stdio\"\ncommand = \"native\"\n",
+    )
+    .unwrap();
+    ok(root, &["mcp", "select", "native"]);
+    let (code, value, _) = json(root, &["mcp", "resolve"]);
+    assert_eq!(code, 0, "{value:#}");
+    assert_eq!(
+        value["data"]["servers"][0]["status"], "resolved",
         "{value:#}"
     );
     assert!(!root.join(".dalo/mcp/approvals.toml").exists());
+    assert!(!root.join(".dalo/mcp/sources").join(&id).exists());
 }
 
 #[test]
@@ -770,7 +857,7 @@ fn a_checkout_moved_off_the_last_seen_commit_waits_for_an_explicit_refresh() {
         moved["provenance"]["unavailable_reason"]
             .as_str()
             .unwrap()
-            .contains("does not descend from the commit dalo mcp last saw"),
+            .contains("no longer descends from the commit dalo mcp last saw"),
         "{moved}"
     );
     ok(root, &["mcp", "source", "refresh", &id, "--dry-run"])
@@ -779,4 +866,232 @@ fn a_checkout_moved_off_the_last_seen_commit_waits_for_an_explicit_refresh() {
     ok(root, &["mcp", "source", "refresh", &id])
         .stderr(predicates::str::contains("accepts its current HEAD"));
     assert_eq!(source(root, &id)["available"], true);
+}
+
+/// A home with `demo` selected from the team source, its record at a second
+/// commit, and the checkout moved back to the first: the source is held.
+fn held_home() -> (tempfile::TempDir, String) {
+    let home = setup();
+    let root = home.path();
+    let id = inherited(root);
+    fs::create_dir_all(root.join(".codex")).unwrap();
+    ok(root, &["mcp", "select", "demo", "--source", &id]);
+    let (_, preview, _) = json(root, &["mcp", "approve", "demo", "--dry-run"]);
+    let expected = hash(&preview).expect("approval hash");
+    ok(root, &["mcp", "approve", "demo", "--expect", &expected]);
+    let checkout = root.join(".dalo/sources/team/checkout");
+    fs::write(checkout.join("README.md"), "second\n").unwrap();
+    commit(&checkout);
+    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    let client = fs::read_to_string(root.join(".codex/config.toml")).unwrap();
+    assert!(client.contains("[mcp_servers.demo]"), "{client}");
+    git(&checkout, &["reset", "--hard", "HEAD~1"]);
+    (home, id)
+}
+
+#[test]
+fn a_held_source_names_source_held_and_its_release_command() {
+    let (home, id) = held_home();
+    let root = home.path();
+    let release = format!("`dalo mcp source refresh {id}`");
+
+    let (code, value, _) = json(root, &["mcp", "resolve"]);
+    assert_eq!(code, 0, "{value:#}");
+    let demo = &value["data"]["servers"][0];
+    assert_eq!(demo["status"], "hold", "{value:#}");
+    assert_eq!(demo["reason"], "source-held", "{value:#}");
+    let held: Vec<&serde_json::Value> = value["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|problem| problem["code"] == "source-held")
+        .collect();
+    assert!(!held.is_empty(), "{value:#}");
+    for problem in held {
+        let message = problem["message"].as_str().unwrap();
+        assert!(message.contains("no longer descends"), "{message}");
+        assert!(message.contains(&release), "{message}");
+    }
+    let resolved = text(root, &["mcp", "resolve"]);
+    assert!(resolved.contains("source-held"), "{resolved}");
+    assert!(resolved.contains(&release), "{resolved}");
+
+    let (code, value, _) = json(root, &["mcp", "status", "--harness", "codex"]);
+    assert_eq!(code, 0, "{value:#}");
+    let entry = &value["data"]["harnesses"][0]["entries"][0];
+    assert_eq!(entry["name"], "demo", "{value:#}");
+    assert_eq!(entry["reason"], "source-held", "{value:#}");
+    assert!(
+        value["data"]["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|notice| notice.as_str().unwrap().contains(&release)),
+        "{value:#}"
+    );
+    let status = text(root, &["mcp", "status", "--harness", "codex"]);
+    assert!(status.contains("(source-held)"), "{status}");
+    assert!(status.contains(&release), "{status}");
+
+    let (code, value, _) = json(root, &["mcp", "sync", "--harness", "codex"]);
+    assert_eq!(code, 0, "{value:#}");
+    let entry = &value["data"]["harnesses"][0]["entries"][0];
+    assert_eq!(entry["operation"], "held", "{value:#}");
+    assert_eq!(entry["reason"], "source-held", "{value:#}");
+    let problems = value["problems"].as_array().unwrap();
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem["code"] == "source-held"
+                && problem["server"] == "demo"
+                && problem["message"].as_str().unwrap().contains(&release)),
+        "{value:#}"
+    );
+    let synced = text(root, &["mcp", "sync", "--harness", "codex", "--dry-run"]);
+    assert!(synced.contains("(source-held)"), "{synced}");
+    assert!(synced.contains(&release), "{synced}");
+
+    let (code, value, _) = json(root, &["mcp", "next"]);
+    assert_eq!(code, 0, "{value:#}");
+    assert_eq!(value["data"]["action"], "refresh-source", "{value:#}");
+    let command = value["data"]["command"].as_str().unwrap();
+    assert!(command.starts_with("dalo mcp "), "{command}");
+    assert!(
+        command.ends_with(&format!(" source refresh {id} --dry-run")),
+        "{command}"
+    );
+    assert!(
+        value["data"]["reason"].as_str().unwrap().contains(&release),
+        "{value:#}"
+    );
+    let next = text(root, &["mcp", "next"]);
+    assert!(
+        next.contains(&format!("source refresh {id} --dry-run")),
+        "{next}"
+    );
+    assert!(next.contains(&release), "{next}");
+
+    // A command that needs the held source returns `source-held`.
+    let (code, value, _) = json(root, &["mcp", "select", "demo", "--source", &id]);
+    assert_eq!(code, 3, "{value:#}");
+    assert_eq!(value["error"]["code"], "source-held");
+    assert!(
+        value["error"]["hint"].as_str().unwrap().contains(&release),
+        "{value:#}"
+    );
+
+    ok(root, &["mcp", "source", "refresh", &id]);
+    let (_, value, _) = json(root, &["mcp", "resolve"]);
+    assert_ne!(value["data"]["servers"][0]["reason"], "source-held");
+}
+
+#[test]
+fn a_corrupt_record_holds_the_source_until_a_refresh_rewrites_it() {
+    let home = setup();
+    let root = home.path();
+    let id = inherited(root);
+    ok(root, &["mcp", "select", "demo", "--source", &id]);
+    ok(root, &["mcp", "source", "refresh", &id]);
+    let record = root
+        .join(".dalo/mcp/sources")
+        .join(&id)
+        .join("inherited.json");
+    let shown = record.display().to_string();
+    fs::write(&record, "not json").unwrap();
+
+    let listed = source(root, &id);
+    assert_eq!(listed["available"], false, "{listed:#}");
+    let (_, value, _) = json(root, &["mcp", "next"]);
+    assert_eq!(value["data"]["action"], "refresh-source", "{value:#}");
+    assert!(
+        value["data"]["reason"].as_str().unwrap().contains(&shown),
+        "{value:#}"
+    );
+    let (_, value, _) = json(root, &["mcp", "resolve"]);
+    assert_eq!(value["data"]["servers"][0]["reason"], "source-held");
+    // `sync` keeps holding it and leaves the record alone.
+    fs::create_dir_all(root.join(".codex")).unwrap();
+    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    assert_eq!(fs::read(&record).unwrap(), b"not json");
+
+    // An availability error wins over the corrupt record; nothing is
+    // written.
+    let checkout = root.join(".dalo/sources/team/checkout");
+    fs::write(checkout.join("team/servers/demo.toml"), "dirty").unwrap();
+    let (code, value, _) = json(root, &["mcp", "source", "refresh", &id]);
+    assert_eq!(code, 4, "{value:#}");
+    assert_eq!(value["error"]["code"], "inherited-source-unavailable");
+    assert_eq!(fs::read(&record).unwrap(), b"not json");
+    git(&checkout, &["checkout", "--", "."]);
+
+    let (code, value, err) = json(root, &["mcp", "source", "refresh", &id, "--dry-run"]);
+    assert_eq!(code, 0, "{value:#} {err}");
+    assert!(
+        err.contains(&shown) && err.contains("would rewrite"),
+        "{err}"
+    );
+    assert_eq!(fs::read(&record).unwrap(), b"not json");
+
+    let (code, value, err) = json(root, &["mcp", "source", "refresh", &id]);
+    assert_eq!(code, 0, "{value:#} {err}");
+    assert!(err.contains(&shown) && err.contains("rewrites"), "{err}");
+    let rewritten: serde_json::Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    assert!(rewritten["commit"].as_str().unwrap().len() >= 40);
+    assert_eq!(source(root, &id)["available"], true);
+}
+
+#[test]
+fn a_first_publish_with_an_invalid_definition_still_anchors_the_hold() {
+    let home = setup();
+    let root = home.path();
+    let id = inherited(root);
+    let checkout = root.join(".dalo/sources/team/checkout");
+    fs::write(checkout.join("team/servers/broken.toml"), "name = ").unwrap();
+    commit(&checkout);
+    let record = root
+        .join(".dalo/mcp/sources")
+        .join(&id)
+        .join("inherited.json");
+    assert!(!record.exists());
+    fs::create_dir_all(root.join(".codex")).unwrap();
+    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    let first: serde_json::Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    let broken = first["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|file| file["file"] == "servers/broken.toml")
+        .unwrap();
+    assert!(broken["hash"].is_null(), "{first:#}");
+
+    // Rewriting the published commit leaves the anchor's history.
+    fs::write(checkout.join("team/servers/broken.toml"), "name = \"x").unwrap();
+    git(&checkout, &["add", "."]);
+    git(
+        &checkout,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "--amend",
+            "-m",
+            "rewritten",
+        ],
+    );
+    let listed = source(root, &id);
+    assert_eq!(listed["available"], false, "{listed:#}");
+    assert!(
+        listed["provenance"]["unavailable_reason"]
+            .as_str()
+            .unwrap()
+            .contains("no longer descends"),
+        "{listed:#}"
+    );
+    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&fs::read(&record).unwrap()).unwrap(),
+        first
+    );
 }

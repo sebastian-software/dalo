@@ -166,11 +166,62 @@ pub enum Error {
         /// The declared version.
         found: i64,
     },
-    /// Another process holds the store lock.
-    #[error("the store is locked by another dalo mcp process ({}); try again later", path.display())]
+    /// Another process holds a store lock: the MCP store lock, or the lock of
+    /// the parent Dalo store, which core Dalo commands hold while they change
+    /// their sources.
+    #[error(
+        "the store is locked by another process ({}): a dalo mcp run or a core Dalo command; try again when it has finished",
+        path.display()
+    )]
     StoreLocked {
         /// The lock file.
         path: PathBuf,
+    },
+    /// A command needs an inherited Dalo source that is held: its checkout
+    /// no longer descends from the commit dalo mcp last saw, or its record
+    /// `inherited.json` is unreadable or corrupt. `source refresh` releases
+    /// it.
+    #[error("{}", source_held_hint(id, record.as_deref()))]
+    SourceHeld {
+        /// The source id.
+        id: String,
+        /// The record, when it is unreadable or corrupt; `None` when the
+        /// checkout moved off the last seen commit.
+        record: Option<PathBuf>,
+    },
+    /// Several sources offer the server and `--source` is missing.
+    #[error(
+        "`{server}` is offered by several sources ({}); select one with `--source <id>`",
+        offers.iter().map(|id| format!("`{id}`")).collect::<Vec<_>>().join(", ")
+    )]
+    SourceSelectionRequired {
+        /// The server name.
+        server: String,
+        /// The ids of the sources that offer it.
+        offers: Vec<String>,
+    },
+    /// The source named with `--source` does not offer the server.
+    #[error(
+        "source `{source_id}` does not offer `{server}`; `dalo mcp source list` shows whether it is available"
+    )]
+    ServerNotOffered {
+        /// The server name.
+        server: String,
+        /// The source id given with `--source`.
+        source_id: String,
+    },
+    /// An inherited Dalo source cannot be used, for a fixed reason. With a
+    /// `path`, the Dalo configuration itself cannot be read; its parser text
+    /// is never shown, because it can quote a line of the file.
+    #[error("{}", inherited_unavailable_hint(id, reason, path.as_deref()))]
+    InheritedSourceUnavailable {
+        /// The source id, or the Dalo source id for a registration refused
+        /// before a source id exists; empty with a `path`.
+        id: String,
+        /// Why, from a fixed vocabulary.
+        reason: &'static str,
+        /// The Dalo configuration file, when it cannot be read.
+        path: Option<PathBuf>,
     },
     /// `HOME` is unset or empty, but it is needed.
     #[error("HOME is unset or empty; set HOME, DALO_STORE or pass --store")]
@@ -525,6 +576,34 @@ fn approval_blocked_hint(count: usize) -> String {
     )
 }
 
+/// The hint of [`Error::SourceHeld`]: why the source is held, and the
+/// command that releases it.
+fn source_held_hint(id: &str, record: Option<&std::path::Path>) -> String {
+    let why = match record {
+        None => format!(
+            "the checkout of inherited Dalo source `{id}` no longer descends from the commit dalo mcp last saw"
+        ),
+        Some(record) => format!(
+            "the record {} of inherited Dalo source `{id}` is unreadable or corrupt, so the commit dalo mcp last saw is unknown",
+            record.display()
+        ),
+    };
+    format!(
+        "{why}; the source is held until you review the checkout and accept its current HEAD with `dalo mcp source refresh {id}`"
+    )
+}
+
+/// The hint of [`Error::InheritedSourceUnavailable`].
+fn inherited_unavailable_hint(id: &str, reason: &str, path: Option<&std::path::Path>) -> String {
+    match path {
+        Some(path) => format!(
+            "{reason} ({}), so dalo mcp cannot read the inherited Dalo sources; `dalo doctor` shows the problem",
+            path.display()
+        ),
+        None => format!("inherited Dalo source `{id}` is unavailable: {reason}"),
+    }
+}
+
 impl Error {
     /// Builds an [`Error::Io`] from an I/O error.
     pub fn io(operation: &'static str, path: impl Into<PathBuf>, error: &io::Error) -> Self {
@@ -563,6 +642,10 @@ impl Error {
             Error::ConfigCorrupt { .. } => "config-corrupt",
             Error::SchemaUnsupported { .. } => "schema-unsupported",
             Error::StoreLocked { .. } => "store-locked",
+            Error::SourceHeld { .. } => "source-held",
+            Error::SourceSelectionRequired { .. } => "source-selection-required",
+            Error::ServerNotOffered { .. } => "server-not-offered",
+            Error::InheritedSourceUnavailable { .. } => "inherited-source-unavailable",
             Error::HarnessFileChanged { .. } => "harness-file-changed",
             Error::HarnessConfigInvalid { .. } => "harness-config-invalid",
             Error::HarnessVerifyFailed { .. } => "harness-verify-failed",
@@ -620,6 +703,8 @@ impl Error {
             | Error::SourcePathInStore { .. }
             | Error::SourceNotFound { .. }
             | Error::NotSelected { .. }
+            | Error::SourceSelectionRequired { .. }
+            | Error::ServerNotOffered { .. }
             | Error::SyncBlocked { .. }
             | Error::NotManaged { .. }
             | Error::UnknownTakeOver { .. }
@@ -637,6 +722,7 @@ impl Error {
             Error::ConfigCorrupt { .. }
             | Error::SchemaUnsupported { .. }
             | Error::StoreLocked { .. }
+            | Error::SourceHeld { .. }
             | Error::HarnessFileChanged { .. }
             | Error::HarnessConfigInvalid { .. }
             | Error::HarnessVerifyFailed { .. }
@@ -656,6 +742,7 @@ impl Error {
             | Error::GitNotFound
             | Error::GitTimeout { .. }
             | Error::GitFailed { .. }
+            | Error::InheritedSourceUnavailable { .. }
             | Error::Io { .. } => EXIT_ENVIRONMENT,
         }
     }

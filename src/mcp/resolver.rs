@@ -9,6 +9,10 @@
 //! - `hold` with reason `source-unavailable`: an unavailable source ranks
 //!   above the current winner, or no winner exists while a source is
 //!   unavailable;
+//! - `hold` with reason `source-held`: as `source-unavailable`, but the
+//!   source is an inherited Dalo source that `source refresh` releases (its
+//!   checkout moved off the commit dalo mcp last saw, or its record is
+//!   unreadable or corrupt);
 //! - `hold` with reason `invalid-winner`: the highest-priority file for the
 //!   name is invalid (fail closed);
 //! - `hold` with reason `pending-approval`: the winner comes from a Git
@@ -54,6 +58,9 @@ pub struct SourceSnapshot {
     pub priority: u32,
     /// Whether the source root and its `servers/` directory are readable.
     pub available: bool,
+    /// Why an unavailable inherited source is unavailable; `None` for an
+    /// available source and for a directory source.
+    pub unavailable: Option<Unavailable>,
     /// The `servers/*.toml` files.
     pub files: Vec<FileEntry>,
     /// Ignored entries in `servers/`.
@@ -61,6 +68,42 @@ pub struct SourceSnapshot {
     /// The server names that carry a revoked marker for this source (set by
     /// the gate, Git sources only), whether or not the source offers them.
     pub revoked: BTreeSet<String>,
+}
+
+/// Why an inherited source is unavailable, kept from its scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unavailable {
+    /// The source is held until `source refresh` accepts its checkout: the
+    /// checkout no longer descends from the commit dalo mcp last saw, or,
+    /// with `record`, the record `inherited.json` is unreadable or corrupt.
+    Held {
+        /// The unreadable or corrupt record.
+        record: Option<std::path::PathBuf>,
+    },
+    /// Any other reason, as fixed text.
+    Other(String),
+}
+
+impl SourceSnapshot {
+    /// The record of a held source, `Some(None)` for a moved checkout, or
+    /// `None` when the source is not held.
+    pub fn held(&self) -> Option<Option<&std::path::Path>> {
+        match &self.unavailable {
+            Some(Unavailable::Held { record }) => Some(record.as_deref()),
+            _ => None,
+        }
+    }
+
+    /// The hint of a held source, naming the command that releases it.
+    pub fn held_hint(&self) -> Option<String> {
+        self.held().map(|record| {
+            crate::mcp::error::Error::SourceHeld {
+                id: self.id.clone(),
+                record: record.map(std::path::Path::to_path_buf),
+            }
+            .hint()
+        })
+    }
 }
 
 /// One `servers/*.toml` file of a source.
@@ -180,6 +223,9 @@ pub enum HoldReason {
     InvalidWinner,
     /// An unavailable source could change the result.
     SourceUnavailable,
+    /// A held inherited source could change the result; `source refresh`
+    /// releases it.
+    SourceHeld,
     /// The winner from a Git source is not approved.
     PendingApproval,
     /// The winner is approved, but its audit findings are not accepted.
@@ -232,6 +278,9 @@ pub enum ProblemCode {
     NotOffered,
     /// A source is unavailable, or a selected server is held because of one.
     SourceUnavailable,
+    /// An inherited source is held until `source refresh` accepts its
+    /// checkout, or a selected server is held because of one.
+    SourceHeld,
     /// A definition is shadowed by a higher-priority one.
     Shadowed,
     /// An entry of `servers/` was ignored.
@@ -363,6 +412,19 @@ impl Resolution {
         self.problems
             .sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
     }
+
+    /// The hint of a held source (see [`SourceSnapshot::held_hint`]), from
+    /// its source-level `source-held` problem; `None` when it is not held.
+    pub fn held_hint(&self, source: &str) -> Option<&str> {
+        self.problems
+            .iter()
+            .find(|problem| {
+                problem.code == ProblemCode::SourceHeld
+                    && problem.server.is_none()
+                    && problem.source.as_deref() == Some(source)
+            })
+            .map(|problem| problem.message.as_str())
+    }
 }
 
 /// A candidate definition for a key.
@@ -397,13 +459,20 @@ pub fn resolve_with_detached(
     let mut candidates: BTreeMap<&str, Vec<Candidate<'_>>> = BTreeMap::new();
     for source in &ordered {
         if !source.available {
-            let mut problem = Problem::new(
-                ProblemCode::SourceUnavailable,
-                format!(
-                    "source `{}` is unavailable: its root or servers/ directory is missing or unreadable",
-                    source.id
+            let mut problem = match (&source.unavailable, source.held_hint()) {
+                (_, Some(hint)) => Problem::new(ProblemCode::SourceHeld, hint),
+                (Some(Unavailable::Other(reason)), None) => Problem::new(
+                    ProblemCode::SourceUnavailable,
+                    format!("source `{}` is unavailable: {reason}", source.id),
                 ),
-            );
+                _ => Problem::new(
+                    ProblemCode::SourceUnavailable,
+                    format!(
+                        "source `{}` is unavailable: its root or servers/ directory is missing or unreadable",
+                        source.id
+                    ),
+                ),
+            };
             problem.source = Some(source.id.clone());
             problems.push(problem);
             continue;
@@ -491,14 +560,22 @@ pub fn resolve_with_detached(
             let scoped: Vec<_> = ordered.iter().copied().filter(|s| match affiliation { Some(id) => &s.id == id, None => !s.inherited || s.available }).collect();
             let mut result = resolve_one(selection, winner, &scoped, detached, &mut problems);
             if inherited_collision || (affiliation.is_some() && winner.is_none() && result.status != Status::Revoked) {
+                let held = affiliation.and_then(|id| ordered.iter().find(|s| &s.id == id)).and_then(|s| s.held_hint()).filter(|_| !inherited_collision);
+                // `resolve_one` already reported the held source as the blocker.
+                let reported = held.is_some() && result.reason == Some(HoldReason::SourceHeld);
                 result.status = Status::Hold;
-                result.reason = Some(HoldReason::SourceUnavailable);
+                result.reason = Some(if held.is_some() { HoldReason::SourceHeld } else { HoldReason::SourceUnavailable });
                 result.source = affiliation.cloned();
                 result.definition = None;
-                let mut problem = Problem::new(ProblemCode::SourceUnavailable, if inherited_collision { "explicit source selection required for inherited offers".to_owned() } else { "selected source is disabled, missing, dirty, unavailable or no longer offers the definition".to_owned() });
+                let mut problem = match held {
+                    Some(hint) => Problem::new(ProblemCode::SourceHeld, format!("`{}` is held: {hint}", selection.server)),
+                    None => Problem::new(ProblemCode::SourceUnavailable, if inherited_collision { "explicit source selection required for inherited offers".to_owned() } else { "selected source is disabled, missing, dirty, unavailable or no longer offers the definition".to_owned() }),
+                };
                 problem.server = Some(selection.server.clone());
                 problem.source = affiliation.cloned();
-                problems.push(problem);
+                if !reported {
+                    problems.push(problem);
+                }
             }
             result
         })
@@ -573,18 +650,27 @@ fn resolve_one(
         !source.available && winner_priority.is_none_or(|priority| source.priority > priority)
     });
     if let Some(blocker) = blocker {
-        let mut problem = Problem::new(
-            ProblemCode::SourceUnavailable,
-            format!(
-                "`{name}` is held: unavailable source `{}` could change its resolution",
-                blocker.id
+        let (code, reason, message) = match blocker.held_hint() {
+            Some(hint) => (
+                ProblemCode::SourceHeld,
+                HoldReason::SourceHeld,
+                format!("`{name}` is held: {hint}"),
             ),
-        );
+            None => (
+                ProblemCode::SourceUnavailable,
+                HoldReason::SourceUnavailable,
+                format!(
+                    "`{name}` is held: unavailable source `{}` could change its resolution",
+                    blocker.id
+                ),
+            ),
+        };
+        let mut problem = Problem::new(code, message);
         problem.server = Some(name);
         problem.source = Some(blocker.id.clone());
         problems.push(problem);
         resolution.status = Status::Hold;
-        resolution.reason = Some(HoldReason::SourceUnavailable);
+        resolution.reason = Some(reason);
         resolution.source = Some(blocker.id.clone());
         return resolution;
     }
@@ -753,6 +839,7 @@ mod tests {
             id: id.to_owned(),
             priority,
             available: true,
+            unavailable: None,
             files,
             notices: Vec::new(),
             revoked: BTreeSet::new(),
@@ -945,6 +1032,57 @@ mod tests {
                 ProblemCode::SourceUnavailable
             ]
         );
+    }
+
+    #[test]
+    fn a_held_inherited_source_holds_its_affiliated_selection_as_source_held() {
+        let record = std::path::PathBuf::from("/s/sources/dalo-team/inherited.json");
+        for (held, named) in [
+            (None, "no longer descends"),
+            (Some(record), "inherited.json"),
+        ] {
+            let team = SourceSnapshot {
+                inherited: true,
+                available: false,
+                unavailable: Some(Unavailable::Held {
+                    record: held.clone(),
+                }),
+                ..source("dalo-team", 1, Vec::new())
+            };
+            let other = SourceSnapshot {
+                inherited: true,
+                available: false,
+                unavailable: Some(Unavailable::Other("the Dalo checkout is dirty".to_owned())),
+                ..source("dalo-other", 1, Vec::new())
+            };
+            let sources = [source("local", 0, vec![valid("free", "x")]), team, other];
+            let mut demo = select("demo");
+            demo.source = Some("dalo-team".to_owned());
+            let resolution = resolve(&sources, &[demo, select("free")]);
+            let demo = &resolution.servers[0];
+            assert_eq!(demo.status, Status::Hold);
+            assert_eq!(demo.reason, Some(HoldReason::SourceHeld));
+            assert_eq!(demo.source.as_deref(), Some("dalo-team"));
+            // Unavailable inherited sources hold only their own selections.
+            assert_eq!(resolution.servers[1].status, Status::Resolved);
+            let hint = resolution.held_hint("dalo-team").unwrap();
+            assert!(hint.contains(named), "{hint}");
+            assert!(
+                hint.contains("`dalo mcp source refresh dalo-team`"),
+                "{hint}"
+            );
+            assert!(resolution.held_hint("dalo-other").is_none());
+            let other = resolution
+                .problems
+                .iter()
+                .find(|p| p.source.as_deref() == Some("dalo-other"))
+                .unwrap();
+            assert_eq!(other.code, ProblemCode::SourceUnavailable);
+            assert!(other.message.ends_with("the Dalo checkout is dirty"));
+            assert!(resolution.problems.iter().any(|p| {
+                p.code == ProblemCode::SourceHeld && p.server.as_deref() == Some("demo")
+            }));
+        }
     }
 
     #[test]

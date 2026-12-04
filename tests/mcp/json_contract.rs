@@ -1096,7 +1096,7 @@ fn doctor_matches_the_contract() {
 fn next_matches_the_contract() {
     let name = "next";
     let actions = allowed("next.action");
-    assert_eq!(actions.len(), 14, "{actions:?}");
+    assert_eq!(actions.len(), 15, "{actions:?}");
     let check = |env: &TestEnv, expected: &str| {
         let value = success(env, &["next"], name);
         assert_in(&actions, &value["data"]["action"], "action");
@@ -1220,6 +1220,25 @@ fn inherited_source_documents_match_the_contract() {
             value["data"]["provenance"],
             value["data"]["source"]["provenance"]
         );
+    }
+    // An invalid definition does not stop the refresh; it is listed.
+    team.write("servers/broken.toml", "name = ");
+    let broken = team.commit("broken");
+    for dry_run in [true, false] {
+        let mut args = vec!["source", "refresh", team.id.as_str()];
+        if dry_run {
+            args.insert(0, "--dry-run");
+        }
+        let (code, value, err) = env.json(&args);
+        assert_eq!(code, 0, "{value:#} {err}");
+        check_success(&value, "source refresh");
+        assert_eq!(
+            value["data"]["invalid_definitions"],
+            serde_json::json!([{"file": "servers/broken.toml", "rule": "toml-syntax"}]),
+            "{value:#}"
+        );
+        assert!(err.contains("1 invalid definition"), "{err}");
+        assert_eq!(value["data"]["source"]["commit"], broken.as_str());
     }
     let (code, value, err) = env.json(&["source", "refresh", "local"]);
     assert_eq!(code, 0, "{value:#} {err}");

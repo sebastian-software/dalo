@@ -77,7 +77,7 @@ every change. You never edit harness configuration files yourself.
 ### Orientation
 
 <!-- json-fields: next -->
-- `action`: `init`, `sync`, `doctor`, `inspect-sync`, `resolve`, `check-name`, `approve`, `accept-risk`, `set-variables`, `not-offered`, `select`, `adopt`, `add-source`, `none`
+- `action`: `init`, `sync`, `doctor`, `inspect-sync`, `resolve`, `refresh-source`, `check-name`, `approve`, `accept-risk`, `set-variables`, `not-offered`, `select`, `adopt`, `add-source`, `none`
 - `command`
 - `reason`
 - `server`
@@ -88,7 +88,10 @@ when the step needs the user's own words (the `accept-risk` reason) or a variabl
 Run it like any other preview, then follow
 [Preview, confirm, apply](#preview-confirm-apply-with-the-binding) for the step after it. For
 `set-variables`, name the variables (never ask for values) and see
-[Environment gap](#environment-gap).
+[Environment gap](#environment-gap). For `refresh-source`, an inherited source is held: tell the
+user what moved and let them review the checkout first; the refresh itself accepts the current
+HEAD, a rewritten history included (ask first;
+[sources and approval](references/sources-and-approval.md#refresh)).
 
 ## Flows
 
@@ -360,7 +363,7 @@ they are set ([conflicts and drift](references/conflicts-and-drift.md)).
 - `harnesses[].entries[].name`
 - `harnesses[].entries[].operation`: `vanished`, `drift`, `held`, `unchanged`
 - `harnesses[].entries[].desired`: `resolved`, `held`, `revoked`, `not-selected`
-- `harnesses[].entries[].reason`: `pending-approval`, `risk-not-accepted`, `invalid-winner`, `source-unavailable`, `not-offered`
+- `harnesses[].entries[].reason`: `pending-approval`, `risk-not-accepted`, `invalid-winner`, `source-unavailable`, `source-held`, `not-offered`
 - `harnesses[].entries[].missing_variables`
 - `missing_variables`
 - `notices`

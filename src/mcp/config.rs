@@ -105,10 +105,11 @@ impl SourceEntry {
     }
 
     /// The URL of an inherited team source, shown next to its id; `None`
-    /// for a directory source. Display only: approvals never compare it.
+    /// for a directory source and a team source without a URL. Display
+    /// only: approvals never compare it.
     pub fn url(&self) -> Option<&str> {
         self.inherited()
-            .map(|registration| registration.url.as_str())
+            .and_then(|registration| registration.url.as_deref())
     }
 
     pub(crate) fn inherited(&self) -> Option<&Registration> {

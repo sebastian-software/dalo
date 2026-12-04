@@ -148,6 +148,7 @@ pub fn scan(spec: &SourceSpec) -> SourceSnapshot {
         id: spec.id.clone(),
         priority: spec.priority,
         available: false,
+        unavailable: None,
         files: Vec::new(),
         notices: Vec::new(),
         revoked: std::collections::BTreeSet::new(),

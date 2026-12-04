@@ -18,8 +18,10 @@
 //!    drifted: `doctor`;
 //! 4. an entry would be a collision, an identical collision, blocked or
 //!    unsupported: `inspect-sync`;
-//! 5. a selection is held as `invalid-winner` or `source-unavailable`:
-//!    `resolve`;
+//! 5. a selection is held as `invalid-winner`, `source-unavailable` or
+//!    `source-held`: `resolve`, or for `source-held` `refresh-source`, which
+//!    previews `source refresh` of the held source (its checkout moved off
+//!    the commit dalo mcp last saw, or its record is unreadable);
 //! 6. a selection is not offered and looks like a typo of an offered name
 //!    ([`crate::mcp::suggest::likely_typo`]: an edit within the limit, not a
 //!    name that only extends or shortens it): `check-name`;
@@ -84,6 +86,8 @@ pub enum Action {
     InspectSync,
     /// Rule 5: `resolve` names the invalid winner or unavailable source.
     Resolve,
+    /// Rule 5: preview `source refresh` of a held inherited source.
+    RefreshSource,
     /// Rule 6: a selected name looks like a typo of an offered one.
     CheckName,
     /// Rule 7: preview an approval.
@@ -113,6 +117,7 @@ impl Action {
             Action::Doctor => "doctor",
             Action::InspectSync => "inspect-sync",
             Action::Resolve => "resolve",
+            Action::RefreshSource => "refresh-source",
             Action::CheckName => "check-name",
             Action::Approve => "approve",
             Action::AcceptRisk => "accept-risk",
@@ -168,6 +173,9 @@ pub struct Held {
     pub reason: HoldReason,
     /// The source that causes the hold.
     pub source: Option<String>,
+    /// For `source-held`, why the source is held, naming the command that
+    /// releases it.
+    pub detail: Option<String>,
 }
 
 /// A selection no source offers.
@@ -206,7 +214,8 @@ pub struct Summary {
     /// Entries the next sync would report as a collision, an identical
     /// collision, blocked or unsupported.
     pub inspect: Vec<Operated>,
-    /// Selections held as `invalid-winner` or `source-unavailable`.
+    /// Selections held as `invalid-winner`, `source-unavailable` or
+    /// `source-held`.
     pub held: Vec<Held>,
     /// Selections no source offers.
     pub not_offered: Vec<Unoffered>,
@@ -410,6 +419,20 @@ pub fn decide(
     }
     // 5.
     if let Some(item) = first_by(&summary.held, held_key) {
+        if let (HoldReason::SourceHeld, Some(source)) = (item.reason, item.source.as_deref()) {
+            let why = item.detail.clone().unwrap_or_else(|| {
+                format!("source `{source}` is held until `source refresh` accepts its checkout")
+            });
+            return Advice::new(
+                Action::RefreshSource,
+                commands.named("source refresh {} --dry-run", &[source]),
+                format!(
+                    "`{}` is held (source-held): {why}; preview the refresh after reviewing the checkout",
+                    item.server
+                ),
+            )
+            .about(&item.server);
+        }
         let why = match (item.reason, item.source.as_deref()) {
             (HoldReason::SourceUnavailable, Some(source)) => format!(
                 "source `{source}` is unavailable and could change the result (source-unavailable)"
@@ -706,6 +729,12 @@ fn summarize(
             server: server.name.clone(),
             reason: server.reason.unwrap_or(HoldReason::InvalidWinner),
             source: server.source.clone(),
+            detail: server
+                .source
+                .as_deref()
+                .filter(|_| server.reason == Some(HoldReason::SourceHeld))
+                .and_then(|source| resolution.held_hint(source))
+                .map(str::to_owned),
         };
         match (server.status, server.reason) {
             (Resolved::NotOffered, _) => summary.not_offered.push(Unoffered {
@@ -715,9 +744,14 @@ fn summarize(
                     .iter()
                     .any(|candidate| likely_typo(&server.name, candidate)),
             }),
-            (Resolved::Hold, Some(HoldReason::InvalidWinner | HoldReason::SourceUnavailable)) => {
-                summary.held.push(held())
-            }
+            (
+                Resolved::Hold,
+                Some(
+                    HoldReason::InvalidWinner
+                    | HoldReason::SourceUnavailable
+                    | HoldReason::SourceHeld,
+                ),
+            ) => summary.held.push(held()),
             (Resolved::Hold, Some(HoldReason::PendingApproval)) => {
                 summary.pending_approval.push(held());
             }
@@ -882,6 +916,7 @@ mod tests {
             server: server.to_owned(),
             reason,
             source: source.map(str::to_owned),
+            detail: None,
         }
     }
 
@@ -1091,6 +1126,27 @@ mod tests {
             assert_eq!(advice.command.as_deref(), Some("dalo mcp resolve"));
             assert!(advice.reason.contains(text), "{}", advice.reason);
         }
+    }
+
+    #[test]
+    fn a_held_source_is_refreshed_instead_of_resolved() {
+        let hint = "the checkout of inherited Dalo source `dalo-team` no longer descends from the commit dalo mcp last saw; the source is held until you review the checkout and accept its current HEAD with `dalo mcp source refresh dalo-team`";
+        let mut item = held("demo", HoldReason::SourceHeld, Some("dalo-team"));
+        item.detail = Some(hint.to_owned());
+        let summary = Summary {
+            held: vec![item],
+            ..base()
+        };
+        let advice = run(&summary);
+        assert_eq!(advice.action, Action::RefreshSource);
+        assert_eq!(advice.action.as_str(), "refresh-source");
+        assert_eq!(
+            advice.command.as_deref(),
+            Some("dalo mcp source refresh dalo-team --dry-run")
+        );
+        assert!(advice.reason.contains("(source-held)"), "{}", advice.reason);
+        assert!(advice.reason.contains(hint), "{}", advice.reason);
+        assert_eq!(advice.server.as_deref(), Some("demo"));
     }
 
     #[test]

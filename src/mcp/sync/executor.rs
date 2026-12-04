@@ -163,6 +163,7 @@ pub(crate) fn desired_for(
                 Status::Hold => Desired::Held(match server.reason {
                     Some(HoldReason::InvalidWinner) | None => HeldReason::InvalidWinner,
                     Some(HoldReason::SourceUnavailable) => HeldReason::SourceUnavailable,
+                    Some(HoldReason::SourceHeld) => HeldReason::SourceHeld,
                     Some(HoldReason::PendingApproval) => HeldReason::PendingApproval,
                     Some(HoldReason::RiskNotAccepted) => HeldReason::RiskNotAccepted,
                 }),
@@ -1107,15 +1108,14 @@ fn run(
     }
     let inputs = ReadInputs::load(paths)?;
     if lock.is_some() {
-        let mut snapshots = crate::mcp::source::load_snapshots(paths, &config);
-        crate::mcp::source::prepare_snapshots(&mut snapshots, &config, &inputs);
+        let snapshots = crate::mcp::source::load_snapshots(paths, &config);
+        // Every available inherited source is published, also with invalid
+        // definitions, so its hold anchor advances; a held source is not.
         for spec in crate::mcp::source::source_specs(paths, &config) {
             if spec.inherited().is_some()
-                && snapshots.iter().any(|s| {
-                    s.id == spec.id && s.available && s.files.iter().all(|f| f.outcome.is_ok())
-                })
+                && snapshots.iter().any(|s| s.id == spec.id && s.available)
             {
-                crate::mcp::source::inherited::publish(paths, &spec)?;
+                crate::mcp::source::inherited::publish(paths, &spec, &config)?;
             }
         }
     }

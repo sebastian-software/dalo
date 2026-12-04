@@ -146,12 +146,22 @@ definitions; after the user confirms, `dalo mcp source refresh <id> --json` also
 state as the source's last known snapshot, which `dalo mcp source list --json` reports when the
 checkout later becomes unavailable. `dalo mcp sync` records it too.
 
-Core Dalo only fast-forwards a team checkout. When its HEAD no longer descends from the recorded
-commit (someone reset it or checked out older or rewritten history), the source becomes
-unavailable and `source list` names the reason; its servers are held. Tell the user what moved and
-let them check the checkout with core Dalo. Only after they confirm, `dalo mcp source refresh <id>
---json` accepts the current HEAD (the preview warns about it first). For `local` and directory
+The recorded commit is the hold anchor; every refresh and every sync (not their previews) moves
+it forward, also when some definitions at that commit are invalid (a refresh lists them in
+`invalid_definitions` and warns). Core Dalo fast-forwards a team checkout, or detaches it at a
+pinned commit. When its HEAD no longer descends from the recorded commit (someone reset it, or
+checked out older or rewritten history), or the record itself is unreadable, the source is held:
+`source list` shows it as unavailable and names the reason, its servers are held with the reason
+`source-held`, a command that needs it fails with `source-held`, and `dalo mcp next --json`
+recommends `refresh-source`. Tell the user what moved and let them check the checkout with core
+Dalo. Only after they confirm, `dalo mcp source refresh <id> --json` (ask first) accepts the
+current HEAD and rewrites the record; the preview warns about it first. For `local` and directory
 sources there is nothing to refresh.
+
+The hold needs a record to compare with. A source seen for the first time, a source whose
+`sources/<id>/inherited.json` was deleted, and every source after `dalo mcp uninstall --purge`
+have none: their current HEAD is taken as it is and becomes the new anchor. Approvals stay bound
+to the definition hash, so a definition the user never approved is still held for approval.
 A new commit approves nothing: a changed definition stays held, and sync keeps its existing entry
 until the user approves the new version.
 

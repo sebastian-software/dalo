@@ -127,6 +127,9 @@ pub enum HeldReason {
     InvalidWinner,
     /// An unavailable source could change the result.
     SourceUnavailable,
+    /// A held inherited source could change the result; `source refresh`
+    /// releases it.
+    SourceHeld,
     /// No source offers the server any more.
     NotOffered,
     /// The winner from a Git source is not approved.
@@ -141,6 +144,7 @@ impl HeldReason {
         match self {
             HeldReason::InvalidWinner => "invalid-winner",
             HeldReason::SourceUnavailable => "source-unavailable",
+            HeldReason::SourceHeld => "source-held",
             HeldReason::NotOffered => "not-offered",
             HeldReason::PendingApproval => "pending-approval",
             HeldReason::RiskNotAccepted => "risk-not-accepted",

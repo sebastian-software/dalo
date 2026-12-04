@@ -10,7 +10,7 @@ question.
 - `harnesses[].status`: `synced`, `not-present`, `location-changed`, `unsupported`, `failed`
 - `harnesses[].entries[].name`
 - `harnesses[].entries[].operation`: `drift`, `collision`, `identical-collision`, `vanished`, `held`, `location-changed`, `blocked`, `unsupported`, `orphaned`
-- `harnesses[].entries[].reason`: `invalid-winner`, `source-unavailable`, `not-offered`
+- `harnesses[].entries[].reason`: `invalid-winner`, `source-unavailable`, `source-held`, `not-offered`
 - `harnesses[].entries[].notice`
 - `harnesses[].entries[].approval_policy_changes`
 - `harnesses[].entries[].gaps[].field`
@@ -108,6 +108,7 @@ why:
 | `risk-not-accepted` | Accept the audit findings, then approve ([sources and approval](sources-and-approval.md)). |
 | `invalid-winner` | The winning definition is invalid; the `problems` of `dalo mcp resolve --json` name the file, position and rule. Fix it at its source; a lower copy is never used instead. |
 | `source-unavailable` | A source is missing or unreadable: `dalo mcp source list --json` shows `available`. |
+| `source-held` | An inherited source is held: its checkout no longer descends from the commit dalo mcp last saw, or its record is unreadable (the `problems` name the file). Release it with `dalo mcp source refresh <id>` after the user reviewed the checkout (ask first; [sources and approval](sources-and-approval.md#refresh)). |
 | `not-offered` | No source offers the name any more, or the name is mistyped (the `select` warning and `dalo mcp next` name a similar offered name): add a source, fix the name, or unselect it with `dalo mcp unselect <server> --dry-run --json`. |
 
 `revoked` (in `status`): the server's approval was revoked; the next sync removes its entries.

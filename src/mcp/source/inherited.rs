@@ -1,7 +1,7 @@
 //! Read-only projection of registered Dalo team checkouts into MCP sources.
 //! IDs bind the canonical parent store, registration, remote and scoped root.
 use std::collections::BTreeSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use crate::mcp::config::{Config, SourceEntry, SourceOrigin};
 use crate::mcp::definition::{OverrideSites, is_valid_name, parse_definition_with_sites};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::git::{CommitId, Git};
-use crate::mcp::resolver::{FileEntry, FileProblem, SourceSnapshot};
+use crate::mcp::resolver::{FileEntry, FileProblem, SourceSnapshot, Unavailable};
 use crate::mcp::rule::Rule;
 use crate::mcp::store::{
     CappedReadError, Environment, StorePaths, read_regular_capped, write_atomic,
@@ -31,7 +31,9 @@ const MAX_RECORD_BYTES: u64 = 10 * 1024 * 1024;
 pub struct Registration {
     parent: PathBuf,
     registration: String,
-    pub(crate) url: String,
+    /// The URL; `None` for a team source registered without one, which is
+    /// always unavailable.
+    pub(crate) url: Option<String>,
     subpath: String,
     pub(crate) checkout: PathBuf,
     enabled: bool,
@@ -41,11 +43,18 @@ pub struct Registration {
 /// everything `approvals.toml` records for it: a hash of the canonical
 /// parent store, the registration id, the URL and the normalized subpath.
 /// A change to any of them yields a new id, which has no approvals, so
-/// `approvals.toml` stores no URL of its own. The caller refuses a team
-/// source without a URL before calling this, so every id binds a location.
-fn stable_id(parent: &Path, registration: &str, url: &str, subpath: &str) -> Result<String> {
+/// `approvals.toml` stores no URL of its own. A team source without a URL
+/// hashes a JSON `null`, which no URL can produce; such a source is always
+/// unavailable, so its id offers nothing to approve and binds no location.
+fn stable_id(
+    parent: &Path,
+    registration: &str,
+    url: Option<&str>,
+    subpath: &str,
+) -> Result<String> {
+    // Serializing a path fails only when it is not UTF-8.
     let identity = serde_json::to_vec(&(parent, registration, url, subpath))
-        .map_err(|_| invalid("source identity"))?;
+        .map_err(|_| unavailable(registration, "the parent Dalo store path is not UTF-8"))?;
     let hash: String = Sha256::digest(identity)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -57,38 +66,60 @@ pub fn is_inherited(source: &SourceEntry) -> bool {
     source.inherited().is_some()
 }
 
-fn invalid(reason: &str) -> Error {
-    Error::GitFailed {
-        operation: "inherited-source",
-        status: reason.to_owned(),
+fn unavailable(id: &str, reason: &'static str) -> Error {
+    Error::InheritedSourceUnavailable {
+        id: id.to_owned(),
+        reason,
+        path: None,
     }
 }
 
-/// The same kernel lock as ordinary Dalo writers. Never creates a parent
-/// store or lock in a read-only flow; contention is observable, before MCP locks.
+/// The same kernel lock as ordinary Dalo writers, taken shared. It never
+/// creates a parent store or lock file in a read-only flow. A core Dalo
+/// command that holds it is waited for with the core retry ladder (about
+/// four seconds), then the command fails with `store-locked`.
 pub fn parent_lock(paths: &StorePaths) -> Result<Option<File>> {
     let Some(parent) = paths.parent_dalo_root() else {
         return Ok(None);
     };
     let parent_paths = crate::store::StorePaths::new(parent.to_owned());
+    let lock = &parent_paths.lock_guard_file;
     let file = OpenOptions::new()
         .read(true)
-        .open(&parent_paths.lock_guard_file)
-        .map_err(|e| Error::io("open parent lock", &parent_paths.lock_guard_file, &e))?;
-    file.try_lock_shared().map_err(|_| {
-        invalid("parent Dalo store is locked; retry after its source operation completes")
-    })?;
-    Ok(Some(file))
+        .open(lock)
+        .map_err(|e| Error::io("open parent lock", lock, &e))?;
+    let locked =
+        crate::store_io::retry_lock(&crate::store::STORE_LOCK_RETRY_DELAYS, || {
+            match file.try_lock_shared() {
+                Ok(()) => Ok(Some(())),
+                Err(TryLockError::WouldBlock) => Ok(None),
+                Err(TryLockError::Error(error)) => Err(Error::io("lock", lock, &error)),
+            }
+        })?;
+    match locked {
+        Some(()) => Ok(Some(file)),
+        None => Err(Error::StoreLocked { path: lock.clone() }),
+    }
 }
 
 /// Add ephemeral entries; only Dalo remains the owner of their registration.
+/// An unreadable Dalo configuration, an unsafe subpath and an id collision
+/// fail every command; a team source without a URL is added and stays
+/// unavailable on its own.
 pub fn extend(paths: &StorePaths, config: &mut Config) -> Result<()> {
     let Some(parent) = paths.parent_dalo_root() else {
         return Ok(());
     };
     let parent = fs::canonicalize(parent).map_err(|e| Error::io("canonicalize", parent, &e))?;
-    let dalo = crate::store::read_config(&crate::store::StorePaths::new(parent.clone()))
-        .map_err(|e| invalid(&e.to_string()))?;
+    let parent_paths = crate::store::StorePaths::new(parent.clone());
+    // The parser text is never shown: it can quote a line of the file.
+    let dalo = crate::store::read_config(&parent_paths).map_err(|_| {
+        Error::InheritedSourceUnavailable {
+            id: String::new(),
+            reason: "the Dalo configuration cannot be read",
+            path: Some(parent_paths.config_file.clone()),
+        }
+    })?;
     for source in dalo
         .sources
         .iter()
@@ -104,21 +135,22 @@ pub fn extend(paths: &StorePaths, config: &mut Config) -> Result<()> {
             match part {
                 Component::Normal(p) => normalized.push(p),
                 Component::CurDir => {}
-                _ => return Err(invalid("unsafe inherited source subpath")),
+                _ => return Err(unavailable(&source.id, "its subpath is unsafe")),
             }
         }
         let subpath = normalized
             .to_str()
-            .ok_or_else(|| invalid("non-UTF-8 inherited subpath"))?
+            .ok_or_else(|| unavailable(&source.id, "its subpath is not UTF-8"))?
             .replace('\\', "/");
-        // Without a URL the id would bind no location; such a source is
-        // refused before an id is built, like an unsafe subpath above.
-        let Some(url) = source.url.clone().filter(|url| !url.is_empty()) else {
-            return Err(invalid("team source has no URL"));
-        };
-        let id = stable_id(&parent, &source.id, &url, &subpath)?;
+        // Without a URL the source is still listed, so it can be named, but
+        // every inspection refuses it (see `usable_head`).
+        let url = source.url.clone().filter(|url| !url.is_empty());
+        let id = stable_id(&parent, &source.id, url.as_deref(), &subpath)?;
         if config.source(&id).is_some() {
-            return Err(invalid("inherited/native source ID collision"));
+            return Err(unavailable(
+                &source.id,
+                "its source id collides with another source",
+            ));
         }
         let r = Registration {
             parent: parent.clone(),
@@ -149,89 +181,109 @@ fn definition_stem(name: &str) -> Option<&str> {
 }
 
 /// `inherited.json` of a source: the definitions and the commit dalo mcp
-/// last published, inside the MCP store of the registration's parent.
-fn record(spec: &SourceSpec, r: &Registration) -> PathBuf {
+/// last published, inside the MCP store of the registration's parent. Its
+/// `commit` is the hold anchor; every publish advances it.
+pub fn record(spec: &SourceSpec, r: &Registration) -> PathBuf {
     r.parent
         .join("mcp/sources")
         .join(&spec.id)
         .join("inherited.json")
 }
 
-/// The commit dalo mcp last published for this source, when `head` does not
-/// descend from it: someone moved the checkout back or onto another
-/// history. Dalo itself only fast-forwards a team checkout.
-fn moved_from(
-    git: &Git,
-    spec: &SourceSpec,
-    r: &Registration,
-    head: &CommitId,
-) -> Result<Option<CommitId>> {
+/// Why `source refresh` is needed before a source can be used again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hold {
+    /// The checkout's HEAD does not descend from the commit dalo mcp last
+    /// saw: someone moved the checkout back or onto another history (core
+    /// Dalo fast-forwards a team checkout, or detaches it at a pinned
+    /// commit).
+    Moved {
+        /// The commit dalo mcp last saw.
+        from: CommitId,
+    },
+    /// The record is unreadable or corrupt, so the last seen commit is
+    /// unknown.
+    Record {
+        /// The record.
+        path: PathBuf,
+    },
+}
+
+impl Hold {
+    fn error(&self, id: &str) -> Error {
+        Error::SourceHeld {
+            id: id.to_owned(),
+            record: match self {
+                Hold::Moved { .. } => None,
+                Hold::Record { path } => Some(path.clone()),
+            },
+        }
+    }
+}
+
+/// Whether `head` is held against the record. No record means no hold: a
+/// source seen for the first time, or after its record was removed, is not
+/// compared with anything.
+fn hold(git: &Git, spec: &SourceSpec, r: &Registration, head: &CommitId) -> Result<Option<Hold>> {
     let path = record(spec, r);
     let bytes = match read_regular_capped(&path, MAX_RECORD_BYTES) {
         Ok(bytes) => bytes,
         Err(CappedReadError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(None);
         }
-        Err(_) => return Err(invalid("inherited.json is unreadable")),
+        Err(_) => return Ok(Some(Hold::Record { path })),
     };
     #[derive(Deserialize)]
     struct Seen {
         commit: String,
     }
-    let seen = serde_json::from_slice::<Seen>(&bytes)
+    let Some(seen) = serde_json::from_slice::<Seen>(&bytes)
         .ok()
         .and_then(|seen| CommitId::parse(&seen.commit))
-        .ok_or_else(|| invalid("inherited.json is corrupt"))?;
+    else {
+        return Ok(Some(Hold::Record { path }));
+    };
     if seen == *head || git.is_ancestor(&r.checkout.join(".git"), &seen, head)? {
         Ok(None)
     } else {
-        Ok(Some(seen))
+        Ok(Some(Hold::Moved { from: seen }))
     }
 }
 
-/// The last published commit of an inherited source whose checkout no
-/// longer descends from it; `source refresh` accepts the new HEAD.
-pub fn moved(spec: &SourceSpec) -> Result<Option<String>> {
-    let Some(r) = spec.inherited() else {
-        return Ok(None);
-    };
-    let git = Git::locate(&Environment::from_process())?;
-    let head = git
-        .rev_parse_commit(&r.checkout.join(".git"), "HEAD")?
-        .ok_or_else(|| invalid("Dalo checkout has no commit"))?;
-    Ok(moved_from(&git, spec, r, &head)?.map(|commit| commit.to_string()))
-}
-
-/// Reads the definitions at the checkout's HEAD. Unless `accept_moved`, a
-/// HEAD that does not descend from the last published commit makes the
-/// source unavailable until `source refresh` accepts it.
-fn inspect(
-    spec: &SourceSpec,
-    r: &Registration,
-    accept_moved: bool,
-) -> Result<(SourceSnapshot, String)> {
+/// The checks every use of the source needs, before any record is read: a
+/// URL, an enabled registration, a clean checkout and a commit. Returns the
+/// checkout's HEAD.
+fn usable_head(spec: &SourceSpec, r: &Registration) -> Result<(Git, CommitId)> {
+    if r.url.is_none() {
+        return Err(unavailable(&spec.id, "team source has no URL"));
+    }
     if !r.enabled {
-        return Err(invalid("Dalo source is disabled"));
+        return Err(unavailable(&spec.id, "the Dalo source is disabled"));
     }
     let git = Git::locate(&Environment::from_process())?;
     if git.checkout_dirty(&r.checkout)? {
-        return Err(invalid("Dalo checkout is dirty"));
+        return Err(unavailable(&spec.id, "the Dalo checkout is dirty"));
     }
-    let dir = r.checkout.join(".git");
     let commit = git
-        .rev_parse_commit(&dir, "HEAD")?
-        .ok_or_else(|| invalid("Dalo checkout has no commit"))?;
-    if !accept_moved && moved_from(&git, spec, r, &commit)?.is_some() {
-        return Err(invalid(&format!(
-            "the checkout's HEAD does not descend from the commit dalo mcp last saw; review it, then accept it with `dalo mcp source refresh {}`",
-            spec.id
-        )));
-    }
+        .rev_parse_commit(&r.checkout.join(".git"), "HEAD")?
+        .ok_or_else(|| unavailable(&spec.id, "the Dalo checkout has no commit"))?;
+    Ok((git, commit))
+}
+
+/// Reads the definitions at `commit`.
+fn read_tree(
+    git: &Git,
+    spec: &SourceSpec,
+    r: &Registration,
+    commit: &CommitId,
+) -> Result<SourceSnapshot> {
+    let dir = r.checkout.join(".git");
     let mut snapshot = SourceSnapshot {
         inherited: true,
         id: spec.id.clone(),
         priority: 1,
         available: true,
+        unavailable: None,
         files: Vec::new(),
         notices: Vec::new(),
         revoked: BTreeSet::new(),
@@ -244,24 +296,30 @@ fn inspect(
         .chain(["servers"])
         .collect();
     for (index, component) in components.iter().enumerate() {
-        let entries = git.ls_tree(&dir, &commit, &tree)?;
+        let entries = git.ls_tree(&dir, commit, &tree)?;
         let Some(entry) = entries.iter().find(|e| e.name == component.as_bytes()) else {
             if index + 1 == components.len() {
-                return Ok((snapshot, commit.to_string()));
+                return Ok(snapshot);
             }
-            return Err(invalid("scoped Dalo source root is missing"));
+            return Err(unavailable(&spec.id, "its scoped root is missing"));
         };
         if entry.kind != "tree" || entry.mode != "040000" {
-            return Err(invalid("scoped servers path is not a regular Git tree"));
+            return Err(unavailable(
+                &spec.id,
+                "its servers path is not a regular Git tree",
+            ));
         }
         if !tree.is_empty() {
             tree.push('/')
         }
         tree.push_str(component);
     }
-    let entries = git.ls_tree(&dir, &commit, &tree)?;
+    let entries = git.ls_tree(&dir, commit, &tree)?;
     if entries.len() > MAX_ENTRIES {
-        return Err(invalid("too many inherited server entries"));
+        return Err(unavailable(
+            &spec.id,
+            "its servers tree has too many entries",
+        ));
     }
     for entry in entries {
         let Ok(name) = std::str::from_utf8(&entry.name) else {
@@ -299,52 +357,130 @@ fn inspect(
             gate: None,
         });
     }
-    Ok((snapshot, commit.to_string()))
+    Ok(snapshot)
+}
+
+/// Reads the definitions at the checkout's HEAD. A HEAD held against the
+/// record makes the source unavailable until `source refresh` accepts it.
+fn inspect(spec: &SourceSpec, r: &Registration) -> Result<(SourceSnapshot, CommitId)> {
+    let (git, commit) = usable_head(spec, r)?;
+    if let Some(hold) = hold(&git, spec, r, &commit)? {
+        return Err(hold.error(&spec.id));
+    }
+    Ok((read_tree(&git, spec, r, &commit)?, commit))
 }
 
 pub(super) fn scan(spec: &SourceSpec, registration: &Registration) -> SourceSnapshot {
-    inspect(spec, registration, false)
+    inspect(spec, registration)
         .map(|(snapshot, _)| snapshot)
-        .unwrap_or_else(|_| SourceSnapshot {
+        .unwrap_or_else(|error| SourceSnapshot {
             inherited: true,
             id: spec.id.clone(),
             priority: 1,
             available: false,
+            unavailable: Some(match error {
+                Error::SourceHeld { record, .. } => Unavailable::Held { record },
+                Error::InheritedSourceUnavailable { reason, .. } => {
+                    Unavailable::Other(reason.to_owned())
+                }
+                other => Unavailable::Other(other.hint()),
+            }),
             files: Vec::new(),
             notices: Vec::new(),
             revoked: BTreeSet::new(),
         })
 }
 
-fn validated_snapshot<'a>(
+/// An invalid definition at the published commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidDefinition {
+    /// The file, such as `servers/demo.toml`.
+    pub file: String,
+    /// The broken rule.
+    pub rule: Rule,
+}
+
+/// What a publish found and wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Published {
+    /// Why the source was held before this publish; `source refresh`
+    /// releases it.
+    pub released: Option<Hold>,
+    /// The invalid definitions at the published commit. They are recorded
+    /// with a null hash and do not stop the publish.
+    pub invalid: Vec<InvalidDefinition>,
+}
+
+/// Inspects the checkout's HEAD, validated as resolution validates it,
+/// and with `write` replaces the record (the caller holds the store lock).
+/// A HEAD held against the record is accepted, and the hold reported in
+/// [`Published::released`]. Invalid definitions do not stop it, so the
+/// anchor always advances. A failed inspection (an unavailable source, a
+/// Git error) writes nothing and preserves the old record.
+fn publish_head(
     paths: &StorePaths,
-    spec: &'a SourceSpec,
+    spec: &SourceSpec,
     config: &Config,
-) -> Result<(SourceSnapshot, String, &'a Registration)> {
-    let identity = spec
-        .inherited()
-        .ok_or_else(|| invalid("missing inherited identity"))?;
-    let (mut snapshot, commit) = inspect(spec, identity, true)?;
+    write: bool,
+) -> Result<Published> {
+    let r = spec.inherited().ok_or_else(|| Error::Io {
+        operation: "read the registration of inherited source",
+        path: spec.root().to_path_buf(),
+        kind: std::io::ErrorKind::InvalidInput,
+    })?;
+    let (git, commit) = usable_head(spec, r)?;
+    let released = hold(&git, spec, r, &commit)?;
+    let mut snapshot = read_tree(&git, spec, r, &commit)?;
     super::prepare_snapshots(
         std::slice::from_mut(&mut snapshot),
         config,
         &super::ReadInputs::load(paths)?,
     );
-    if snapshot.files.iter().any(|file| file.outcome.is_err()) {
-        return Err(invalid("inherited snapshot contains invalid definitions"));
+    if write {
+        write_record(paths, spec, r, &commit, &snapshot)?;
     }
-    Ok((snapshot, commit, identity))
+    let invalid = snapshot
+        .files
+        .iter()
+        .filter_map(|file| {
+            file.outcome
+                .as_ref()
+                .err()
+                .map(|problem| InvalidDefinition {
+                    file: file.file.clone(),
+                    rule: problem.rule,
+                })
+        })
+        .collect();
+    Ok(Published { released, invalid })
 }
 
-/// Validate the same input as publication without touching the store.
-pub fn validate(paths: &StorePaths, spec: &SourceSpec, config: &Config) -> Result<()> {
-    validated_snapshot(paths, spec, config).map(|_| ())
+/// `source refresh`: accepts the checkout's current HEAD and, unless
+/// `dry_run`, records it (the caller holds the store lock). The dry run
+/// reports the same without writing.
+pub fn refresh(
+    paths: &StorePaths,
+    spec: &SourceSpec,
+    config: &Config,
+    dry_run: bool,
+) -> Result<Published> {
+    publish_head(paths, spec, config, !dry_run)
 }
 
-/// Publish only fully inspected data. A failed inspection preserves the old file.
-pub fn publish(paths: &StorePaths, spec: &SourceSpec) -> Result<()> {
-    let config = paths.load_config()?;
-    let (snapshot, commit, identity) = validated_snapshot(paths, spec, &config)?;
+/// The regular publish of `sync`, under the store lock the caller holds.
+pub fn publish(paths: &StorePaths, spec: &SourceSpec, config: &Config) -> Result<()> {
+    publish_head(paths, spec, config, true).map(|_| ())
+}
+
+/// Writes the record of a fully inspected commit; files with an invalid
+/// definition get a null hash.
+fn write_record(
+    paths: &StorePaths,
+    spec: &SourceSpec,
+    identity: &Registration,
+    commit: &CommitId,
+    snapshot: &SourceSnapshot,
+) -> Result<()> {
     let files: Vec<_> = snapshot
         .files
         .iter()
@@ -356,10 +492,15 @@ pub fn publish(paths: &StorePaths, spec: &SourceSpec) -> Result<()> {
             })
         })
         .collect();
-    let bytes =
-        serde_json::to_vec(&serde_json::json!({"identity":identity,"commit":commit,"files":files}))
-            .map_err(|_| invalid("snapshot encoding"))?;
     let root = paths.source_dir(&spec.id);
+    let bytes = serde_json::to_vec(
+        &serde_json::json!({"identity":identity,"commit":commit.to_string(),"files":files}),
+    )
+    .map_err(|_| Error::Io {
+        operation: "encode",
+        path: root.join("inherited.json"),
+        kind: std::io::ErrorKind::InvalidData,
+    })?;
     ensure_sources_dir(paths)?;
     match fs::symlink_metadata(&root) {
         Ok(m) if m.is_dir() => {}
@@ -407,7 +548,16 @@ pub fn choose(
         .collect();
     if let Some(id) = explicit {
         if !offers.iter().any(|s| s.id == id) {
-            return Err(invalid("selected source does not offer this server"));
+            if let Some(record) = snapshots.iter().find(|s| s.id == id).and_then(|s| s.held()) {
+                return Err(Error::SourceHeld {
+                    id: id.to_owned(),
+                    record: record.map(Path::to_path_buf),
+                });
+            }
+            return Err(Error::ServerNotOffered {
+                server: server.to_owned(),
+                source_id: id.to_owned(),
+            });
         }
         return Ok(Some(id.to_owned()));
     }
@@ -433,14 +583,10 @@ pub fn choose(
             return Ok(Some(source));
         }
         if offers.len() > 1 {
-            return Err(invalid(&format!(
-                "explicit --source required; offers: {}",
-                offers
-                    .iter()
-                    .map(|s| s.id.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
+            return Err(Error::SourceSelectionRequired {
+                server: server.to_owned(),
+                offers: offers.iter().map(|s| s.id.clone()).collect(),
+            });
         }
         return Ok(offers.first().map(|s| s.id.clone()));
     }
@@ -464,7 +610,7 @@ pub fn history_location(paths: &StorePaths, id: &str, server: &str) -> Option<(P
 /// Availability and provenance from the same inspection, with stale diagnostics.
 pub fn inspect_provenance(spec: &SourceSpec) -> Option<(bool, serde_json::Value)> {
     let r = spec.inherited()?;
-    let current = inspect(spec, r, false).map(|(_, commit)| commit);
+    let current = inspect(spec, r).map(|(_, commit)| commit.to_string());
     let last = if current.is_err() {
         // The fields `publish` writes; anything else is skipped unread.
         #[derive(Deserialize, Serialize)]
@@ -505,7 +651,7 @@ mod tests {
         let registration = Registration {
             parent: PathBuf::from("/dalo"),
             registration: "team".to_owned(),
-            url: "https://example.test/team.git".to_owned(),
+            url: Some("https://example.test/team.git".to_owned()),
             subpath: "team".to_owned(),
             checkout: PathBuf::from("/dalo/checkout"),
             enabled: true,
@@ -536,13 +682,18 @@ mod tests {
     #[test]
     fn the_id_binds_every_part_of_the_identity() {
         let parent = Path::new("/dalo");
-        let id = stable_id(parent, "team", "/srv/team repo", "team").unwrap();
+        let url = Some("/srv/team repo");
+        let id = stable_id(parent, "team", url, "team").unwrap();
         assert!(id.starts_with("dalo-") && id.len() == 32, "{id}");
         for other in [
-            stable_id(Path::new("/other"), "team", "/srv/team repo", "team"),
-            stable_id(parent, "other", "/srv/team repo", "team"),
-            stable_id(parent, "team", "/srv/team@repo", "team"),
-            stable_id(parent, "team", "/srv/team repo", ""),
+            stable_id(Path::new("/other"), "team", url, "team"),
+            stable_id(parent, "other", url, "team"),
+            stable_id(parent, "team", Some("/srv/team@repo"), "team"),
+            stable_id(parent, "team", url, ""),
+            // No URL hashes `null`, which differs from every URL, the empty
+            // one included.
+            stable_id(parent, "team", None, "team"),
+            stable_id(parent, "team", Some(""), "team"),
         ] {
             assert_ne!(other.unwrap(), id);
         }

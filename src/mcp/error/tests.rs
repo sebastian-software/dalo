@@ -166,6 +166,62 @@ fn corrupt_config_hint_names_position_and_rule() {
     );
 }
 
+#[test]
+fn inherited_source_hints_name_the_source_and_the_release_command() {
+    let moved = Error::SourceHeld {
+        id: "dalo-team".into(),
+        record: None,
+    };
+    assert_eq!(
+        moved.hint(),
+        "the checkout of inherited Dalo source `dalo-team` no longer descends from the commit dalo mcp last saw; the source is held until you review the checkout and accept its current HEAD with `dalo mcp source refresh dalo-team`"
+    );
+    let corrupt = Error::SourceHeld {
+        id: "dalo-team".into(),
+        record: Some(PathBuf::from("/s/sources/dalo-team/inherited.json")),
+    };
+    assert!(
+        corrupt
+            .hint()
+            .starts_with("the record /s/sources/dalo-team/inherited.json of inherited Dalo source `dalo-team` is unreadable or corrupt"),
+        "{}",
+        corrupt.hint()
+    );
+    assert!(
+        corrupt
+            .hint()
+            .ends_with("`dalo mcp source refresh dalo-team`")
+    );
+    assert_eq!(corrupt.exit_code(), EXIT_UNSAFE);
+    assert_eq!(
+        Error::SourceSelectionRequired {
+            server: "github".into(),
+            offers: vec!["dalo-a".into(), "dalo-b".into()],
+        }
+        .hint(),
+        "`github` is offered by several sources (`dalo-a`, `dalo-b`); select one with `--source <id>`"
+    );
+    let config = Error::InheritedSourceUnavailable {
+        id: String::new(),
+        reason: "the Dalo configuration cannot be read",
+        path: Some(PathBuf::from("/home/me/.dalo/config.toml")),
+    };
+    assert_eq!(
+        config.hint(),
+        "the Dalo configuration cannot be read (/home/me/.dalo/config.toml), so dalo mcp cannot read the inherited Dalo sources; `dalo doctor` shows the problem"
+    );
+    assert_eq!(config.exit_code(), EXIT_ENVIRONMENT);
+    let locked = Error::StoreLocked {
+        path: PathBuf::from("/home/me/.dalo/.lock"),
+    };
+    assert!(locked.hint().contains("/home/me/.dalo/.lock"));
+    assert!(
+        locked
+            .hint()
+            .contains("a dalo mcp run or a core Dalo command")
+    );
+}
+
 /// One sample of every error code, for contract tests. The exhaustive match
 /// makes adding a variant without a sample a compile error.
 fn samples() -> Vec<Error> {
@@ -229,6 +285,23 @@ fn samples() -> Vec<Error> {
             found: 2,
         },
         Error::StoreLocked { path: path.clone() },
+        Error::SourceHeld {
+            id: "dalo-team".into(),
+            record: None,
+        },
+        Error::SourceSelectionRequired {
+            server: "github".into(),
+            offers: vec!["dalo-team".into(), "local".into()],
+        },
+        Error::ServerNotOffered {
+            server: "github".into(),
+            source_id: "dalo-team".into(),
+        },
+        Error::InheritedSourceUnavailable {
+            id: "dalo-team".into(),
+            reason: "the Dalo checkout is dirty",
+            path: None,
+        },
         Error::HarnessFileChanged { path: path.clone() },
         Error::HarnessConfigInvalid {
             path: path.clone(),
@@ -351,6 +424,10 @@ fn samples() -> Vec<Error> {
             | Error::ConfigCorrupt { .. }
             | Error::SchemaUnsupported { .. }
             | Error::StoreLocked { .. }
+            | Error::SourceHeld { .. }
+            | Error::SourceSelectionRequired { .. }
+            | Error::ServerNotOffered { .. }
+            | Error::InheritedSourceUnavailable { .. }
             | Error::HarnessFileChanged { .. }
             | Error::HarnessConfigInvalid { .. }
             | Error::HarnessVerifyFailed { .. }

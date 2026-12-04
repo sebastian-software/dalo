@@ -1107,19 +1107,21 @@ impl CatalogLock {
     }
 }
 
+/// The interactive retry window of the store lock, about four seconds in
+/// total. `dalo mcp` waits for the same lock file with the same ladder.
+pub(crate) const STORE_LOCK_RETRY_DELAYS: [Duration; 6] = [
+    Duration::from_millis(0),
+    Duration::from_millis(100),
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+];
+
 impl StoreLock {
     /// Acquire the store lock with a short interactive retry window.
     pub fn acquire(paths: &StorePaths) -> DaloResult<Self> {
-        let delays = [
-            Duration::from_millis(0),
-            Duration::from_millis(100),
-            Duration::from_millis(250),
-            Duration::from_millis(500),
-            Duration::from_secs(1),
-            Duration::from_secs(2),
-        ];
-
-        Self::acquire_with_delays(paths, &delays)
+        Self::acquire_with_delays(paths, &STORE_LOCK_RETRY_DELAYS)
     }
 
     /// Attempt the store lock once without waiting.
