@@ -168,8 +168,10 @@ JSON output shape: `AssistantStatusReport`. Its `state` is `missing_store`,
 `missing`, `current`, `update_available`, `external`, or `blocked`. It includes
 the binary's `version`, verified `installed_version` when available, the local
 `skill_path`, an optional `reason`, discovered `external_paths`, enabled
-`undelivered_targets`, and an optional `next_command`. `current` describes the
-local bundle, so check delivery separately. External entries are inspected in
+`undelivered_targets`, an optional `next_command`, and an optional `warning`
+when a command could not update an installed, unmodified `dalo-mcp` skill.
+`current` describes the local bundle, so check delivery separately. External
+entries are inspected in
 configured/default target folders, agent configuration overrides, the Codex skill folder, and the current
 project's `.agents`, `.claude`, and `.codex` skill folders. Their freshness is
 not inferred from the name. The report is also the additive `assistant` field
@@ -1785,7 +1787,7 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | Command | Shape | Important fields |
 | --- | --- | --- |
 | `init` | `InitReport` | `store`, `dry_run`, `operations[]` with `action`, `path`, `status`, optional `assistant` |
-| `assistant status` | `AssistantStatusReport` | `store`, `skill_path`, `version`, nullable `installed_version`, `state`, nullable `reason`, `external_paths[]`, `undelivered_targets[]`, `delivered_paths[]`, nullable `next_command` |
+| `assistant status` | `AssistantStatusReport` | `store`, `skill_path`, `version`, nullable `installed_version`, `state`, nullable `reason`, `external_paths[]`, `undelivered_targets[]`, `delivered_paths[]`, nullable `next_command`, optional `warning` |
 | `assistant install` | `AssistantInstallReport` | `store`, `skill_path`, `version`, nullable `previous_version`, `action`, `dry_run`, `next_command` |
 | `target detect` | `TargetDetectReport` | `targets[]` with `id`, `name`, `support`, `path`, `exists`, `linked` |
 | `target link` | `TargetLinkReport` | `target_id`, `path`, `canonical_path`, `status`, `created_dir`, optional `assistant` |

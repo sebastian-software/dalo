@@ -3632,12 +3632,18 @@ fn automatic_assistant_report(
 /// state: it is shown once per store and stays visible in `assistant status`,
 /// `status --json`, and `doctor`. Custom stores never announce an external
 /// assistant, because the global store's own companion links look external
-/// from a sandbox.
+/// from a sandbox. A failed update of the `dalo-mcp` skill is warned about
+/// once per invocation, whatever the assistant's state.
 fn print_assistant_setup(paths: &store::StorePaths, report: &assistant::AssistantStatusReport) {
     let before = {
         let mut log = ASSISTANT_NOTICES
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(warning) = &report.warning
+            && log.printed.insert(format!("warning: {warning}"))
+        {
+            eprintln!("assistant: warning: {}", term::terminal_safe_text(warning));
+        }
         log.last.replace(report.clone())
     };
     match report.state {
@@ -6860,6 +6866,7 @@ mod tests {
             undelivered_targets: Vec::new(),
             delivered_paths: delivered.iter().map(PathBuf::from).collect(),
             next_command: None,
+            warning: None,
         }
     }
 

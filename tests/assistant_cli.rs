@@ -742,6 +742,10 @@ fn sync_repairs_missing_bundle_and_updates_only_unmodified_bundles() {
     let synced = automatic_command(&store, &["sync", "--check"]);
     assert_eq!(synced["assistant"]["state"], "current");
     assert!(target.join("dalo").is_symlink());
+    // Plain sync never creates the dalo-mcp skill and has nothing to warn about.
+    assert!(!store.join("local/skills/dalo-mcp").exists());
+    assert!(!target.join("dalo-mcp").exists());
+    assert!(synced["assistant"].get("warning").is_none(), "{synced}");
     make_bundle_stale(&store);
     automatic_command(&store, &["sync", "--check"]);
     assert_eq!(assistant_status(&store)["state"], "current");

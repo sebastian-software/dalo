@@ -54,6 +54,10 @@ pub struct AssistantStatusReport {
     pub delivered_paths: Vec<PathBuf>,
     /// Suggested explicit next operation, if needed.
     pub next_command: Option<String>,
+    /// Why this invocation could not update the installed, unmodified
+    /// `dalo-mcp` skill to this binary's version; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 /// Inspect the local bundle and bounded known agent folders, preserving errors
@@ -70,6 +74,7 @@ pub fn status(paths: &StorePaths) -> AssistantStatusReport {
         undelivered_targets: Vec::new(),
         delivered_paths: Vec::new(),
         next_command: None,
+        warning: None,
     };
     if let Err(error) = inspect(paths, &mut report) {
         report.state = AssistantState::Blocked;
@@ -393,7 +398,10 @@ fn on_use_from(
         }
         report.delivered_paths.push(link);
     }
-    report = status(paths);
+    report = AssistantStatusReport {
+        warning: report.warning.take(),
+        ..status(paths)
+    };
     if !conflicts.is_empty() {
         report.state = AssistantState::Blocked;
         report.next_command = None;
@@ -639,16 +647,29 @@ fn delete_removal(removal: &Path) -> DaloResult<()> {
 }
 
 /// Bring an installed, unmodified `dalo-mcp` skill to this binary's version
-/// under the caller's store lock. Anything else stays for `dalo mcp
-/// assistant status` to report.
-fn refresh_mcp(paths: &StorePaths) {
+/// under the caller's store lock. Only a failure of that update returns a
+/// warning. A missing, blocked or modified skill stays silent here, so an
+/// edited skill does not warn on every core write; `dalo mcp assistant
+/// status` reports it.
+fn refresh_mcp(paths: &StorePaths) -> Option<String> {
+    refresh_mcp_using(paths, publish)
+}
+
+fn refresh_mcp_using(
+    paths: &StorePaths,
+    publish: impl FnMut(&Path, &Path) -> DaloResult<()>,
+) -> Option<String> {
     let version = env!("CARGO_PKG_VERSION");
-    if paths.local_skills_dir.join(MCP_SLOT).exists()
-        && install_bundle_using(paths, MCP_SLOT, true, version, MCP_FILES, publish)
-            .is_ok_and(|report| report.action == AssistantInstallAction::Update)
-    {
-        let _ = install_bundle_using(paths, MCP_SLOT, false, version, MCP_FILES, publish);
+    let update = paths.local_skills_dir.join(MCP_SLOT).exists()
+        && install_bundle_using(paths, MCP_SLOT, true, version, MCP_FILES, |_, _| Ok(()))
+            .is_ok_and(|report| report.action == AssistantInstallAction::Update);
+    if !update {
+        return None;
     }
+    let error = install_bundle_using(paths, MCP_SLOT, false, version, MCP_FILES, publish).err()?;
+    Some(format!(
+        "the installed {MCP_SLOT} skill could not be updated to Dalo {version}: {error}; inspect it with `dalo mcp assistant status`"
+    ))
 }
 
 /// Outcome of preparing the assistant in the local source.
@@ -730,8 +751,23 @@ pub(crate) fn automatic_setup_enabled() -> bool {
 /// Prepare the bundle during a write operation, under the caller's store lock.
 /// A blocked assistant is advisory: the requested store operation can still
 /// succeed, and its report explains why conversational setup needs attention.
+/// A failed update of the `dalo-mcp` skill travels as the report's warning.
 pub(crate) fn prepare_automatic(paths: &StorePaths) -> AssistantStatusReport {
-    refresh_mcp(paths);
+    prepare_automatic_with(paths, refresh_mcp)
+}
+
+fn prepare_automatic_with(
+    paths: &StorePaths,
+    refresh: impl FnOnce(&StorePaths) -> Option<String>,
+) -> AssistantStatusReport {
+    let warning = refresh(paths);
+    AssistantStatusReport {
+        warning,
+        ..prepare_bundle(paths)
+    }
+}
+
+fn prepare_bundle(paths: &StorePaths) -> AssistantStatusReport {
     let mut report = status(paths);
     if matches!(
         report.state,
@@ -856,7 +892,10 @@ pub(crate) fn setup_target(paths: &StorePaths, target: &str) -> AssistantStatusR
     }
     match crate::materialize::materialize_assistant(paths, target) {
         Ok(operations) => {
-            report = status(paths);
+            report = AssistantStatusReport {
+                warning: report.warning.take(),
+                ..status(paths)
+            };
             if let Some(blocked) = operations.iter().find(|operation| {
                 operation.status == crate::materialize::MaterializeOperationStatus::Blocked
                     || operation.kind == crate::materialize::MaterializeOperationKind::Keep
@@ -1572,5 +1611,71 @@ mod tests {
             );
             assert!(!removal_directory(&paths, MCP_SLOT).exists());
         }
+    }
+
+    /// Installs an unmodified `dalo-mcp` skill of an earlier release.
+    fn install_stale_mcp(paths: &StorePaths) -> PathBuf {
+        let old = [("SKILL.md", "# Original")];
+        install_bundle_using(paths, MCP_SLOT, false, "0.1.0", &old, publish)
+            .unwrap()
+            .skill_path
+    }
+
+    fn failing_publication(from: &Path, to: &Path) -> DaloResult<()> {
+        if from.file_name().unwrap() == "new" {
+            Err(std::io::Error::other("injected publication failure").into())
+        } else {
+            publish(from, to)
+        }
+    }
+
+    #[test]
+    fn only_a_failed_mcp_update_warns() {
+        let (_temporary, paths) = store();
+        assert_eq!(refresh_mcp(&paths), None);
+        assert!(!paths.local_skills_dir.join(MCP_SLOT).exists());
+        let skill = install_stale_mcp(&paths);
+        let warning = refresh_mcp_using(&paths, failing_publication).unwrap();
+        assert!(
+            warning.contains("dalo-mcp skill could not be updated"),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("injected publication failure"),
+            "{warning}"
+        );
+        assert_eq!(
+            fs::read_to_string(skill.join("SKILL.md")).unwrap(),
+            "# Original"
+        );
+        // A modified skill stays silent here; `dalo mcp assistant status`
+        // reports it.
+        fs::write(skill.join("SKILL.md"), "My changes").unwrap();
+        assert_eq!(refresh_mcp_using(&paths, failing_publication), None);
+        fs::write(skill.join("SKILL.md"), "# Original").unwrap();
+        assert_eq!(refresh_mcp(&paths), None);
+        assert_eq!(
+            read_existing(&skill).unwrap().unwrap().dalo_version,
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+
+    #[test]
+    fn automatic_preparation_carries_a_failed_mcp_update_as_its_warning() {
+        let (_temporary, paths) = store();
+        install_stale_mcp(&paths);
+        let report = prepare_automatic_with(&paths, |paths| {
+            refresh_mcp_using(paths, failing_publication)
+        });
+        assert!(
+            report
+                .warning
+                .as_deref()
+                .is_some_and(|warning| warning.contains("injected publication failure")),
+            "{report:?}"
+        );
+        assert!(serde_json::to_value(&report).unwrap()["warning"].is_string());
+        let quiet = serde_json::to_value(status(&paths)).unwrap();
+        assert!(quiet.get("warning").is_none(), "{quiet}");
     }
 }

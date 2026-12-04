@@ -294,8 +294,10 @@ dalo --store /tmp/dalo-demo --json assistant status
 <code>missing</code>, <code>current</code>, <code>update_available</code>, <code>external</code>, or <code>blocked</code>. It includes
 the binary&#39;s <code>version</code>, verified <code>installed_version</code> when available, the local
 <code>skill_path</code>, an optional <code>reason</code>, discovered <code>external_paths</code>, enabled
-<code>undelivered_targets</code>, and an optional <code>next_command</code>. <code>current</code> describes the
-local bundle, so check delivery separately. External entries are inspected in
+<code>undelivered_targets</code>, an optional <code>next_command</code>, and an optional <code>warning</code>
+when a command could not update an installed, unmodified <code>dalo-mcp</code> skill.
+<code>current</code> describes the local bundle, so check delivery separately. External
+entries are inspected in
 configured/default target folders, agent configuration overrides, the Codex skill folder, and the current
 project&#39;s <code>.agents</code>, <code>.claude</code>, and <code>.codex</code> skill folders. Their freshness is
 not inferred from the name. The report is also the additive <code>assistant</code> field
@@ -1609,7 +1611,7 @@ server, without a URL. A schema 1 file from an earlier beta is refused with
 <tr>
 <td><code>assistant status</code></td>
 <td><code>AssistantStatusReport</code></td>
-<td><code>store</code>, <code>skill_path</code>, <code>version</code>, nullable <code>installed_version</code>, <code>state</code>, nullable <code>reason</code>, <code>external_paths[]</code>, <code>undelivered_targets[]</code>, <code>delivered_paths[]</code>, nullable <code>next_command</code></td>
+<td><code>store</code>, <code>skill_path</code>, <code>version</code>, nullable <code>installed_version</code>, <code>state</code>, nullable <code>reason</code>, <code>external_paths[]</code>, <code>undelivered_targets[]</code>, <code>delivered_paths[]</code>, nullable <code>next_command</code>, optional <code>warning</code></td>
 </tr>
 <tr>
 <td><code>assistant install</code></td>
