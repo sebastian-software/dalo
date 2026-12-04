@@ -235,10 +235,26 @@ fn image_pinned(image: &str) -> bool {
     })
 }
 
-/// Whether a Deno module specifier is remote: an `npm:` or `jsr:`
-/// package or an `http(s):` URL, in any case.
-pub(super) fn is_deno_remote(specifier: &str) -> bool {
-    deno_package(specifier).is_some() || is_http_url(specifier)
+/// Whether a Deno module specifier is one the audit checks: an `npm:` or
+/// `jsr:` package, an `http(s):` URL or a `data:` URL, in any case. A
+/// local file is not.
+pub(super) fn is_deno_audited(specifier: &str) -> bool {
+    deno_package(specifier).is_some() || is_http_url(specifier) || is_data_url(specifier)
+}
+
+/// Whether a module specifier is a `data:` URL as the WHATWG URL parser
+/// reads it: surrounding spaces and control characters and every tab and
+/// newline are ignored, and the scheme is case-insensitive.
+pub(super) fn is_data_url(specifier: &str) -> bool {
+    let mut scheme = specifier
+        .trim_matches(|character: char| character <= ' ')
+        .chars()
+        .filter(|character| !matches!(character, '\t' | '\n' | '\r'));
+    "data:".chars().all(|expected| {
+        scheme
+            .next()
+            .is_some_and(|character| character.eq_ignore_ascii_case(&expected))
+    })
 }
 
 /// Whether a specifier starts with an `http:` or `https:` scheme, in any
@@ -258,17 +274,28 @@ fn deno_package(specifier: &str) -> Option<&str> {
         .then_some(package)
 }
 
-/// The rule a `deno run` module specifier breaks: an `npm:` or `jsr:`
-/// package needs an exact SemVer version (`npm:pkg@1.2.3`,
-/// `jsr:@scope/pkg@1.2.3/path`); an `http(s):` URL is never pinned, like a
-/// plain archive URL; `None` when it is pinned or not audited (a local
-/// file).
+/// The rule a `deno run` module specifier breaks: a `data:` URL is inline
+/// code, like `node --import data:`; an `npm:` or `jsr:` package needs an
+/// exact SemVer version (`npm:pkg@1.2.3`, `jsr:@scope/pkg@1.2.3/path`); an
+/// `http(s):` URL is never pinned, like a plain archive URL; `None` when it
+/// is pinned or not audited (a local file).
 pub(super) fn check_deno_specifier(specifier: &str) -> Option<AuditRule> {
+    if is_data_url(specifier) {
+        return Some(AuditRule::OpaqueCommand);
+    }
     if is_http_url(specifier) {
         return Some(AuditRule::UnpinnedVcsSpec);
     }
     let package = deno_package(specifier)?;
     (!deno_pinned(package)).then_some(AuditRule::UnpinnedNpmPackage)
+}
+
+/// The rule the value of `deno run --preload` or `--require` breaks: the
+/// value as one specifier, then each comma-separated part. Deno documents
+/// the value as a list without saying how it is separated, so both
+/// readings are checked (fail closed).
+pub(super) fn check_deno_modules(value: &str) -> Option<AuditRule> {
+    check_deno_specifier(value).or_else(|| value.split(',').find_map(check_deno_specifier))
 }
 
 /// `name@x.y.z` or `@scope/name@x.y.z`, optionally followed by `/path`.

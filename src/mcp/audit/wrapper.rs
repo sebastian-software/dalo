@@ -66,7 +66,7 @@ pub(super) fn shell(program: &str) -> Option<&'static OptionSpec> {
 /// (fail closed).
 pub(super) fn shell_script(shell: &OptionSpec, args: &[String]) -> Option<Vec<String>> {
     match scan(shell, args) {
-        Scanned::Code(_, found) => Some(found),
+        Scanned::Code(_, _, found) => Some(found),
         _ => None,
     }
 }

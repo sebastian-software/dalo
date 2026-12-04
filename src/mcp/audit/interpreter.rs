@@ -3,7 +3,7 @@
 //! code is opaque to the audit.
 
 use super::scan::{OptionSpec, Scanned, option_spec, scan};
-use super::spec::{check_deno_specifier, is_deno_remote};
+use super::spec::{check_deno_modules, check_deno_specifier, is_data_url, is_deno_audited};
 use super::{AuditRule, Finding};
 
 const PYTHON: OptionSpec = OptionSpec {
@@ -87,7 +87,7 @@ const NODE: OptionSpec = OptionSpec {
         "--test",
         "--inspect-wait",
     ],
-    is_code: is_data_url,
+    check_value: inline_data_url,
     underscores: true,
     ..option_spec()
 };
@@ -102,7 +102,11 @@ const BUN: OptionSpec = OptionSpec {
 };
 
 // Deno's options with an optional value take it only after `=`
-// (`--allow-net=host`, `--watch=dir`), so they are flags here.
+// (`--allow-net=host`, `--watch=dir`), so they are flags here. The modules
+// that `--preload` and `--require` run before the main module are checked
+// like it; Deno documents their value as "a list", without saying how it
+// is separated, so the check reads it whole and split at commas (fail
+// closed).
 const DENO: OptionSpec = OptionSpec {
     value_letters: "cL",
     flag_letters: "qAPrRWNESI",
@@ -113,13 +117,14 @@ const DENO: OptionSpec = OptionSpec {
         "--location",
         "--seed",
         "--ext",
-        "--preload",
-        "--require",
         "--conditions",
         "--log-level",
         "--node-modules-linker",
         "--min-dep-age",
+        "--port",
+        "--host",
     ],
+    long_code: &["--preload", "--require"],
     long_flags: &[
         "--quiet",
         "--unstable",
@@ -150,19 +155,23 @@ const DENO: OptionSpec = OptionSpec {
     long_flag_prefixes: &["--allow-", "--deny-", "--unstable-"],
     long_script: &["--eval"],
     script_subcommands: &["eval"],
-    subcommands: &["run", "repl"],
+    subcommands: &["run", "serve", "repl"],
+    check_value: check_deno_modules,
     ..option_spec()
 };
 
 // A letter missing from both the value and the flag letters is unknown:
 // an inline-code option after it is still found (fail closed). Letters
 // with an optional attached value (`ruby -x[dir]`, `perl -l[octal]`) are
-// left unknown on purpose.
+// left unknown on purpose. Only a value that starts with `:` or a digit
+// (`ruby -W:no-deprecated`, `perl -d:Trace`) ends the cluster, for the
+// letters that take such a value.
 
 const RUBY: OptionSpec = OptionSpec {
     script_letters: "e",
     value_letters: "ICEr",
     flag_letters: "acdhlnpsSvwWy",
+    optional_letters: "W",
     long_flags: &[
         "--version",
         "--verbose",
@@ -170,7 +179,13 @@ const RUBY: OptionSpec = OptionSpec {
         "--disable-gems",
         "--jit",
     ],
-    long_values: &["--encoding"],
+    long_values: &[
+        "--encoding",
+        "--enable",
+        "--disable",
+        "--dump",
+        "--backtrace-limit",
+    ],
     ..option_spec()
 };
 
@@ -181,7 +196,8 @@ const PERL: OptionSpec = OptionSpec {
     value_letters: "I",
     code_letters: "Mm",
     flag_letters: "acfhnpsStTuUvwWX",
-    is_code: is_perl_code,
+    optional_letters: "d",
+    check_value: perl_code,
     ..option_spec()
 };
 
@@ -220,24 +236,14 @@ const OSASCRIPT: OptionSpec = OptionSpec {
     ..option_spec()
 };
 
-/// Whether a module specifier is a `data:` URL as the WHATWG URL parser
-/// reads it: surrounding spaces and control characters and every tab and
-/// newline are ignored, and the scheme is case-insensitive.
-fn is_data_url(specifier: &str) -> bool {
-    let mut scheme = specifier
-        .trim_matches(|character: char| character <= ' ')
-        .chars()
-        .filter(|character| !matches!(character, '\t' | '\n' | '\r'));
-    "data:".chars().all(|expected| {
-        scheme
-            .next()
-            .is_some_and(|character| character.eq_ignore_ascii_case(&expected))
-    })
+/// A Node module specifier that is a `data:` URL is inline code.
+fn inline_data_url(specifier: &str) -> Option<AuditRule> {
+    is_data_url(specifier).then_some(AuditRule::OpaqueCommand)
 }
 
-/// Whether a `perl -M`/`-m` value is code: anything but a plain module.
-fn is_perl_code(value: &str) -> bool {
-    !is_perl_module(value)
+/// A `perl -M`/`-m` value is code unless it is a plain module.
+fn perl_code(value: &str) -> Option<AuditRule> {
+    (!is_perl_module(value)).then_some(AuditRule::OpaqueCommand)
 }
 
 /// Whether a `perl -M`/`-m` value is a plain module: `[-]Name(::Name)*`,
@@ -307,21 +313,22 @@ fn interpreter(program: &str) -> Option<&'static OptionSpec> {
 /// knows.
 pub(super) fn audit(program: &str, args: &[String], findings: &mut Vec<Finding>) -> bool {
     let scanned = match program {
-        "cmd" => cmd_command(args).map_or(Scanned::Nothing, |(o, f)| Scanned::Code(o, f)),
-        "powershell" | "pwsh" => {
-            powershell_command(program, args).map_or(Scanned::Nothing, |(o, f)| Scanned::Code(o, f))
-        }
+        "cmd" => cmd_command(args).map_or(Scanned::Nothing, |(o, f)| {
+            Scanned::Code(AuditRule::OpaqueCommand, o, f)
+        }),
+        "powershell" | "pwsh" => powershell_command(program, args)
+            .map_or(Scanned::Nothing, |(o, f)| {
+                Scanned::Code(AuditRule::OpaqueCommand, o, f)
+            }),
         _ => match interpreter(program) {
             Some(spec) => scan(spec, args),
             None => Scanned::Nothing,
         },
     };
     match scanned {
-        Scanned::Code(option, found) => findings.push(Finding::new(
-            AuditRule::OpaqueCommand,
-            format!("{program} {option}"),
-            found,
-        )),
+        Scanned::Code(rule, option, found) => {
+            findings.push(Finding::new(rule, format!("{program} {option}"), found));
+        }
         Scanned::Runner(module, start) => {
             super::audit_into(module, &args[start..], true, findings);
         }
@@ -331,8 +338,8 @@ pub(super) fn audit(program: &str, args: &[String], findings: &mut Vec<Finding>)
             unknown,
         } => {
             let launcher = format!("{program} {subcommand}");
-            if let Some(unknown) = unknown
-                && args[index..].iter().any(|arg| is_deno_remote(arg))
+            if let Some((unknown, from)) = unknown
+                && args[from..].iter().any(|arg| is_deno_audited(arg))
             {
                 // The unknown option may have taken the operand: the
                 // specifier is unknown (fail closed).

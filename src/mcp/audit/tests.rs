@@ -1080,9 +1080,47 @@ const INTERPRETER_ADDITIONS: &[(&str, &[&str], &[&str])] = &[
     ("python3.13t", &["-m", "pipx", "run", "pkg"], &[PYTHON]),
 ];
 
+/// An unknown option stays pending through an option that takes the
+/// following argument, so code after either reading is still found; Ruby's
+/// value options; Deno's `data:` main module, the modules `--preload` and
+/// `--require` run, and `deno serve`; a `:` or digit value attached to an
+/// optional-value letter ends the cluster.
+#[rustfmt::skip]
+const OPTION_SCAN_CASES: &[(&str, &[&str], &[&str])] = &[
+    ("ruby", &["--disable", "-r", "-e", "x"], &[OPAQUE]),
+    ("ruby", &["--disable", "--encoding", "-e", "x"], &[OPAQUE]),
+    ("ruby", &["--frob", "-r", "-e", "x"], &[OPAQUE]),
+    ("ruby", &["--frob", "--encoding", "-e", "x"], &[OPAQUE]),
+    ("ruby", &["--frob", "-I", "-e", "-r", "x"], &[OPAQUE]),
+    ("ruby", &["--frob", "-w", "server.rb"], &[]),
+    ("ruby", &["--enable", "frozen-string-literal", "server.rb"], &[]),
+    ("ruby", &["--backtrace-limit", "5", "server.rb"], &[]),
+    ("python3", &["--frob", "-m", "-c", "x"], &[OPAQUE]),
+    ("deno", &["run", "data:text/javascript,x"], &[OPAQUE]),
+    ("deno", &["run", "-A", " DATA:,x"], &[OPAQUE]),
+    ("deno", &["run", "--preload", "npm:evil", "./server.ts"], &[NPM]),
+    ("deno", &["run", "--preload=data:text/javascript,x", "server.ts"], &[OPAQUE]),
+    ("deno", &["run", "--require", "./a.cjs,npm:evil", "server.ts"], &[NPM]),
+    ("deno", &["run", "--preload", "./setup.ts", "server.ts"], &[]),
+    ("deno", &["run", "--preload", "npm:pkg@1.2.3", "server.ts"], &[]),
+    ("deno", &["run", "--frob", "--config", "npm:pkg", "x.ts"], &[UNPARSED]),
+    ("deno", &["serve", "https://h/x.ts"], &[VCS]),
+    ("deno", &["serve", "--port", "8000", "npm:pkg"], &[NPM]),
+    ("deno", &["serve", "--port", "8000", "server.ts"], &[]),
+    ("ruby", &["-W:no-deprecated", "server.rb"], &[]),
+    ("ruby", &["-W2", "server.rb"], &[]),
+    ("ruby", &["-W:no-deprecated", "-e", "x"], &[OPAQUE]),
+    ("perl", &["-d:Trace", "s.pl"], &[]),
+    ("perl", &["-d:Trace", "-e", "x"], &[OPAQUE]),
+];
+
 #[test]
 fn interpreter_forms_are_audited() {
-    for (command, list, expected) in INTERPRETER_FORMS.iter().chain(INTERPRETER_ADDITIONS) {
+    for (command, list, expected) in INTERPRETER_FORMS
+        .iter()
+        .chain(INTERPRETER_ADDITIONS)
+        .chain(OPTION_SCAN_CASES)
+    {
         assert_eq!(rules(command, list), *expected, "{command} {list:?}");
     }
     let findings = audit_command("perl", &args(&["-Mstrict;system(1)", "x"]));
@@ -1097,4 +1135,10 @@ fn interpreter_forms_are_audited() {
     let findings = audit_command("deno", &args(&["run", "npm:pkg"]));
     assert_eq!(findings[0].launcher, "deno run");
     assert_eq!(findings[0].args, ["npm:pkg"]);
+    let findings = audit_command("deno", &args(&["run", "--preload", "npm:evil", "s.ts"]));
+    assert_eq!(findings[0].launcher, "deno --preload");
+    assert_eq!(findings[0].args, ["--preload", "npm:evil"]);
+    let findings = audit_command("ruby", &args(&["--frob", "-r", "-e", "x"]));
+    assert_eq!(findings[0].launcher, "ruby --frob");
+    assert_eq!(findings[0].args, ["--frob"]);
 }

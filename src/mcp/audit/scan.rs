@@ -4,6 +4,8 @@
 
 use std::borrow::Cow;
 
+use super::AuditRule;
+
 /// The leading options of a shell or an interpreter: which ones run
 /// code, take a value or end the options.
 pub(super) struct OptionSpec {
@@ -14,19 +16,25 @@ pub(super) struct OptionSpec {
     /// the next argument when it is last).
     pub(super) value_letters: &'static str,
     /// Short option letters that take a value which may be code (`perl
-    /// -M`): the value runs as code when `is_code` says so.
+    /// -M`): `check_value` gives the finding for the value.
     pub(super) code_letters: &'static str,
     /// Short option letters that end the interpreter's options: the rest
     /// belongs to the program they name (`python -m module ...`).
     pub(super) stop_letters: &'static str,
     /// Short option letters known to take no value.
     pub(super) flag_letters: &'static str,
+    /// Short option letters with an optional attached value that may start
+    /// with `:` or a digit (`ruby -W:no-deprecated`, `perl -d:Trace`): such
+    /// a value is the rest of the cluster, not more letters. Whether the
+    /// letter is known otherwise follows the other letter lists.
+    pub(super) optional_letters: &'static str,
     /// Long options that run code (`--eval`).
     pub(super) long_script: &'static [&'static str],
     /// Long options that take the next argument (`--require m`).
     pub(super) long_values: &'static [&'static str],
-    /// Long options that take a value which may be code (`node --import
-    /// data:...`): the value runs as code when `is_code` says so.
+    /// Long options that take a value which may be code or a module the
+    /// audit checks (`node --import data:...`, `deno run --preload
+    /// npm:pkg`): `check_value` gives the finding for the value.
     pub(super) long_code: &'static [&'static str],
     /// Long options known to take no value; any other long option might
     /// take the next argument.
@@ -43,8 +51,9 @@ pub(super) struct OptionSpec {
     /// Modules that are runners: `python -m pipx run ...` is audited as
     /// `pipx run ...`.
     pub(super) runner_modules: &'static [&'static str],
-    /// Whether the value of a code option is code.
-    pub(super) is_code: fn(&str) -> bool,
+    /// The finding for the value of a code option: inline code, or a
+    /// module specifier that breaks a pin rule; `None` when it is neither.
+    pub(super) check_value: fn(&str) -> Option<AuditRule>,
     /// Whether long option names are compared with `_` read as `-`
     /// (Node accepts `--experimental_loader` for `--experimental-loader`).
     pub(super) underscores: bool,
@@ -56,8 +65,8 @@ pub(super) struct OptionSpec {
 }
 
 /// No value is code.
-fn never_code(_: &str) -> bool {
-    false
+fn never_code(_: &str) -> Option<AuditRule> {
+    None
 }
 
 /// An empty specification, for `..option_spec()` in the tables.
@@ -68,6 +77,7 @@ pub(super) const fn option_spec() -> OptionSpec {
         code_letters: "",
         stop_letters: "",
         flag_letters: "",
+        optional_letters: "",
         long_script: &[],
         long_values: &[],
         long_code: &[],
@@ -76,7 +86,7 @@ pub(super) const fn option_spec() -> OptionSpec {
         script_subcommands: &[],
         subcommands: &[],
         runner_modules: &[],
-        is_code: never_code,
+        check_value: never_code,
         underscores: false,
         shell: false,
     }
@@ -84,43 +94,90 @@ pub(super) const fn option_spec() -> OptionSpec {
 
 /// What the scan of the leading options found.
 pub(super) enum Scanned<'a> {
-    /// Inline code: the option (the launcher suffix) and the matched
-    /// arguments.
-    Code(String, Vec<String>),
+    /// Inline code, or a code option's value that breaks a pin rule: the
+    /// rule, the option (the launcher suffix) and the matched arguments.
+    Code(AuditRule, String, Vec<String>),
     /// A runner module (`python -m pipx`) and where its arguments start.
     Runner(&'a str, usize),
     /// The first operand after a subcommand with options (`deno run
-    /// npm:pkg`): the subcommand, the operand's position and the last
-    /// unknown option before it, which may have taken it as its value.
+    /// npm:pkg`): the subcommand, the operand's position and the pending
+    /// unknown option before it with its position (see [`Pending`]), which
+    /// may have taken the operand or an argument before it as its value.
     Specifier {
         subcommand: &'a str,
         index: usize,
-        unknown: Option<&'a str>,
+        unknown: Option<(&'a str, usize)>,
     },
     /// A script file, or nothing at all.
     Nothing,
 }
 
-/// The first operand at `index`: when an unknown option came before it and
-/// code runs later, the unknown option is the finding (fail closed);
-/// after a subcommand it is a module specifier.
+/// An unknown option that may have taken the next argument as its value.
+/// While it is pending, the scan cannot tell which arguments are options:
+/// code anywhere after it is a finding (fail closed).
+#[derive(Clone, Copy)]
+struct Pending<'a> {
+    /// The argument that holds the unknown option.
+    option: &'a str,
+    /// Its position.
+    index: usize,
+    /// Whether an option after it took a following argument as its value
+    /// (`ruby --frob -r -e x`): the reading in which the unknown option
+    /// takes a value is then out of step with the scan, which no later
+    /// option brings back in step.
+    shifted: bool,
+}
+
+/// The pending unknown option after the argument at `index`, which used
+/// `used` arguments and held the unknown option `unknown`, if any. An
+/// argument that used only itself keeps both readings in step: the pending
+/// option ends there, and the argument's own unknown option (if any) is
+/// the new one. A value in a following argument shifts the readings apart
+/// for good: the earlier pending option stays.
+fn advance<'a>(
+    pending: Option<Pending<'a>>,
+    index: usize,
+    used: usize,
+    unknown: Option<&'a str>,
+) -> Option<Pending<'a>> {
+    match pending {
+        Some(pending) if pending.shifted || used > 1 => Some(Pending {
+            shifted: true,
+            ..pending
+        }),
+        _ => unknown.map(|option| Pending {
+            option,
+            index,
+            shifted: used > 1,
+        }),
+    }
+}
+
+/// The first operand at `index` (or the end of the arguments): when an
+/// unknown option is pending and code runs anywhere after it, the unknown
+/// option is the finding (fail closed); after a subcommand it is a module
+/// specifier.
 fn operand<'a>(
     spec: &OptionSpec,
     args: &'a [String],
     index: usize,
-    unknown: Option<&'a str>,
+    pending: Option<Pending<'a>>,
     subcommand: Option<&'a str>,
 ) -> Scanned<'a> {
-    if let Some(unknown) = unknown
-        && (index..args.len()).any(|later| runs_code(spec, args, later))
+    if let Some(pending) = pending
+        && (pending.index..args.len()).any(|later| runs_code(spec, args, later))
     {
-        return Scanned::Code(unknown.to_owned(), vec![unknown.to_owned()]);
+        return Scanned::Code(
+            AuditRule::OpaqueCommand,
+            pending.option.to_owned(),
+            vec![pending.option.to_owned()],
+        );
     }
     match subcommand {
         Some(subcommand) if index < args.len() => Scanned::Specifier {
             subcommand,
             index,
-            unknown,
+            unknown: pending.map(|pending| (pending.option, pending.index)),
         },
         _ => Scanned::Nothing,
     }
@@ -133,41 +190,50 @@ fn operand<'a>(
 /// the unknown option is the finding (fail closed).
 pub(super) fn scan<'a>(spec: &OptionSpec, args: &'a [String]) -> Scanned<'a> {
     let mut index = 0;
-    // The last unknown option that may have taken the next argument.
-    let mut unknown: Option<&str> = None;
+    // The unknown option that may have taken the next argument.
+    let mut pending: Option<Pending> = None;
     // The subcommand whose options are being scanned (`deno run`).
     let mut subcommand: Option<&str> = None;
     while index < args.len() {
         let arg = args[index].as_str();
         if arg == "--" {
-            return operand(spec, args, index + 1, unknown, subcommand);
+            return operand(spec, args, index + 1, pending, subcommand);
         }
         if arg == "-" {
-            return operand(spec, args, index, unknown, subcommand);
+            return operand(spec, args, index, pending, subcommand);
         }
         if arg.starts_with("--") {
             let (name, value) = long_option(spec, arg);
             let name = name.as_ref();
             let next = args.get(index + 1);
-            if spec.long_script.contains(&name)
-                || (spec.long_code.contains(&name)
-                    && value.or(next.map(String::as_str)).is_some_and(spec.is_code))
-            {
+            let rule = if spec.long_script.contains(&name) {
+                Some(AuditRule::OpaqueCommand)
+            } else if spec.long_code.contains(&name) {
+                value
+                    .or(next.map(String::as_str))
+                    .and_then(spec.check_value)
+            } else {
+                None
+            };
+            if let Some(rule) = rule {
                 let mut found = vec![arg.to_owned()];
                 if value.is_none() {
                     found.extend(next.cloned());
                 }
-                return Scanned::Code(name.to_owned(), found);
+                return Scanned::Code(rule, name.to_owned(), found);
             }
-            if value.is_none()
+            let (used, unknown) = if value.is_none()
                 && (spec.long_values.contains(&name) || spec.long_code.contains(&name))
             {
-                index += 2;
-                unknown = None;
+                (2, None)
             } else {
-                index += 1;
-                unknown = (value.is_none() && !is_long_flag(spec, name)).then_some(arg);
-            }
+                (
+                    1,
+                    (value.is_none() && !is_long_flag(spec, name)).then_some(arg),
+                )
+            };
+            pending = advance(pending, index, used, unknown);
+            index += used;
             continue;
         }
         let letters = arg
@@ -179,7 +245,7 @@ pub(super) fn scan<'a>(spec: &OptionSpec, args: &'a [String]) -> Scanned<'a> {
                 if spec.script_subcommands.contains(&arg) {
                     let mut found = vec![arg.to_owned()];
                     found.extend(args.get(index + 1).cloned());
-                    return Scanned::Code(arg.to_owned(), found);
+                    return Scanned::Code(AuditRule::OpaqueCommand, arg.to_owned(), found);
                 }
                 if spec.subcommands.contains(&arg) {
                     subcommand = Some(arg);
@@ -187,7 +253,7 @@ pub(super) fn scan<'a>(spec: &OptionSpec, args: &'a [String]) -> Scanned<'a> {
                     continue;
                 }
             }
-            return operand(spec, args, index, unknown, subcommand);
+            return operand(spec, args, index, pending, subcommand);
         };
         if spec.shell {
             let values = letters
@@ -201,9 +267,9 @@ pub(super) fn scan<'a>(spec: &OptionSpec, args: &'a [String]) -> Scanned<'a> {
             {
                 let mut found = vec![arg.to_owned()];
                 found.extend(args.get(index + 1 + values).cloned());
-                return Scanned::Code("-c".to_owned(), found);
+                return Scanned::Code(AuditRule::OpaqueCommand, "-c".to_owned(), found);
             }
-            unknown = None;
+            pending = advance(pending, index, 1 + values, None);
             index += 1 + values;
             continue;
         }
@@ -218,23 +284,30 @@ pub(super) fn scan<'a>(spec: &OptionSpec, args: &'a [String]) -> Scanned<'a> {
             } else {
                 Some(rest)
             };
-            if spec.script_letters.contains(letter)
-                || (spec.code_letters.contains(letter) && value.is_some_and(spec.is_code))
-            {
+            let rule = if spec.script_letters.contains(letter) {
+                Some(AuditRule::OpaqueCommand)
+            } else if spec.code_letters.contains(letter) {
+                value.and_then(spec.check_value)
+            } else {
+                None
+            };
+            if let Some(rule) = rule {
                 let mut found = vec![arg.to_owned()];
                 if rest.is_empty() {
                     found.extend(args.get(index + 1).cloned());
                 }
-                return Scanned::Code(format!("-{letter}"), found);
+                return Scanned::Code(rule, format!("-{letter}"), found);
             }
             if spec.stop_letters.contains(letter) {
-                let scanned = operand(spec, args, index, unknown.or(cluster_unknown), None);
+                let used = if rest.is_empty() { 2 } else { 1 };
+                let pending = advance(pending, index, used, cluster_unknown);
+                let scanned = operand(spec, args, index, pending, None);
                 return match value {
                     Some(module)
                         if matches!(scanned, Scanned::Nothing)
                             && spec.runner_modules.contains(&module) =>
                     {
-                        Scanned::Runner(module, index + if rest.is_empty() { 2 } else { 1 })
+                        Scanned::Runner(module, index + used)
                     }
                     _ => scanned,
                 };
@@ -245,16 +318,40 @@ pub(super) fn scan<'a>(spec: &OptionSpec, args: &'a [String]) -> Scanned<'a> {
                 }
                 break;
             }
+            if spec.optional_letters.contains(letter) && is_attached_value(rest) {
+                // `-W:no-deprecated`: the rest is the letter's value.
+                break;
+            }
             if !spec.flag_letters.contains(letter) {
                 // Unknown: it might take a value, but a later letter might
                 // still run code; keep scanning the cluster.
                 cluster_unknown = Some(arg);
             }
         }
-        unknown = cluster_unknown;
+        pending = advance(pending, index, used, cluster_unknown);
         index += used;
     }
-    Scanned::Nothing
+    operand(spec, args, args.len(), pending, subcommand)
+}
+
+/// Whether the rest of a cluster after a letter with an optional value is
+/// that value: it starts with `:` or a digit.
+fn is_attached_value(rest: &str) -> bool {
+    rest.starts_with(|character: char| character == ':' || character.is_ascii_digit())
+}
+
+/// The letters of a cluster up to the first letter with an optional value
+/// that has one attached (`W` in `-W:no-deprecated`); the rest is that
+/// value.
+fn cluster_letters<'a>(spec: &OptionSpec, letters: &'a str) -> &'a str {
+    letters
+        .char_indices()
+        .find_map(|(position, letter)| {
+            let end = position + letter.len_utf8();
+            (spec.optional_letters.contains(letter) && is_attached_value(&letters[end..]))
+                .then(|| &letters[..end])
+        })
+        .unwrap_or(letters)
 }
 
 /// A long option's name and its `=value`; with `underscores`, every `_`
@@ -282,8 +379,8 @@ fn is_long_flag(spec: &OptionSpec, name: &str) -> bool {
 }
 
 /// Whether the argument at `index` runs code: a `-` cluster with a script
-/// letter or a code letter with code as its value, or a long script
-/// option or code option with code as its value.
+/// letter or a code letter with a finding for its value, or a long script
+/// option or code option with a finding for its value.
 fn runs_code(spec: &OptionSpec, args: &[String], index: usize) -> bool {
     let arg = args[index].as_str();
     let next = args.get(index + 1).map(String::as_str);
@@ -291,9 +388,11 @@ fn runs_code(spec: &OptionSpec, args: &[String], index: usize) -> bool {
         let (name, value) = long_option(spec, arg);
         let name = name.as_ref();
         return spec.long_script.contains(&name)
-            || (spec.long_code.contains(&name) && value.or(next).is_some_and(spec.is_code));
+            || (spec.long_code.contains(&name)
+                && value.or(next).and_then(spec.check_value).is_some());
     }
     arg.strip_prefix('-').is_some_and(|letters| {
+        let letters = cluster_letters(spec, letters);
         letters
             .chars()
             .any(|letter| spec.script_letters.contains(letter))
@@ -303,7 +402,7 @@ fn runs_code(spec: &OptionSpec, args: &[String], index: usize) -> bool {
                 .is_some_and(|(position, letter)| {
                     let rest = &letters[position + letter.len_utf8()..];
                     let value = if rest.is_empty() { next } else { Some(rest) };
-                    value.is_some_and(spec.is_code)
+                    value.and_then(spec.check_value).is_some()
                 })
     })
 }
