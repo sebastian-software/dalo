@@ -36,11 +36,18 @@ fn json_ok(env: &TestEnv, args: &[&str]) -> serde_json::Value {
 fn text(env: &TestEnv, args: &[&str]) -> String {
     String::from_utf8(ok(env, args).get_output().stdout.clone()).unwrap()
 }
-fn git(repo: &Path, args: &[&str]) {
+/// Runs the fixture `git` in `repo` with the test's own `HOME` and the
+/// isolated global configuration of [`TestEnv::with_git`], so no host
+/// configuration (signing, hooks, templates) reaches the fixtures.
+fn git(env: &TestEnv, repo: &Path, args: &[&str]) {
     let result = Command::new("git")
         .args(args)
         .current_dir(repo)
+        .env("HOME", env.home())
+        .env("GIT_CONFIG_GLOBAL", env.root().join("gitconfig"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env_remove("GIT_CONFIG_COUNT")
+        .env_remove("GIT_CONFIG_PARAMETERS")
         .output()
         .unwrap();
     assert!(
@@ -49,9 +56,10 @@ fn git(repo: &Path, args: &[&str]) {
         String::from_utf8_lossy(&result.stderr)
     );
 }
-fn commit(repo: &Path) {
-    git(repo, &["add", "."]);
+fn commit(env: &TestEnv, repo: &Path) {
+    git(env, repo, &["add", "."]);
     git(
+        env,
         repo,
         &[
             "-c",
@@ -89,8 +97,8 @@ fn setup_at(repo: &str) -> TestEnv {
         "name = \"demo\"\n[transport]\ntype = \"stdio\"\ncommand = \"example\"\n",
     )
     .unwrap();
-    git(&repo, &["init", "-b", "main"]);
-    commit(&repo);
+    git(&env, &repo, &["init", "-b", "main"]);
+    commit(&env, &repo);
     ok(&env, &["init"]);
     env.dalo()
         .args(["source", "add", "team"])
@@ -189,7 +197,7 @@ fn discovery_selection_snapshot_and_source_loss() {
             .contains("dirty")
     );
     assert_eq!(stale["stale_snapshot"], value);
-    commit(&root.join(".dalo/sources/team/checkout"));
+    commit(&env, &root.join(".dalo/sources/team/checkout"));
     // An invalid definition does not stop a refresh: it is listed, and the
     // record advances with a null hash for it.
     ok(&env, &["mcp", "source", "refresh", &id, "--dry-run"])
@@ -357,7 +365,7 @@ fn approval_survives_skills_commit_and_never_crosses_identity() {
     assert_eq!(fs::read(&client).unwrap(), before);
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("README.md"), "skills documentation\n").unwrap();
-    commit(&checkout);
+    commit(&env, &checkout);
     ok(&env, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(fs::read(&client).unwrap(), before);
     let state = fs::read_to_string(root.join(".dalo/mcp/state.toml")).unwrap();
@@ -463,7 +471,7 @@ fn identities_include_parent_store_and_normalized_subpath() {
         checkout.join("other/servers/demo.toml"),
     )
     .unwrap();
-    commit(&checkout);
+    commit(&env, &checkout);
     let config_file = root.join(".dalo/config.toml");
     let config = fs::read_to_string(&config_file).unwrap();
     fs::write(
@@ -492,7 +500,7 @@ fn native_affiliation_survives_a_later_inherited_offer() {
     let before = fs::read(&client).unwrap();
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("team/servers/native.toml"), definition).unwrap();
-    commit(&checkout);
+    commit(&env, &checkout);
     ok(&env, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(fs::read(&client).unwrap(), before);
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
@@ -511,7 +519,7 @@ fn native_selection_is_preserved_when_duplicate_appears_before_first_sync() {
     ok(&env, &["mcp", "select", "native"]);
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("team/servers/native.toml"), definition).unwrap();
-    commit(&checkout);
+    commit(&env, &checkout);
     ok(&env, &["mcp", "sync", "--harness", "codex"]);
     let client = fs::read_to_string(root.join(".codex/config.toml")).unwrap();
     assert!(client.contains("native"), "{client}");
@@ -729,7 +737,7 @@ args = ["example-mcp"]
 "#,
     )
     .unwrap();
-    commit(&checkout);
+    commit(&env, &checkout);
     let repo = root.join("native-repo");
     fs::create_dir_all(repo.join("servers")).unwrap();
     // Same definition/hash deliberately: --expect alone cannot distinguish
@@ -816,7 +824,7 @@ fn approval_commands_and_reselection_use_the_latest_native_owner_after_a_collisi
     }
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("team/servers/native.toml"), definition).unwrap();
-    commit(&checkout);
+    commit(&env, &checkout);
 
     // Approval commands follow the latest native owner, a directory source
     // that needs no approval, instead of the later inherited offer.
@@ -851,11 +859,11 @@ fn a_checkout_moved_off_the_last_seen_commit_waits_for_an_explicit_refresh() {
         "name = \"demo\"\n[transport]\ntype = \"stdio\"\ncommand = \"fixed\"\n",
     )
     .unwrap();
-    commit(&checkout);
+    commit(&env, &checkout);
     ok(&env, &["mcp", "source", "refresh", &id]);
     assert_eq!(source(&env, &id)["available"], true);
 
-    git(&checkout, &["reset", "--hard", "HEAD~1"]);
+    git(&env, &checkout, &["reset", "--hard", "HEAD~1"]);
     let moved = source(&env, &id);
     assert_eq!(moved["available"], false);
     assert!(
@@ -886,11 +894,11 @@ fn held_home() -> (TestEnv, String) {
     ok(&env, &["mcp", "approve", "demo", "--expect", &expected]);
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("README.md"), "second\n").unwrap();
-    commit(&checkout);
+    commit(&env, &checkout);
     ok(&env, &["mcp", "sync", "--harness", "codex"]);
     let client = fs::read_to_string(root.join(".codex/config.toml")).unwrap();
     assert!(client.contains("[mcp_servers.demo]"), "{client}");
-    git(&checkout, &["reset", "--hard", "HEAD~1"]);
+    git(&env, &checkout, &["reset", "--hard", "HEAD~1"]);
     (env, id)
 }
 
@@ -1043,7 +1051,7 @@ fn a_corrupt_record_holds_the_source_until_a_refresh_rewrites_it() {
     assert_eq!(code, 4, "{value:#}");
     assert_eq!(value["error"]["code"], "inherited-source-unavailable");
     assert_eq!(fs::read(&record).unwrap(), b"not json");
-    git(&checkout, &["checkout", "--", "."]);
+    git(&env, &checkout, &["checkout", "--", "."]);
 
     let (code, value, err) = json(&env, &["mcp", "source", "refresh", &id, "--dry-run"]);
     assert_eq!(code, 0, "{value:#} {err}");
@@ -1068,7 +1076,7 @@ fn a_first_publish_with_an_invalid_definition_still_anchors_the_hold() {
     let id = inherited(&env);
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("team/servers/broken.toml"), "name = ").unwrap();
-    commit(&checkout);
+    commit(&env, &checkout);
     let record = root
         .join(".dalo/mcp/sources")
         .join(&id)
@@ -1087,8 +1095,9 @@ fn a_first_publish_with_an_invalid_definition_still_anchors_the_hold() {
 
     // Rewriting the published commit leaves the anchor's history.
     fs::write(checkout.join("team/servers/broken.toml"), "name = \"x").unwrap();
-    git(&checkout, &["add", "."]);
+    git(&env, &checkout, &["add", "."]);
     git(
+        &env,
         &checkout,
         &[
             "-c",
