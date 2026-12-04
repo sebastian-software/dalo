@@ -77,8 +77,8 @@ pub enum StoreWarning {
         path: PathBuf,
     },
     /// A native settings file was written without its destination lock,
-    /// because the lock stayed busy or the file system does not support it
-    /// (see `crate::destination_lock`). The write's own check for concurrent
+    /// because the lock stayed busy, its directory kept changing, or the file
+    /// system does not support it (see `crate::destination_lock`). The write's own check for concurrent
     /// changes still applied.
     DestinationUnlocked(crate::destination_lock::LockWarning),
 }

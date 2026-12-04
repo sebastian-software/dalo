@@ -95,7 +95,7 @@ use crate::mcp::error::{Error, Result};
 use crate::mcp::resolver::{Resolution, Status};
 use crate::mcp::state::rule::{RuleKey, RuleOp, RuleRecord, RuleState, settle_rule};
 use crate::mcp::state::{self, Settled, State};
-use crate::mcp::store::{Environment, StoreLock, StorePaths};
+use crate::mcp::store::{Environment, StoreLock, StorePaths, StoreWarning};
 
 /// The half of the rule write order a seam belongs to.
 #[doc(hidden)]
@@ -278,6 +278,9 @@ pub(super) struct RuleSync {
     /// Non-fatal conditions of the settings writes, such as a write without
     /// the destination lock, reported as `warning:` lines.
     pub(super) warnings: Vec<String>,
+    /// The settings files a lock warning was reported for: both halves
+    /// write the same file, and one warning names it once.
+    unlocked: BTreeSet<PathBuf>,
     /// Whether a rule journal was saved, so the final state save is due.
     pub(super) wrote: bool,
 }
@@ -456,6 +459,7 @@ impl RuleSync {
             servers: BTreeMap::new(),
             notices,
             warnings: Vec::new(),
+            unlocked: BTreeSet::new(),
             wrote: false,
         })
     }
@@ -906,6 +910,19 @@ impl RuleSync {
         Ok(())
     }
 
+    /// Reports the warnings of one settings write, a lock warning only once
+    /// per settings file.
+    fn warn(&mut self, warnings: &[StoreWarning]) {
+        for warning in warnings {
+            if let StoreWarning::DestinationUnlocked(lock) = warning
+                && !self.unlocked.insert(lock.destination().to_path_buf())
+            {
+                continue;
+            }
+            self.warnings.push(warning.to_string());
+        }
+    }
+
     /// The servers whose rules are written at `at`.
     fn servers_at(&self, at: &Option<PathBuf>) -> BTreeSet<String> {
         self.servers
@@ -1057,8 +1074,7 @@ impl RuleSync {
         let keys: Vec<RuleKey> = edits.iter().map(|(key, _, _)| key.clone()).collect();
         match apply_rules(location, &set, hooks) {
             Ok(outcome) => {
-                self.warnings
-                    .extend(outcome.warnings.iter().map(ToString::to_string));
+                self.warn(&outcome.warnings);
                 exec.hooks.step(RuleStep::Persisted(half))?;
                 // The flag follows what the write actually did.
                 for array in edits.iter().map(|(key, _, _)| key.array) {
@@ -1330,6 +1346,103 @@ mod tests {
             claude_config_dir: Some("/somewhere/else".into()),
             ..Environment::default()
         }
+    }
+
+    fn planned_rule(array: RuleArray, rule: &str) -> PlannedRule {
+        PlannedRule {
+            array,
+            rule: rule.to_owned(),
+            change: RuleChangeKind::Add,
+            action: RuleAction::Add,
+            outcome: RuleOutcome::Planned,
+        }
+    }
+
+    #[test]
+    fn both_halves_without_the_lock_report_one_warning_for_the_settings_file() {
+        let root = tempfile::tempdir().unwrap();
+        let claude = root.path().join("claude");
+        std::fs::create_dir(&claude).unwrap();
+        let settings = claude.join("settings.json");
+        std::fs::write(&settings, "{}\n").unwrap();
+        let env = Environment {
+            home: Some(root.path().join("home").into_os_string()),
+            claude_config_dir: Some(claude.into_os_string()),
+            ..Environment::default()
+        };
+        let paths = StorePaths::new(root.path().join("store"));
+        crate::mcp::store::init(&paths, false).unwrap();
+        let lock = StoreLock::acquire(&paths).unwrap();
+        let mut state = state::load(&paths).unwrap();
+        let location = SettingsLocation::resolve(&env).unwrap();
+        let read = read_presence(&location);
+        // One server with a tightening `deny` and a loosening `allow`.
+        let server = ServerRules::new(
+            settings.clone(),
+            None,
+            vec![
+                planned_rule(RuleArray::Allow, "mcp__x__read"),
+                planned_rule(RuleArray::Deny, "mcp__x__delete"),
+            ],
+            None,
+        );
+        let mut rules = RuleSync {
+            env,
+            settings: Settings {
+                location: Ok(location),
+                read,
+            },
+            elsewhere: BTreeMap::new(),
+            policies: BTreeMap::new(),
+            recorded: BTreeSet::new(),
+            project: ProjectRules::default(),
+            servers: BTreeMap::from([("x".to_owned(), server)]),
+            notices: Vec::new(),
+            warnings: Vec::new(),
+            unlocked: BTreeSet::new(),
+            wrote: false,
+        };
+        let hooks = RuleHooks::default();
+        let exec = Exec {
+            paths: &paths,
+            lock: &lock,
+            hooks: &hooks,
+        };
+        let planned = Planned {
+            status: PlanStatus::Ready,
+            entries: vec![PlannedEntry::new("x", Operation::Unchanged)],
+            relocated_from: BTreeSet::new(),
+        };
+
+        let _forced = crate::destination_lock::force_lock_error(rustix::io::Errno::OPNOTSUPP);
+        rules.tighten(&exec, &mut state).unwrap();
+        let tightened = std::fs::read_to_string(&settings).unwrap();
+        assert!(tightened.contains("mcp__x__delete"), "{tightened}");
+        assert!(!tightened.contains("mcp__x__read"), "{tightened}");
+        rules
+            .loosen(&exec, &mut state, &planned, &BTreeMap::new())
+            .unwrap();
+        let loosened = std::fs::read_to_string(&settings).unwrap();
+        assert!(loosened.contains("mcp__x__read"), "{loosened}");
+
+        // Two unlocked writes of one file: one warning names it.
+        assert_eq!(rules.warnings.len(), 1, "{:?}", rules.warnings);
+        assert!(
+            rules.warnings[0].contains(&settings.display().to_string()),
+            "{:?}",
+            rules.warnings
+        );
+        assert!(
+            rules.warnings[0].contains("does not support"),
+            "{:?}",
+            rules.warnings
+        );
+        let outcomes: Vec<RuleOutcome> = rules.servers["x"]
+            .rules
+            .iter()
+            .map(|rule| rule.outcome)
+            .collect();
+        assert_eq!(outcomes, [RuleOutcome::Applied, RuleOutcome::Applied]);
     }
 
     #[test]

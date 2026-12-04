@@ -2,17 +2,16 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tempfile::NamedTempFile;
 
 use crate::error::{DaloError, DaloResult};
 use crate::hook::{HookProvider, NativeHookProjection};
 use crate::store::StorePaths;
+use crate::store_io::{self, Persist};
 
 const SIDECAR_STATE_SCHEMA_VERSION: u32 = 1;
 
@@ -214,6 +213,11 @@ pub fn plan_sidecar(
 }
 
 /// Apply the exact plan with native-file CAS and rollback if state persistence fails.
+///
+/// A create, update or removal holds the destination lock (see
+/// `crate::destination_lock`) and compares the native file with the planned
+/// hash right before it replaces or removes it. A no-op writes no native
+/// file, so it takes no lock: it compares the file and updates the state.
 pub fn apply_sidecar(
     paths: &StorePaths,
     projection: &NativeHookProjection,
@@ -225,22 +229,28 @@ pub fn apply_sidecar(
         return Ok(plan);
     }
     reject_sidecar_symlink(&plan.path)?;
-    let mut destination_lock = crate::destination_lock::acquire(&plan.path)?;
-    #[cfg(test)]
-    AFTER_ACQUIRE.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
-            hook();
+    let destination_lock = if plan.action == HookSidecarAction::Noop {
+        None
+    } else {
+        let mut destination_lock = crate::destination_lock::acquire(&plan.path)?;
+        #[cfg(test)]
+        AFTER_ACQUIRE.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
+        // A write replaces or creates the file, so its parent must exist and
+        // be locked before the comparisons below; a removal creates nothing.
+        // The lock may sit on a farther ancestor while the parent was
+        // missing, also when another writer created the parent meanwhile.
+        if plan.desired_bytes.is_some()
+            && let Some(parent) = plan.path.parent()
+        {
+            fs::create_dir_all(parent)?;
         }
-    });
-    // A write replaces or creates the file, so its parent must exist and be
-    // locked before the comparison below; no-op and removal create nothing.
-    // The lock may sit on a farther ancestor while the parent was missing,
-    // also when another writer created the parent meanwhile.
-    let writes = plan.action != HookSidecarAction::Noop && plan.desired_bytes.is_some();
-    if writes && let Some(parent) = plan.path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    destination_lock.lock_parent()?;
+        destination_lock.lock_parent()?;
+        Some(destination_lock)
+    };
     fs::create_dir_all(&paths.hooks_dir)?;
     let manifest_path = paths
         .hooks_dir
@@ -249,34 +259,32 @@ pub fn apply_sidecar(
     if !manifest_path.exists() {
         let mut manifest = serde_json::to_vec_pretty(&projection.dispatcher_manifest)?;
         manifest.push(b'\n');
-        write_atomic(&manifest_path, &manifest)?;
+        write_atomic(&manifest_path, &manifest, || Ok(()))?;
     }
-    reject_sidecar_symlink(&plan.path)?;
-    let current = match fs::read(&plan.path) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
-    if hash_optional(current.as_deref()) != plan.observed_hash {
-        return Err(DaloError::StateError {
-            reason: format!(
-                "concurrent edit detected for native hook sidecar `{}`; refusing to overwrite",
-                plan.path.display()
-            ),
-        });
-    }
-    if plan.action != HookSidecarAction::Noop {
+    // Compared once before the write work, so a stale plan writes no
+    // temporary file, and again right before the replace or removal.
+    ensure_unchanged(&plan.path, &plan.observed_hash)?;
+    if let Some(destination_lock) = &destination_lock {
         plan.lock_warning = destination_lock
             .warning()
             .map(|warning| warning.to_string());
-        reject_sidecar_symlink(&plan.path)?;
-        write_or_remove(&plan.path, plan.desired_bytes.as_deref())?;
+        write_or_remove(&plan.path, plan.desired_bytes.as_deref(), || {
+            ensure_unchanged(&plan.path, &plan.observed_hash)
+        })?;
     }
+    let wrote = destination_lock.is_some();
+    // Only a write is rolled back; a no-op wrote nothing.
+    let roll_back = |plan: &HookSidecarPlan| -> DaloResult<()> {
+        if wrote {
+            write_or_remove(&plan.path, plan.observed_bytes.as_deref(), || Ok(()))?;
+        }
+        Ok(())
+    };
     let applied_hash = hash_optional(plan.desired_bytes.as_deref());
     let mut state = match read_state(paths) {
         Ok(state) => state,
         Err(error) => {
-            write_or_remove(&plan.path, plan.observed_bytes.as_deref())?;
+            roll_back(&plan)?;
             return Err(error);
         }
     };
@@ -299,10 +307,36 @@ pub fn apply_sidecar(
         });
     }
     if let Err(error) = write_state(paths, &state) {
-        write_or_remove(&plan.path, plan.observed_bytes.as_deref())?;
+        roll_back(&plan)?;
         return Err(error);
     }
     Ok(plan)
+}
+
+/// Refuses when the native file at `path` no longer hashes to `observed`,
+/// the hash the plan read.
+fn ensure_unchanged(path: &Path, observed: &str) -> DaloResult<()> {
+    #[cfg(test)]
+    BEFORE_COMPARE.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook();
+        }
+    });
+    reject_sidecar_symlink(path)?;
+    let current = match fs::read(path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    if hash_optional(current.as_deref()) != observed {
+        return Err(DaloError::StateError {
+            reason: format!(
+                "concurrent edit detected for native hook sidecar `{}`; refusing to overwrite",
+                path.display()
+            ),
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -310,6 +344,10 @@ thread_local! {
     /// Runs once on this thread right after [`apply_sidecar`] took the
     /// destination lock, so a test can create the parent and a file there.
     static AFTER_ACQUIRE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Runs on this thread right before each comparison of the native file
+    /// with the planned hash reads the file.
+    static BEFORE_COMPARE: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -341,7 +379,7 @@ fn read_state(paths: &StorePaths) -> DaloResult<HookSidecarStateFile> {
 fn write_state(paths: &StorePaths, state: &HookSidecarStateFile) -> DaloResult<()> {
     let mut bytes = serde_json::to_vec_pretty(state)?;
     bytes.push(b'\n');
-    write_atomic(&paths.hook_state_file, &bytes)
+    write_atomic(&paths.hook_state_file, &bytes, || Ok(()))
 }
 
 fn remove_owned_groups(
@@ -448,32 +486,51 @@ fn reject_sidecar_symlink(path: &Path) -> DaloResult<()> {
     }
 }
 
-fn write_or_remove(path: &Path, bytes: Option<&[u8]>) -> DaloResult<()> {
+/// Writes `bytes` to `path`, or removes it for `None`. `before_replace` runs
+/// right before the rename over `path` or the removal; its error leaves
+/// `path` untouched.
+fn write_or_remove(
+    path: &Path,
+    bytes: Option<&[u8]>,
+    before_replace: impl FnOnce() -> DaloResult<()>,
+) -> DaloResult<()> {
     reject_sidecar_symlink(path)?;
     match bytes {
-        Some(bytes) => write_atomic(path, bytes),
-        None => match fs::remove_file(path) {
-            Ok(()) => {
-                sync_parent(path)?;
-                Ok(())
+        Some(bytes) => write_atomic(path, bytes, before_replace),
+        None => {
+            before_replace()?;
+            match fs::remove_file(path) {
+                Ok(()) => {
+                    sync_parent(path)?;
+                    Ok(())
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(error.into()),
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
-        },
+        }
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> DaloResult<()> {
+/// Publishes `bytes` at `path` through a synced temporary file in the same
+/// directory; `before_persist` runs right before the rename, and its error
+/// leaves `path` untouched.
+fn write_atomic(
+    path: &Path,
+    bytes: &[u8],
+    before_persist: impl FnOnce() -> DaloResult<()>,
+) -> DaloResult<()> {
     let parent = path.parent().ok_or_else(|| DaloError::InvalidArgument {
         reason: format!("sidecar path `{}` has no parent", path.display()),
     })?;
     fs::create_dir_all(parent)?;
-    let mut temporary = NamedTempFile::new_in(parent)?;
-    temporary.write_all(bytes)?;
-    temporary.flush()?;
-    temporary.as_file().sync_all()?;
-    temporary.persist(path).map_err(|error| error.error)?;
-    fs::File::open(parent)?.sync_all()?;
+    store_io::write_atomic(
+        path,
+        bytes,
+        None,
+        Persist::Replace,
+        |_| before_persist(),
+        DaloError::from,
+    )??;
     Ok(())
 }
 
@@ -807,6 +864,166 @@ mod tests {
             fs::read_to_string(&sidecar).unwrap(),
             r#"{"concurrent":true}"#
         );
+    }
+
+    /// Runs `hook` right before each comparison of [`apply_sidecar`] reads
+    /// the native file, until the returned value is dropped.
+    fn before_compare(hook: impl FnMut() + 'static) -> impl Drop {
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                BEFORE_COMPARE.with(|slot| *slot.borrow_mut() = None);
+            }
+        }
+        BEFORE_COMPARE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+        Clear
+    }
+
+    #[test]
+    fn every_comparison_of_a_write_runs_under_the_parent_lock() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let (temp, paths) = fixture();
+        let sidecar = temp.path().join("codex/hooks.json");
+        let comparisons = Rc::new(Cell::new(0));
+        let _hook = {
+            let comparisons = Rc::clone(&comparisons);
+            let sidecar = sidecar.clone();
+            before_compare(move || {
+                assert!(
+                    crate::destination_lock::parent_is_locked(&sidecar),
+                    "the parent is locked when the file is compared"
+                );
+                comparisons.set(comparisons.get() + 1);
+            })
+        };
+        let desired = projection(HookProvider::Codex, &"11".repeat(32), "one");
+        let empty = projection(HookProvider::Codex, &"22".repeat(32), "");
+        // A create in a missing parent, an update and a removal each compare
+        // before the write work and right before the replace or removal.
+        for (wanted, action) in [
+            (&desired, HookSidecarAction::Create),
+            (
+                &projection(HookProvider::Codex, &"33".repeat(32), "two"),
+                HookSidecarAction::Update,
+            ),
+            (&empty, HookSidecarAction::Remove),
+        ] {
+            comparisons.set(0);
+            let plan = plan_sidecar(&paths, HookProvider::Codex, &sidecar, wanted).unwrap();
+            assert_eq!(plan.action, action);
+            apply_sidecar(&paths, wanted, plan, false).unwrap();
+            assert_eq!(comparisons.get(), 2, "{action}");
+        }
+        assert!(!sidecar.exists());
+    }
+
+    #[test]
+    fn a_change_right_before_the_replace_is_refused() {
+        use std::cell::Cell;
+
+        let (temp, paths) = fixture();
+        let sidecar = temp.path().join("settings.json");
+        fs::write(&sidecar, "{}").unwrap();
+        let desired = projection(HookProvider::Claude, &"11".repeat(32), "one");
+        let plan = plan_sidecar(&paths, HookProvider::Claude, &sidecar, &desired).unwrap();
+        // The second comparison runs after the temporary file is synced,
+        // right before the rename: another program writes the file there.
+        let calls = Cell::new(0);
+        let late = sidecar.clone();
+        let _hook = before_compare(move || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                fs::write(&late, r#"{"late":true}"#).unwrap();
+            }
+        });
+        let error = apply_sidecar(&paths, &desired, plan, false).unwrap_err();
+        assert!(error.to_string().contains("concurrent edit"), "{error}");
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), r#"{"late":true}"#);
+        // The temporary file is gone and the state records nothing.
+        let names: Vec<_> = fs::read_dir(temp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(
+            names
+                .iter()
+                .all(|name| !name.to_string_lossy().starts_with(".tmp")),
+            "{names:?}"
+        );
+        assert!(owned_sidecars(&paths).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_noop_takes_no_destination_lock_and_still_compares() {
+        let (temp, paths) = fixture();
+        let sidecar = temp.path().join("codex/hooks.json");
+        let desired = projection(HookProvider::Codex, &"11".repeat(32), "one");
+        let plan = plan_sidecar(&paths, HookProvider::Codex, &sidecar, &desired).unwrap();
+        apply_sidecar(&paths, &desired, plan, false).unwrap();
+        let written = fs::read(&sidecar).unwrap();
+
+        // Every lock call would fail, and another writer holds the lock: a
+        // no-op neither waits nor fails, and compares unlocked.
+        let _holder = crate::destination_lock::acquire(&sidecar).unwrap();
+        let _forced = crate::destination_lock::force_lock_error(rustix::io::Errno::IO);
+        let noop = plan_sidecar(&paths, HookProvider::Codex, &sidecar, &desired).unwrap();
+        assert_eq!(noop.action, HookSidecarAction::Noop);
+        let started = std::time::Instant::now();
+        let applied = apply_sidecar(&paths, &desired, noop, false).unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert!(applied.lock_warning().is_none());
+        assert_eq!(fs::read(&sidecar).unwrap(), written);
+
+        // A change after planning is still refused, and nothing is rolled
+        // back over it.
+        let noop = plan_sidecar(&paths, HookProvider::Codex, &sidecar, &desired).unwrap();
+        fs::write(&sidecar, r#"{"external":true}"#).unwrap();
+        let error = apply_sidecar(&paths, &desired, noop, false).unwrap_err();
+        assert!(error.to_string().contains("concurrent edit"), "{error}");
+        assert_eq!(
+            fs::read_to_string(&sidecar).unwrap(),
+            r#"{"external":true}"#
+        );
+    }
+
+    #[test]
+    fn a_noop_whose_state_write_fails_writes_no_native_file() {
+        use std::os::unix::fs::MetadataExt;
+
+        let (temp, paths) = fixture();
+        let sidecar = temp.path().join("settings.json");
+        fs::write(&sidecar, "{}").unwrap();
+        let empty = projection(HookProvider::Claude, &"11".repeat(32), "");
+        let plan = plan_sidecar(&paths, HookProvider::Claude, &sidecar, &empty).unwrap();
+        assert_eq!(plan.action, HookSidecarAction::Noop);
+        let mut broken = paths;
+        broken.hook_state_file = temp.path().join("state-as-directory");
+        fs::create_dir(&broken.hook_state_file).unwrap();
+        let before = fs::metadata(&sidecar).unwrap();
+        assert!(apply_sidecar(&broken, &empty, plan, false).is_err());
+        let after = fs::metadata(&sidecar).unwrap();
+        assert_eq!(before.ino(), after.ino(), "the file was not replaced");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_noop_in_a_directory_that_cannot_be_opened_succeeds() {
+        use std::os::unix::fs::PermissionsExt;
+        let (temp, paths) = fixture();
+        let closed = temp.path().join("closed");
+        fs::create_dir(&closed).unwrap();
+        let sidecar = closed.join("settings.json");
+        fs::write(&sidecar, "{}").unwrap();
+        let empty = projection(HookProvider::Claude, &"11".repeat(32), "");
+        let plan = plan_sidecar(&paths, HookProvider::Claude, &sidecar, &empty).unwrap();
+        assert_eq!(plan.action, HookSidecarAction::Noop);
+        // Searchable but not readable: a write could not lock it.
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o300)).unwrap();
+        let result = apply_sidecar(&paths, &empty, plan, false);
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(result.unwrap().lock_warning().is_none());
     }
 
     #[test]

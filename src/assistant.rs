@@ -922,7 +922,8 @@ fn install_bundle_using(
     });
     if entry_exists(&transaction)? {
         return Err(blocked(format!(
-            "an interrupted assistant installation exists at `{}`; inspect its `previous` and `new` directories and recover them before retrying",
+            "an interrupted {} installation exists at `{}`; inspect its `previous` and `new` directories and recover them before retrying",
+            bundle_label(slot),
             transaction.display()
         )));
     }
@@ -994,7 +995,8 @@ fn install_bundle_using(
     match result {
         Err(InstallError::Backup(error)) => Err(error),
         Err(InstallError::Restore { failure, recovery }) => Err(blocked(format!(
-            "assistant installation failed: {failure}; recovery could not restore `{}`: {recovery}; the previous bundle remains at `{}`",
+            "{} installation failed: {failure}; recovery could not restore `{}`: {recovery}; the previous bundle remains at `{}`",
+            bundle_label(slot),
             skill_path.display(),
             backup.display()
         ))),
@@ -1454,7 +1456,7 @@ mod tests {
                 install_mcp(&paths, dry_run)
                     .unwrap_err()
                     .to_string()
-                    .contains("interrupted assistant installation")
+                    .contains("interrupted dalo-mcp skill installation")
             );
         }
         assert!(transaction.join("new").is_dir());

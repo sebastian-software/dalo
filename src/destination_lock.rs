@@ -22,20 +22,23 @@
 //! or removal of the destination. Locks are always taken ancestor first and
 //! every attempt is bounded, so no wait cycle can form.
 //!
-//! **Contention.** A busy lock, and a restart after a changed directory, is
-//! retried along the delay ladder of the MCP store lock
-//! ([`LOCK_RETRY_DELAYS`]). A lock still busy after the ladder does not fail
+//! **Contention.** A busy lock, and a restart after a changed directory (one
+//! removed or replaced between resolving and locking it), is retried along
+//! the delay ladder of the MCP store lock ([`LOCK_RETRY_DELAYS`]). A lock
+//! still busy, or a directory still changing, after the ladder does not fail
 //! the write: the guard holds no lock and carries a [`LockWarning`] naming
-//! the destination. The holder cannot be identified (a directory lock needs
-//! only read access, so another local user can hold it), and both writers
-//! compare the destination with what they read right before they replace
-//! it, which stays the protection.
+//! the destination and the cause. The holder cannot be identified (a
+//! directory lock needs only read access, so another local user can hold
+//! it), and both writers compare the destination with what they read right
+//! before they replace it, which stays the protection.
 //!
 //! **File systems without directory locks.** When the lock call on the
 //! handle fails with an error that means the file system cannot take the
 //! lock (see [`unsupported`]), the guard holds no lock and carries a warning,
 //! too. Every other lock error, and every error from resolving, opening or
-//! checking the directory, fails with an error naming the destination.
+//! checking the directory, fails with an error naming the destination, except
+//! that a directory found gone or no longer a directory when it is opened
+//! right after resolving it restarts the attempt as a changed directory.
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -52,6 +55,9 @@ use crate::store_io;
 enum Unlocked {
     /// The lock was still busy after the retry ladder.
     Busy,
+    /// The directory to lock was still being removed or replaced after the
+    /// retry ladder.
+    Changing,
     /// The file system does not support the lock.
     Unsupported,
 }
@@ -66,10 +72,20 @@ pub(crate) struct LockWarning {
     reason: Unlocked,
 }
 
+impl LockWarning {
+    /// The destination as the caller named it.
+    pub(crate) fn destination(&self) -> &Path {
+        &self.destination
+    }
+}
+
 impl fmt::Display for LockWarning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let reason = match self.reason {
             Unlocked::Busy => "the lock on its directory was still busy after the retries",
+            Unlocked::Changing => {
+                "its directory was still being removed or replaced after the retries"
+            }
             Unlocked::Unsupported => "its file system does not support directory locks",
         };
         write!(
@@ -215,27 +231,50 @@ enum Attempt {
 }
 
 fn lock_with_retries(destination: &Path, parent: &Path, parent_only: bool) -> io::Result<Outcome> {
+    // The cause of the last unsuccessful attempt names the warning when the
+    // ladder runs out.
+    let mut last = Unlocked::Busy;
     let outcome = store_io::retry_lock(&LOCK_RETRY_DELAYS, || -> io::Result<_> {
         Ok(match attempt(destination, parent, parent_only)? {
             Attempt::Locked(held) => Some(Outcome::Locked(held)),
             Attempt::Unsupported => Some(Outcome::Unlocked(Unlocked::Unsupported)),
             Attempt::NoParent => Some(Outcome::NoParent),
-            Attempt::Busy | Attempt::Changed => None,
+            Attempt::Busy => {
+                last = Unlocked::Busy;
+                None
+            }
+            Attempt::Changed => {
+                last = Unlocked::Changing;
+                None
+            }
         })
     })?;
-    Ok(outcome.unwrap_or(Outcome::Unlocked(Unlocked::Busy)))
+    Ok(outcome.unwrap_or(Outcome::Unlocked(last)))
 }
 
 /// Locks the nearest existing ancestor of `parent` (with `parent_only`, the
 /// parent itself) once, then checks that it still is that directory.
 fn attempt(destination: &Path, parent: &Path, parent_only: bool) -> io::Result<Attempt> {
-    let (path, is_parent) = nearest_existing(parent)
+    let nearest = nearest_existing(parent)
         .map_err(|error| failure(destination, "resolve the parent of", &error))?;
+    let is_parent = nearest.is_parent;
     if parent_only && !is_parent {
         return Ok(Attempt::NoParent);
     }
-    let directory = open_directory(&path)
-        .map_err(|error| failure(destination, "open the directory of", &error))?;
+    #[cfg(test)]
+    BEFORE_OPEN.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook();
+        }
+    });
+    let directory = match open_directory(&nearest.path) {
+        Ok(directory) => directory,
+        // The directory was removed, or replaced by a file, after it was
+        // resolved: resolve again. A file that stays in its place fails the
+        // next resolution.
+        Err(error) if vanished(&error) => return Ok(Attempt::Changed),
+        Err(error) => return Err(failure(destination, "open the directory of", &error)),
+    };
     match lock_once(&directory) {
         Ok(true) => {}
         Ok(false) => return Ok(Attempt::Busy),
@@ -253,30 +292,58 @@ fn attempt(destination: &Path, parent: &Path, parent_only: bool) -> io::Result<A
         }
     });
     let check = |error: io::Error| failure(destination, "check the directory of", &error);
-    let (current, current_is_parent) = nearest_existing(parent).map_err(check)?;
-    let current = fs::metadata(&current).map_err(check)?;
+    let current = nearest_existing(parent).map_err(check)?;
     let locked = held.directory.metadata().map_err(check)?;
-    if current_is_parent == is_parent && same_file(&current, &locked) {
+    if current.is_parent == is_parent && same_file(&current.metadata, &locked) {
         Ok(Attempt::Locked(held))
     } else {
         Ok(Attempt::Changed)
     }
 }
 
-/// The canonical nearest existing ancestor of `parent`, `parent` included,
-/// and whether that is `parent` itself. Only a missing directory moves up;
-/// every other error (a file among the components, no permission) fails.
-fn nearest_existing(parent: &Path) -> io::Result<(PathBuf, bool)> {
+/// The nearest existing ancestor of a destination's parent.
+struct Nearest {
+    /// The canonical path.
+    path: PathBuf,
+    /// Whether it is the parent itself.
+    is_parent: bool,
+    metadata: fs::Metadata,
+}
+
+/// The canonical nearest existing ancestor of `parent`, `parent` included.
+/// Only a missing directory moves up; a file in a directory's position and
+/// every other error (no permission) fail.
+fn nearest_existing(parent: &Path) -> io::Result<Nearest> {
     let mut directory = parent;
     loop {
-        match fs::canonicalize(directory) {
-            Ok(path) => return Ok((path, directory == parent)),
+        let resolved = fs::canonicalize(directory)
+            .and_then(|path| fs::metadata(&path).map(|metadata| (path, metadata)));
+        match resolved {
+            Ok((_, metadata)) if !metadata.is_dir() => {
+                return Err(io::Error::from_raw_os_error(Errno::NOTDIR.raw_os_error()));
+            }
+            Ok((path, metadata)) => {
+                return Ok(Nearest {
+                    path,
+                    is_parent: directory == parent,
+                    metadata,
+                });
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 directory = directory.parent().ok_or(error)?;
             }
             Err(error) => return Err(error),
         }
     }
+}
+
+/// Whether opening a directory that was just resolved failed because it is
+/// gone (`ENOENT`) or no longer a directory (`ENOTDIR`).
+fn vanished(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
 }
 
 /// Opens `path` read-only as a directory (`O_DIRECTORY`, never a path-only
@@ -343,6 +410,10 @@ thread_local! {
     /// check.
     static AFTER_LOCK: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
         const { std::cell::RefCell::new(None) };
+    /// Runs on this thread right after the directory to lock is resolved,
+    /// before it is opened.
+    static BEFORE_OPEN: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Makes every lock call of the current thread fail with `errno` until the
@@ -386,6 +457,14 @@ mod tests {
 
     fn clear_after_lock() {
         AFTER_LOCK.with(|slot| *slot.borrow_mut() = None);
+    }
+
+    fn before_open(hook: impl FnMut() + 'static) {
+        BEFORE_OPEN.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    fn clear_before_open() {
+        BEFORE_OPEN.with(|slot| *slot.borrow_mut() = None);
     }
 
     #[test]
@@ -525,6 +604,78 @@ mod tests {
         let guard = guard.unwrap();
         assert_eq!(guard.locked_on_parent(), Some(false));
         assert!(parent_is_locked(&parent), "the ancestor is locked");
+    }
+
+    #[test]
+    fn a_directory_removed_before_it_is_opened_makes_the_attempt_start_over() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().join("claude");
+        fs::create_dir(&parent).unwrap();
+        let settings = parent.join("settings.json");
+        let removed = parent.clone();
+        let mut once = true;
+        before_open(move || {
+            if std::mem::take(&mut once) {
+                fs::remove_dir(&removed).unwrap();
+            }
+        });
+        let guard = acquire(&settings);
+        clear_before_open();
+        let guard = guard.unwrap();
+        assert_eq!(guard.locked_on_parent(), Some(false));
+        assert!(guard.warning().is_none());
+        assert!(parent_is_locked(&parent), "the ancestor is locked");
+    }
+
+    #[test]
+    fn a_directory_replaced_by_a_file_before_it_is_opened_fails_on_the_next_resolution() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().join("claude");
+        fs::create_dir(&parent).unwrap();
+        let settings = parent.join("settings.json");
+        let replaced = parent.clone();
+        let mut once = true;
+        before_open(move || {
+            if std::mem::take(&mut once) {
+                fs::remove_dir(&replaced).unwrap();
+                fs::write(&replaced, "CANARY").unwrap();
+            }
+        });
+        let result = acquire(&settings);
+        clear_before_open();
+        let error = result.err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::NotADirectory, "{error}");
+        assert!(
+            error.to_string().contains(&settings.display().to_string()),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&parent).unwrap(), "CANARY");
+    }
+
+    #[test]
+    fn a_directory_still_changing_after_the_retries_warns_without_claiming_busy() {
+        let temp = tempfile::tempdir().unwrap();
+        let toggled = temp.path().join("claude");
+        let settings = toggled.join("settings.json");
+        // Every attempt finds another nearest directory after locking.
+        after_lock(move || {
+            if toggled.exists() {
+                fs::remove_dir(&toggled).unwrap();
+            } else {
+                fs::create_dir(&toggled).unwrap();
+            }
+        });
+        let guard = acquire(&settings);
+        clear_after_lock();
+        let guard = guard.unwrap();
+        assert_eq!(guard.locked_on_parent(), None);
+        let warning = guard.warning().unwrap().to_string();
+        assert!(
+            warning.contains(&settings.display().to_string()),
+            "{warning}"
+        );
+        assert!(warning.contains("removed or replaced"), "{warning}");
+        assert!(!warning.contains("busy"), "{warning}");
     }
 
     #[test]

@@ -1982,11 +1982,14 @@ not exist yet. The lock follows from the file's location alone: Dalo creates
 no lock file or lock directory for it, and no environment variable or store
 changes where it is taken.
 
-A busy lock is retried for about 1.6 seconds. When it is still busy after that,
-or when the file system does not support directory locks (common on NFS and
-SMB home directories), Dalo writes the file without the lock and prints one
-warning that names the file. The write is still refused when the file changed
-since Dalo read it. `dalo sync` reports that warning in the optional
+A busy lock is retried for about 1.6 seconds, and so is a directory that is
+removed or replaced while Dalo locks it. When the lock is still busy or the
+directory still changing after that, or when the file system does not support
+directory locks (common on NFS and SMB home directories), Dalo writes the file
+without the lock and prints one warning that names the file. Right before it
+replaces or removes the file, Dalo still refuses the write when the file
+changed since Dalo read it. Hook sync takes no lock for a hook file it leaves
+unchanged. `dalo sync` reports that warning in the optional
 `warnings[]` of the hook target in `hook_targets[]` of its JSON report and
 below the target's line in text output; the target state and the exit code
 do not change. `dalo mcp sync` prints it as a `warning:` line. A directory that Dalo
