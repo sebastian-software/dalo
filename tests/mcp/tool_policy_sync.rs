@@ -5,7 +5,7 @@ use crate::common::claude::{
     TOOLS, claude, definition, entry, notice, opted_in, row, rules, select, servers, setup,
 };
 use crate::common::{TestEnv, stdio};
-use crate::common::{settings, state};
+use crate::common::{settings, state, sync_json};
 use serde_json::{Value, json};
 use std::fs;
 const READ: &str = "mcp__gh__read";
@@ -49,15 +49,6 @@ fn array(env: &TestEnv, array: &str) -> Vec<String> {
 
 fn has(env: &TestEnv, name: &str, rule: &str) -> bool {
     array(env, name).iter().any(|item| item == rule)
-}
-
-fn sync_json(env: &TestEnv, args: &[&str]) -> (i32, Value) {
-    let mut all = vec!["sync"];
-    all.extend_from_slice(args);
-    let (code, value, stderr) = env.json(&all);
-    let text = format!("{value}{stderr}{}", state(env));
-    assert!(!text.contains("CANARY"), "a canary leaked: {text}");
-    (code, value)
 }
 
 fn notices(value: &Value) -> Vec<String> {

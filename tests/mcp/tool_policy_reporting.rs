@@ -13,8 +13,8 @@ use super::common;
 use std::fs;
 use std::path::Path;
 
+use crate::common::{claude, ok, settings, state, sync_json};
 use crate::common::{harness, harness_entry as entry};
-use crate::common::{ok, settings, state};
 use common::{TestEnv, snapshot, stdio};
 use serde_json::{Value, json};
 
@@ -22,10 +22,7 @@ use serde_json::{Value, json};
 const TOOLS: &str = "read = \"allow\"\nwrite = \"ask\"\ndelete = \"deny\"\n";
 
 fn setup() -> TestEnv {
-    let env = TestEnv::new();
-    let bin = env.fake_claude_dir();
-    let env = env.with_path(&[bin]);
-    env.init();
+    let env = claude::setup();
     // Codex is present.
     fs::write(env.codex_config(), "").unwrap();
     env
@@ -42,16 +39,6 @@ fn tools(name: &str, tools: &str) -> String {
 fn write_json(path: &Path, value: &Value) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
-}
-
-/// `dalo mcp --json sync <args>`, checked for leaked canaries.
-fn sync(env: &TestEnv, args: &[&str]) -> (i32, Value) {
-    let mut all = vec!["sync"];
-    all.extend_from_slice(args);
-    let (code, value, stderr) = env.json(&all);
-    let text = format!("{value}{stderr}{}", state(env));
-    assert!(!text.contains("CANARY"), "a canary leaked: {text}");
-    (code, value)
 }
 
 fn notices(value: &Value, harness_name: &str) -> Vec<String> {
@@ -123,7 +110,7 @@ fn conflicts_in_user_and_project_settings_are_reported_and_never_block() {
     );
     // Untrusted: the project settings are not read.
     trust(&env, false);
-    let (code, value) = sync(&env, &["--dry-run"]);
+    let (code, value) = sync_json(&env, &["--dry-run"]);
     assert_eq!(code, 0, "{value:#}");
     let changes = &entry(&value, "claude", "gh")["permission_rule_changes"];
     assert_eq!(
@@ -139,7 +126,7 @@ fn conflicts_in_user_and_project_settings_are_reported_and_never_block() {
     assert_eq!(changes["other_rules"], 2, "{value:#}");
 
     trust(&env, true);
-    let (code, value) = sync(&env, &[]);
+    let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
     let gh = entry(&value, "claude", "gh");
     assert_eq!(gh["operation"], "add");
@@ -192,7 +179,7 @@ fn conflicts_in_user_and_project_settings_are_reported_and_never_block() {
 
     // A project settings file that cannot be read is named, not inspected.
     fs::write(project.join("settings.json"), "{ CANARY").unwrap();
-    let (code, value) = sync(&env, &["--dry-run"]);
+    let (code, value) = sync_json(&env, &["--dry-run"]);
     assert_eq!(code, 0, "{value:#}");
     assert!(
         notices(&value, "claude")
@@ -211,7 +198,7 @@ fn shadowing_is_a_notice_and_the_opted_in_entry_is_still_written() {
         &env.claude_config(),
         &json!({ "projects": { "/elsewhere/repo": { "mcpServers": { "gh": { "command": "CANARY" } } } } }),
     );
-    let (code, value) = sync(&env, &[]);
+    let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
     assert!(
         notices(&value, "claude").contains(
@@ -237,7 +224,7 @@ fn a_client_excluded_by_limit_to_gets_note_gaps_and_its_entry_is_written() {
     };
     env.write_local("gh", &policy("claude"));
     ok(&env, &["select", "gh"]);
-    let (code, value) = sync(&env, &[]);
+    let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
     let codex = entry(&value, "codex", "gh");
     assert_eq!(codex["outcome"], "applied", "{value:#}");
@@ -263,7 +250,7 @@ fn a_client_excluded_by_limit_to_gets_note_gaps_and_its_entry_is_written() {
     );
 
     env.write_local("gh", &policy("codex"));
-    let (code, value) = sync(&env, &[]);
+    let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
     let claude = entry(&value, "claude", "gh");
     // Only the hash changed; the entry stays written.
@@ -304,7 +291,7 @@ fn a_dotted_deny_or_ask_is_a_note_gap_in_sync_and_dry_run() {
     );
     ok(&env, &["select", "gh", "--harness", "claude"]);
     for args in [&["--dry-run"][..], &[][..]] {
-        let (code, value) = sync(&env, args);
+        let (code, value) = sync_json(&env, args);
         assert_eq!(code, 0, "{value:#}");
         let gh = entry(&value, "claude", "gh");
         assert_eq!(
@@ -335,14 +322,14 @@ fn select_adding_a_harness_with_an_unchanged_hash_is_widening() {
     let env = setup();
     env.write_local("gh", &tools("gh", TOOLS));
     ok(&env, &["select", "gh", "--harness", "codex"]);
-    let (code, value) = sync(&env, &[]);
+    let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
     // The first application anywhere is not widening.
     assert_eq!(entry(&value, "codex", "gh")["widening"], Value::Null);
 
     ok(&env, &["select", "gh"]);
     let widening = json!({ "harness": "claude", "target": "default-claude" });
-    let (_, preview) = sync(&env, &["--dry-run"]);
+    let (_, preview) = sync_json(&env, &["--dry-run"]);
     assert_eq!(
         entry(&preview, "claude", "gh")["widening"],
         widening,
@@ -355,11 +342,11 @@ fn select_adding_a_harness_with_an_unchanged_hash_is_widening() {
         text.contains("widening: tool_policy reaches target default-claude (claude) for the first time, without a new approval"),
         "{text}"
     );
-    let (code, value) = sync(&env, &[]);
+    let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
     assert_eq!(entry(&value, "claude", "gh")["widening"], widening);
     // The pair holds records now.
-    let (_, again) = sync(&env, &[]);
+    let (_, again) = sync_json(&env, &[]);
     assert_eq!(entry(&again, "claude", "gh")["widening"], Value::Null);
 }
 
@@ -370,10 +357,10 @@ fn the_first_sync_after_a_hash_change_is_not_widening() {
     let env = setup();
     env.write_local("gh", &tools("gh", TOOLS));
     ok(&env, &["select", "gh", "--harness", "codex"]);
-    sync(&env, &[]);
+    sync_json(&env, &[]);
     env.write_local("gh", &tools("gh", "read = \"allow\"\nwrite = \"deny\"\n"));
     ok(&env, &["select", "gh"]);
-    let (code, value) = sync(&env, &[]);
+    let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
     assert_eq!(entry(&value, "claude", "gh")["widening"], Value::Null);
     assert_eq!(entry(&value, "codex", "gh")["widening"], Value::Null);
@@ -396,7 +383,7 @@ fn a_new_claude_target_is_widening() {
     let env = setup();
     env.write_local("gh", &tools("gh", TOOLS));
     ok(&env, &["select", "gh", "--harness", "claude"]);
-    let (_, value) = sync(&env, &[]);
+    let (_, value) = sync_json(&env, &[]);
     assert_eq!(entry(&value, "claude", "gh")["widening"], Value::Null);
     let root = env.root().join("work-claude");
     add_target(&env, "work", &root);
@@ -483,7 +470,7 @@ fn a_dry_run_previews_both_harnesses_without_writing() {
         "{resolved:#}"
     );
     let before = snapshot(env.root());
-    let (code, value) = sync(&env, &["--dry-run"]);
+    let (code, value) = sync_json(&env, &["--dry-run"]);
     assert_eq!(code, 0, "{value:#}");
     assert_eq!(before, snapshot(env.root()), "the dry run wrote something");
     assert_eq!(value["data"]["dry_run"], true);

@@ -8,54 +8,19 @@ use super::common;
 
 use std::fs;
 
+use crate::common::inherited::{self, approve, hash_of, pinned};
 use crate::common::{ok, store};
 use common::{Team, TestEnv, snapshot};
 use serde_json::Value;
 
-/// A clean definition: `npx` with an exact version.
-fn pinned(name: &str) -> String {
-    format!(
-        "name = \"{name}\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\nargs = [\"-y\", \"{name}-mcp@1.0.0\"]\n"
-    )
-}
-
-/// A definition with an audit finding: `uvx` without a version.
-fn unpinned(name: &str) -> String {
-    format!(
-        "name = \"{name}\"\n[transport]\ntype = \"stdio\"\ncommand = \"uvx\"\nargs = [\"{name}-mcp\"]\n"
-    )
-}
-
 /// A store with Codex present and the inherited team source `personal`
 /// offering `github` (clean) and `fetch` (unpinned), both selected for Codex.
 fn setup() -> (TestEnv, Team) {
-    let env = TestEnv::new().with_git();
-    let team = env.team("personal");
-    fs::write(env.codex_config(), "").unwrap();
-    team.write("servers/github.toml", pinned("github"));
-    team.write("servers/fetch.toml", unpinned("fetch"));
-    team.commit("first");
+    let (env, team) = inherited::setup();
     for name in ["github", "fetch"] {
         ok(&env, &["select", name, "--harness", "codex"]);
     }
     (env, team)
-}
-
-fn hash_of(env: &TestEnv, name: &str) -> String {
-    let value = ok(env, &["resolve"]);
-    value["data"]["servers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|server| server["name"] == name)
-        .and_then(|server| server["definition_hash"].as_str())
-        .unwrap_or_else(|| panic!("no hash for {name}: {value:#}"))
-        .to_owned()
-}
-
-fn approve(env: &TestEnv, name: &str) {
-    let hash = hash_of(env, name);
-    ok(env, &["approve", name, "--expect", &hash]);
 }
 
 fn accept_and_approve_fetch(env: &TestEnv) {
@@ -331,10 +296,7 @@ fn status_and_inventory_show_held_and_revoked_servers_in_text() {
     approve(&env, "github");
     accept_and_approve_fetch(&env);
     ok(&env, &["sync", "--harness", "codex"]);
-    team.write(
-        "servers/github.toml",
-        pinned("github").replace("1.0.0", "2.0.0"),
-    );
+    team.write("servers/github.toml", pinned("github", "2.0.0"));
     team.commit("bump");
     ok(&env, &["revoke", "fetch"]);
 

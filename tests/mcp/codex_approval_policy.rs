@@ -12,7 +12,7 @@ use super::common;
 
 use std::fs;
 
-use crate::common::toml_to_json;
+use crate::common::{claude, codex_entry, definition, entry};
 use common::TestEnv;
 use serde_json::{Value, json};
 
@@ -50,10 +50,7 @@ fn codex_config() -> String {
 }
 
 fn setup() -> TestEnv {
-    let env = TestEnv::new();
-    let bin = env.fake_claude_dir();
-    let env = env.with_path(&[bin]);
-    env.init();
+    let env = claude::setup();
     fs::write(
         env.claude_config(),
         json!({"mcpServers": {"dup": {"type": "stdio", "command": "dup-mcp", "args": ["--stdio"], "env": {}}}})
@@ -73,15 +70,6 @@ fn codex_scope(data: &Value) -> &Value {
         .flat_map(|item| item["scopes"].as_array().unwrap())
         .find(|item| item["scope"] == "user")
         .unwrap()
-}
-
-fn entry<'a>(scope: &'a Value, name: &str) -> &'a Value {
-    scope["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["name"] == name)
-        .unwrap_or_else(|| panic!("no entry {name} in {scope:#}"))
 }
 
 fn gaps(entry: &Value) -> Vec<String> {
@@ -131,21 +119,6 @@ fn adopt_apply(env: &TestEnv, args: &[&str]) -> Value {
     let (code, value) = adopt(env, &all);
     assert_eq!(code, 0, "{value:#}");
     value
-}
-
-fn definition(env: &TestEnv, name: &str) -> String {
-    fs::read_to_string(
-        env.default_store()
-            .join(format!("local/servers/{name}.toml")),
-    )
-    .unwrap()
-}
-
-fn codex_entry(env: &TestEnv, name: &str) -> Value {
-    let text = fs::read_to_string(env.codex_config()).unwrap();
-    let value: toml_edit::DocumentMut = text.parse().unwrap();
-    let json = toml_to_json(value.as_item());
-    json["mcp_servers"][name].clone()
 }
 
 fn sync_operations(env: &TestEnv) -> Vec<(String, String, String)> {

@@ -5,7 +5,7 @@ use crate::common::claude::{
     TOOLS, definition, entry, notice, opted_in, row, rules, select, servers, setup,
 };
 use crate::common::{self, TestEnv, stdio};
-use crate::common::{settings, state};
+use crate::common::{settings, state, sync_json};
 use serde_json::{Value, json};
 use std::fs;
 const READ: &str = "mcp__gh__read";
@@ -41,12 +41,6 @@ fn run(env: &TestEnv, args: &[&str]) -> (i32, Value) {
     let text = format!("{value}{stderr}{}", state(env));
     assert!(!text.contains("CANARY"), "a canary leaked: {text}");
     (code, value)
-}
-
-fn sync_json(env: &TestEnv, args: &[&str]) -> (i32, Value) {
-    let mut all = vec!["sync"];
-    all.extend_from_slice(args);
-    run(env, &all)
 }
 
 /// Writes [`SEEDED`] and syncs: the `allow` is a rule-level collision (left

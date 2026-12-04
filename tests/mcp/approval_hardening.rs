@@ -10,53 +10,10 @@ use super::common;
 
 use std::fs;
 
-use crate::common::{codex_config, error_code, store};
+use crate::common::inherited::{approve, hash_of, resolved, setup};
+use crate::common::{codex_config, error_code, select_codex, store, sync_codex};
 use common::{Team, TestEnv, snapshot, stdio};
 use serde_json::Value;
-
-fn pinned(name: &str, version: &str) -> String {
-    format!(
-        "name = \"{name}\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\nargs = [\"-y\", \"{name}-mcp@{version}\"]\n"
-    )
-}
-
-fn unpinned(name: &str, package: &str) -> String {
-    format!(
-        "name = \"{name}\"\n[transport]\ntype = \"stdio\"\ncommand = \"uvx\"\nargs = [\"{package}\"]\n"
-    )
-}
-
-/// A store with Codex present and a Dalo team source `personal` offering
-/// `github` (clean) and `fetch` (unpinned).
-fn setup() -> (TestEnv, Team) {
-    let env = TestEnv::new().with_git();
-    let team = env.team("personal");
-    fs::create_dir_all(env.codex_home()).unwrap();
-    fs::write(env.codex_config(), "").unwrap();
-    team.write("servers/github.toml", pinned("github", "1.0.0"));
-    team.write("servers/fetch.toml", unpinned("fetch", "fetch-mcp"));
-    team.commit("first");
-    (env, team)
-}
-
-fn resolved(env: &TestEnv, name: &str) -> Value {
-    let (code, value, _) = env.json(&["resolve"]);
-    assert_eq!(code, 0, "{value}");
-    value["data"]["servers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|server| server["name"] == name)
-        .unwrap_or_else(|| panic!("no server {name} in {value}"))
-        .clone()
-}
-
-fn hash_of(env: &TestEnv, name: &str) -> String {
-    resolved(env, name)["definition_hash"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
 
 fn problems<'v>(value: &'v Value, code: &str) -> Vec<&'v Value> {
     value["problems"]
@@ -65,19 +22,6 @@ fn problems<'v>(value: &'v Value, code: &str) -> Vec<&'v Value> {
         .iter()
         .filter(|problem| problem["code"] == code)
         .collect()
-}
-
-fn select_codex(env: &TestEnv, name: &str) {
-    env.cmd()
-        .args(["select", name, "--harness", "codex"])
-        .assert()
-        .success();
-}
-
-fn sync(env: &TestEnv) -> Value {
-    let (code, value, err) = env.json(&["sync", "--harness", "codex"]);
-    assert_eq!(code, 0, "{value:#} {err}");
-    value
 }
 
 fn sync_operation(value: &Value, name: &str) -> String {
@@ -90,12 +34,6 @@ fn sync_operation(value: &Value, name: &str) -> String {
         .as_str()
         .unwrap()
         .to_owned()
-}
-
-fn approve(env: &TestEnv, name: &str) {
-    let hash = hash_of(env, name);
-    let (code, value, err) = env.json(&["approve", name, "--expect", &hash]);
-    assert_eq!(code, 0, "{value} {err}");
 }
 
 fn accept(env: &TestEnv, name: &str) {
@@ -116,7 +54,7 @@ fn installed() -> (TestEnv, Team) {
     let (env, team) = setup();
     select_codex(&env, "github");
     approve(&env, "github");
-    sync(&env);
+    sync_codex(&env, &[]);
     assert!(codex_config(&env).contains("[mcp_servers.github]"));
     (env, team)
 }
@@ -212,7 +150,7 @@ fn a_revoked_server_is_removed_when_its_definition_turns_invalid() {
     assert_eq!(server["status"], "revoked", "{server}");
     assert_eq!(server["source"], team.id.as_str());
     assert_eq!(server["file"], "servers/github.toml");
-    let value = sync(&env);
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_operation(&value, "github"), "remove");
     assert!(!codex_config(&env).contains("github"));
 }
@@ -227,7 +165,7 @@ fn a_revoked_server_is_removed_when_it_is_deleted_upstream() {
     let server = resolved(&env, "github");
     assert_eq!(server["status"], "revoked", "{server}");
     assert_eq!(server["source"], team.id.as_str());
-    let value = sync(&env);
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_operation(&value, "github"), "remove");
     assert!(!codex_config(&env).contains("github"));
 }
@@ -241,7 +179,7 @@ fn a_revoked_server_is_removed_when_its_source_is_unavailable() {
     team.write("README", "uncommitted change\n");
     let server = resolved(&env, "github");
     assert_eq!(server["status"], "revoked", "{server}");
-    let value = sync(&env);
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_operation(&value, "github"), "remove");
     assert!(!codex_config(&env).contains("github"));
 }
@@ -262,7 +200,7 @@ fn a_revoked_server_is_removed_after_its_source_is_removed() {
     let (_, value, _) = env.json(&["resolve"]);
     assert!(problems(&value, "not-offered").is_empty(), "{value:#}");
     assert_eq!(problems(&value, "orphaned-approval").len(), 1, "{value:#}");
-    let value = sync(&env);
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_operation(&value, "github"), "remove");
     assert!(!codex_config(&env).contains("github"));
     // The selection stays affiliated with the lost inherited source, so a

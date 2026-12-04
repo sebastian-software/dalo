@@ -8,36 +8,10 @@ use super::common;
 
 use std::fs;
 
-use crate::common::{codex_config, error_code, store};
+use crate::common::inherited::{approve, hash_of, pinned, resolved, setup, unpinned};
+use crate::common::{codex_config, error_code, select_codex, store, sync_codex};
 use common::{Team, TestEnv, snapshot, stdio};
 use serde_json::Value;
-
-/// A clean definition: `npx` with an exact version.
-fn pinned(name: &str, version: &str) -> String {
-    format!(
-        "name = \"{name}\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\nargs = [\"-y\", \"{name}-mcp@{version}\"]\n"
-    )
-}
-
-/// A definition with an audit finding: `uvx` without a version.
-fn unpinned(name: &str) -> String {
-    format!(
-        "name = \"{name}\"\n[transport]\ntype = \"stdio\"\ncommand = \"uvx\"\nargs = [\"{name}-mcp\"]\n"
-    )
-}
-
-/// A store with Codex present, and a Dalo team source `personal` offering
-/// `github` (clean) and `fetch` (unpinned).
-fn setup() -> (TestEnv, Team) {
-    let env = TestEnv::new().with_git();
-    let team = env.team("personal");
-    fs::create_dir_all(env.codex_home()).unwrap();
-    fs::write(env.codex_config(), "").unwrap();
-    team.write("servers/github.toml", pinned("github", "1.0.0"));
-    team.write("servers/fetch.toml", unpinned("fetch"));
-    team.commit("first");
-    (env, team)
-}
 
 fn server<'v>(value: &'v Value, name: &str) -> &'v Value {
     value["data"]["servers"]
@@ -46,12 +20,6 @@ fn server<'v>(value: &'v Value, name: &str) -> &'v Value {
         .iter()
         .find(|server| server["name"] == name)
         .unwrap_or_else(|| panic!("no server {name} in {value}"))
-}
-
-fn resolved(env: &TestEnv, name: &str) -> Value {
-    let (code, value, _) = env.json(&["resolve"]);
-    assert_eq!(code, 0, "{value}");
-    server(&value, name).clone()
 }
 
 fn assert_audit(server: &Value, audited: bool, findings: Value) {
@@ -73,20 +41,6 @@ fn state(env: &TestEnv, name: &str) -> (String, Value) {
     )
 }
 
-fn hash_of(env: &TestEnv, name: &str) -> String {
-    resolved(env, name)["definition_hash"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
-fn select_codex(env: &TestEnv, name: &str) {
-    env.cmd()
-        .args(["select", name, "--harness", "codex"])
-        .assert()
-        .success();
-}
-
 fn sync_entry<'v>(value: &'v Value, name: &str) -> &'v Value {
     value["data"]["harnesses"][0]["entries"]
         .as_array()
@@ -94,20 +48,6 @@ fn sync_entry<'v>(value: &'v Value, name: &str) -> &'v Value {
         .iter()
         .find(|entry| entry["name"] == name)
         .unwrap_or_else(|| panic!("no entry {name} in {value:#}"))
-}
-
-fn sync(env: &TestEnv, args: &[&str]) -> Value {
-    let mut all = vec!["sync", "--harness", "codex"];
-    all.extend_from_slice(args);
-    let (code, value, err) = env.json(&all);
-    assert_eq!(code, 0, "{value:#} {err}");
-    value
-}
-
-fn approve(env: &TestEnv, name: &str) {
-    let hash = hash_of(env, name);
-    let (code, value, err) = env.json(&["approve", name, "--expect", &hash]);
-    assert_eq!(code, 0, "{value} {err}");
 }
 
 /// Runs a command and asserts that the store stays byte-identical.
@@ -130,7 +70,7 @@ fn pending_until_approved_then_updated() {
     assert_audit(&server, true, serde_json::json!([]));
     let hash = server["definition_hash"].as_str().unwrap().to_owned();
     // Nothing is planned or written for a pending server dalo mcp does not own.
-    let value = sync(&env, &[]);
+    let value = sync_codex(&env, &[]);
     assert_eq!(
         value["data"]["harnesses"][0]["entries"],
         serde_json::json!([])
@@ -160,7 +100,7 @@ fn pending_until_approved_then_updated() {
     let (code, value, _) = env.json(&["approve", "github", "--expect", &hash]);
     assert_eq!(code, 0);
     assert_eq!(value["data"]["newly_approved"], false);
-    let value = sync(&env, &[]);
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value, "github")["operation"], "add");
     let synced = codex_config(&env);
     assert!(synced.contains("github-mcp@1.0.0"), "{synced}");
@@ -180,7 +120,7 @@ fn pending_until_approved_then_updated() {
     let new_hash = hash_of(&env, "github");
     assert_ne!(new_hash, hash);
     // Sync holds the existing entry byte-identical until approval.
-    let value = sync(&env, &[]);
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value, "github")["operation"], "held");
     assert_eq!(sync_entry(&value, "github")["reason"], "pending-approval");
     assert_eq!(codex_config(&env), synced);
@@ -188,7 +128,7 @@ fn pending_until_approved_then_updated() {
     let (code, value, _) = env.json(&["approve", "github", "--expect", &hash]);
     assert_eq!((code, error_code(&value)), (3, "approval-changed"));
     approve(&env, "github");
-    let value = sync(&env, &[]);
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value, "github")["operation"], "update");
     assert!(codex_config(&env).contains("github-mcp@1.1.0"));
 
@@ -216,7 +156,7 @@ fn revoke_removes_without_fall_through() {
         .assert()
         .success();
     approve(&env, "github");
-    sync(&env, &[]);
+    sync_codex(&env, &[]);
     assert!(codex_config(&env).contains("[mcp_servers.github]"));
 
     let preview = assert_store_unchanged(&env, &["--dry-run", "revoke", "github"], 0);
@@ -229,14 +169,14 @@ fn revoke_removes_without_fall_through() {
     assert_eq!(server["source"], team.id.as_str());
     assert_audit(&server, true, serde_json::json!([]));
     assert!(server["definition_hash"].is_string());
-    let value = sync(&env, &["--dry-run"]);
+    let value = sync_codex(&env, &["--dry-run"]);
     assert_eq!(sync_entry(&value, "github")["operation"], "remove");
-    let value = sync(&env, &[]);
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value, "github")["operation"], "remove");
     let config = codex_config(&env);
     assert!(!config.contains("github"), "{config}");
     // The local definition does not take its place.
-    let value = sync(&env, &[]);
+    let value = sync_codex(&env, &[]);
     assert!(
         value["data"]["harnesses"][0]["entries"]
             .as_array()
@@ -251,7 +191,7 @@ fn revoke_removes_without_fall_through() {
     assert_eq!(value["data"]["had_approval"], false);
     approve(&env, "github");
     assert_eq!(state(&env, "github"), ("resolved".to_owned(), Value::Null));
-    sync(&env, &[]);
+    sync_codex(&env, &[]);
     assert!(codex_config(&env).contains("github-mcp@1.0.0"));
     let approvals = fs::read_to_string(store(&env).join("approvals.toml")).unwrap();
     assert!(!approvals.contains("[[revoked]]"), "{approvals}");
@@ -348,7 +288,7 @@ fn risk_acceptance_is_bound_to_the_findings() {
     approve(&env, "fetch");
     assert_eq!(state(&env, "fetch"), ("resolved".to_owned(), Value::Null));
     assert_audit(&resolved(&env, "fetch"), true, findings.clone());
-    sync(&env, &[]);
+    sync_codex(&env, &[]);
     let synced = codex_config(&env);
     assert!(synced.contains("[mcp_servers.fetch]"));
 
@@ -369,7 +309,7 @@ fn risk_acceptance_is_bound_to_the_findings() {
         ("hold".to_owned(), "risk-not-accepted".into())
     );
     assert_audit(&resolved(&env, "fetch"), true, findings.clone());
-    let value = sync(&env, &[]);
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value, "fetch")["reason"], "risk-not-accepted");
     assert_eq!(codex_config(&env), synced);
     // Re-accepting the current findings restores it.
@@ -540,7 +480,7 @@ fn resolve_status_inventory_and_sync_agree() {
     for name in ["github", "fetch", "linear"] {
         approve(&env, name);
     }
-    sync(&env, &[]);
+    sync_codex(&env, &[]);
     // github: pending after an upstream change; fetch: risk not accepted;
     // linear: revoked.
     team.write("servers/github.toml", pinned("github", "3.0.0"));
@@ -573,7 +513,7 @@ fn resolve_status_inventory_and_sync_agree() {
     assert_eq!(code, 0);
     let (code, inventory, _) = env.json(&["inventory"]);
     assert_eq!(code, 0);
-    let dry = sync(&env, &["--dry-run"]);
+    let dry = sync_codex(&env, &["--dry-run"]);
     let status_entry = |name: &str| {
         status["data"]["harnesses"][0]["entries"]
             .as_array()
@@ -636,7 +576,7 @@ fn a_definition_removed_upstream_is_held_and_the_owned_entry_is_kept() {
     let (env, team) = setup();
     select_codex(&env, "github");
     approve(&env, "github");
-    sync(&env, &[]);
+    sync_codex(&env, &[]);
     let synced = codex_config(&env);
     assert!(synced.contains("[mcp_servers.github]"), "{synced}");
 
@@ -650,7 +590,7 @@ fn a_definition_removed_upstream_is_held_and_the_owned_entry_is_kept() {
     assert_eq!(server["reason"], "source-unavailable", "{server}");
     assert_eq!(server["source"], team.id.as_str());
     assert_audit(&server, false, serde_json::json!([]));
-    let value = sync(&env, &[]);
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value, "github")["operation"], "held");
     assert_eq!(sync_entry(&value, "github")["reason"], "source-unavailable");
     assert_eq!(codex_config(&env), synced);
@@ -917,7 +857,7 @@ fn narrowing_approve_drops_broader_earlier_hashes() {
     let approvals = fs::read_to_string(store(&env).join("approvals.toml")).unwrap();
     assert!(!approvals.contains(&broad_hash), "{approvals}");
     assert!(approvals.contains(&narrow_hash), "{approvals}");
-    sync(&env, &[]);
+    sync_codex(&env, &[]);
     let codex = codex_config(&env);
 
     // A later commit restoring the broader definition needs a new review.
@@ -928,7 +868,7 @@ fn narrowing_approve_drops_broader_earlier_hashes() {
         state(&env, "web"),
         ("hold".to_owned(), "pending-approval".into())
     );
-    let value = sync(&env, &[]);
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value, "web")["operation"], "held");
     assert_eq!(codex_config(&env), codex);
     // A rollback that does not broaden `approve` stays free.

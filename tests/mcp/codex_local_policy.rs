@@ -74,7 +74,10 @@ fn adoption_keeps_all_modes_exact_names_empty_tables_and_both_transports_local()
             assert_local(&managed);
             assert!(!state(&env).contains("default_tools_approval_mode"));
             assert!(!state(&env).contains("approval_mode"));
-            assert_eq!(entry(&sync(&env), "pol")["operation"], "unchanged");
+            assert_eq!(
+                entry(&sync_codex(&env, &[]), "pol")["operation"],
+                "unchanged"
+            );
             assert_eq!(fs::read_to_string(env.codex_config()).unwrap(), source);
             assert_eq!(fs::read(env.claude_config()).unwrap(), claude);
         }
@@ -109,7 +112,7 @@ fn policy_add_change_and_removal_survive_connection_updates_and_second_sync() {
         )
         .unwrap();
         let edited = native(&env, "pol");
-        let observed = sync(&env);
+        let observed = sync_codex(&env, &[]);
         assert_eq!(
             entry(&observed, "pol")["operation"],
             "unchanged",
@@ -125,7 +128,7 @@ fn policy_add_change_and_removal_survive_connection_updates_and_second_sync() {
         let dry = ok(&env, &["--dry-run", "sync", "--harness", "codex"]);
         assert_eq!(entry(&dry, "pol")["operation"], "update");
         assert_eq!(snapshot(env.root()), before);
-        let synced = sync(&env);
+        let synced = sync_codex(&env, &[]);
         assert_eq!(entry(&synced, "pol")["operation"], "update");
         assert_eq!(
             entry(&synced, "pol")["approval_policy_changes"],
@@ -136,7 +139,10 @@ fn policy_add_change_and_removal_survive_connection_updates_and_second_sync() {
         assert_eq!(native(&env, "pol"), expected, "{policy}");
         assert_local(&record(&env, "pol"));
         let written = fs::read(env.codex_config()).unwrap();
-        assert_eq!(entry(&sync(&env), "pol")["operation"], "unchanged");
+        assert_eq!(
+            entry(&sync_codex(&env, &[]), "pol")["operation"],
+            "unchanged"
+        );
         assert_eq!(fs::read(env.codex_config()).unwrap(), written);
     }
 }
@@ -156,9 +162,12 @@ fn http_connection_updates_preserve_native_policy_and_empty_inheriting_tools() {
         "pol",
         &definition(&env, "pol").replace("/v1/mcp", "/v2/mcp"),
     );
-    assert_eq!(entry(&sync(&env), "pol")["operation"], "update");
+    assert_eq!(entry(&sync_codex(&env, &[]), "pol")["operation"], "update");
     assert_eq!(native(&env, "pol"), expected);
-    assert_eq!(entry(&sync(&env), "pol")["operation"], "unchanged");
+    assert_eq!(
+        entry(&sync_codex(&env, &[]), "pol")["operation"],
+        "unchanged"
+    );
 }
 
 #[test]
@@ -189,7 +198,10 @@ fn mixed_connection_and_policy_drift_requires_takeover_without_policy_loss() {
         native(&env, "pol")["tools"]["a.b"]["approval_mode"],
         "writes"
     );
-    assert_eq!(entry(&sync(&env), "pol")["operation"], "unchanged");
+    assert_eq!(
+        entry(&sync_codex(&env, &[]), "pol")["operation"],
+        "unchanged"
+    );
 }
 
 #[test]

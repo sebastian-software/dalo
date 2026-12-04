@@ -8,7 +8,7 @@ use super::common;
 
 use std::fs;
 
-use common::{TestEnv, snapshot, stdio};
+use common::{TestEnv, codex_config as config, select_codex, snapshot, stdio};
 use serde_json::{Value, json};
 
 /// `read` allowed, `delete` and `wipe` denied.
@@ -32,15 +32,8 @@ fn setup(tools: &str) -> TestEnv {
     fs::create_dir_all(env.codex_home()).unwrap();
     fs::write(env.codex_config(), "").unwrap();
     env.write_local("gh", &definition(tools));
-    env.cmd()
-        .args(["select", "gh", "--harness", "codex"])
-        .assert()
-        .success();
+    select_codex(&env, "gh");
     env
-}
-
-fn config(env: &TestEnv) -> String {
-    fs::read_to_string(env.codex_config()).unwrap()
 }
 
 /// Replaces `from` in the Codex config by hand.

@@ -1,40 +1,7 @@
 //! CLI coverage of the target registry.
 
-use std::{fs, path::PathBuf};
-
-use crate::common::{TestEnv, snapshot};
-use serde_json::Value;
-
-const SERVER: &str =
-    "name = \"one\"\n[transport]\ntype = \"stdio\"\ncommand = \"node\"\nargs = [\"server.js\"]\n";
-
-fn add(env: &TestEnv, id: &str, harness: &str) -> PathBuf {
-    let root = env.root().join(id);
-    fs::create_dir_all(&root).unwrap();
-    // A Codex file establishes presence without putting a real CLI on PATH.
-    if harness == "codex" {
-        fs::write(root.join("config.toml"), "").unwrap();
-    }
-    env.cmd()
-        .args(["target", "add", id, "--harness", harness, "--config-dir"])
-        .arg(&root)
-        .assert()
-        .success();
-    root
-}
-
-fn setup() -> TestEnv {
-    let env = TestEnv::new();
-    env.init();
-    env.write_local("one", SERVER);
-    env
-}
-
-fn json_ok(env: &TestEnv, args: &[&str]) -> Value {
-    let (code, value, err) = env.json(args);
-    assert_eq!(code, 0, "{value:#}\n{err}");
-    value
-}
+use crate::common::targets::{add, setup};
+use crate::common::{ok as json_ok, snapshot};
 
 #[test]
 fn registry_previews_and_invalid_selectors_are_non_mutating() {

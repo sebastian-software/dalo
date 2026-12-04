@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::common::{CANARY, RealSetup, TestEnv, snapshot};
+use crate::common::{CANARY, RealSetup, TestEnv, entry, snapshot};
 use serde_json::Value;
 
 /// The fixture with the fake `claude` and the fake `codex` on `PATH`,
@@ -53,15 +53,6 @@ fn scope<'a>(data: &'a Value, harness: &str, scope: &str, path: Option<&Path>) -
             item["scope"] == scope && path.is_none_or(|path| item["path"] == path.to_str().unwrap())
         })
         .unwrap_or_else(|| panic!("no {harness} {scope} {path:?} scope in {data:#}"))
-}
-
-fn entry<'a>(scope: &'a Value, name: &str) -> &'a Value {
-    scope["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["name"] == name)
-        .unwrap_or_else(|| panic!("no entry {name} in {scope:#}"))
 }
 
 fn gap_reasons(entry: &Value) -> Vec<&str> {

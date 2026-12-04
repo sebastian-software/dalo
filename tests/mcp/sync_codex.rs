@@ -1,8 +1,8 @@
 //! CLI regression coverage for Dalo MCP.
 //! Internal hook tests and obsolete V1 compatibility are outside this CLI suite.
 
-use crate::common::state;
 use crate::common::{TestEnv, snapshot};
+use crate::common::{codex_config as config, select_codex, state};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -31,17 +31,6 @@ fn setup() -> TestEnv {
 fn write_config(env: &TestEnv, text: &str) {
     fs::create_dir_all(env.codex_home()).unwrap();
     fs::write(env.codex_config(), text).unwrap();
-}
-
-fn config(env: &TestEnv) -> String {
-    fs::read_to_string(env.codex_config()).unwrap()
-}
-
-fn select(env: &TestEnv, name: &str) {
-    env.cmd()
-        .args(["select", name, "--harness", "codex"])
-        .assert()
-        .success();
 }
 
 fn sync_json(env: &TestEnv, args: &[&str]) -> (i32, Value, String) {
@@ -99,7 +88,7 @@ fn every_fixture_keeps_all_bytes_outside_the_managed_subtree() {
         let original = fixture(name);
         write_config(&env, &original);
         env.write_local("demo-new", NEW);
-        select(&env, "demo-new");
+        select_codex(&env, "demo-new");
         let (code, value, _) = sync_json(&env, &[]);
         assert_eq!(code, 0, "{name}: {value:#}");
         assert_eq!(op(&value, "demo-new"), "add", "{name}");
@@ -138,7 +127,7 @@ fn an_update_in_the_middle_keeps_comments_and_neighbours() {
     let original = fixture("comments.toml");
     write_config(&env, &original);
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
 
     // The hand-written `github` entry is a collision: reported, untouched.
     let (code, value, _) = sync_json(&env, &[]);
@@ -190,7 +179,7 @@ fn drift_is_reported_and_never_modified_until_taken_over() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
     assert_eq!(sync_json(&env, &[]).0, 0);
     let state_before = state(&env);
     let edited = config(&env).replace("command = \"npx\"", "command = \"edited\"");
@@ -230,7 +219,7 @@ fn an_identical_collision_is_taken_over_without_a_write() {
         let env_case = setup();
         write_config(&env_case, existing);
         env_case.write_local("github", GITHUB);
-        select(&env_case, "github");
+        select_codex(&env_case, "github");
         let (code, value, _) = sync_json(&env_case, &[]);
         assert_eq!(code, 1);
         assert_eq!(op(&value, "github"), "identical-collision");
@@ -250,7 +239,7 @@ fn update_changes_the_sent_hash_and_a_definition_only_change_refreshes() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
     sync_json(&env, &[]);
     let first = state(&env);
     env.write_local("github", &GITHUB.replace("info", "debug"));
@@ -282,7 +271,7 @@ fn vanished_entries_are_re_added_with_a_notice() {
     let env = setup();
     write_config(&env, "model = \"o3\"\n");
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
     sync_json(&env, &[]);
     fs::write(env.codex_config(), "model = \"o3\"\n").unwrap();
     let (code, value, _) = sync_json(&env, &[]);
@@ -307,7 +296,7 @@ fn held_servers_keep_their_entries_and_resolve_agrees() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
     sync_json(&env, &[]);
     let written = config(&env);
     // An invalid Codex override invalidates the whole definition.
@@ -347,7 +336,7 @@ fn held_servers_keep_their_entries_and_resolve_agrees() {
     assert_eq!(config(&env), written);
 
     // A held server without a record plans nothing.
-    select(&env, "nothing");
+    select_codex(&env, "nothing");
     let (_, value, _) = sync_json(&env, &[]);
     assert_eq!(harness(&value)["entries"].as_array().unwrap().len(), 1);
 }
@@ -357,7 +346,7 @@ fn orphaned_records_are_dropped() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
     sync_json(&env, &[]);
     fs::write(env.codex_config(), "").unwrap();
     env.cmd().args(["unselect", "github"]).assert().success();
@@ -374,7 +363,7 @@ fn a_changed_codex_home_is_a_location_change_until_relocate() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
     sync_json(&env, &[]);
     let old = config(&env);
     let other = env.root().join("codex-other");
@@ -424,7 +413,7 @@ fn unsupported_styles_and_roots_are_left_untouched() {
         let original = fixture(root);
         write_config(&env, &original);
         env.write_local("github", GITHUB);
-        select(&env, "github");
+        select_codex(&env, "github");
         let (code, value, _) = sync_json(&env, &[]);
         assert_eq!(code, 1, "{root}");
         assert_eq!(harness(&value)["status"], "unsupported");
@@ -435,7 +424,7 @@ fn unsupported_styles_and_roots_are_left_untouched() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
     sync_json(&env, &[]);
     let inline = "[mcp_servers]\ngithub = { command = \"npx\", args = [], env = { LOG_LEVEL = \"info\" } }\n";
     fs::write(env.codex_config(), inline).unwrap();
@@ -453,7 +442,7 @@ fn invalid_configs_abort_with_exit_3_and_never_echo_the_line() {
     let original = fixture("invalid.toml");
     write_config(&env, &original);
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
     let (code, value, stderr) = sync_json(&env, &[]);
     assert_eq!(code, 3);
     assert_eq!(value["ok"], false);
@@ -529,7 +518,7 @@ fn rendering_covers_every_auth_form_and_never_writes_secret_values() {
     ];
     for (name, definition, _) in &definitions {
         env.write_local(name, definition);
-        select(&env, name);
+        select_codex(&env, name);
     }
     let output = env
         .cmd()
@@ -675,7 +664,7 @@ fn an_update_removes_preserved_keys_that_no_longer_fit() {
         let env = setup();
         write_config(&env, "");
         env.write_local("x", OAUTH);
-        select(&env, "x");
+        select_codex(&env, "x");
         let (code, value, _) = sync_json(&env, &[]);
         assert_eq!(code, 0, "{case}: {value:#}");
         // The hand-entered local OAuth client fields.
@@ -753,7 +742,7 @@ fn codex_absent_creates_nothing() {
     ] {
         env.init();
         env.write_local("github", GITHUB);
-        select(&env, "github");
+        select_codex(&env, "github");
         let before = snapshot(env.root());
         let (code, value, _) = sync_json(&env, &[]);
         assert_eq!(code, 0, "{value:#}");
@@ -781,7 +770,7 @@ fn a_present_binary_without_a_file_creates_it_with_safe_modes() {
     env.init();
     fs::remove_dir(env.codex_home()).unwrap();
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
     let (code, value, _) = sync_json(&env, &["--dry-run"]);
     assert_eq!(code, 0);
     assert_eq!(entry(&value, "github")["outcome"], "planned");
@@ -807,7 +796,7 @@ fn symlinks_and_modes_are_preserved() {
     fs::create_dir_all(env.codex_home()).unwrap();
     std::os::unix::fs::symlink(&target, env.codex_config()).unwrap();
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
     assert!(
@@ -840,8 +829,8 @@ fn dry_runs_leave_every_file_byte_identical() {
     write_config(&env, &fixture("comments.toml"));
     env.write_local("github", GITHUB);
     env.write_local("demo-new", NEW);
-    select(&env, "github");
-    select(&env, "demo-new");
+    select_codex(&env, "github");
+    select_codex(&env, "demo-new");
     let before = snapshot(env.root());
     let (code, value, _) = sync_json(&env, &["--dry-run"]);
     assert_eq!(code, 1);
@@ -872,7 +861,7 @@ fn unmanage_drops_records_and_harnesses() {
     env.write_local("github", GITHUB);
     env.write_local("demo-new", NEW);
     env.cmd().args(["select", "github"]).assert().success();
-    select(&env, "demo-new");
+    select_codex(&env, "demo-new");
     sync_json(&env, &[]);
     let written = config(&env);
 
@@ -935,7 +924,7 @@ fn sync_never_calls_codex_and_never_prints_its_output() {
     env.init();
     write_config(&env, "");
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
     let (code, value, stderr) = sync_json(&env, &[]);
     assert_eq!(code, 0);
     let (_, text, text_err) = env.text(&["sync"]);
@@ -1021,7 +1010,7 @@ fn update_and_remove_in_the_middle_keep_every_other_byte_on_every_fixture() {
         let original = fixture(name);
         write_config(&env, &original);
         env.write_local("demo-new", NEW);
-        select(&env, "demo-new");
+        select_codex(&env, "demo-new");
         assert_eq!(sync_json(&env, &[]).0, 0, "{name}");
         let added = config(&env);
         let head = with_separator(&original);
@@ -1075,7 +1064,7 @@ fn dry_runs_create_no_lock_file_and_an_unknown_harness_exits_2() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
     sync_json(&env, &[]);
     let lock = env.default_store().join(".lock");
     fs::remove_file(&lock).unwrap();
@@ -1112,7 +1101,7 @@ fn trailing_comments_after_the_last_managed_table_survive_update_and_remove() {
         };
         write_config(&env, &original);
         env.write_local("github", GITHUB);
-        select(&env, "github");
+        select_codex(&env, "github");
         let header = original.find("[mcp_servers.github]").unwrap();
         let last_line = format!("OLD = \"value\" # same-line comment{eol}");
         let tail_start = original.find(&last_line).unwrap() + last_line.len();
@@ -1153,7 +1142,7 @@ fn drift_of_an_unselected_entry_points_to_take_over_and_unmanage() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
-    select(&env, "github");
+    select_codex(&env, "github");
     assert_eq!(sync_json(&env, &[]).0, 0);
     let edited = config(&env).replace("command = \"npx\"", "command = \"edited\"");
     fs::write(env.codex_config(), &edited).unwrap();
@@ -1191,7 +1180,7 @@ fn real_codex_rewrites_of_approval_policies() {
     for name in names {
         let text = fs::read_to_string(dir.join(format!("servers/{name}.toml"))).unwrap();
         env.write_local(name, &text);
-        select(&env, name);
+        select_codex(&env, name);
     }
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
@@ -1248,7 +1237,7 @@ fn a_real_codex_rewrite_plans_unchanged() {
     for name in names {
         let text = fs::read_to_string(dir.join(format!("servers/{name}.toml"))).unwrap();
         env.write_local(name, &text);
-        select(&env, name);
+        select_codex(&env, name);
     }
     assert_eq!(sync_json(&env, &[]).0, 0);
     let written = fs::read_to_string(dir.join("written-by-dalo-mcp.toml")).unwrap();
@@ -1313,7 +1302,7 @@ fn policy_setup() -> (TestEnv, std::path::PathBuf) {
     for name in ["pol-default", "pol-http", "pol-oauth", "pol-stdio"] {
         let text = fs::read_to_string(dir.join(format!("servers/{name}.toml"))).unwrap();
         env.write_local(name, &text);
-        select(&env, name);
+        select_codex(&env, name);
     }
     (env, dir)
 }
@@ -1450,7 +1439,7 @@ fn the_unselected_drift_notice_names_a_policy_of_hidden_parts_only() {
             "plain",
             "name = \"plain\"\n[transport]\ntype = \"stdio\"\ncommand = \"/usr/local/bin/plain\"\n",
         );
-        select(&env, "plain");
+        select_codex(&env, "plain");
         let (code, value, _) = sync_json(&env, &[]);
         assert_eq!(code, 0, "{value:#}");
         let written = config(&env);

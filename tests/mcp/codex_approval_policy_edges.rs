@@ -12,15 +12,9 @@ use super::common;
 use std::fs;
 
 use crate::common::claude::setup;
-use crate::common::toml_to_json;
+use crate::common::{codex_entry, definition};
 use common::{TestEnv, contains_numeric_canary};
 use serde_json::{Value, json};
-
-fn codex_entry(env: &TestEnv, name: &str) -> Value {
-    let text = fs::read_to_string(env.codex_config()).unwrap();
-    let document: toml_edit::DocumentMut = text.parse().unwrap();
-    toml_to_json(document.as_item())["mcp_servers"][name].clone()
-}
 
 fn adopt_apply(env: &TestEnv, origin: &str) -> Value {
     let (code, preview, _) = env.json(&["adopt", origin]);
@@ -55,14 +49,6 @@ fn operations(env: &TestEnv) -> Vec<(String, String)> {
             )
         })
         .collect()
-}
-
-fn definition(env: &TestEnv, name: &str) -> String {
-    fs::read_to_string(
-        env.default_store()
-            .join(format!("local/servers/{name}.toml")),
-    )
-    .unwrap()
 }
 
 /// A policy for a tool that is disabled (or not enabled) is kept: the

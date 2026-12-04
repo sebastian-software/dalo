@@ -3,34 +3,10 @@
 #[path = "mcp/common/mod.rs"]
 mod common;
 
-use common::{TestEnv, snapshot};
+use common::targets::{add, setup};
+use common::{TestEnv, ok as json_ok, snapshot};
 use serde_json::Value;
-use std::{fs, path::PathBuf};
-
-const SERVER: &str =
-    "name = \"one\"\n[transport]\ntype = \"stdio\"\ncommand = \"node\"\nargs = [\"server.js\"]\n";
-
-fn add(env: &TestEnv, id: &str, harness: &str) -> PathBuf {
-    let root = env.root().join(id);
-    fs::create_dir_all(&root).unwrap();
-    // A Codex file establishes presence without putting a real CLI on PATH.
-    if harness == "codex" {
-        fs::write(root.join("config.toml"), "").unwrap();
-    }
-    env.cmd()
-        .args(["target", "add", id, "--harness", harness, "--config-dir"])
-        .arg(&root)
-        .assert()
-        .success();
-    root
-}
-
-fn setup() -> TestEnv {
-    let env = TestEnv::new();
-    env.init();
-    env.write_local("one", SERVER);
-    env
-}
+use std::fs;
 
 // Inspect the persisted contract without exposing the private MCP implementation.
 fn document(env: &TestEnv, name: &str) -> toml::Value {
@@ -70,12 +46,6 @@ fn selections(env: &TestEnv, id: &str) -> Vec<String> {
         })
         .map(|selection| selection["server"].as_str().unwrap().to_owned())
         .collect()
-}
-
-fn json_ok(env: &TestEnv, args: &[&str]) -> Value {
-    let (code, value, err) = env.json(args);
-    assert_eq!(code, 0, "{value:#}\n{err}");
-    value
 }
 
 #[test]

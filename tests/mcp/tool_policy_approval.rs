@@ -11,6 +11,8 @@ use super::common;
 
 use std::fs;
 
+use crate::common::inherited::{approve, hash_of, resolved, team_with};
+use crate::common::{select_codex, store, sync_codex};
 use common::{Team, TestEnv};
 use serde_json::{Value, json};
 
@@ -30,57 +32,13 @@ fn neutral(tools: &str) -> String {
 /// A store with Codex present and a Dalo team source `personal` offering
 /// `web` with `definition`; `web` selected for Codex.
 fn setup(definition: &str) -> (TestEnv, Team) {
-    let env = TestEnv::new().with_git();
-    let team = env.team("personal");
-    fs::create_dir_all(env.codex_home()).unwrap();
-    fs::write(env.codex_config(), "").unwrap();
-    team.write("servers/web.toml", definition);
-    team.commit("first");
-    env.cmd()
-        .args(["select", "web", "--harness", "codex"])
-        .assert()
-        .success();
+    let (env, team) = team_with(&[("web", definition)]);
+    select_codex(&env, "web");
     (env, team)
-}
-
-fn resolved(env: &TestEnv) -> Value {
-    let (code, value, _) = env.json(&["resolve"]);
-    assert_eq!(code, 0, "{value}");
-    value["data"]["servers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|server| server["name"] == "web")
-        .unwrap()
-        .clone()
-}
-
-fn hash(env: &TestEnv) -> String {
-    resolved(env)["definition_hash"]
-        .as_str()
-        .unwrap()
-        .to_owned()
-}
-
-fn approve(env: &TestEnv) -> Value {
-    let hash = hash(env);
-    let (code, value, err) = env.json(&["approve", "web", "--expect", &hash]);
-    assert_eq!(code, 0, "{value} {err}");
-    value
-}
-
-fn sync(env: &TestEnv) -> Value {
-    let (code, value, err) = env.json(&["sync", "--harness", "codex"]);
-    assert_eq!(code, 0, "{value:#} {err}");
-    value
 }
 
 fn sync_entry(value: &Value) -> &Value {
     &value["data"]["harnesses"][0]["entries"][0]
-}
-
-fn store(env: &TestEnv) -> std::path::PathBuf {
-    env.default_store()
 }
 
 #[test]
@@ -90,9 +48,9 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
     let (code, preview, _) = env.json(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0, "{preview}");
     assert_eq!(preview["data"]["new_allows"], json!([]));
-    let first = hash(&env);
-    approve(&env);
-    let value = sync(&env);
+    let first = hash_of(&env, "web");
+    approve(&env, "web");
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value)["operation"], "add");
     let written = fs::read_to_string(env.codex_config()).unwrap();
 
@@ -102,12 +60,12 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
         neutral("read = \"allow\"\ndelete = \"deny\"\nwipe = \"deny\"\n"),
     );
     team.commit("allow read");
-    let second = hash(&env);
+    let second = hash_of(&env, "web");
     assert_ne!(first, second);
-    assert_eq!(resolved(&env)["status"], "hold");
-    assert_eq!(resolved(&env)["reason"], "pending-approval");
+    assert_eq!(resolved(&env, "web")["status"], "hold");
+    assert_eq!(resolved(&env, "web")["reason"], "pending-approval");
     // Held: sync leaves the entry as it is.
-    let value = sync(&env);
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value)["operation"], "held");
     assert_eq!(fs::read_to_string(env.codex_config()).unwrap(), written);
 
@@ -128,7 +86,7 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
     let (code, value, _) = env.json(&["approve", "web", "--expect", &first]);
     assert_eq!(code, 3, "{value}");
     assert_eq!(value["error"]["code"], "approval-changed");
-    let value = approve(&env);
+    let value = approve(&env, "web");
     assert_eq!(value["data"]["dropped_hashes"], dropped);
     assert_eq!(value["data"]["new_allows"], json!(["read"]));
     let approvals = fs::read_to_string(store(&env).join("approvals.toml")).unwrap();
@@ -136,7 +94,7 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
     // Approved again: nothing new to warn about.
     let (_, preview, _) = env.json(&["--dry-run", "approve", "web"]);
     assert_eq!(preview["data"]["new_allows"], json!([]));
-    let value = sync(&env);
+    let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value)["operation"], "update");
     let config = fs::read_to_string(env.codex_config()).unwrap();
     assert!(
@@ -150,22 +108,22 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
         neutral("read = \"ask\"\ndelete = \"deny\"\n"),
     );
     team.commit("rollback");
-    assert_eq!(hash(&env), first);
-    assert_eq!(resolved(&env)["reason"], "pending-approval");
+    assert_eq!(hash_of(&env, "web"), first);
+    assert_eq!(resolved(&env, "web")["reason"], "pending-approval");
 }
 
 #[test]
 fn native_denies_drop_an_earlier_policy_without_them() {
     // (a) A native `disabled_tools` next to `approve` for every tool.
     let (env, team) = setup(&neutral("x = \"ask\"\n"));
-    let first = hash(&env);
-    approve(&env);
+    let first = hash_of(&env, "web");
+    approve(&env, "web");
     team.write(
         "servers/web.toml",
         web("[harness.codex]\ndefault_tools_approval_mode = \"approve\"\ndisabled_tools = [\"x\"]\n"),
     );
     team.commit("native");
-    let value = approve(&env);
+    let value = approve(&env, "web");
     assert_eq!(
         value["data"]["dropped_hashes"],
         json!([{"definition_hash": first, "reason": "lost-deny"}])
@@ -176,14 +134,14 @@ fn native_denies_drop_an_earlier_policy_without_them() {
     // (b) A native `enabled_tools` against an earlier policy that allows
     // `b`.
     let (env, team) = setup(&neutral("a = \"ask\"\nb = \"allow\"\n"));
-    let first = hash(&env);
-    approve(&env);
+    let first = hash_of(&env, "web");
+    approve(&env, "web");
     team.write(
         "servers/web.toml",
         web("[harness.codex]\nenabled_tools = [\"a\"]\n"),
     );
     team.commit("enabled");
-    let value = approve(&env);
+    let value = approve(&env, "web");
     let dropped = value["data"]["dropped_hashes"].as_array().unwrap();
     assert_eq!(dropped.len(), 1, "{value}");
     assert_eq!(dropped[0]["definition_hash"], first.as_str());
@@ -194,8 +152,8 @@ fn native_denies_drop_an_earlier_policy_without_them() {
 fn approving_every_codex_tool_drops_an_earlier_claude_code_allow() {
     // The first hash allows `x` on both clients.
     let (env, team) = setup(&neutral("x = \"allow\"\n"));
-    let first = hash(&env);
-    approve(&env);
+    let first = hash_of(&env, "web");
+    approve(&env, "web");
     // The new hash has no `tool_policy` and approves every Codex tool:
     // nothing is broader on Codex, but the Claude Code `allow` is.
     team.write(
@@ -207,7 +165,7 @@ fn approving_every_codex_tool_drops_an_earlier_claude_code_allow() {
     let (code, preview, _) = env.json(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0, "{preview}");
     assert_eq!(preview["data"]["dropped_hashes"], dropped);
-    let value = approve(&env);
+    let value = approve(&env, "web");
     assert_eq!(value["data"]["dropped_hashes"], dropped);
     let approvals = fs::read_to_string(store(&env).join("approvals.toml")).unwrap();
     assert!(!approvals.contains(&first), "{approvals}");
@@ -216,8 +174,8 @@ fn approving_every_codex_tool_drops_an_earlier_claude_code_allow() {
     // never silently restores the Claude Code `allow`.
     team.write("servers/web.toml", neutral("x = \"allow\"\n"));
     team.commit("rollback");
-    assert_eq!(resolved(&env)["reason"], "pending-approval");
-    assert_eq!(hash(&env), first);
+    assert_eq!(resolved(&env, "web")["reason"], "pending-approval");
+    assert_eq!(hash_of(&env, "web"), first);
 }
 
 #[test]

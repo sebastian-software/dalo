@@ -33,6 +33,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 pub mod claude;
+pub mod inherited;
+pub mod targets;
 
 /// The marker file in the temporary root; the fake `claude` runs only when
 /// its `HOME` is a child of a directory that holds it.
@@ -905,6 +907,56 @@ pub fn ok(env: &TestEnv, args: &[&str]) -> Value {
     value
 }
 
+pub fn select_codex(env: &TestEnv, name: &str) {
+    env.cmd()
+        .args(["select", name, "--harness", "codex"])
+        .assert()
+        .success();
+}
+
+/// `dalo mcp --json sync --harness codex <args>`, which must succeed.
+pub fn sync_codex(env: &TestEnv, args: &[&str]) -> Value {
+    let mut all = vec!["sync", "--harness", "codex"];
+    all.extend_from_slice(args);
+    ok(env, &all)
+}
+
+/// `dalo mcp --json sync <args>`, checked for leaked canaries in the output
+/// and in `state.toml`.
+pub fn sync_json(env: &TestEnv, args: &[&str]) -> (i32, Value) {
+    let mut all = vec!["sync"];
+    all.extend_from_slice(args);
+    let (code, value, stderr) = env.json(&all);
+    let text = format!("{value}{stderr}{}", state(env));
+    assert!(!text.contains(CANARY), "a canary leaked: {text}");
+    (code, value)
+}
+
+/// The definition file `name` of the built-in local source.
+pub fn definition(env: &TestEnv, name: &str) -> String {
+    fs::read_to_string(
+        env.default_store()
+            .join(format!("local/servers/{name}.toml")),
+    )
+    .unwrap()
+}
+
+/// The Codex config entry `name` as JSON.
+pub fn codex_entry(env: &TestEnv, name: &str) -> Value {
+    let document: toml_edit::DocumentMut = codex_config(env).parse().unwrap();
+    toml_to_json(document.as_item())["mcp_servers"][name].clone()
+}
+
+/// The entry `name` of a scope (an object with `entries`).
+pub fn entry<'a>(scope: &'a Value, name: &str) -> &'a Value {
+    scope["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == name)
+        .unwrap_or_else(|| panic!("no entry {name} in {scope:#}"))
+}
+
 pub fn settings(env: &TestEnv) -> PathBuf {
     env.claude_dir().join("settings.json")
 }
@@ -934,7 +986,20 @@ pub fn toml_to_json(item: &toml_edit::Item) -> Value {
                 .map(|(key, item)| (key.to_owned(), toml_to_json(item)))
                 .collect(),
         ),
-        toml_edit::Item::ArrayOfTables(_) | toml_edit::Item::None => Value::Null,
+        toml_edit::Item::ArrayOfTables(tables) => Value::Array(
+            tables
+                .iter()
+                .map(|table| {
+                    Value::Object(
+                        table
+                            .iter()
+                            .map(|(key, item)| (key.to_owned(), toml_to_json(item)))
+                            .collect(),
+                    )
+                })
+                .collect(),
+        ),
+        toml_edit::Item::None => Value::Null,
     }
 }
 

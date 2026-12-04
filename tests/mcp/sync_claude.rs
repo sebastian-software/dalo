@@ -1,10 +1,9 @@
 //! CLI regression coverage for Dalo MCP.
 //! Internal hook tests and obsolete V1 compatibility are outside this CLI suite.
 
-use crate::common::claude::{select, setup};
-use crate::common::harness;
-use crate::common::state;
+use crate::common::claude::{claude, entry, select, setup};
 use crate::common::{self, TestEnv, snapshot};
+use crate::common::{harness, state, stdio};
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::Path;
@@ -23,10 +22,6 @@ const LINEAR: &str = include_str!("fixtures/definitions/valid/linear.toml");
 
 fn fixture(name: &str) -> String {
     fs::read_to_string(format!("{FIXTURES}/claude/{name}")).expect("read fixture")
-}
-
-fn stdio(name: &str, command: &str) -> String {
-    format!("name = \"{name}\"\n[transport]\ntype = \"stdio\"\ncommand = \"{command}\"\n")
 }
 
 fn http(name: &str, auth: &str) -> String {
@@ -48,19 +43,6 @@ fn sync_json(env: &TestEnv, args: &[&str]) -> (i32, Value, String) {
     let text = format!("{value}{stderr}");
     assert!(!text.contains("CANARY"), "a canary leaked: {text}");
     (code, value, stderr)
-}
-
-fn claude(value: &Value) -> &Value {
-    harness(value, "claude")
-}
-
-fn entry<'a>(value: &'a Value, name: &str) -> &'a Value {
-    claude(value)["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["name"] == name)
-        .unwrap_or_else(|| panic!("no entry `{name}` in {value:#}"))
 }
 
 fn op(value: &Value, name: &str) -> String {
