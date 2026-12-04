@@ -15,8 +15,6 @@
 //! echo foreign secrets from a broken config line. Errors name only the
 //! program, the exit status or signal, and `timeout` or `not-found`.
 //!
-//! An invocation can carry its own timeout ([`Invocation::timeout`]).
-//!
 //! Git runs in a separate process group, which is terminated on timeout.
 //! Other invocations terminate only the direct child on a process timeout;
 //! a descendant that keeps a pipe open can outlive the deadline.
@@ -53,8 +51,6 @@ pub struct Invocation {
     pub remove: Vec<OsString>,
     /// The child's working directory; `None` inherits dalo-mcp's.
     pub cwd: Option<PathBuf>,
-    /// The timeout of this invocation; `None` uses the runner's.
-    pub timeout: Option<Duration>,
 }
 
 impl Invocation {
@@ -66,7 +62,6 @@ impl Invocation {
             env: Vec::new(),
             remove: Vec::new(),
             cwd: None,
-            timeout: None,
         }
     }
 
@@ -102,12 +97,6 @@ impl Invocation {
     /// Sets the child's working directory.
     pub fn current_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.cwd = Some(dir.into());
-        self
-    }
-
-    /// Sets the timeout of this invocation.
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = Some(timeout);
         self
     }
 }
@@ -299,7 +288,7 @@ impl ProcessRunner {
                 }
             }
         })?;
-        let deadline = Instant::now() + invocation.timeout.unwrap_or(self.timeout);
+        let deadline = Instant::now() + self.timeout;
         let (sender, receiver) = mpsc::channel();
         if let Some(stdout) = child.stdout.take() {
             let cap = self.max_output;
@@ -519,14 +508,15 @@ mod tests {
     #[test]
     fn git_timeout_terminates_a_helper_that_keeps_stderr_open() {
         let temp = tempfile::tempdir().unwrap();
-        let invocation = Invocation::new("/bin/sh")
-            .current_dir(temp.path())
-            .args([
-                "-c",
-                "(: > started; /bin/sleep 2; : > survived) >/dev/null & exit 0",
-            ])
-            .timeout(Duration::from_secs(1));
-        let result = ProcessRunner::default().run_git(&invocation, None, "file");
+        let invocation = Invocation::new("/bin/sh").current_dir(temp.path()).args([
+            "-c",
+            "(: > started; /bin/sleep 2; : > survived) >/dev/null & exit 0",
+        ]);
+        let runner = ProcessRunner {
+            timeout: Duration::from_secs(1),
+            ..ProcessRunner::default()
+        };
+        let result = runner.run_git(&invocation, None, "file");
 
         assert!(matches!(result, Err(RunError::Timeout { .. })));
         assert!(temp.path().join("started").is_file());
@@ -535,14 +525,15 @@ mod tests {
     }
 
     #[test]
-    fn timeouts_are_per_invocation() {
-        let runner = ProcessRunner::default();
+    fn a_run_ends_at_the_runner_timeout() {
+        let runner = ProcessRunner {
+            timeout: Duration::from_millis(100),
+            ..ProcessRunner::default()
+        };
         let path = std::env::var_os("PATH");
         let error = runner
             .run(
-                &Invocation::new("sh")
-                    .args(["-c", "/bin/sleep 5"])
-                    .timeout(Duration::from_millis(100)),
+                &Invocation::new("sh").args(["-c", "/bin/sleep 5"]),
                 path.as_deref(),
             )
             .unwrap_err();

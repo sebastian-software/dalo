@@ -27,7 +27,7 @@ use crate::mcp::adapter::{Scope, WriteKind};
 use crate::mcp::canonical::is_digest;
 use crate::mcp::config::Harness;
 use crate::mcp::error::{Error, Result};
-use crate::mcp::spanned::{self, Entry, Node, NodeKind, find};
+use crate::mcp::spanned::{self, Corrupt, Entry, Node, NodeKind, Parse, corrupt, find};
 use crate::mcp::store::{self, StoreLock, StorePaths, StoreWarning};
 
 pub(crate) mod release;
@@ -264,24 +264,6 @@ pub fn settle(record: &Record, actual: Option<&str>) -> (Option<Record>, Settled
     }
 }
 
-/// Why `state.toml` could not be loaded.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum StateError {
-    Corrupt {
-        field: String,
-        offset: Option<usize>,
-    },
-}
-
-type Parse<T> = std::result::Result<T, StateError>;
-
-fn corrupt<T>(field: &str, offset: Option<usize>) -> Parse<T> {
-    Err(StateError::Corrupt {
-        field: field.to_owned(),
-        offset,
-    })
-}
-
 const RECORD_KEYS: &[&str] = &[
     "harness",
     "scope",
@@ -346,7 +328,7 @@ fn optional_hashes(
         Some(entry) => match entry.value.kind {
             // Only `true` is ever written; `false` is the absence.
             NodeKind::Boolean(true) if present > 0 => true,
-            _ => return corrupt(&format!("{field}.{written_key}"), entry.value_offset()),
+            _ => return corrupt(format!("{field}.{written_key}"), entry.value_offset()),
         },
     };
     if present == 0 {
@@ -357,14 +339,14 @@ fn optional_hashes(
         let text = string(entries, key, &format!("{field}.{key}"), parent)?;
         if !is_digest(text) {
             return corrupt(
-                &format!("{field}.{key}"),
+                format!("{field}.{key}"),
                 find(entries, key).and_then(Entry::value_offset),
             );
         }
         values.push(text.to_owned());
     }
     let [sent, readback, definition_hash] =
-        <[String; 3]>::try_from(values).map_err(|_| StateError::Corrupt {
+        <[String; 3]>::try_from(values).map_err(|_| Corrupt {
             field: field.to_owned(),
             offset: parent,
         })?;
@@ -381,10 +363,10 @@ fn non_negative(entries: &[Entry], key: &str, field: &str) -> Parse<Option<u64>>
         None => Ok(None),
         Some(entry) => match entry.value.kind {
             NodeKind::Integer(number) => u64::try_from(number).map(Some).map_or_else(
-                |_| corrupt(&format!("{field}.{key}"), entry.value_offset()),
+                |_| corrupt(format!("{field}.{key}"), entry.value_offset()),
                 Ok,
             ),
-            _ => corrupt(&format!("{field}.{key}"), entry.value_offset()),
+            _ => corrupt(format!("{field}.{key}"), entry.value_offset()),
         },
     }
 }
@@ -404,7 +386,7 @@ fn parse_origin(entry: &Entry, field: &str) -> Parse<AdoptedFrom> {
     let harness = match string(items, "harness", &format!("{field}.harness"), offset)? {
         "codex" => Harness::Codex,
         "claude" => Harness::Claude,
-        _ => return corrupt(&format!("{field}.harness"), offset),
+        _ => return corrupt(format!("{field}.harness"), offset),
     };
     let root = match find(items, "root") {
         None => None,
@@ -421,7 +403,7 @@ fn parse_origin(entry: &Entry, field: &str) -> Parse<AdoptedFrom> {
     ) {
         ("user", None) => OriginScope::User,
         ("project", Some(root)) if root.is_absolute() => OriginScope::Project { root },
-        _ => return corrupt(&format!("{field}.scope"), offset),
+        _ => return corrupt(format!("{field}.scope"), offset),
     };
     Ok(AdoptedFrom { harness, scope })
 }
@@ -477,7 +459,7 @@ fn parse_meta(entries: &[Entry], field: &str, offset: Option<usize>) -> Parse<Re
         {
             PolicyOwnership::Local
         }
-        _ => return corrupt(&format!("{field}.codex_policy_ownership"), offset),
+        _ => return corrupt(format!("{field}.codex_policy_ownership"), offset),
     };
     let revocation_blocked = match find(entries, "revocation_blocked") {
         None => false,
@@ -488,7 +470,7 @@ fn parse_meta(entries: &[Entry], field: &str, offset: Option<usize>) -> Parse<Re
             true
         }
         Some(entry) => {
-            return corrupt(&format!("{field}.revocation_blocked"), entry.value_offset());
+            return corrupt(format!("{field}.revocation_blocked"), entry.value_offset());
         }
     };
     let adopted_from = find(entries, "adopted_from")
@@ -498,7 +480,7 @@ fn parse_meta(entries: &[Entry], field: &str, offset: Option<usize>) -> Parse<Re
         None => Vec::new(),
         // Replaced fields belong to an adoption.
         Some(entry) if adopted_from.is_some() => parse_replaced(entry, field)?,
-        Some(entry) => return corrupt(&format!("{field}.replaced_fields"), entry.key_offset()),
+        Some(entry) => return corrupt(format!("{field}.replaced_fields"), entry.key_offset()),
     };
     let vanish_count = non_negative(entries, "vanish_count", field)?;
     let last_vanish = non_negative(entries, "last_vanish", field)?;
@@ -506,7 +488,7 @@ fn parse_meta(entries: &[Entry], field: &str, offset: Option<usize>) -> Parse<Re
         (None, None) => (0, None),
         // Only a positive count is written, always with its time.
         (Some(count), Some(time)) if count > 0 => (count, Some(time)),
-        _ => return corrupt(&format!("{field}.vanish_count"), offset),
+        _ => return corrupt(format!("{field}.vanish_count"), offset),
     };
     Ok(RecordMeta {
         source: find(entries, "source")
@@ -527,8 +509,8 @@ fn stamp(entries: &[Entry], field: &str, offset: Option<usize>) -> Parse<(u64, S
     let version = string(entries, "version", &format!("{field}.version"), offset)?.to_owned();
     let time = match find(entries, "time").map(|entry| &entry.value.kind) {
         Some(NodeKind::Integer(time)) => u64::try_from(*time)
-            .map_or_else(|_| corrupt(&format!("{field}.time"), position("time")), Ok)?,
-        _ => return corrupt(&format!("{field}.time"), position("time").or(offset)),
+            .map_or_else(|_| corrupt(format!("{field}.time"), position("time")), Ok)?,
+        _ => return corrupt(format!("{field}.time"), position("time").or(offset)),
     };
     Ok((time, version))
 }
@@ -548,24 +530,24 @@ fn parse_record(
     let harness = match string(entries, "harness", &format!("{field}.harness"), offset)? {
         "codex" => Harness::Codex,
         "claude" => Harness::Claude,
-        _ => return corrupt(&format!("{field}.harness"), position("harness")),
+        _ => return corrupt(format!("{field}.harness"), position("harness")),
     };
     let scope = Scope::from_code(string(entries, "scope", &format!("{field}.scope"), offset)?)
-        .map_or_else(|| corrupt(&format!("{field}.scope"), position("scope")), Ok)?;
+        .map_or_else(|| corrupt(format!("{field}.scope"), position("scope")), Ok)?;
     let name = string(entries, "name", &format!("{field}.name"), offset)?.to_owned();
     if !crate::mcp::definition::is_valid_name(&name) {
-        return corrupt(&format!("{field}.name"), position("name"));
+        return corrupt(format!("{field}.name"), position("name"));
     }
     let file = PathBuf::from(string(entries, "file", &format!("{field}.file"), offset)?);
     if !file.is_absolute() {
-        return corrupt(&format!("{field}.file"), position("file"));
+        return corrupt(format!("{field}.file"), position("file"));
     }
     let (time, version) = stamp(entries, field, offset)?;
     let current = optional_hashes(entries, "", field, offset)?;
     let previous = optional_hashes(entries, "prev_", field, offset)?;
     let meta = parse_meta(entries, field, offset)?;
     if meta.policy_ownership == PolicyOwnership::Local && harness != Harness::Codex {
-        return corrupt(&format!("{field}.codex_policy_ownership"), offset);
+        return corrupt(format!("{field}.codex_policy_ownership"), offset);
     }
     let status = string(entries, "status", &format!("{field}.status"), offset)?;
     let op = match find(entries, "op") {
@@ -575,14 +557,14 @@ fn parse_record(
                 "add" => WriteKind::Add,
                 "update" => WriteKind::Update,
                 "remove" => WriteKind::Remove,
-                _ => return corrupt(&format!("{field}.op"), position("op")),
+                _ => return corrupt(format!("{field}.op"), position("op")),
             },
         ),
     };
     let state = match (status, op) {
         ("owned", None) if previous.is_none() => match current {
             Some(hashes) => RecordState::Owned(hashes),
-            None => return corrupt(&format!("{field}.sent"), offset),
+            None => return corrupt(format!("{field}.sent"), offset),
         },
         ("pending", Some(op)) => {
             let shape_ok = match op {
@@ -592,7 +574,7 @@ fn parse_record(
                 WriteKind::Remove => current.is_none() && previous.is_some(),
             };
             if !shape_ok {
-                return corrupt(&format!("{field}.op"), position("op"));
+                return corrupt(format!("{field}.op"), position("op"));
             }
             RecordState::Pending {
                 op,
@@ -600,7 +582,7 @@ fn parse_record(
                 previous,
             }
         }
-        _ => return corrupt(&format!("{field}.status"), position("status")),
+        _ => return corrupt(format!("{field}.status"), position("status")),
     };
     Ok((
         RecordKey {
@@ -627,7 +609,7 @@ fn parse_parts<'a>(
         let NodeKind::String(text) = &entry.value.kind else {
             return corrupt("pending_releases", entry.value_offset());
         };
-        state.releases = serde_json::from_str(text).map_err(|_| StateError::Corrupt {
+        state.releases = serde_json::from_str(text).map_err(|_| Corrupt {
             field: "pending_releases".into(),
             offset: entry.value_offset(),
         })?;
@@ -727,15 +709,13 @@ fn put_hashes(table: &mut Table, prefix: &str, hashes: &Hashes) {
 
 impl State {
     fn map_parse(parsed: Parse<Self>, text: &str, path: &Path) -> Result<Self> {
-        parsed.map_err(|error| match error {
-            StateError::Corrupt { field, offset } => {
-                let (line, column) = spanned::line_column(text, offset.unwrap_or(0));
-                Error::StateCorrupt {
-                    path: path.to_path_buf(),
-                    line,
-                    column,
-                    field,
-                }
+        parsed.map_err(|Corrupt { field, offset }| {
+            let (line, column) = spanned::line_column(text, offset.unwrap_or(0));
+            Error::StateCorrupt {
+                path: path.to_path_buf(),
+                line,
+                column,
+                field,
             }
         })
     }

@@ -489,19 +489,7 @@ pub(crate) fn create_dir(path: &Path) -> Result<()> {
 /// parent-directory fsync is returned as a [`StoreWarning::ParentSyncFailed`]
 /// instead of an error.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<Option<StoreWarning>> {
-    write_atomic_with(path, bytes, |_| Ok(()))
-}
-
-/// [`write_atomic`] with a test seam that runs between the temp write and the
-/// persist. A failing seam aborts the write and removes the temp file.
-pub fn write_atomic_with(
-    path: &Path,
-    bytes: &[u8],
-    before_persist: impl FnOnce(&Path) -> io::Result<()>,
-) -> Result<Option<StoreWarning>> {
-    write_atomic_file(path, bytes, None, |temp| {
-        before_persist(temp).map_err(|error| Error::io("write", path, &error))
-    })
+    write_atomic_file(path, bytes, None, |_| Ok(()))
 }
 
 /// Writes any file dalo mcp owns a change to atomically, store files and harness
@@ -1062,9 +1050,10 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let target = temp.path().join("config.toml");
         fs::write(&target, "old").unwrap();
-        let result = write_atomic_with(&target, b"new", |temp_path| {
+        let result = write_atomic_file(&target, b"new", None, |temp_path| {
             assert!(temp_path.exists());
-            Err(io::Error::other("injected failure"))
+            let failure = io::Error::other("injected failure");
+            Err(Error::io("write", temp_path, &failure))
         });
         assert!(matches!(result, Err(Error::Io { .. })));
         assert_eq!(fs::read_to_string(&target).unwrap(), "old");
@@ -1088,8 +1077,9 @@ mod tests {
         fs::write(&target, "old").unwrap();
         // Write and search permission still allow the rename, but without
         // read permission the directory cannot be opened for its fsync.
-        let result = write_atomic_with(&target, b"new", |_| {
+        let result = write_atomic_file(&target, b"new", None, |_| {
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o300))
+                .map_err(|error| Error::io("chmod", &dir, &error))
         });
         let opened_anyway = File::open(&dir).is_ok();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();

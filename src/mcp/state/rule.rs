@@ -197,10 +197,10 @@ pub(super) fn parse_rule(
     }
     let position = |key: &str| find(entries, key).and_then(Entry::value_offset);
     if string(entries, "kind", &format!("{field}.kind"), offset)? != RULE_KIND {
-        return corrupt(&format!("{field}.kind"), position("kind"));
+        return corrupt(format!("{field}.kind"), position("kind"));
     }
     if string(entries, "harness", &format!("{field}.harness"), offset)? != "claude" {
-        return corrupt(&format!("{field}.harness"), position("harness"));
+        return corrupt(format!("{field}.harness"), position("harness"));
     }
     let settings = PathBuf::from(string(
         entries,
@@ -209,22 +209,22 @@ pub(super) fn parse_rule(
         offset,
     )?);
     if !settings.is_absolute() {
-        return corrupt(&format!("{field}.settings"), position("settings"));
+        return corrupt(format!("{field}.settings"), position("settings"));
     }
     let array = string(entries, "array", &format!("{field}.array"), offset)?;
     let Some(array) = RuleArray::ALL.into_iter().find(|a| a.key() == array) else {
-        return corrupt(&format!("{field}.array"), position("array"));
+        return corrupt(format!("{field}.array"), position("array"));
     };
     let rule = string(entries, "rule", &format!("{field}.rule"), offset)?;
     if !is_valid_rule(rule) {
-        return corrupt(&format!("{field}.rule"), position("rule"));
+        return corrupt(format!("{field}.rule"), position("rule"));
     }
     let inserted_array = match find(entries, "inserted_array") {
         None => false,
         // Only `true` is ever written; `false` is the absence.
         Some(entry) if matches!(entry.value.kind, NodeKind::Boolean(true)) => true,
         Some(entry) => {
-            return corrupt(&format!("{field}.inserted_array"), entry.value_offset());
+            return corrupt(format!("{field}.inserted_array"), entry.value_offset());
         }
     };
     let status = string(entries, "status", &format!("{field}.status"), offset)?;
@@ -234,7 +234,7 @@ pub(super) fn parse_rule(
             match string(entries, "op", &format!("{field}.op"), offset)? {
                 "add" => RuleOp::Add,
                 "remove" => RuleOp::Remove,
-                _ => return corrupt(&format!("{field}.op"), position("op")),
+                _ => return corrupt(format!("{field}.op"), position("op")),
             },
         ),
     };
@@ -242,13 +242,13 @@ pub(super) fn parse_rule(
     let state = match (status, op, prior_count) {
         ("owned", None, None) => RuleState::Owned,
         ("owned", None, Some(_)) => {
-            return corrupt(&format!("{field}.prior_count"), position("prior_count"));
+            return corrupt(format!("{field}.prior_count"), position("prior_count"));
         }
         ("pending", Some(op), Some(prior_count)) => RuleState::Pending { op, prior_count },
         ("pending", Some(_), None) => {
-            return corrupt(&format!("{field}.prior_count"), offset);
+            return corrupt(format!("{field}.prior_count"), offset);
         }
-        _ => return corrupt(&format!("{field}.status"), position("status")),
+        _ => return corrupt(format!("{field}.status"), position("status")),
     };
     let (time, version) = stamp(entries, field, offset)?;
     Ok((

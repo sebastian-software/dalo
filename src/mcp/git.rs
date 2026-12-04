@@ -141,8 +141,7 @@ impl Git {
         let ceiling = cwd.parent().unwrap_or(cwd);
         let mut invocation = Invocation::new(&self.program)
             .args(HARDENING)
-            .current_dir(cwd)
-            .timeout(LOCAL_TIMEOUT);
+            .current_dir(cwd);
         for name in REMOVED_ENV {
             invocation = invocation.env_remove(name);
         }
