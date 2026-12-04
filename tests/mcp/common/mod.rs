@@ -168,14 +168,7 @@ impl TestEnv {
         fs::create_dir_all(&bin).expect("create claude bin dir");
         let built = fake_claude_binary();
         let target = bin.join("claude");
-        // Avoid copy_file_range: it can fail on ZFS-backed container mounts.
-        fs::write(&target, fs::read(&built).expect("read fake claude"))
-            .expect("install fake claude");
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&target, fs::Permissions::from_mode(0o755))
-                .expect("make fake claude executable");
-        }
+        install_executable(&target, &fs::read(&built).expect("read fake claude"));
         bin
     }
 
@@ -221,18 +214,13 @@ impl TestEnv {
         let bin = self.root().join("bin");
         fs::create_dir_all(&bin).expect("create bin dir");
         let target = bin.join("codex");
-        // Avoid copy_file_range on ZFS-backed container mounts.
-        fs::write(
+        install_executable(
             &target,
-            fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mcp/support/fake-codex.sh"))
-                .expect("read fake codex"),
-        )
-        .expect("install fake codex");
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&target, fs::Permissions::from_mode(0o755))
-                .expect("make fake codex executable");
-        }
+            &fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mcp/support/fake-codex.sh"),
+            )
+            .expect("read fake codex"),
+        );
         bin
     }
 
@@ -485,6 +473,29 @@ pub fn fake_claude_binary() -> PathBuf {
 /// executable's own directory and, when that is
 /// `<…>/build/<package>/<hash>/out` (Cargo 1.100 and later), every other
 /// `<…>/build/<package>/*/out` directory.
+/// Writes `bytes` to `target` (mode 0755) from a child process: a
+/// concurrent test's fork could otherwise inherit a writable descriptor and
+/// make the next exec fail with ETXTBSY. Piping the bytes also avoids
+/// copy_file_range, which can fail on ZFS-backed container mounts.
+fn install_executable(target: &Path, bytes: &[u8]) {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let mut writer = std::process::Command::new("sh")
+        .args(["-c", "exec cat > \"$1\"", "install-executable"])
+        .arg(target)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("start the executable writer");
+    writer
+        .stdin
+        .take()
+        .expect("writer stdin")
+        .write_all(bytes)
+        .expect("write the executable");
+    assert!(writer.wait().expect("wait for the writer").success());
+    fs::set_permissions(target, fs::Permissions::from_mode(0o755)).expect("make it executable");
+}
+
 fn fake_claude_dirs(own: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![own.to_path_buf()];
     if own.file_name().is_some_and(|name| name == "out")
