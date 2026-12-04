@@ -214,6 +214,10 @@ pub fn plan_sidecar(
 
 /// Apply the exact plan with native-file CAS and rollback if state persistence fails.
 ///
+/// The rollback restores the planned bytes only while the native file still
+/// holds the bytes this run wrote; a file changed since is left as it is,
+/// and the returned error names it.
+///
 /// A create, update or removal holds the destination lock (see
 /// `crate::destination_lock`) and compares the native file with the planned
 /// hash right before it replaces or removes it. A no-op writes no native
@@ -273,20 +277,30 @@ pub fn apply_sidecar(
         })?;
     }
     let wrote = destination_lock.is_some();
-    // Only a write is rolled back; a no-op wrote nothing.
-    let roll_back = |plan: &HookSidecarPlan| -> DaloResult<()> {
-        if wrote {
-            write_or_remove(&plan.path, plan.observed_bytes.as_deref(), || Ok(()))?;
-        }
-        Ok(())
-    };
     let applied_hash = hash_optional(plan.desired_bytes.as_deref());
+    // Only a write is rolled back; a no-op wrote nothing. The rollback
+    // compares the native file with the bytes this run wrote right before
+    // it restores the planned bytes: a file another program changed since
+    // is left as it is, and the error says so.
+    let roll_back = |plan: &HookSidecarPlan, error: DaloError| -> DaloError {
+        if !wrote {
+            return error;
+        }
+        match write_or_remove(&plan.path, plan.observed_bytes.as_deref(), || {
+            ensure_unchanged(&plan.path, &applied_hash)
+        }) {
+            Ok(()) => error,
+            Err(rollback) => DaloError::StateError {
+                reason: format!(
+                    "{error}; native hook sidecar `{}` was not rolled back: {rollback}",
+                    plan.path.display()
+                ),
+            },
+        }
+    };
     let mut state = match read_state(paths) {
         Ok(state) => state,
-        Err(error) => {
-            roll_back(&plan)?;
-            return Err(error);
-        }
+        Err(error) => return Err(roll_back(&plan, error)),
     };
     state.entries.retain(|entry| {
         !(entry.provider == plan.provider && same_sidecar(&entry.path, &plan.path))
@@ -296,7 +310,7 @@ pub fn apply_sidecar(
             provider: plan.provider,
             path: plan.path.clone(),
             projection_fingerprint: plan.projection_fingerprint.clone(),
-            applied_file_hash: applied_hash,
+            applied_file_hash: applied_hash.clone(),
             created_file: plan.created_file,
             owned_hooks: plan.owned_hooks.clone(),
         });
@@ -307,8 +321,7 @@ pub fn apply_sidecar(
         });
     }
     if let Err(error) = write_state(paths, &state) {
-        roll_back(&plan)?;
-        return Err(error);
+        return Err(roll_back(&plan, error));
     }
     Ok(plan)
 }
@@ -836,6 +849,58 @@ mod tests {
 
         assert!(apply_sidecar(&paths, &desired, plan, false).is_err());
         assert_eq!(fs::read(&sidecar).unwrap(), original);
+    }
+
+    #[test]
+    fn a_rollback_leaves_a_file_changed_after_the_write() {
+        use std::cell::Cell;
+
+        let (temp, mut paths) = fixture();
+        let sidecar = temp.path().join("settings.json");
+        fs::write(&sidecar, r#"{"foreign":true}"#).unwrap();
+        let desired = projection(HookProvider::Claude, &"11".repeat(32), "one");
+        let plan = plan_sidecar(&paths, HookProvider::Claude, &sidecar, &desired).unwrap();
+        paths.hook_state_file = temp.path().join("state-as-directory");
+        fs::create_dir(&paths.hook_state_file).unwrap();
+        // The first two comparisons guard the write; the third guards the
+        // rollback, after another program changed the written file.
+        let calls = Cell::new(0);
+        let late = sidecar.clone();
+        let _hook = before_compare(move || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 3 {
+                fs::write(&late, r#"{"user":true}"#).unwrap();
+            }
+        });
+        let error = apply_sidecar(&paths, &desired, plan, false).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("was not rolled back"), "{message}");
+        assert!(message.contains("concurrent edit"), "{message}");
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), r#"{"user":true}"#);
+    }
+
+    #[test]
+    fn a_rollback_of_a_create_leaves_a_file_changed_after_the_write() {
+        use std::cell::Cell;
+
+        let (temp, mut paths) = fixture();
+        let sidecar = temp.path().join("codex/hooks.json");
+        let desired = projection(HookProvider::Codex, &"11".repeat(32), "one");
+        let plan = plan_sidecar(&paths, HookProvider::Codex, &sidecar, &desired).unwrap();
+        assert_eq!(plan.action, HookSidecarAction::Create);
+        paths.hook_state_file = temp.path().join("state-as-directory");
+        fs::create_dir(&paths.hook_state_file).unwrap();
+        let calls = Cell::new(0);
+        let late = sidecar.clone();
+        let _hook = before_compare(move || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 3 {
+                fs::write(&late, r#"{"user":true}"#).unwrap();
+            }
+        });
+        let error = apply_sidecar(&paths, &desired, plan, false).unwrap_err();
+        assert!(error.to_string().contains("was not rolled back"), "{error}");
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), r#"{"user":true}"#);
     }
 
     fn after_acquire(hook: impl FnOnce() + 'static) {
