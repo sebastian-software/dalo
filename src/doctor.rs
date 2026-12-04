@@ -3013,27 +3013,20 @@ mod tests {
         write_config_with_dirty_sources(&store, &team_repo, None);
         let paths = StorePaths::new(store.clone());
         let mut config = store::read_config(&paths).expect("config should read");
-        config.sources[0].url = Some("git://example.invalid/team.git".to_owned());
-        store::write_config(&paths, &config).expect("config should be written");
 
-        let report = run_doctor(&store);
-
-        assert!(report.findings.iter().any(|finding| {
-            finding.code == DoctorCode::InsecureGitTransport
-                && finding.severity == DoctorSeverity::Warning
-                && finding.message.contains("source `team`")
-                && finding.message.contains("git://example.invalid/team.git")
-        }));
-
-        config.sources[0].url = Some("https://example.invalid/team.git".to_owned());
-        store::write_config(&paths, &config).expect("config should be written");
-        let report = run_doctor(&store);
-        assert!(
-            !report
-                .findings
-                .iter()
-                .any(|finding| finding.code == DoctorCode::InsecureGitTransport)
-        );
+        for (url, warns) in [
+            ("git://example.invalid/team.git", true),
+            ("https://example.invalid/team.git", false),
+        ] {
+            config.sources[0].url = Some(url.to_owned());
+            store::write_config(&paths, &config).expect("config should be written");
+            let warned = run_doctor(&store).findings.iter().any(|finding| {
+                finding.code == DoctorCode::InsecureGitTransport
+                    && finding.severity == DoctorSeverity::Warning
+                    && finding.message.contains(&format!("source `team` `{url}`"))
+            });
+            assert_eq!(warned, warns, "{url}");
+        }
     }
 
     #[test]
