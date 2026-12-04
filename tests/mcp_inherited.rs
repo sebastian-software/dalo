@@ -1,31 +1,23 @@
 //! Inherited sources stay read-only and preserve selection and approval identity.
-use assert_cmd::cargo::cargo_bin_cmd;
+//!
+//! Every command runs in the isolated environment of the shared MCP test
+//! module: `HOME` is a temporary home, and `PATH` holds only a fake `codex`
+//! and the resolved `git`, so no `codex` or `claude` of the host is found.
+#[path = "mcp/common/mod.rs"]
+mod common;
+
+use common::TestEnv;
 use std::{fs, path::Path, process::Command};
 
-fn cli(home: &Path) -> assert_cmd::Command {
-    let mut cmd = cargo_bin_cmd!("dalo");
-    cmd.env_clear()
-        .env("HOME", home)
-        .env(
-            "PATH",
-            std::env::join_paths(
-                std::iter::once(home.join("bin"))
-                    .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-            )
-            .unwrap(),
-        )
-        .current_dir(home);
-    cmd
+fn ok(env: &TestEnv, args: &[&str]) -> assert_cmd::assert::Assert {
+    env.dalo().args(args).assert().success()
 }
-fn ok(home: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
-    cli(home).args(args).assert().success()
-}
-fn fails(home: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
-    cli(home).args(args).assert().failure()
+fn fails(env: &TestEnv, args: &[&str]) -> assert_cmd::assert::Assert {
+    env.dalo().args(args).assert().failure()
 }
 /// Runs a command with `--json`: exit code, document and stderr.
-fn json(home: &Path, args: &[&str]) -> (i32, serde_json::Value, String) {
-    let output = cli(home).args(args).arg("--json").output().unwrap();
+fn json(env: &TestEnv, args: &[&str]) -> (i32, serde_json::Value, String) {
+    let output = env.dalo().args(args).arg("--json").output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     let value = serde_json::from_str(&stdout).unwrap_or_else(|_| panic!("{args:?}: {stdout}"));
     (
@@ -34,9 +26,15 @@ fn json(home: &Path, args: &[&str]) -> (i32, serde_json::Value, String) {
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
 }
+/// The document of a successful command run with `--json`.
+fn json_ok(env: &TestEnv, args: &[&str]) -> serde_json::Value {
+    let (code, value, err) = json(env, args);
+    assert_eq!(code, 0, "{args:?}: {value:#}\n{err}");
+    value
+}
 /// The text output (stdout) of a successful command.
-fn text(home: &Path, args: &[&str]) -> String {
-    String::from_utf8(ok(home, args).get_output().stdout.clone()).unwrap()
+fn text(env: &TestEnv, args: &[&str]) -> String {
+    String::from_utf8(ok(env, args).get_output().stdout.clone()).unwrap()
 }
 fn git(repo: &Path, args: &[&str]) {
     let result = Command::new("git")
@@ -66,14 +64,15 @@ fn commit(repo: &Path) {
         ],
     );
 }
-fn setup() -> tempfile::TempDir {
+fn setup() -> TestEnv {
     setup_at("repo")
 }
 /// A home whose Dalo team repository lives at `<home>/<repo>`.
-fn setup_at(repo: &str) -> tempfile::TempDir {
-    let home = tempfile::tempdir().unwrap();
-    fs::create_dir(home.path().join("bin")).unwrap();
-    let fake = home.path().join("bin/codex");
+fn setup_at(repo: &str) -> TestEnv {
+    let env = TestEnv::new().with_git().without_codex_home();
+    let bin = env.root().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let fake = bin.join("codex");
     fs::write(
         &fake,
         "#!/bin/sh\ncase \"$1\" in --version) echo 'codex-cli 0.166.0';; *) echo '[]';; esac\n",
@@ -81,7 +80,9 @@ fn setup_at(repo: &str) -> tempfile::TempDir {
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    let repo = home.path().join(repo);
+    let git_bin = env.git_bin();
+    let env = env.with_path(&[bin, git_bin]);
+    let repo = env.home().join(repo);
     fs::create_dir_all(repo.join("team/servers")).unwrap();
     fs::write(
         repo.join("team/servers/demo.toml"),
@@ -90,30 +91,21 @@ fn setup_at(repo: &str) -> tempfile::TempDir {
     .unwrap();
     git(&repo, &["init", "-b", "main"]);
     commit(&repo);
-    cli(home.path()).arg("init").assert().success();
-    cli(home.path())
+    ok(&env, &["init"]);
+    env.dalo()
         .args(["source", "add", "team"])
         .arg(&repo)
         .args(["--subpath", "team"])
         .assert()
         .success();
-    cli(home.path()).args(["mcp", "init"]).assert().success();
-    home
+    ok(&env, &["mcp", "init"]);
+    env
 }
-fn sources(home: &Path) -> serde_json::Value {
-    let output = cli(home)
-        .args(["mcp", "source", "list", "--json"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
+fn sources(env: &TestEnv) -> serde_json::Value {
+    json_ok(env, &["mcp", "source", "list"])
 }
-fn inherited(home: &Path) -> String {
-    let value = sources(home);
+fn inherited(env: &TestEnv) -> String {
+    let value = sources(env);
     fn find(v: &serde_json::Value) -> Option<String> {
         if let Some(id) = v
             .get("id")
@@ -132,16 +124,15 @@ fn inherited(home: &Path) -> String {
 }
 #[test]
 fn discovery_selection_snapshot_and_source_loss() {
-    let home = setup();
-    let root = home.path();
-    let id = inherited(root);
+    let env = setup();
+    let root = &env.home();
+    let id = inherited(&env);
     assert!(!root.join(".dalo/mcp/sources").exists());
-    ok(root, &["mcp", "select", "demo", "--source", &id]);
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
     assert!(config.contains(&format!("source = \"{id}\"")), "{config}");
     assert!(!config.contains(&format!("id = \"{id}\"")), "{config}");
-    let refresh = ok(root, &["mcp", "source", "refresh", &id, "--json"]);
-    let refresh: serde_json::Value = serde_json::from_slice(&refresh.get_output().stdout).unwrap();
+    let refresh = json_ok(&env, &["mcp", "source", "refresh", &id]);
     let refreshed = &refresh["data"]["source"];
     assert_eq!(refreshed["available"], true);
     assert_eq!(refreshed["commit"], refreshed["provenance"]["commit"]);
@@ -159,7 +150,7 @@ fn discovery_selection_snapshot_and_source_loss() {
     assert_eq!(value["files"][0]["key"], "demo");
     assert!(value["files"][0]["hash"].as_str().is_some());
     let listed_source = || {
-        sources(root)["data"]["sources"]
+        sources(&env)["data"]["sources"]
             .as_array()
             .unwrap()
             .iter()
@@ -184,7 +175,7 @@ fn discovery_selection_snapshot_and_source_loss() {
         "dirty",
     )
     .unwrap();
-    fails(root, &["mcp", "source", "refresh", &id]);
+    fails(&env, &["mcp", "source", "refresh", &id]);
     assert_eq!(fs::read(&snapshot).unwrap(), before);
     let listed = listed_source();
     assert_eq!(listed["available"], false);
@@ -201,22 +192,18 @@ fn discovery_selection_snapshot_and_source_loss() {
     commit(&root.join(".dalo/sources/team/checkout"));
     // An invalid definition does not stop a refresh: it is listed, and the
     // record advances with a null hash for it.
-    ok(root, &["mcp", "source", "refresh", &id, "--dry-run"])
+    ok(&env, &["mcp", "source", "refresh", &id, "--dry-run"])
         .stderr(predicates::str::contains("1 invalid definition"));
     assert_eq!(fs::read(&snapshot).unwrap(), before);
-    let refreshed = ok(root, &["mcp", "source", "refresh", &id])
+    let refreshed = ok(&env, &["mcp", "source", "refresh", &id])
         .stderr(predicates::str::contains("servers/demo.toml (toml-syntax)"));
     let refreshed = String::from_utf8_lossy(&refreshed.get_output().stdout).into_owned();
     assert!(!refreshed.contains("Validated"), "{refreshed}");
     let after: serde_json::Value = serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
     assert_ne!(after["commit"], value["commit"]);
     assert!(after["files"][0]["hash"].is_null(), "{after:#}");
-    let output = cli(root)
-        .args(["mcp", "resolve", "--json"])
-        .output()
-        .unwrap();
-    let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("hold"), "{text}");
+    let (_, resolved, _) = json(&env, &["mcp", "resolve"]);
+    assert!(resolved.to_string().contains("hold"), "{resolved:#}");
 
     // Diagnostics show the fields `publish` writes and nothing else.
     let mut extended = value.clone();
@@ -239,15 +226,15 @@ fn discovery_selection_snapshot_and_source_loss() {
 }
 #[test]
 fn explicit_collision_and_parent_lock_contention() {
-    let home = setup();
-    let root = home.path();
-    let id = inherited(root);
+    let env = setup();
+    let root = &env.home();
+    let id = inherited(&env);
     fs::write(
         root.join(".dalo/mcp/local/servers/demo.toml"),
         "name = \"demo\"\n[transport]\ntype = \"stdio\"\ncommand = \"local\"\n",
     )
     .unwrap();
-    let (code, value, _) = json(root, &["mcp", "select", "demo"]);
+    let (code, value, _) = json(&env, &["mcp", "select", "demo"]);
     assert_eq!(code, 1, "{value:#}");
     assert_eq!(value["error"]["code"], "source-selection-required");
     let hint = value["error"]["hint"].as_str().unwrap();
@@ -255,10 +242,10 @@ fn explicit_collision_and_parent_lock_contention() {
         hint.contains(&format!("`{id}`")) && hint.contains("`local`"),
         "{hint}"
     );
-    let (code, value, _) = json(root, &["mcp", "select", "ghost", "--source", &id]);
+    let (code, value, _) = json(&env, &["mcp", "select", "ghost", "--source", &id]);
     assert_eq!(code, 1, "{value:#}");
     assert_eq!(value["error"]["code"], "server-not-offered");
-    ok(root, &["mcp", "select", "demo", "--source", &id]);
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
 
     // A core Dalo command holding the parent store lock is waited for: a
     // lock released within the retry window lets the command succeed.
@@ -269,12 +256,12 @@ fn explicit_collision_and_parent_lock_contention() {
         drop(lock);
     });
     let started = std::time::Instant::now();
-    ok(root, &["mcp", "status"]);
+    ok(&env, &["mcp", "status"]);
     assert!(started.elapsed() >= std::time::Duration::from_millis(300));
     release.join().unwrap();
     // A lock held longer than the window fails with the retryable code.
     let lock = dalo::store::StoreLock::acquire(&paths).unwrap();
-    let (code, value, _) = json(root, &["mcp", "status"]);
+    let (code, value, _) = json(&env, &["mcp", "status"]);
     assert_eq!(code, 3, "{value:#}");
     assert_eq!(value["error"]["code"], "store-locked");
     let hint = value["error"]["hint"].as_str().unwrap();
@@ -282,9 +269,9 @@ fn explicit_collision_and_parent_lock_contention() {
         hint.contains(&paths.lock_guard_file.display().to_string()),
         "{hint}"
     );
-    fails(root, &["mcp", "select", "demo", "--source", &id]);
+    fails(&env, &["mcp", "select", "demo", "--source", &id]);
     drop(lock);
-    ok(root, &["mcp", "select", "demo", "--source", &id]);
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
 }
 fn hash(value: &serde_json::Value) -> Option<String> {
     if let Some(h) = value.get("definition_hash").and_then(|v| v.as_str()) {
@@ -298,40 +285,31 @@ fn hash(value: &serde_json::Value) -> Option<String> {
 }
 #[test]
 fn approval_survives_skills_commit_and_never_crosses_identity() {
-    let home = setup();
-    let root = home.path();
-    let id = inherited(root);
-    ok(root, &["mcp", "select", "demo", "--source", &id]);
-    let preview = cli(root)
-        .args([
-            "mcp",
-            "approve",
-            "demo",
-            "--source",
-            &id,
-            "--dry-run",
-            "--json",
-        ])
-        .output()
-        .unwrap();
-    let value: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    let env = setup();
+    let root = &env.home();
+    let id = inherited(&env);
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
+    let (_, value, _) = json(
+        &env,
+        &["mcp", "approve", "demo", "--source", &id, "--dry-run"],
+    );
     let expected = hash(&value).expect("approval hash");
     ok(
-        root,
+        &env,
         &[
             "mcp", "approve", "demo", "--source", &id, "--expect", &expected,
         ],
     );
     fs::create_dir_all(root.join(".codex")).unwrap();
-    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    ok(&env, &["mcp", "sync", "--harness", "codex"]);
     let client = root.join(".codex/config.toml");
     let before = fs::read(&client).unwrap();
-    cli(root).arg("sync").assert().success();
+    env.dalo().arg("sync").assert().success();
     assert_eq!(fs::read(&client).unwrap(), before);
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("README.md"), "skills documentation\n").unwrap();
     commit(&checkout);
-    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    ok(&env, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(fs::read(&client).unwrap(), before);
     let state = fs::read_to_string(root.join(".dalo/mcp/state.toml")).unwrap();
     assert!(state.contains(&format!("source = \"{id}\"")), "{state}");
@@ -342,7 +320,7 @@ fn approval_survives_skills_commit_and_never_crosses_identity() {
         config.replace("enabled = true", "enabled = false"),
     )
     .unwrap();
-    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    ok(&env, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(fs::read(&client).unwrap(), before);
     fs::write(
         &config_file,
@@ -352,15 +330,11 @@ fn approval_survives_skills_commit_and_never_crosses_identity() {
         ),
     )
     .unwrap();
-    let new_id = inherited(root);
+    let new_id = inherited(&env);
     assert_ne!(id, new_id);
-    let output = cli(root)
-        .args(["mcp", "resolve", "--json"])
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains("hold"), "{text}");
-    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    let (_, resolved, _) = json(&env, &["mcp", "resolve"]);
+    assert!(resolved.to_string().contains("hold"), "{resolved:#}");
+    ok(&env, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(fs::read(&client).unwrap(), before);
 }
 
@@ -368,13 +342,17 @@ fn approval_survives_skills_commit_and_never_crosses_identity() {
 fn parent_source_writers_cannot_interleave_with_dependent_selection() {
     use std::io::{BufRead, Write};
     use std::os::unix::fs::PermissionsExt;
-    let home = setup();
-    let root = home.path();
-    let id = inherited(root);
-    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|p| p.join("git"))
-        .find(|p| p.is_file())
-        .unwrap();
+    let env = setup();
+    let root = &env.home();
+    let id = inherited(&env);
+    // The wrapper runs with the isolated `PATH`, so it names the host's
+    // `mkdir` and `git` by their full paths.
+    let host = |name: &str| {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|p| p.join(name))
+            .find(|p| p.is_file())
+            .unwrap()
+    };
     for fifo in ["ready", "resume"] {
         assert!(
             Command::new("mkfifo")
@@ -384,28 +362,17 @@ fn parent_source_writers_cannot_interleave_with_dependent_selection() {
                 .success()
         );
     }
-    let wrapper = root.join("bin/git");
+    let wrapper = env.root().join("bin/git");
     let script = format!(
-        "#!/bin/sh\ncase \" $* \" in *' ls-tree '*) if mkdir \"$HOME/paused\" 2>/dev/null; then echo ready > \"$HOME/ready\"; read answer < \"$HOME/resume\"; fi;; esac\nexec '{}' \"$@\"\n",
-        real_git.display()
+        "#!/bin/sh\ncase \" $* \" in *' ls-tree '*) if '{}' \"$HOME/paused\" 2>/dev/null; then echo ready > \"$HOME/ready\"; read answer < \"$HOME/resume\"; fi;; esac\nexec '{}' \"$@\"\n",
+        host("mkdir").display(),
+        host("git").display()
     );
     fs::write(&wrapper, script).unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut child = Command::new(assert_cmd::cargo::cargo_bin!("dalo"))
-        .env_clear()
-        .env("HOME", root)
-        .env(
-            "PATH",
-            std::env::join_paths(
-                std::iter::once(root.join("bin"))
-                    .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-            )
-            .unwrap(),
-        )
-        .current_dir(root)
-        .args(["mcp", "select", "demo", "--source", &id])
-        .spawn()
-        .unwrap();
+    let mut select = env.dalo();
+    select.args(["mcp", "select", "demo", "--source", &id]);
+    let child = std::thread::spawn(move || select.output().unwrap());
     let ready = fs::File::open(root.join("ready")).unwrap();
     let mut signal = String::new();
     std::io::BufReader::new(ready)
@@ -418,7 +385,7 @@ fn parent_source_writers_cannot_interleave_with_dependent_selection() {
         vec!["source", "remove", "team"],
         vec!["sync"],
     ] {
-        cli(root)
+        env.dalo()
             .args(args)
             .assert()
             .failure()
@@ -429,16 +396,17 @@ fn parent_source_writers_cannot_interleave_with_dependent_selection() {
         .unwrap()
         .write_all(b"continue\n")
         .unwrap();
-    assert!(child.wait().unwrap().success());
+    let output = child.join().unwrap();
+    assert!(output.status.success(), "{output:?}");
 }
 
 #[test]
 fn identities_include_parent_store_and_normalized_subpath() {
-    let first = setup();
+    let env = setup();
     let second = setup();
-    assert_ne!(inherited(first.path()), inherited(second.path()));
-    let root = first.path();
-    let id = inherited(root);
+    assert_ne!(inherited(&env), inherited(&second));
+    let root = &env.home();
+    let id = inherited(&env);
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::create_dir_all(checkout.join("other/servers")).unwrap();
     fs::copy(
@@ -454,48 +422,48 @@ fn identities_include_parent_store_and_normalized_subpath() {
         config.replace("subpath = \"team\"", "subpath = \"team/\""),
     )
     .unwrap();
-    assert_eq!(id, inherited(root));
+    assert_eq!(id, inherited(&env));
     fs::write(
         &config_file,
         config.replace("subpath = \"team\"", "subpath = \"other\""),
     )
     .unwrap();
-    assert_ne!(id, inherited(root));
+    assert_ne!(id, inherited(&env));
 }
 
 #[test]
 fn native_affiliation_survives_a_later_inherited_offer() {
-    let home = setup();
-    let root = home.path();
+    let env = setup();
+    let root = &env.home();
     let definition = "name = \"native\"\n[transport]\ntype = \"stdio\"\ncommand = \"native\"\n";
     fs::write(root.join(".dalo/mcp/local/servers/native.toml"), definition).unwrap();
-    ok(root, &["mcp", "select", "native"]);
-    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    ok(&env, &["mcp", "select", "native"]);
+    ok(&env, &["mcp", "sync", "--harness", "codex"]);
     let client = root.join(".codex/config.toml");
     let before = fs::read(&client).unwrap();
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("team/servers/native.toml"), definition).unwrap();
     commit(&checkout);
-    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    ok(&env, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(fs::read(&client).unwrap(), before);
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
     assert!(config.contains("source = \"local\""), "{config}");
-    let id = inherited(root);
-    fails(root, &["mcp", "select", "native", "--source", &id]);
+    let id = inherited(&env);
+    fails(&env, &["mcp", "select", "native", "--source", &id]);
     assert_eq!(fs::read(&client).unwrap(), before);
 }
 
 #[test]
 fn native_selection_is_preserved_when_duplicate_appears_before_first_sync() {
-    let home = setup();
-    let root = home.path();
+    let env = setup();
+    let root = &env.home();
     let definition = "name = \"native\"\n[transport]\ntype = \"stdio\"\ncommand = \"native\"\n";
     fs::write(root.join(".dalo/mcp/local/servers/native.toml"), definition).unwrap();
-    ok(root, &["mcp", "select", "native"]);
+    ok(&env, &["mcp", "select", "native"]);
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("team/servers/native.toml"), definition).unwrap();
     commit(&checkout);
-    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    ok(&env, &["mcp", "sync", "--harness", "codex"]);
     let client = fs::read_to_string(root.join(".codex/config.toml")).unwrap();
     assert!(client.contains("native"), "{client}");
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
@@ -504,27 +472,22 @@ fn native_selection_is_preserved_when_duplicate_appears_before_first_sync() {
 
 #[test]
 fn lost_inherited_identity_can_only_be_revoked() {
-    let home = setup();
-    let root = home.path();
-    let id = inherited(root);
-    ok(root, &["mcp", "select", "demo", "--source", &id]);
-    let output = cli(root)
-        .args(["mcp", "approve", "demo", "--json", "--dry-run"])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let env = setup();
+    let root = &env.home();
+    let id = inherited(&env);
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
+    let value = json_ok(&env, &["mcp", "approve", "demo", "--dry-run"]);
     let expected = hash(&value).unwrap();
-    ok(root, &["mcp", "approve", "demo", "--expect", &expected]);
-    ok(root, &["source", "remove", "team"]);
+    ok(&env, &["mcp", "approve", "demo", "--expect", &expected]);
+    ok(&env, &["source", "remove", "team"]);
     fails(
-        root,
+        &env,
         &[
             "mcp", "approve", "demo", "--source", &id, "--expect", &expected,
         ],
     );
     fails(
-        root,
+        &env,
         &[
             "mcp",
             "accept-risk",
@@ -537,7 +500,10 @@ fn lost_inherited_identity_can_only_be_revoked() {
             "test",
         ],
     );
-    cli(root).args(["mcp", "revoke", "demo"]).assert().success();
+    env.dalo()
+        .args(["mcp", "revoke", "demo"])
+        .assert()
+        .success();
     let approvals_file = root.join(".dalo/mcp/approvals.toml");
     let approvals = fs::read_to_string(&approvals_file).unwrap();
     // A source id that is not configured is revoked only when
@@ -545,17 +511,12 @@ fn lost_inherited_identity_can_only_be_revoked() {
     // records a permanent marker.
     let unknown = "dalo-000000000000000000000000000";
     for (server, source) in [("demo", unknown), ("other", id.as_str())] {
-        let output = cli(root)
-            .args(["mcp", "revoke", server, "--source", source, "--json"])
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let (code, value, _) = json(&env, &["mcp", "revoke", server, "--source", source]);
+        assert_ne!(code, 0, "{value:#}");
         assert_eq!(value["error"]["code"], "source-not-found", "{value:#}");
         assert_eq!(fs::read_to_string(&approvals_file).unwrap(), approvals);
     }
-    let output = ok(root, &["mcp", "revoke", "demo", "--source", &id, "--json"]);
-    let value: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    let value = json_ok(&env, &["mcp", "revoke", "demo", "--source", &id]);
     assert_eq!(value["data"]["source"], id);
     // The URL is display information of the current registration only.
     assert!(value["data"]["url"].is_null(), "{value:#}");
@@ -568,29 +529,20 @@ fn lost_inherited_identity_can_only_be_revoked() {
 /// `<home>/<repo>`; the source id binds the location, so no URL syntax
 /// stands in the way.
 fn approve_sync_and_revoke_at(repo: &str) {
-    let home = setup_at(repo);
-    let root = home.path();
-    let id = inherited(root);
-    let url = source(root, &id)["url"].as_str().unwrap().to_owned();
+    let env = setup_at(repo);
+    let root = &env.home();
+    let id = inherited(&env);
+    let url = source(&env, &id)["url"].as_str().unwrap().to_owned();
     assert!(url.contains(repo), "{url}");
-    ok(root, &["mcp", "select", "demo", "--source", &id]);
-    let preview = ok(
-        root,
-        &[
-            "mcp",
-            "approve",
-            "demo",
-            "--source",
-            &id,
-            "--dry-run",
-            "--json",
-        ],
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
+    let value = json_ok(
+        &env,
+        &["mcp", "approve", "demo", "--source", &id, "--dry-run"],
     );
-    let value: serde_json::Value = serde_json::from_slice(&preview.get_output().stdout).unwrap();
     assert_eq!(value["data"]["url"], url.as_str(), "{value:#}");
     let expected = hash(&value).expect("approval hash");
     ok(
-        root,
+        &env,
         &[
             "mcp", "approve", "demo", "--source", &id, "--expect", &expected,
         ],
@@ -600,18 +552,17 @@ fn approve_sync_and_revoke_at(repo: &str) {
     assert!(approvals.contains(&id), "{approvals}");
     assert!(!approvals.contains("url"), "{approvals}");
     fs::create_dir_all(root.join(".codex")).unwrap();
-    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    ok(&env, &["mcp", "sync", "--harness", "codex"]);
     let client = root.join(".codex/config.toml");
     assert!(
         fs::read_to_string(&client)
             .unwrap()
             .contains("[mcp_servers.demo]")
     );
-    let revoked = ok(root, &["mcp", "revoke", "demo", "--source", &id, "--json"]);
-    let value: serde_json::Value = serde_json::from_slice(&revoked.get_output().stdout).unwrap();
+    let value = json_ok(&env, &["mcp", "revoke", "demo", "--source", &id]);
     assert_eq!(value["data"]["had_approval"], true, "{value:#}");
     assert_eq!(value["data"]["url"], url.as_str(), "{value:#}");
-    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    ok(&env, &["mcp", "sync", "--harness", "codex"]);
     assert!(!fs::read_to_string(&client).unwrap().contains("demo"));
 }
 
@@ -627,8 +578,8 @@ fn a_team_source_at_a_path_with_an_at_sign_is_approved_synced_and_revoked() {
 
 #[test]
 fn a_team_source_without_a_url_is_refused_as_unavailable() {
-    let home = setup();
-    let root = home.path();
+    let env = setup();
+    let root = &env.home();
     let config_file = root.join(".dalo/config.toml");
     let config = fs::read_to_string(&config_file).unwrap();
     let without_url: String = config
@@ -639,8 +590,8 @@ fn a_team_source_without_a_url_is_refused_as_unavailable() {
     assert_ne!(without_url, config, "{config}");
     fs::write(&config_file, &without_url).unwrap();
     // Only that source is unavailable; the other sources keep working.
-    let id = inherited(root);
-    let listed = source(root, &id);
+    let id = inherited(&env);
+    let listed = source(&env, &id);
     assert_eq!(listed["available"], false, "{listed:#}");
     assert!(listed["url"].is_null(), "{listed:#}");
     assert!(
@@ -654,7 +605,7 @@ fn a_team_source_without_a_url_is_refused_as_unavailable() {
         vec!["mcp", "source", "refresh", id.as_str()],
         vec!["mcp", "source", "refresh", id.as_str(), "--dry-run"],
     ] {
-        let (code, value, _) = json(root, &args);
+        let (code, value, _) = json(&env, &args);
         assert_eq!(code, 4, "{value:#}");
         assert_eq!(value["error"]["code"], "inherited-source-unavailable");
         assert!(
@@ -666,11 +617,11 @@ fn a_team_source_without_a_url_is_refused_as_unavailable() {
         );
     }
     // It offers nothing, so nothing from it can be selected or approved.
-    let (code, value, _) = json(root, &["mcp", "select", "demo", "--source", &id]);
+    let (code, value, _) = json(&env, &["mcp", "select", "demo", "--source", &id]);
     assert_eq!(code, 1, "{value:#}");
     assert_eq!(value["error"]["code"], "server-not-offered");
     fails(
-        root,
+        &env,
         &["mcp", "approve", "demo", "--source", &id, "--dry-run"],
     );
     fs::write(
@@ -678,8 +629,8 @@ fn a_team_source_without_a_url_is_refused_as_unavailable() {
         "name = \"native\"\n[transport]\ntype = \"stdio\"\ncommand = \"native\"\n",
     )
     .unwrap();
-    ok(root, &["mcp", "select", "native"]);
-    let (code, value, _) = json(root, &["mcp", "resolve"]);
+    ok(&env, &["mcp", "select", "native"]);
+    let (code, value, _) = json(&env, &["mcp", "resolve"]);
     assert_eq!(code, 0, "{value:#}");
     assert_eq!(
         value["data"]["servers"][0]["status"], "resolved",
@@ -691,9 +642,9 @@ fn a_team_source_without_a_url_is_refused_as_unavailable() {
 
 #[test]
 fn approval_commands_follow_inherited_selection_instead_of_native_priority() {
-    let home = setup();
-    let root = home.path();
-    let id = inherited(root);
+    let env = setup();
+    let root = &env.home();
+    let id = inherited(&env);
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(
         checkout.join("team/servers/demo.toml"),
@@ -712,7 +663,7 @@ args = ["example-mcp"]
     // which source the user intended to authorize.
     let definition = fs::read(checkout.join("team/servers/demo.toml")).unwrap();
     fs::write(repo.join("servers/demo.toml"), definition).unwrap();
-    cli(root)
+    env.dalo()
         .args(["mcp", "source", "add"])
         .arg(&repo)
         .args(["--id", "native", "--priority", "99"])
@@ -732,27 +683,25 @@ args = ["example-mcp"]
         ],
         vec!["mcp", "revoke", "demo", "--dry-run"],
     ] {
-        cli(root).args(args).assert().failure();
+        env.dalo().args(args).assert().failure();
     }
-    ok(root, &["mcp", "select", "demo", "--source", &id]);
-    let output = cli(root)
-        .args([
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
+    let value = json_ok(
+        &env,
+        &[
             "mcp",
             "accept-risk",
             "demo",
             "--reason",
             "reviewed",
-            "--json",
             "--dry-run",
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        ],
+    );
     assert_eq!(value["data"]["source"], id);
     let expected = hash(&value).unwrap();
-    let output = cli(root)
-        .args([
+    let risk = json_ok(
+        &env,
+        &[
             "mcp",
             "accept-risk",
             "demo",
@@ -760,50 +709,37 @@ args = ["example-mcp"]
             &expected,
             "--reason",
             "reviewed",
-            "--json",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
+        ],
     );
-    let risk: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(risk["data"]["source"], id);
-    ok(root, &["mcp", "approve", "demo", "--expect", &expected]);
+    ok(&env, &["mcp", "approve", "demo", "--expect", &expected]);
     let approvals = fs::read_to_string(root.join(".dalo/mcp/approvals.toml")).unwrap();
     assert!(approvals.contains(&id), "{approvals}");
     assert!(!approvals.contains("source = \"native\""), "{approvals}");
-    let output = cli(root)
-        .args(["mcp", "revoke", "demo", "--json"])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let value = json_ok(&env, &["mcp", "revoke", "demo"]);
     assert_eq!(value["data"]["source"], id);
 }
 
 #[test]
 fn approval_commands_and_reselection_use_the_latest_native_owner_after_a_collision() {
-    let home = setup();
-    let root = home.path();
+    let env = setup();
+    let root = &env.home();
     let definition =
         "name = \"native\"\n[transport]\ntype = \"http\"\nurl = \"https://example.test/mcp\"\n";
     for (id, priority) in [("first", "10"), ("second", "20")] {
         let dir = root.join(id);
         fs::create_dir_all(dir.join("servers")).unwrap();
         fs::write(dir.join("servers/native.toml"), definition).unwrap();
-        cli(root)
+        env.dalo()
             .args(["mcp", "source", "add"])
             .arg(&dir)
             .args(["--id", id, "--priority", priority])
             .assert()
             .success();
         if id == "first" {
-            ok(root, &["mcp", "select", "native"]);
+            ok(&env, &["mcp", "select", "native"]);
         }
-        ok(root, &["mcp", "sync", "--harness", "codex"]);
+        ok(&env, &["mcp", "sync", "--harness", "codex"]);
     }
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("team/servers/native.toml"), definition).unwrap();
@@ -812,21 +748,17 @@ fn approval_commands_and_reselection_use_the_latest_native_owner_after_a_collisi
     // Approval commands follow the latest native owner, a directory source
     // that needs no approval, instead of the later inherited offer.
     for operation in ["approve", "revoke"] {
-        let output = cli(root)
-            .args(["mcp", operation, "native", "--dry-run", "--json"])
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let (code, value, _) = json(&env, &["mcp", operation, "native", "--dry-run"]);
+        assert_ne!(code, 0, "{value:#}");
         assert_eq!(value["error"]["code"], "approval-not-needed", "{value:#}");
     }
-    ok(root, &["mcp", "select", "native"]);
+    ok(&env, &["mcp", "select", "native"]);
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
     assert!(config.contains("source = \"second\""), "{config}");
 }
 
-fn source(home: &Path, id: &str) -> serde_json::Value {
-    sources(home)["data"]["sources"]
+fn source(env: &TestEnv, id: &str) -> serde_json::Value {
+    sources(env)["data"]["sources"]
         .as_array()
         .unwrap()
         .iter()
@@ -837,9 +769,9 @@ fn source(home: &Path, id: &str) -> serde_json::Value {
 
 #[test]
 fn a_checkout_moved_off_the_last_seen_commit_waits_for_an_explicit_refresh() {
-    let home = setup();
-    let root = home.path();
-    let id = inherited(root);
+    let env = setup();
+    let root = &env.home();
+    let id = inherited(&env);
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(
         checkout.join("team/servers/demo.toml"),
@@ -847,11 +779,11 @@ fn a_checkout_moved_off_the_last_seen_commit_waits_for_an_explicit_refresh() {
     )
     .unwrap();
     commit(&checkout);
-    ok(root, &["mcp", "source", "refresh", &id]);
-    assert_eq!(source(root, &id)["available"], true);
+    ok(&env, &["mcp", "source", "refresh", &id]);
+    assert_eq!(source(&env, &id)["available"], true);
 
     git(&checkout, &["reset", "--hard", "HEAD~1"]);
-    let moved = source(root, &id);
+    let moved = source(&env, &id);
     assert_eq!(moved["available"], false);
     assert!(
         moved["provenance"]["unavailable_reason"]
@@ -860,42 +792,41 @@ fn a_checkout_moved_off_the_last_seen_commit_waits_for_an_explicit_refresh() {
             .contains("no longer descends from the commit dalo mcp last saw"),
         "{moved}"
     );
-    ok(root, &["mcp", "source", "refresh", &id, "--dry-run"])
+    ok(&env, &["mcp", "source", "refresh", &id, "--dry-run"])
         .stderr(predicates::str::contains("would accept its current HEAD"));
-    assert_eq!(source(root, &id)["available"], false);
-    ok(root, &["mcp", "source", "refresh", &id])
+    assert_eq!(source(&env, &id)["available"], false);
+    ok(&env, &["mcp", "source", "refresh", &id])
         .stderr(predicates::str::contains("accepts its current HEAD"));
-    assert_eq!(source(root, &id)["available"], true);
+    assert_eq!(source(&env, &id)["available"], true);
 }
 
 /// A home with `demo` selected from the team source, its record at a second
 /// commit, and the checkout moved back to the first: the source is held.
-fn held_home() -> (tempfile::TempDir, String) {
-    let home = setup();
-    let root = home.path();
-    let id = inherited(root);
+fn held_home() -> (TestEnv, String) {
+    let env = setup();
+    let root = &env.home();
+    let id = inherited(&env);
     fs::create_dir_all(root.join(".codex")).unwrap();
-    ok(root, &["mcp", "select", "demo", "--source", &id]);
-    let (_, preview, _) = json(root, &["mcp", "approve", "demo", "--dry-run"]);
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
+    let (_, preview, _) = json(&env, &["mcp", "approve", "demo", "--dry-run"]);
     let expected = hash(&preview).expect("approval hash");
-    ok(root, &["mcp", "approve", "demo", "--expect", &expected]);
+    ok(&env, &["mcp", "approve", "demo", "--expect", &expected]);
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("README.md"), "second\n").unwrap();
     commit(&checkout);
-    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    ok(&env, &["mcp", "sync", "--harness", "codex"]);
     let client = fs::read_to_string(root.join(".codex/config.toml")).unwrap();
     assert!(client.contains("[mcp_servers.demo]"), "{client}");
     git(&checkout, &["reset", "--hard", "HEAD~1"]);
-    (home, id)
+    (env, id)
 }
 
 #[test]
 fn a_held_source_names_source_held_and_its_release_command() {
-    let (home, id) = held_home();
-    let root = home.path();
+    let (env, id) = held_home();
     let release = format!("`dalo mcp source refresh {id}`");
 
-    let (code, value, _) = json(root, &["mcp", "resolve"]);
+    let (code, value, _) = json(&env, &["mcp", "resolve"]);
     assert_eq!(code, 0, "{value:#}");
     let demo = &value["data"]["servers"][0];
     assert_eq!(demo["status"], "hold", "{value:#}");
@@ -912,11 +843,11 @@ fn a_held_source_names_source_held_and_its_release_command() {
         assert!(message.contains("no longer descends"), "{message}");
         assert!(message.contains(&release), "{message}");
     }
-    let resolved = text(root, &["mcp", "resolve"]);
+    let resolved = text(&env, &["mcp", "resolve"]);
     assert!(resolved.contains("source-held"), "{resolved}");
     assert!(resolved.contains(&release), "{resolved}");
 
-    let (code, value, _) = json(root, &["mcp", "status", "--harness", "codex"]);
+    let (code, value, _) = json(&env, &["mcp", "status", "--harness", "codex"]);
     assert_eq!(code, 0, "{value:#}");
     let entry = &value["data"]["harnesses"][0]["entries"][0];
     assert_eq!(entry["name"], "demo", "{value:#}");
@@ -929,11 +860,11 @@ fn a_held_source_names_source_held_and_its_release_command() {
             .any(|notice| notice.as_str().unwrap().contains(&release)),
         "{value:#}"
     );
-    let status = text(root, &["mcp", "status", "--harness", "codex"]);
+    let status = text(&env, &["mcp", "status", "--harness", "codex"]);
     assert!(status.contains("(source-held)"), "{status}");
     assert!(status.contains(&release), "{status}");
 
-    let (code, value, _) = json(root, &["mcp", "sync", "--harness", "codex"]);
+    let (code, value, _) = json(&env, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(code, 0, "{value:#}");
     let entry = &value["data"]["harnesses"][0]["entries"][0];
     assert_eq!(entry["operation"], "held", "{value:#}");
@@ -947,11 +878,11 @@ fn a_held_source_names_source_held_and_its_release_command() {
                 && problem["message"].as_str().unwrap().contains(&release)),
         "{value:#}"
     );
-    let synced = text(root, &["mcp", "sync", "--harness", "codex", "--dry-run"]);
+    let synced = text(&env, &["mcp", "sync", "--harness", "codex", "--dry-run"]);
     assert!(synced.contains("(source-held)"), "{synced}");
     assert!(synced.contains(&release), "{synced}");
 
-    let (code, value, _) = json(root, &["mcp", "next"]);
+    let (code, value, _) = json(&env, &["mcp", "next"]);
     assert_eq!(code, 0, "{value:#}");
     assert_eq!(value["data"]["action"], "refresh-source", "{value:#}");
     let command = value["data"]["command"].as_str().unwrap();
@@ -964,7 +895,7 @@ fn a_held_source_names_source_held_and_its_release_command() {
         value["data"]["reason"].as_str().unwrap().contains(&release),
         "{value:#}"
     );
-    let next = text(root, &["mcp", "next"]);
+    let next = text(&env, &["mcp", "next"]);
     assert!(
         next.contains(&format!("source refresh {id} --dry-run")),
         "{next}"
@@ -972,7 +903,7 @@ fn a_held_source_names_source_held_and_its_release_command() {
     assert!(next.contains(&release), "{next}");
 
     // A command that needs the held source returns `source-held`.
-    let (code, value, _) = json(root, &["mcp", "select", "demo", "--source", &id]);
+    let (code, value, _) = json(&env, &["mcp", "select", "demo", "--source", &id]);
     assert_eq!(code, 3, "{value:#}");
     assert_eq!(value["error"]["code"], "source-held");
     assert!(
@@ -980,18 +911,18 @@ fn a_held_source_names_source_held_and_its_release_command() {
         "{value:#}"
     );
 
-    ok(root, &["mcp", "source", "refresh", &id]);
-    let (_, value, _) = json(root, &["mcp", "resolve"]);
+    ok(&env, &["mcp", "source", "refresh", &id]);
+    let (_, value, _) = json(&env, &["mcp", "resolve"]);
     assert_ne!(value["data"]["servers"][0]["reason"], "source-held");
 }
 
 #[test]
 fn a_corrupt_record_holds_the_source_until_a_refresh_rewrites_it() {
-    let home = setup();
-    let root = home.path();
-    let id = inherited(root);
-    ok(root, &["mcp", "select", "demo", "--source", &id]);
-    ok(root, &["mcp", "source", "refresh", &id]);
+    let env = setup();
+    let root = &env.home();
+    let id = inherited(&env);
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
+    ok(&env, &["mcp", "source", "refresh", &id]);
     let record = root
         .join(".dalo/mcp/sources")
         .join(&id)
@@ -999,32 +930,32 @@ fn a_corrupt_record_holds_the_source_until_a_refresh_rewrites_it() {
     let shown = record.display().to_string();
     fs::write(&record, "not json").unwrap();
 
-    let listed = source(root, &id);
+    let listed = source(&env, &id);
     assert_eq!(listed["available"], false, "{listed:#}");
-    let (_, value, _) = json(root, &["mcp", "next"]);
+    let (_, value, _) = json(&env, &["mcp", "next"]);
     assert_eq!(value["data"]["action"], "refresh-source", "{value:#}");
     assert!(
         value["data"]["reason"].as_str().unwrap().contains(&shown),
         "{value:#}"
     );
-    let (_, value, _) = json(root, &["mcp", "resolve"]);
+    let (_, value, _) = json(&env, &["mcp", "resolve"]);
     assert_eq!(value["data"]["servers"][0]["reason"], "source-held");
     // `sync` keeps holding it and leaves the record alone.
     fs::create_dir_all(root.join(".codex")).unwrap();
-    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    ok(&env, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(fs::read(&record).unwrap(), b"not json");
 
     // An availability error wins over the corrupt record; nothing is
     // written.
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("team/servers/demo.toml"), "dirty").unwrap();
-    let (code, value, _) = json(root, &["mcp", "source", "refresh", &id]);
+    let (code, value, _) = json(&env, &["mcp", "source", "refresh", &id]);
     assert_eq!(code, 4, "{value:#}");
     assert_eq!(value["error"]["code"], "inherited-source-unavailable");
     assert_eq!(fs::read(&record).unwrap(), b"not json");
     git(&checkout, &["checkout", "--", "."]);
 
-    let (code, value, err) = json(root, &["mcp", "source", "refresh", &id, "--dry-run"]);
+    let (code, value, err) = json(&env, &["mcp", "source", "refresh", &id, "--dry-run"]);
     assert_eq!(code, 0, "{value:#} {err}");
     assert!(
         err.contains(&shown) && err.contains("would rewrite"),
@@ -1032,19 +963,19 @@ fn a_corrupt_record_holds_the_source_until_a_refresh_rewrites_it() {
     );
     assert_eq!(fs::read(&record).unwrap(), b"not json");
 
-    let (code, value, err) = json(root, &["mcp", "source", "refresh", &id]);
+    let (code, value, err) = json(&env, &["mcp", "source", "refresh", &id]);
     assert_eq!(code, 0, "{value:#} {err}");
     assert!(err.contains(&shown) && err.contains("rewrites"), "{err}");
     let rewritten: serde_json::Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
     assert!(rewritten["commit"].as_str().unwrap().len() >= 40);
-    assert_eq!(source(root, &id)["available"], true);
+    assert_eq!(source(&env, &id)["available"], true);
 }
 
 #[test]
 fn a_first_publish_with_an_invalid_definition_still_anchors_the_hold() {
-    let home = setup();
-    let root = home.path();
-    let id = inherited(root);
+    let env = setup();
+    let root = &env.home();
+    let id = inherited(&env);
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("team/servers/broken.toml"), "name = ").unwrap();
     commit(&checkout);
@@ -1054,7 +985,7 @@ fn a_first_publish_with_an_invalid_definition_still_anchors_the_hold() {
         .join("inherited.json");
     assert!(!record.exists());
     fs::create_dir_all(root.join(".codex")).unwrap();
-    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    ok(&env, &["mcp", "sync", "--harness", "codex"]);
     let first: serde_json::Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
     let broken = first["files"]
         .as_array()
@@ -1080,7 +1011,7 @@ fn a_first_publish_with_an_invalid_definition_still_anchors_the_hold() {
             "rewritten",
         ],
     );
-    let listed = source(root, &id);
+    let listed = source(&env, &id);
     assert_eq!(listed["available"], false, "{listed:#}");
     assert!(
         listed["provenance"]["unavailable_reason"]
@@ -1089,7 +1020,7 @@ fn a_first_publish_with_an_invalid_definition_still_anchors_the_hold() {
             .contains("no longer descends"),
         "{listed:#}"
     );
-    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    ok(&env, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&fs::read(&record).unwrap()).unwrap(),
         first
