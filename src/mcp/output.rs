@@ -66,39 +66,51 @@ pub fn envelope(data: Option<&Value>, problems: &[Problem], error: Option<&Error
 /// `\n`, `\u{202e}`, ...), except the characters in `keep`, quotes and
 /// backslashes, which are printed as they are.
 ///
-/// The decision is made per character. The first character of `text` is
-/// escaped when `char::escape_debug` escapes it; every later character is
-/// escaped when `str::escape_debug` would escape it at that position. This
-/// escapes control characters, bidirectional controls, zero-width and
-/// other format characters, line and paragraph separators, Unicode tag
-/// characters and spaces other than U+0020, while a combining mark after a
-/// letter stays as it is, so a decomposed name (common in macOS paths)
-/// stays readable; a combining mark that starts `text` is escaped. No text
+/// The decision is made per character: a character is escaped when
+/// `char::escape_debug` escapes it, except a visible combining mark that
+/// follows a character printed as itself. This escapes control characters,
+/// bidirectional controls, zero-width and other format characters, line
+/// and paragraph separators, Unicode tag characters and spaces other than
+/// U+0020, while a combining mark after a letter stays as it is, so a
+/// decomposed name (common in macOS paths) stays readable; a combining mark
+/// that starts `text` or follows an escaped character is escaped. No text
 /// is rebuilt from escaped output, so a backslash followed by `n` in `text`
 /// stays those two characters and never becomes a line break.
 pub fn escape_control(text: &str, keep: &[char]) -> String {
     let mut escaped = String::with_capacity(text.len());
-    for (index, c) in text.chars().enumerate() {
-        if keep.contains(&c) || matches!(c, '"' | '\'' | '\\') {
+    // Whether the previous character was printed as itself, so a combining
+    // mark after it renders on it instead of standing alone.
+    let mut after_plain = false;
+    for c in text.chars() {
+        let plain = keep.contains(&c)
+            || matches!(c, '"' | '\'' | '\\')
+            || (after_plain && is_combining_mark(c))
+            || c.escape_debug().eq(std::iter::once(c));
+        if plain {
             escaped.push(c);
-        } else if index == 0 {
-            escaped.extend(c.escape_debug());
         } else {
-            push_escaped_later(c, &mut escaped);
+            escaped.extend(c.escape_debug());
         }
+        after_plain = plain;
     }
     escaped
 }
 
-/// Appends what `str::escape_debug` produces for `c` at a position after
-/// the first. That function escapes a grapheme extender only at the start
-/// of its input, so `c` is placed after an `a`, which it never escapes, and
-/// the `a` is skipped.
-fn push_escaped_later(c: char, escaped: &mut String) {
-    let mut pair = String::with_capacity(1 + c.len_utf8());
-    pair.push('a');
-    pair.push(c);
-    escaped.extend(pair.escape_debug().skip(1));
+/// Whether `c` is a visible combining mark (the combining diacritical mark
+/// blocks), which decomposed names such as macOS paths use after a letter.
+/// Invisible grapheme extenders such as U+200C or tag characters are not
+/// in these blocks and stay escaped. The rule is spelled out instead of
+/// relying on `str::escape_debug`, whose handling of grapheme extenders
+/// differs between Rust releases.
+fn is_combining_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0300}'..='\u{036F}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20FF}'
+            | '\u{FE20}'..='\u{FE2F}'
+    )
 }
 
 /// A field of a text rendering: one value that comes from outside Dalo,
