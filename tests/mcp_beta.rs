@@ -244,6 +244,35 @@ fn all_from_conflicts_with_a_server_name() {
 }
 
 #[test]
+fn doctor_names_the_current_schema_of_a_valid_store() {
+    let home = tempfile::tempdir().unwrap();
+    command(home.path())
+        .args(["mcp", "init"])
+        .assert()
+        .success();
+    let output = command(home.path())
+        .args(["mcp", "doctor", "--json"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let store = report["data"]["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["check"] == "store")
+        .unwrap_or_else(|| panic!("{report:#}"))
+        .clone();
+    assert_eq!(store["severity"], "ok", "{store:#}");
+    assert!(
+        store["message"]
+            .as_str()
+            .unwrap()
+            .ends_with("config.toml is valid (schema version 2)"),
+        "{store:#}"
+    );
+}
+
+#[test]
 fn doctor_reports_a_corrupt_config_or_state_with_its_file() {
     for (file, check) in [("config.toml", "store"), ("state.toml", "state")] {
         let home = tempfile::tempdir().unwrap();
@@ -270,6 +299,26 @@ fn doctor_reports_a_corrupt_config_or_state_with_its_file() {
         assert!(
             found["message"].as_str().unwrap().contains(file),
             "{file}: {found:#}"
+        );
+        // The file is reported once, under its own check; the other store
+        // check does not repeat it.
+        let checks = report["data"]["checks"].as_array().unwrap();
+        let naming = checks
+            .iter()
+            .filter(|entry| {
+                entry["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains(&path.display().to_string()))
+            })
+            .count();
+        assert_eq!(naming, 1, "{file}: {report:#}");
+        assert_eq!(
+            checks
+                .iter()
+                .filter(|entry| entry["severity"] == "error")
+                .count(),
+            1,
+            "{file}: {report:#}"
         );
         // Mutating commands still stop at the schema gate.
         command(home.path())

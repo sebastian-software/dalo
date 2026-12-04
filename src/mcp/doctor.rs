@@ -266,16 +266,27 @@ fn store_checks(paths: &StorePaths, checks: &mut Vec<Check>) -> Loaded {
             inputs: None,
         };
     }
+    // Loading `config.toml` also reads `state.toml`, and `state.toml` is
+    // read against the targets of `config.toml`; each file's error is
+    // reported once, under its own check.
+    let valid_config = || {
+        Check::ok(
+            CheckId::Store,
+            format!(
+                "the store at {} is initialized; config.toml is valid (schema version {})",
+                paths.root.display(),
+                crate::mcp::config::SCHEMA_VERSION
+            ),
+        )
+    };
     let config = match paths.load_config() {
         Ok(config) => {
-            checks.push(Check::ok(
-                CheckId::Store,
-                format!(
-                    "the store at {} is initialized; config.toml is valid (schema version 1)",
-                    paths.root.display()
-                ),
-            ));
+            checks.push(valid_config());
             Some(config)
+        }
+        Err(error) if concerns(&error, &paths.state) => {
+            checks.push(valid_config());
+            None
         }
         Err(error) => {
             checks.push(Check::error(CheckId::Store, &error).hint(
@@ -296,9 +307,16 @@ fn store_checks(paths: &StorePaths, checks: &mut Vec<Check>) -> Loaded {
             ));
             Some(state)
         }
-        Err(error) => {
+        Err(error) if concerns(&error, &paths.state) => {
             checks.push(Check::error(CheckId::State, &error).hint(
                 "fix state.toml by hand (dalo mcp never rewrites a corrupt file); the checks that need the store are skipped",
+            ));
+            None
+        }
+        Err(_) => {
+            checks.push(Check::ok(
+                CheckId::State,
+                "state.toml is not checked, because config.toml cannot be read",
             ));
             None
         }
@@ -319,6 +337,19 @@ fn store_checks(paths: &StorePaths, checks: &mut Vec<Check>) -> Loaded {
         state,
         inputs,
     }
+}
+
+/// Whether `error` is about `file`: the file is corrupt, declares an
+/// unsupported schema, or cannot be read.
+fn concerns(error: &Error, file: &std::path::Path) -> bool {
+    matches!(
+        error,
+        Error::ConfigCorrupt { path, .. }
+            | Error::StateCorrupt { path, .. }
+            | Error::SchemaUnsupported { path, .. }
+            | Error::Io { path, .. }
+            if path == file
+    )
 }
 
 /// Whether dalo mcp has a reason to expect the harness: its file exists, or
