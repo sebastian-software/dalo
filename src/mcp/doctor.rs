@@ -436,19 +436,61 @@ fn or_ok(checks: &mut Vec<Check>, found: Vec<Check>, check: CheckId, message: &s
     }
 }
 
-/// The findings of the checks that build on the inventory, by kind.
-#[derive(Default)]
-struct Findings {
-    config: Vec<Check>,
-    drift: Vec<Check>,
-    location_changed: Vec<Check>,
-    pending: Vec<Check>,
-    shadowing: Vec<Check>,
-    name_length: Vec<Check>,
-}
+/// The checks that build on the loaded store, in report order, with the
+/// message of the `ok` check for a kind that found nothing. `true` marks
+/// the kinds found in the inventory, which are left out without one.
+const STORE_GROUPS: &[(CheckId, bool, &str)] = &[
+    (
+        CheckId::HarnessConfig,
+        true,
+        "every discovered harness file could be read",
+    ),
+    (
+        CheckId::Drift,
+        true,
+        "no managed entry was changed outside Dalo MCP",
+    ),
+    (
+        CheckId::LocationChanged,
+        true,
+        "every record is for the current harness files",
+    ),
+    (CheckId::Pending, true, "no write is pending"),
+    (
+        CheckId::RecurringVanish,
+        false,
+        "no managed entry vanished repeatedly",
+    ),
+    (
+        CheckId::Shadowing,
+        true,
+        "no managed entry is shadowed by a narrower scope",
+    ),
+    (
+        CheckId::StaticToken,
+        false,
+        "no definition uses a static token where OAuth is possible",
+    ),
+    (
+        CheckId::PendingApproval,
+        false,
+        "no selected server waits for approval",
+    ),
+    (
+        CheckId::InsecureHttp,
+        false,
+        "no selected definition opts into non-loopback cleartext HTTP",
+    ),
+    (
+        CheckId::NameLength,
+        true,
+        "every unmanaged entry name fits the name limit",
+    ),
+];
 
-fn inventory_findings(inventory: &Inventory, state: Option<&State>) -> Findings {
-    let mut found = Findings::default();
+/// The findings of the checks that build on the inventory.
+fn inventory_findings(inventory: &Inventory, state: Option<&State>) -> Vec<Check> {
+    let mut found = Vec::new();
     for harness in &inventory.harnesses {
         let name = harness.harness.as_str();
         for scope in &harness.scopes {
@@ -463,33 +505,33 @@ fn inventory_findings(inventory: &Inventory, state: Option<&State>) -> Findings 
                     check.severity = Severity::Warn;
                     check = check.hint("fix the file by hand; the harness may ignore or refuse it");
                 }
-                found.config.push(check);
+                found.push(check);
             }
             for entry in &scope.entries {
                 if scope.scope == adapter::DiscoveredScope::User {
                     let class = match entry.class {
-                        Class::Drifted => Some((&mut found.drift, Check::warn(
+                        Class::Drifted => Some(Check::warn(
                             CheckId::Drift,
                             format!("`{}` was changed outside Dalo MCP", entry.name),
                         )
                         .hint(format!(
                             "run `dalo mcp sync --take-over {}` to accept the change, or `dalo mcp unmanage {} --harness {name}` to keep it unmanaged",
                             entry.name, entry.name
-                        )))),
-                        Class::LocationChanged => Some((&mut found.location_changed, Check::warn(
+                        ))),
+                        Class::LocationChanged => Some(Check::warn(
                             CheckId::LocationChanged,
                             format!("`{}` is recorded for another {name} file", entry.name),
                         )
-                        .hint("run `dalo mcp sync --relocate` to manage it at the current location"))),
-                        Class::Pending => Some((&mut found.pending, Check::warn(
+                        .hint("run `dalo mcp sync --relocate` to manage it at the current location")),
+                        Class::Pending => Some(Check::warn(
                             CheckId::Pending,
                             format!("a write of `{}` was interrupted", entry.name),
                         )
-                        .hint("run `dalo mcp sync` to settle it"))),
+                        .hint("run `dalo mcp sync` to settle it")),
                         _ => None,
                     };
-                    if let Some((list, check)) = class {
-                        list.push(check.harness(harness.harness).server(&entry.name));
+                    if let Some(check) = class {
+                        found.push(check.harness(harness.harness).server(&entry.name));
                     }
                     let owned = !matches!(entry.class, Class::Unmanaged | Class::Local);
                     if owned {
@@ -523,16 +565,14 @@ fn inventory_findings(inventory: &Inventory, state: Option<&State>) -> Findings 
                                 )
                                 .hint("remove or rename the narrower entry if the managed one should apply there")
                             };
-                            found
-                                .shadowing
-                                .push(check.harness(harness.harness).server(&entry.name));
+                            found.push(check.harness(harness.harness).server(&entry.name));
                         }
                     }
                 }
                 if matches!(entry.class, Class::Unmanaged | Class::Local)
                     && entry.name.chars().count() > MAX_NAME_LEN
                 {
-                    found.name_length.push(
+                    found.push(
                         Check::warn(
                             CheckId::NameLength,
                             format!(
@@ -759,76 +799,25 @@ pub fn build(
         None
     };
     if store_ok {
+        let state = loaded.state.as_ref();
+        // Every finding on the loaded store; the kinds of the inventory are
+        // left out without one, the others need the loaded store only.
         let mut found = inventory
             .as_ref()
-            .map(|inventory| inventory_findings(inventory, loaded.state.as_ref()));
-        let mut take = |pick: fn(&mut Findings) -> &mut Vec<Check>| {
-            found.as_mut().map(|found| std::mem::take(pick(found)))
-        };
-        let state = loaded.state.as_ref();
-        let resolution = resolution.as_ref();
-        // The checks of the inventory are `None` without one; the others
-        // need the loaded store only.
-        let groups = [
-            (
-                CheckId::HarnessConfig,
-                take(|found| &mut found.config),
-                "every discovered harness file could be read",
-            ),
-            (
-                CheckId::Drift,
-                take(|found| &mut found.drift),
-                "no managed entry was changed outside Dalo MCP",
-            ),
-            (
-                CheckId::LocationChanged,
-                take(|found| &mut found.location_changed),
-                "every record is for the current harness files",
-            ),
-            (
-                CheckId::Pending,
-                take(|found| &mut found.pending),
-                "no write is pending",
-            ),
-            (
-                CheckId::RecurringVanish,
-                Some(state.map(vanish_checks).unwrap_or_default()),
-                "no managed entry vanished repeatedly",
-            ),
-            (
-                CheckId::Shadowing,
-                take(|found| &mut found.shadowing),
-                "no managed entry is shadowed by a narrower scope",
-            ),
-            (
-                CheckId::StaticToken,
-                Some(resolution.map(static_token_checks).unwrap_or_default()),
-                "no definition uses a static token where OAuth is possible",
-            ),
-            (
-                CheckId::PendingApproval,
-                Some(resolution.map(sources::pending_checks).unwrap_or_default()),
-                "no selected server waits for approval",
-            ),
-            (
-                CheckId::InsecureHttp,
-                Some(
-                    resolution
-                        .map(sources::insecure_http_checks)
-                        .unwrap_or_default(),
-                ),
-                "no selected definition opts into non-loopback cleartext HTTP",
-            ),
-            (
-                CheckId::NameLength,
-                take(|found| &mut found.name_length),
-                "every unmanaged entry name fits the name limit",
-            ),
-        ];
-        for (id, found, message) in groups {
-            if let Some(found) = found {
-                or_ok(&mut checks, found, id, message);
+            .map(|inventory| inventory_findings(inventory, state))
+            .unwrap_or_default();
+        found.extend(state.map(vanish_checks).unwrap_or_default());
+        if let Some(resolution) = &resolution {
+            found.extend(static_token_checks(resolution));
+            found.extend(sources::pending_checks(resolution));
+            found.extend(sources::insecure_http_checks(resolution));
+        }
+        for (id, of_inventory, message) in STORE_GROUPS {
+            if *of_inventory && inventory.is_none() {
+                continue;
             }
+            let group = found.iter().filter(|check| check.check == *id).cloned();
+            or_ok(&mut checks, group.collect(), *id, message);
         }
         if paths.accepts(Harness::Claude)
             && let Some(found) = state.and_then(|state| permission_rule_checks(state, env))
