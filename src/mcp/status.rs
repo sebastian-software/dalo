@@ -588,7 +588,7 @@ pub fn build(
     warnings: &mut Vec<String>,
 ) -> Result<Status> {
     let store = StoreView::load(paths, warnings)?;
-    let resolution = load_resolution(paths, &store.config, &store.inputs);
+    let resolution = load_resolution(paths, &store.config, &store.approvals);
     Ok(build_from(
         paths,
         env,

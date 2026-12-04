@@ -712,7 +712,7 @@ fn resolve_with(
         server: server.name.clone(),
         harnesses: HarnessSet::Only(server.harnesses.clone()),
     });
-    let resolution = resolve_snapshots(&mut snapshots, config, &selections, &context.inputs);
+    let resolution = resolve_snapshots(&mut snapshots, config, &selections, &context.approvals);
     let wins = resolution.servers.iter().any(|resolved| {
         resolved.name == server.name
             && resolved.status == Status::Resolved

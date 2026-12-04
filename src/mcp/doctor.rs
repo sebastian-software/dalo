@@ -26,6 +26,7 @@ mod sources;
 mod version;
 
 use crate::mcp::adapter::{self, Adapter, LoginState, Scope};
+use crate::mcp::approval::Approvals;
 use crate::mcp::config::{Config, Harness};
 use crate::mcp::definition::{Auth, MAX_NAME_LEN, Transport};
 use crate::mcp::error::{Error, Result};
@@ -34,7 +35,7 @@ use crate::mcp::inventory::{self, Class, Inventory, InventoryOptions};
 use crate::mcp::output::Report;
 use crate::mcp::process::ProcessRunner;
 use crate::mcp::resolver::{Resolution, Status};
-use crate::mcp::source::{ReadInputs, load_resolution};
+use crate::mcp::source::load_resolution;
 use crate::mcp::state::{self, OriginScope, State};
 use crate::mcp::status::{AUTH_WARNING, login_states};
 use crate::mcp::store::{Environment, StorePaths};
@@ -251,7 +252,7 @@ struct Loaded {
     state: Option<State>,
     /// `approvals.toml`; `None` when it is corrupt or the store is not
     /// initialized.
-    inputs: Option<ReadInputs>,
+    approvals: Option<Approvals>,
 }
 
 fn store_checks(paths: &StorePaths, checks: &mut Vec<Check>) -> Loaded {
@@ -263,7 +264,7 @@ fn store_checks(paths: &StorePaths, checks: &mut Vec<Check>) -> Loaded {
         return Loaded {
             config: None,
             state: None,
-            inputs: None,
+            approvals: None,
         };
     }
     // Loading `config.toml` also reads `state.toml`, and `state.toml` is
@@ -331,11 +332,11 @@ fn store_checks(paths: &StorePaths, checks: &mut Vec<Check>) -> Loaded {
         Err(error) => Check::error(CheckId::HashKey, &error)
             .hint("remove .hash-key and run `dalo mcp init` to create a new one"),
     });
-    let inputs = sources::file_checks(paths, config.as_ref(), checks);
+    let approvals = sources::file_checks(paths, config.as_ref(), checks);
     Loaded {
         config,
         state,
-        inputs,
+        approvals,
     }
 }
 
@@ -734,11 +735,11 @@ pub fn build(
         checks.push(sources::git_check(config, env));
     }
     let store_ok = !paths.is_initialized()
-        || (loaded.config.is_some() && loaded.state.is_some() && loaded.inputs.is_some());
+        || (loaded.config.is_some() && loaded.state.is_some() && loaded.approvals.is_some());
     // The one shared resolution of the store; `None` when it cannot be
     // read (then `store_ok` is false) or is not initialized.
-    let resolution = match (&loaded.config, &loaded.inputs) {
-        (Some(config), Some(inputs)) => Some(load_resolution(paths, config, inputs)),
+    let resolution = match (&loaded.config, &loaded.approvals) {
+        (Some(config), Some(approvals)) => Some(load_resolution(paths, config, approvals)),
         _ => None,
     };
     // The inventory reports its own key warnings; the `hash-key` check

@@ -41,11 +41,11 @@ use std::str::FromStr;
 use serde::Serialize;
 
 use crate::mcp::adapter::{VarLookup, repository_root};
+use crate::mcp::approval::{self, Approvals};
 use crate::mcp::config::Harness;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey::{self, HashKey};
 use crate::mcp::output::Report;
-use crate::mcp::source::ReadInputs;
 use crate::mcp::store::{Environment, StoreLock, StorePaths};
 
 pub use candidate::ServerPlan;
@@ -325,7 +325,7 @@ pub(crate) struct Context<'a> {
     pub(crate) repository: PathBuf,
     pub(crate) key: Option<HashKey>,
     /// `approvals.toml`, for the shared resolution.
-    pub(crate) inputs: ReadInputs,
+    pub(crate) approvals: Approvals,
 }
 
 impl Context<'_> {
@@ -385,7 +385,7 @@ pub fn adopt(
             }
         },
     };
-    let inputs = ReadInputs::load(paths)?;
+    let approvals = approval::load(paths)?;
     let cwd = env.cwd.clone().ok_or(Error::CurrentDirUnavailable)?;
     let context = Context {
         paths,
@@ -393,7 +393,7 @@ pub fn adopt(
         options,
         repository: repository_root(&cwd),
         key,
-        inputs,
+        approvals,
     };
     // Every harness is read once, fresh (under the lock for an apply).
     let reads: BTreeMap<Harness, Vec<crate::mcp::adapter::ScopeRead>> = options

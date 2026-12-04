@@ -176,6 +176,27 @@ struct ServerRules {
     other_rules: usize,
 }
 
+impl ServerRules {
+    /// The plan for `settings`, before the entry step and without
+    /// conflicts.
+    fn new(
+        settings: PathBuf,
+        at: Option<PathBuf>,
+        rules: Vec<PlannedRule>,
+        stop: Option<Stop>,
+    ) -> Self {
+        ServerRules {
+            settings,
+            at,
+            rules,
+            stop,
+            after_entry: false,
+            conflicts: Vec::new(),
+            other_rules: 0,
+        }
+    }
+}
+
 /// What [`RuleSync::entry`] reports for one entry.
 #[derive(Default)]
 pub(super) struct EntryRules {
@@ -536,18 +557,15 @@ impl RuleSync {
                 // The current file is refused or unreadable: it is named,
                 // also for rules recorded at another path (an unknown
                 // location has no file; the recorded path is named then).
-                (Some((stop, outcome)), _, _) => ServerRules {
-                    settings: current
+                (Some((stop, outcome)), _, _) => ServerRules::new(
+                    current
                         .clone()
                         .or_else(|| paths.first().cloned())
                         .unwrap_or_default(),
-                    at: None,
-                    rules: unreadable(&owned_rules(state, name), desired, outcome),
-                    stop: Some(stop),
-                    after_entry: false,
-                    conflicts: Vec::new(),
-                    other_rules: 0,
-                },
+                    None,
+                    unreadable(&owned_rules(state, name), desired, outcome),
+                    Some(stop),
+                ),
                 // Recorded for another settings file: frozen; a lost owned
                 // `deny` / `ask` is re-added there.
                 (None, _, Some(settings)) => {
@@ -576,30 +594,20 @@ impl RuleSync {
                     };
                     match read {
                         Some(read) => plan_recorded(state, &settings, read, &input),
-                        None => ServerRules {
-                            rules: unreadable(
-                                &owned_rules(state, name),
-                                desired,
-                                RuleOutcome::Frozen,
-                            ),
+                        None => ServerRules::new(
                             settings,
-                            at: None,
-                            stop: None,
-                            after_entry: false,
-                            conflicts: Vec::new(),
-                            other_rules: 0,
-                        },
+                            None,
+                            unreadable(&owned_rules(state, name), desired, RuleOutcome::Frozen),
+                            None,
+                        ),
                     }
                 }
                 (None, Some(current), None) => {
                     // Still pending at the current file: its read failed
                     // when settling, so nothing is written.
-                    let pending = state.rules.iter().any(|(key, record)| {
-                        key.server() == name && !matches!(record.state, RuleState::Owned)
-                    });
                     let owned = owned_rules(state, name);
                     let rules = match &self.settings.read {
-                        Ok(presence) if !pending => {
+                        Ok(presence) if !has_pending(state, name) => {
                             let count = |array: RuleArray, rule: &str| presence.count(array, rule);
                             rules::plan_rules(&RuleInput {
                                 desired,
@@ -611,15 +619,7 @@ impl RuleSync {
                         }
                         _ => unreadable(&owned, desired, RuleOutcome::Frozen),
                     };
-                    ServerRules {
-                        settings: current.clone(),
-                        at: None,
-                        rules,
-                        stop: None,
-                        after_entry: false,
-                        conflicts: Vec::new(),
-                        other_rules: 0,
-                    }
+                    ServerRules::new(current.clone(), None, rules, None)
                 }
                 // A readable file always has a location.
                 (None, None, None) => continue,
@@ -1233,6 +1233,15 @@ fn owned_rules(state: &State, server: &str) -> BTreeSet<(RuleArray, String)> {
         .collect()
 }
 
+/// Whether a rule record of `server` is still pending (not settled as
+/// owned).
+fn has_pending(state: &State, server: &str) -> bool {
+    state
+        .rules
+        .iter()
+        .any(|(key, record)| key.server() == server && !matches!(record.state, RuleState::Owned))
+}
+
 /// What [`plan_recorded`] needs of one server.
 struct Recorded<'a> {
     name: &'a str,
@@ -1254,15 +1263,14 @@ fn plan_recorded(
     input: &Recorded<'_>,
 ) -> ServerRules {
     let owned = owned_rules(state, input.name);
-    let pending = state.rules.iter().any(|(key, record)| {
-        key.server() == input.name && !matches!(record.state, RuleState::Owned)
-    });
     let (rules, stop) = match &read.read {
         Err(error) => {
             let (stop, outcome) = stop_of(error);
             (unreadable(&owned, input.desired, outcome), Some(stop))
         }
-        Ok(_) if pending => (unreadable(&owned, input.desired, RuleOutcome::Frozen), None),
+        Ok(_) if has_pending(state, input.name) => {
+            (unreadable(&owned, input.desired, RuleOutcome::Frozen), None)
+        }
         Ok(presence) => {
             let count = |array: RuleArray, rule: &str| presence.count(array, rule);
             let rules = rules::plan_rules(&RuleInput {
@@ -1275,15 +1283,12 @@ fn plan_recorded(
             (rules, None)
         }
     };
-    ServerRules {
-        settings: settings.to_path_buf(),
-        at: Some(settings.to_path_buf()),
+    ServerRules::new(
+        settings.to_path_buf(),
+        Some(settings.to_path_buf()),
         rules,
         stop,
-        after_entry: false,
-        conflicts: Vec::new(),
-        other_rules: 0,
-    }
+    )
 }
 
 /// The rules of a server whose settings file cannot be read: every owned

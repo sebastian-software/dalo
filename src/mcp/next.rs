@@ -843,7 +843,7 @@ pub fn next(
         &mut snapshots,
         &store.config,
         &store.config.selections,
-        &store.inputs,
+        &store.approvals,
     );
     let status = build_from(
         paths,

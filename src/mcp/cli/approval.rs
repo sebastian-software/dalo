@@ -41,7 +41,7 @@ use crate::mcp::output::{Report, Ui};
 use crate::mcp::redact::{ToolPolicyView, approval_view};
 use crate::mcp::resolver::{FileEntry, FileProblem, GateVerdict, SourceSnapshot};
 use crate::mcp::source::history;
-use crate::mcp::source::{ReadInputs, load_snapshots, offered_names, prepare_snapshots};
+use crate::mcp::source::{load_snapshots, offered_names, prepare_snapshots};
 use crate::mcp::state;
 use crate::mcp::store::{Environment, StoreLock, StorePaths};
 use crate::mcp::suggest::suggest;
@@ -53,20 +53,20 @@ use super::{mutate, prefix};
 struct Loaded {
     paths: StorePaths,
     config: Config,
-    inputs: ReadInputs,
+    approvals: Approvals,
     snapshots: Vec<SourceSnapshot>,
 }
 
 impl Loaded {
     fn read(paths: &StorePaths) -> Result<Self> {
         let config = paths.load_config()?;
-        let inputs = ReadInputs::load(paths)?;
+        let approvals = approval::load(paths)?;
         let mut snapshots = load_snapshots(paths, &config);
-        prepare_snapshots(&mut snapshots, &config, &inputs);
+        prepare_snapshots(&mut snapshots, &config, &approvals);
         Ok(Self {
             paths: paths.clone(),
             config,
-            inputs,
+            approvals,
             snapshots,
         })
     }
@@ -232,7 +232,7 @@ fn find_target<'a>(
         Some(id) => {
             if id != LOCAL_SOURCE_ID && loaded.config.source(id).is_none() {
                 let key = ApprovalKey::new(id, server);
-                if !require_file && loaded.inputs.approvals.has_entry(&key) {
+                if !require_file && loaded.approvals.has_entry(&key) {
                     return Ok(Target {
                         key,
                         url: None,
@@ -538,20 +538,20 @@ pub(super) fn approve(
             value: "definition_hash",
         });
     }
-    let blocked = blocked_reason(&target, &loaded.inputs.approvals);
+    let blocked = blocked_reason(&target, &loaded.approvals);
     if blocked.is_none() {
         check_expect(server, expect, hash.as_deref())?;
     }
     let mut newly = !hash
         .as_deref()
-        .is_some_and(|hash| loaded.inputs.approvals.is_approved(&target.key, hash));
+        .is_some_and(|hash| loaded.approvals.is_approved(&target.key, hash));
     let mut dropped = Vec::new();
     let mut allows = Vec::new();
     if let (None, true, Some(hash)) = (blocked, dry_run, hash.as_deref()) {
         (dropped, allows) = preview_drops(
             paths,
             env,
-            &loaded.inputs.approvals,
+            &loaded.approvals,
             &target.key,
             hash,
             &definition_policy(target.definition()),
@@ -563,20 +563,19 @@ pub(super) fn approve(
         let current = find_target(&locked, server, source, "approval", true)?;
         let current_hash = current.definition_hash();
         check_expect(server, expect, current_hash.as_deref())?;
-        if current.key != target.key || blocked_reason(&current, &locked.inputs.approvals).is_some()
-        {
+        if current.key != target.key || blocked_reason(&current, &locked.approvals).is_some() {
             return Err(Error::ApprovalChanged {
                 server: server.to_owned(),
             });
         }
-        let mut approvals = locked.inputs.approvals.clone();
+        let mut approvals = locked.approvals.clone();
         let hash = current_hash.unwrap_or_default();
         let approved = definition_policy(current.definition());
         let earlier = earlier_policies(paths, env, &approvals, &current.key, &hash);
         allows = new_allows(&approvals, &current.key, &hash, &approved, &earlier);
         (newly, dropped) = approvals.approve_guarded(&current.key, &hash, &approved, &earlier);
         // Also when only a revoked marker was cleared.
-        if approvals != locked.inputs.approvals {
+        if approvals != locked.approvals {
             save(paths, ui, &lock, &approvals)?;
         }
     }
@@ -671,7 +670,7 @@ pub(super) fn accept_risk(
         });
     }
     check_expect(server, expect, Some(&hash))?;
-    let mut approvals = loaded.inputs.approvals.clone();
+    let mut approvals = loaded.approvals.clone();
     if !dry_run {
         let lock = lock(paths, ui)?;
         let locked = Loaded::read(paths)?;
@@ -684,7 +683,7 @@ pub(super) fn accept_risk(
                 server: server.to_owned(),
             });
         }
-        approvals = locked.inputs.approvals.clone();
+        approvals = locked.approvals.clone();
         approvals.accept_risk(
             &current.key,
             AcceptedRisk {
@@ -731,7 +730,7 @@ pub(super) fn revoke(
     check_names(Some(server), source)?;
     let loaded = Loaded::read(paths)?;
     let target = find_target(&loaded, server, source, "approval", false)?;
-    let mut had_approval = loaded.inputs.approvals.approval(&target.key).is_some();
+    let mut had_approval = loaded.approvals.approval(&target.key).is_some();
     if !dry_run {
         let lock = lock(paths, ui)?;
         let locked = Loaded::read(paths)?;
@@ -741,9 +740,9 @@ pub(super) fn revoke(
                 server: server.to_owned(),
             });
         }
-        let mut approvals = locked.inputs.approvals.clone();
+        let mut approvals = locked.approvals.clone();
         had_approval = approvals.revoke(&current.key);
-        if approvals != locked.inputs.approvals {
+        if approvals != locked.approvals {
             save(paths, ui, &lock, &approvals)?;
         }
     }
@@ -789,7 +788,7 @@ pub(super) fn select_all_from(
                 suggestions: suggest(id, ids.chain([LOCAL_SOURCE_ID])),
             });
         }
-        ReadInputs::load(paths)?;
+        approval::load(paths)?;
         let mut offered: Vec<String> = load_snapshots(paths, config)
             .iter()
             .find(|snapshot| snapshot.id == id)

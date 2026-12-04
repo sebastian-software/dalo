@@ -13,8 +13,9 @@ use crate::mcp::config::{Config, Harness, HarnessSet, Selection};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey;
 use crate::mcp::output::Report;
+use crate::mcp::state::release::Release;
 use crate::mcp::state::{self, RecordKey, State};
-use crate::mcp::store::{StoreLock, StorePaths};
+use crate::mcp::store::{StoreLock, StorePaths, StoreWarning};
 use crate::mcp::suggest::suggest;
 
 /// How dropping harnesses changed a server's selection.
@@ -171,7 +172,17 @@ pub fn unmanage_with(
     warnings: &mut Vec<String>,
     hooks: &UnmanageHooks<'_>,
 ) -> Result<Report> {
-    let boundary = |step| hooks.before_save.map_or(Ok(()), |hook| hook(step));
+    // One guarded save: the boundary seam, then `save`; either failure is
+    // the incomplete release `phase`.
+    let guarded =
+        |step, intent: &Release, phase, save: &dyn Fn() -> Result<Option<StoreWarning>>| {
+            hooks
+                .before_save
+                .map_or(Ok(()), |hook| hook(step))
+                .and_then(|()| save())
+                .map(|warning| warning.map(|w| w.to_string()))
+                .map_err(|_| super::release::error(paths, intent, phase))
+        };
     paths.require_initialized()?;
     let normalized_harnesses: BTreeSet<Harness> =
         if paths.target.is_none() && !paths.release_targets.is_empty() {
@@ -278,32 +289,20 @@ pub fn unmanage_with(
                     state.releases.push(intent.clone());
                 }
             }
-            warnings.extend(
-                boundary(ReleaseBoundary::State)
-                    .and_then(|()| state::save(paths, lock, &state))
-                    .map_err(|_| {
-                        super::release::error(
-                            paths,
-                            &intent,
-                            "initial state save failed (ownership unchanged)",
-                        )
-                    })?
-                    .map(|w| w.to_string()),
-            );
+            warnings.extend(guarded(
+                ReleaseBoundary::State,
+                &intent,
+                "initial state save failed (ownership unchanged)",
+                &|| state::save(paths, lock, &state),
+            )?);
         }
         if change.changed {
-            warnings.extend(
-                boundary(ReleaseBoundary::Config)
-                    .and_then(|()| paths.save_config(lock, &config))
-                    .map_err(|_| {
-                        super::release::error(
-                            paths,
-                            &intent,
-                            "config save failed (ownership released)",
-                        )
-                    })?
-                    .map(|w| w.to_string()),
-            );
+            warnings.extend(guarded(
+                ReleaseBoundary::Config,
+                &intent,
+                "config save failed (ownership released)",
+                &|| paths.save_config(lock, &config),
+            )?);
         }
         if journal {
             intent.steps[index].completed = true;
@@ -317,18 +316,12 @@ pub fn unmanage_with(
             } else {
                 state.releases[position] = intent.clone();
             }
-            warnings.extend(
-                boundary(ReleaseBoundary::Cleanup)
-                    .and_then(|()| state::save(paths, lock, &state))
-                    .map_err(|_| {
-                        super::release::error(
-                            paths,
-                            &intent,
-                            "cleanup save failed (config persisted)",
-                        )
-                    })?
-                    .map(|w| w.to_string()),
-            );
+            warnings.extend(guarded(
+                ReleaseBoundary::Cleanup,
+                &intent,
+                "cleanup save failed (config persisted)",
+                &|| state::save(paths, lock, &state),
+            )?);
         }
     }
     let SelectionChange {

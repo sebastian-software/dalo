@@ -58,11 +58,11 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::mcp::adapter::{self, Adapter, ApplyMode, Scope};
+use crate::mcp::approval;
 use crate::mcp::config::Harness;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey;
 use crate::mcp::output::Report;
-use crate::mcp::source::ReadInputs;
 use crate::mcp::state::{self, Record, RecordKey, ReplacedField, State};
 use crate::mcp::store::{Environment, StoreLock, StorePaths};
 use crate::mcp::sync::{
@@ -828,7 +828,7 @@ pub fn uninstall(
     paths.load_config()?;
     // The scoped `sync` of the removals reads these; a corrupt one must
     // stop the command before the releases are written.
-    ReadInputs::load(paths)?;
+    approval::load(paths)?;
     if let Some(lock) = &lock {
         warnings.extend(hashkey::ensure_under_lock(paths, lock)?.map(|w| w.to_string()));
     }

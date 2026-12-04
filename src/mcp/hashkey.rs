@@ -44,6 +44,13 @@ impl fmt::Debug for HashKey {
 }
 
 impl HashKey {
+    /// An HMAC-SHA-256 under this key.
+    fn mac(&self) -> Hmac<Sha256> {
+        // HMAC accepts keys of any length, so this cannot fail.
+        <Hmac<Sha256> as KeyInit>::new_from_slice(&self.0)
+            .unwrap_or_else(|_| unreachable!("HMAC takes keys of any length"))
+    }
+
     /// Domain-separate named-target adoption evidence from other profiles and
     /// from earlier roots of the same target. Compatibility hashes stay stable.
     fn for_target(self, paths: &StorePaths) -> Result<Self> {
@@ -63,8 +70,7 @@ impl HashKey {
             root.display(),
             resolved.display()
         );
-        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&self.0)
-            .unwrap_or_else(|_| unreachable!("HMAC takes keys of any length"));
+        let mut mac = self.mac();
         mac.update(context.as_bytes());
         Ok(Self(mac.finalize().into_bytes().into()))
     }
@@ -85,9 +91,7 @@ impl HashKey {
     /// key over [`DISPLAY_HASH_TAG`], a newline and the entry hash, as 64
     /// lowercase hex characters.
     pub fn display_hash(&self, entry_hash: &str) -> String {
-        // HMAC accepts keys of any length, so this cannot fail.
-        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&self.0)
-            .unwrap_or_else(|_| unreachable!("HMAC takes keys of any length"));
+        let mut mac = self.mac();
         mac.update(DISPLAY_HASH_TAG.as_bytes());
         mac.update(b"\n");
         mac.update(entry_hash.as_bytes());
@@ -101,8 +105,7 @@ impl HashKey {
         file: &std::path::Path,
     ) -> Result<String> {
         let file = crate::mcp::target::identity(file)?;
-        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&self.0)
-            .unwrap_or_else(|_| unreachable!("HMAC takes keys of any length"));
+        let mut mac = self.mac();
         for field in [
             b"dalo-mcp-adoption-origin-v1".as_slice(),
             origin.as_bytes(),

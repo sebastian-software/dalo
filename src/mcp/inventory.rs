@@ -38,12 +38,13 @@ use crate::mcp::adapter::{
     self, Adapter, Approval, DiscoveredScope, ImportGap, Imported, Normalization, Scope, ScopeRead,
     Trust, repository_root,
 };
+use crate::mcp::approval::{self, Approvals};
 use crate::mcp::config::{Config, Harness};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey::{self, HashKey};
 use crate::mcp::output::Report;
 use crate::mcp::redact::{EntryView, entry_view};
-use crate::mcp::source::{ReadInputs, load_resolution};
+use crate::mcp::source::load_resolution;
 use crate::mcp::state::{self, Record, RecordState, State};
 use crate::mcp::store::{Environment, StorePaths};
 use crate::mcp::sync::{Desired, Operation, PlanInput, PlanStatus, desired_for, plan_harness};
@@ -301,7 +302,7 @@ pub(crate) struct StoreView {
     /// The display-hash key, if the store has one.
     pub(crate) key: Option<HashKey>,
     /// `approvals.toml`, for the shared resolution.
-    pub(crate) inputs: ReadInputs,
+    pub(crate) approvals: Approvals,
 }
 
 impl StoreView {
@@ -314,12 +315,12 @@ impl StoreView {
                 config: Config::default(),
                 state: State::default(),
                 key: None,
-                inputs: ReadInputs::default(),
+                approvals: Approvals::default(),
             });
         }
         let config = paths.load_config()?;
         let state = state::load(paths)?;
-        let inputs = ReadInputs::load(paths)?;
+        let approvals = approval::load(paths)?;
         let key = match hashkey::load(paths) {
             Ok(key) => key,
             Err(error) => {
@@ -332,7 +333,7 @@ impl StoreView {
             config,
             state,
             key,
-            inputs,
+            approvals,
         })
     }
 
@@ -627,7 +628,7 @@ pub fn build(
     let cwd = env.cwd.clone().ok_or(Error::CurrentDirUnavailable)?;
     let repository = repository_root(&cwd);
     let store = StoreView::load(paths, warnings)?;
-    let resolution = load_resolution(paths, &store.config, &store.inputs);
+    let resolution = load_resolution(paths, &store.config, &store.approvals);
     let mut notices = Vec::new();
     if !store.initialized {
         notices.push(format!(

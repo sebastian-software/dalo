@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{MAX_DEFINITION_BYTES, MAX_ENTRIES, SourceSpec};
+use crate::mcp::approval;
 use crate::mcp::config::{Config, SourceEntry, SourceOrigin};
 use crate::mcp::definition::{OverrideSites, is_valid_name, parse_definition_with_sites};
 use crate::mcp::error::{Error, Result};
@@ -432,7 +433,7 @@ fn publish_head(
     super::prepare_snapshots(
         std::slice::from_mut(&mut snapshot),
         config,
-        &super::ReadInputs::load(paths)?,
+        &approval::load(paths)?,
     );
     if write {
         write_record(paths, spec, r, &commit, &snapshot)?;
@@ -486,7 +487,7 @@ pub fn publish(
     super::prepare_snapshots(
         std::slice::from_mut(&mut snapshot),
         config,
-        &super::ReadInputs::load(paths)?,
+        &approval::load(paths)?,
     );
     write_record(paths, spec, r, scanned, &snapshot)
 }

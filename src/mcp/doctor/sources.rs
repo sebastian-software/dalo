@@ -3,11 +3,11 @@
 //! doctor check they run nothing: `git` is only looked up on `PATH`, and the
 //! approval state comes from the shared resolution.
 
-use crate::mcp::approval::{self, OrphanKind};
+use crate::mcp::approval::{self, Approvals, OrphanKind};
 use crate::mcp::config::{Config, SourceKind};
 use crate::mcp::git::Git;
 use crate::mcp::resolver::{HoldReason, Resolution, Status, orphan_message};
-use crate::mcp::source::{ReadInputs, orphaned_approvals};
+use crate::mcp::source::orphaned_approvals;
 use crate::mcp::store::{Environment, StorePaths};
 
 use super::{Check, CheckId};
@@ -34,8 +34,8 @@ pub(super) fn file_checks(
     paths: &StorePaths,
     config: Option<&Config>,
     checks: &mut Vec<Check>,
-) -> Option<ReadInputs> {
-    let approvals = match approval::load(paths) {
+) -> Option<Approvals> {
+    match approval::load(paths) {
         Ok(approvals) => {
             let orphaned = config
                 .map(|config| orphaned_approvals(config, &approvals))
@@ -77,10 +77,7 @@ pub(super) fn file_checks(
             ));
             None
         }
-    };
-    Some(ReadInputs {
-        approvals: approvals?,
-    })
+    }
 }
 
 /// The `git` check: `warn` when an inherited Dalo source is registered and

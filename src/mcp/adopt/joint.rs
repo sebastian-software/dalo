@@ -6,10 +6,10 @@ use super::{
     AdoptOptions, Adoption, Context, EntryRef, Expect, apply, candidate, plan_error, render,
 };
 use crate::mcp::adapter::repository_root;
+use crate::mcp::approval;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey;
 use crate::mcp::output::Report;
-use crate::mcp::source::ReadInputs;
 use crate::mcp::store::{Environment, StoreLock, StorePaths};
 use crate::mcp::target::{Registry, Target};
 
@@ -78,7 +78,7 @@ pub(crate) fn adopt_targets(
         }
     }
     let repository = repository_root(env.cwd.as_ref().ok_or(Error::CurrentDirUnavailable)?);
-    let inputs = ReadInputs::load(paths)?;
+    let approvals = approval::load(paths)?;
     let scoped_paths: Vec<_> = bindings
         .iter()
         .map(|binding| {
@@ -110,7 +110,7 @@ pub(crate) fn adopt_targets(
                 options,
                 repository: repository.clone(),
                 key: hashkey::load(paths)?,
-                inputs: inputs.clone(),
+                approvals: approvals.clone(),
             })
         })
         .collect::<Result<_>>()?;
@@ -120,7 +120,7 @@ pub(crate) fn adopt_targets(
         options,
         repository,
         key: hashkey::load(paths)?,
-        inputs,
+        approvals,
     };
     let mut reads = Vec::new();
     let mut configs = Vec::new();

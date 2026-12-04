@@ -5,31 +5,14 @@
 use crate::mcp::adapter;
 use std::collections::BTreeSet;
 
-use crate::mcp::approval::{self, ApprovalKey, Approvals, Orphan};
+use crate::mcp::approval::{ApprovalKey, Approvals, Orphan};
 use crate::mcp::audit::audit;
 use crate::mcp::config::{Config, Selection, SourceEntry};
-use crate::mcp::error::Result;
 use crate::mcp::resolver::{Problem, Resolution, SourceSnapshot, resolve_with_detached};
 use crate::mcp::store::StorePaths;
 use crate::mcp::validate::validate;
 
 use super::{scan, source_specs};
-
-/// The store files that read-time resolution needs besides `config.toml`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ReadInputs {
-    /// `approvals.toml`: the input of the approval and audit gate.
-    pub approvals: Approvals,
-}
-
-impl ReadInputs {
-    /// Loads `approvals.toml`; a missing file is empty.
-    pub fn load(paths: &StorePaths) -> Result<Self> {
-        Ok(Self {
-            approvals: approval::load(paths)?,
-        })
-    }
-}
 
 /// Scans local directories and inherited Dalo team checkouts. Only inherited
 /// checkouts require a live Git inspection.
@@ -38,23 +21,21 @@ pub fn load_snapshots(paths: &StorePaths, config: &Config) -> Vec<SourceSnapshot
 }
 
 /// Validates scanned snapshots against every adapter, applies the approval
-/// and audit gate and resolves `selections`. `adopt` calls this with a
+/// and audit gate (`approvals` is `approvals.toml`) and resolves
+/// `selections`. `adopt` calls this with a
 /// candidate injected into the snapshots and its own selections; every other
 /// caller uses [`load_resolution`].
 pub fn resolve_snapshots(
     snapshots: &mut [SourceSnapshot],
     config: &Config,
     selections: &[Selection],
-    inputs: &ReadInputs,
+    approvals: &Approvals,
 ) -> Resolution {
-    prepare_snapshots(snapshots, config, inputs);
-    let mut resolution = resolve_with_detached(
-        snapshots,
-        selections,
-        &detached_revoked(config, &inputs.approvals),
-    );
+    prepare_snapshots(snapshots, config, approvals);
+    let mut resolution =
+        resolve_with_detached(snapshots, selections, &detached_revoked(config, approvals));
     resolution.add_problems(
-        orphaned_approvals(config, &inputs.approvals)
+        orphaned_approvals(config, approvals)
             .iter()
             .map(Problem::orphaned_approval),
     );
@@ -93,9 +74,9 @@ pub fn orphaned_approvals(config: &Config, approvals: &Approvals) -> Vec<Orphan>
 /// Validates scanned snapshots against every adapter and applies the
 /// approval and audit gate, without resolving. The approval commands use
 /// this to find the definition they act on.
-pub fn prepare_snapshots(snapshots: &mut [SourceSnapshot], config: &Config, inputs: &ReadInputs) {
+pub fn prepare_snapshots(snapshots: &mut [SourceSnapshot], config: &Config, approvals: &Approvals) {
     validate(snapshots, adapter::registry());
-    apply_gate(snapshots, config, &inputs.approvals);
+    apply_gate(snapshots, config, approvals);
 }
 
 /// The approval and audit gate. Every valid definition is audited; a
@@ -132,7 +113,7 @@ fn apply_gate(snapshots: &mut [SourceSnapshot], config: &Config, approvals: &App
 }
 
 /// Scans, validates, gates and resolves the selections of `config`.
-pub fn load_resolution(paths: &StorePaths, config: &Config, inputs: &ReadInputs) -> Resolution {
+pub fn load_resolution(paths: &StorePaths, config: &Config, approvals: &Approvals) -> Resolution {
     let mut snapshots = load_snapshots(paths, config);
     let mut selections = config.selections.clone();
     if config.sources.iter().any(super::inherited::is_inherited)
@@ -158,5 +139,5 @@ pub fn load_resolution(paths: &StorePaths, config: &Config, inputs: &ReadInputs)
             }
         }
     }
-    resolve_snapshots(&mut snapshots, config, &selections, inputs)
+    resolve_snapshots(&mut snapshots, config, &selections, approvals)
 }

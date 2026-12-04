@@ -23,6 +23,7 @@ use crate::mcp::adapter::{
     self, Adapter, ApplyContext, ApplyMode, EntryOutcome, EntryResult, Gap, HarnessPlan,
     HarnessRead, Hooks, Intent, Journal, Scope, VarLookup, WriteOp,
 };
+use crate::mcp::approval;
 use crate::mcp::config::Harness;
 use crate::mcp::definition::Definition;
 use crate::mcp::error::{Error, Result};
@@ -30,7 +31,7 @@ use crate::mcp::hashkey::{self, HashKey};
 use crate::mcp::output::Report;
 use crate::mcp::process::ProcessRunner;
 use crate::mcp::resolver::{HoldReason, Resolution, Status};
-use crate::mcp::source::{ReadInputs, inherited, load_resolution, load_snapshots};
+use crate::mcp::source::{inherited, load_resolution, load_snapshots};
 use crate::mcp::state::{self, Hashes, Record, RecordKey, RecordState, Settled, State};
 use crate::mcp::store::{Environment, StoreLock, StorePaths};
 use crate::mcp::suggest::suggest;
@@ -1104,7 +1105,7 @@ fn run(
             });
         }
     }
-    let inputs = ReadInputs::load(paths)?;
+    let approvals = approval::load(paths)?;
     if lock.is_some() {
         let snapshots = crate::mcp::source::load_snapshots(paths, &config);
         // Every available inherited source is published at the commit its
@@ -1120,7 +1121,7 @@ fn run(
             }
         }
     }
-    let resolution = load_resolution(paths, &config, &inputs);
+    let resolution = load_resolution(paths, &config, &approvals);
     let baseline = Baseline::load(paths)?;
     let claude_in_scope = paths.accepts(Harness::Claude)
         && (options.harnesses.is_empty() || options.harnesses.contains(&Harness::Claude));

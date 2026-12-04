@@ -36,8 +36,8 @@ use crate::mcp::output::display;
 use crate::mcp::output::{Report, Ui};
 use crate::mcp::resolver::ServerResolution;
 use crate::mcp::source::{
-    ReadInputs, SourceSpec, SpecOrigin, is_available, load_resolution, load_snapshots,
-    offered_names, scan, source_specs,
+    SourceSpec, SpecOrigin, is_available, load_resolution, load_snapshots, offered_names, scan,
+    source_specs,
 };
 use crate::mcp::status::{StatusOptions, status};
 use crate::mcp::store::{self, Environment, StoreLock, StorePaths};
@@ -937,7 +937,7 @@ fn select(
     };
     let (replaced, names) = mutate(paths, ui, dry_run, |config| {
         crate::mcp::sync::release::guard(paths, &[server.to_owned()].into(), &BTreeSet::new())?;
-        ReadInputs::load(paths)?;
+        crate::mcp::approval::load(paths)?;
         let snapshots = load_snapshots(paths, config);
         let names: BTreeSet<String> = snapshots.iter().flat_map(offered_names).collect();
         selection.source = crate::mcp::source::inherited::choose(
@@ -1056,8 +1056,8 @@ fn server_json(server: &ServerResolution) -> Value {
 
 fn resolve_command(paths: &StorePaths) -> Result<Report> {
     let config = paths.load_config()?;
-    let inputs = ReadInputs::load(paths)?;
-    let resolution = load_resolution(paths, &config, &inputs);
+    let approvals = crate::mcp::approval::load(paths)?;
+    let resolution = load_resolution(paths, &config, &approvals);
     let servers: Vec<Value> = resolution.servers.iter().map(server_json).collect();
     let mut text = String::new();
     if servers.is_empty() {
