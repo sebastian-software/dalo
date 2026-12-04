@@ -1538,7 +1538,11 @@ file, the same file core Dalo locks while it changes sources. A command waits
 up to about four seconds, the retry window of core Dalo, for a running core
 command to finish, then fails with the retryable <code>store-locked</code> that names
 the lock file. A longer core <code>dalo sync</code> therefore makes <code>dalo mcp</code> commands
-fail until it has finished.</p>
+fail until it has finished. <code>dalo mcp assistant install</code> and <code>uninstall</code>
+write the Dalo store, so without <code>--dry-run</code> they take that lock
+exclusively, as core writers do, with the same retry window and the same
+<code>store-locked</code>. They refuse, dry runs included, when the MCP store is not
+the <code>mcp</code> directory of the Dalo store.</p>
 <p>An inherited source ID is derived from the parent store, the registration,
 its URL and its subpath, and that ID is what approvals bind to. Registering
 the repository again with another URL or subpath creates a new ID that

@@ -474,8 +474,10 @@ const MCP_FILES: &[(&str, &str)] = &[
 ];
 
 /// Install or update the `dalo-mcp` skill in the local source, with the same
-/// receipt and recovery rules as the assistant. A write needs the store
-/// lock, which `dalo mcp` holds for every writing command.
+/// receipt and recovery rules as the assistant. The caller holds the
+/// exclusive store lock of `paths` for a write: `dalo mcp assistant install`
+/// takes the core [`store::StoreLock`] before it calls this, not the shared
+/// lock other `dalo mcp` commands take. A dry run needs no lock.
 pub(crate) fn install_mcp(paths: &StorePaths, dry_run: bool) -> DaloResult<AssistantInstallReport> {
     store::read_config(paths)?;
     let version = env!("CARGO_PKG_VERSION");
@@ -484,8 +486,9 @@ pub(crate) fn install_mcp(paths: &StorePaths, dry_run: bool) -> DaloResult<Assis
 
 /// Remove the unmodified `dalo-mcp` skill from the local source and return
 /// its recorded version; `None` when it is absent. A modified or foreign
-/// slot is refused. The next `dalo sync` withdraws its links. A removal
-/// needs the store lock, like [`install_mcp`].
+/// slot is refused. The next `dalo sync` withdraws its links. The caller
+/// holds the exclusive store lock of `paths` for a removal, like
+/// [`install_mcp`]; a dry run needs no lock.
 pub(crate) fn uninstall_mcp(paths: &StorePaths, dry_run: bool) -> DaloResult<Option<String>> {
     store::read_config(paths)?;
     let skill_path = paths.local_skills_dir.join(MCP_SLOT);

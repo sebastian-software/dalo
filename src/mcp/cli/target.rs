@@ -370,7 +370,14 @@ pub(super) fn dispatch(
 ) -> Result<(Report, Option<Error>)> {
     let mut paths = StorePaths::new(env.store_root(cli.store.as_deref())?);
     paths.target_environment = Some(env.clone());
-    let _parent_lock = crate::mcp::source::inherited::parent_lock(&paths)?;
+    // `assistant install` and `uninstall` take the exclusive core lock of the
+    // parent store themselves; a shared handle of this process would conflict
+    // with it.
+    let _parent_lock = if super::assistant::takes_core_lock(&cli.command, cli.dry_run) {
+        None
+    } else {
+        crate::mcp::source::inherited::parent_lock(&paths)?
+    };
     // Unsupported persisted schemas must fail before even a store lock is
     // created. The
     // read-only doctor reports a broken config or state itself, with file and
