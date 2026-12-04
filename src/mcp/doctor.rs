@@ -289,6 +289,24 @@ fn store_checks(paths: &StorePaths, checks: &mut Vec<Check>) -> Loaded {
             checks.push(valid_config());
             None
         }
+        Err(Error::InheritedSourceUnavailable { id, reason, path }) => {
+            // The parent Dalo configuration, not the MCP `config.toml`:
+            // unreadable, or a team source registered in it is refused.
+            let dalo_config = path.clone().or_else(|| {
+                paths
+                    .parent_dalo_root()
+                    .map(|parent| crate::store::StorePaths::new(parent.to_owned()).config_file)
+            });
+            let file = dalo_config.map_or_else(
+                || "the Dalo configuration".to_owned(),
+                |file| format!("the Dalo configuration {}", file.display()),
+            );
+            let error = Error::InheritedSourceUnavailable { id, reason, path };
+            checks.push(Check::error(CheckId::Store, &error).hint(format!(
+                "fix {file} with core Dalo (`dalo doctor` shows the problem; dalo mcp never changes that file); the checks that need the store are skipped"
+            )));
+            None
+        }
         Err(error) => {
             checks.push(Check::error(CheckId::Store, &error).hint(
                 "fix config.toml by hand (dalo mcp never rewrites a corrupt file); the checks that need the store are skipped",
@@ -941,5 +959,44 @@ mod tests {
         assert_eq!(CheckId::RecurringVanish.as_str(), "recurring-vanish");
         assert_eq!(CheckId::HashKey.as_str(), "hash-key");
         assert!(Severity::Error > Severity::Warn && Severity::Warn > Severity::Ok);
+    }
+
+    /// An unreadable parent Dalo configuration is reported under the store
+    /// check with a hint that names that file and `dalo doctor`, not the MCP
+    /// `config.toml`.
+    #[test]
+    fn an_unreadable_parent_dalo_config_names_that_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().join(".dalo");
+        let paths = StorePaths::new(parent.join("mcp"));
+        std::fs::create_dir_all(&parent).unwrap();
+        crate::mcp::store::init(&paths, false).unwrap();
+        let dalo_config = parent.join("config.toml");
+        std::fs::write(&dalo_config, "sources = [\n").unwrap();
+        let env = Environment {
+            home: Some(temp.path().join("home").into_os_string()),
+            claude_config_dir: Some(temp.path().join("claude").into_os_string()),
+            codex_home: Some(temp.path().join("codex").into_os_string()),
+            path: Some(temp.path().join("empty-bin").into_os_string()),
+            cwd: None,
+        };
+        let mut warnings = Vec::new();
+        let doctor = build(&paths, &env, &DoctorOptions { auth: false }, &mut warnings).unwrap();
+        let store = doctor
+            .checks
+            .iter()
+            .find(|check| check.check == CheckId::Store)
+            .unwrap();
+        assert_eq!(store.severity, Severity::Error);
+        assert_eq!(store.code, Some("inherited-source-unavailable"));
+        let hint = store.hint.as_deref().unwrap();
+        assert!(
+            hint.starts_with(&format!(
+                "fix the Dalo configuration {} with core Dalo (`dalo doctor`",
+                dalo_config.display()
+            )),
+            "{hint}"
+        );
+        assert!(!hint.contains("fix config.toml by hand"), "{hint}");
     }
 }

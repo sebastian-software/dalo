@@ -56,7 +56,7 @@ pub(super) fn file_checks(
             for orphan in orphaned {
                 let hint = match orphan.kind {
                     OrphanKind::Approval => {
-                        "it applies to nothing; re-adding the source with the same URL makes it apply again, another URL never does; delete its entries from approvals.toml by hand to drop it"
+                        "it applies to nothing; re-adding the source with the same registration, URL and subpath makes it apply again, any other registration, URL or subpath never does; delete its entries from approvals.toml by hand to drop it"
                     }
                     OrphanKind::Revoked => {
                         "it still blocks the server from that source id (a revoke is never undone by re-adding the source), and while the id is not a registered inherited Dalo source it revokes the server when no source offers it; approve the server from the source to clear it, or delete the marker from approvals.toml by hand"
