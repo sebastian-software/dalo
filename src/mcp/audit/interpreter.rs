@@ -2,6 +2,8 @@
 //! `node -e`, `deno eval`, `cmd /c`, ...): like a shell's `-c` script, the
 //! code is opaque to the audit.
 
+use std::borrow::Cow;
+
 use super::scan::{OptionSpec, Scanned, option_spec, scan};
 use super::spec::{check_deno_modules, check_deno_specifier, is_data_url, is_deno_audited};
 use super::{AuditRule, Finding};
@@ -106,7 +108,8 @@ const BUN: OptionSpec = OptionSpec {
 // that `--preload` and `--require` run before the main module are checked
 // like it; Deno documents their value as "a list", without saying how it
 // is separated, so the check reads it whole and split at commas (fail
-// closed).
+// closed). `deno x` (and its `dx` alias) runs a package binary like `npx`:
+// its operand is a package, an npm one when it names no scheme.
 const DENO: OptionSpec = OptionSpec {
     value_letters: "cL",
     flag_letters: "qAPrRWNESI",
@@ -158,7 +161,7 @@ const DENO: OptionSpec = OptionSpec {
     long_flag_prefixes: &["--allow-", "--deny-", "--unstable-"],
     long_script: &["--eval"],
     script_subcommands: &["eval"],
-    subcommands: &["run", "serve", "repl"],
+    subcommands: &["run", "serve", "repl", "x"],
     check_value: check_deno_modules,
     ..option_spec()
 };
@@ -318,6 +321,13 @@ fn interpreter(program: &str) -> Option<&'static OptionSpec> {
 /// or `program` (the normalized basename) is no interpreter this table
 /// knows.
 pub(super) fn audit(program: &str, args: &[String], findings: &mut Vec<Finding>) -> bool {
+    if program == "dx" {
+        // `dx ...` is `deno x ...`.
+        let deno_args: Vec<String> = std::iter::once("x".to_owned())
+            .chain(args.iter().cloned())
+            .collect();
+        return audit("deno", &deno_args, findings);
+    }
     let scanned = match program {
         "cmd" => cmd_command(args).map_or(Scanned::Nothing, |(o, f)| {
             Scanned::Code(AuditRule::OpaqueCommand, o, f)
@@ -345,7 +355,9 @@ pub(super) fn audit(program: &str, args: &[String], findings: &mut Vec<Finding>)
         } => {
             let launcher = format!("{program} {subcommand}");
             if let Some((unknown, from)) = unknown
-                && args[from..].iter().any(|arg| is_deno_audited(arg))
+                && args[from..]
+                    .iter()
+                    .any(|arg| is_deno_audited(&deno_operand(subcommand, arg)))
             {
                 // The unknown option may have taken the operand: the
                 // specifier is unknown (fail closed).
@@ -354,13 +366,25 @@ pub(super) fn audit(program: &str, args: &[String], findings: &mut Vec<Finding>)
                     launcher,
                     vec![unknown.to_owned()],
                 ));
-            } else if let Some(rule) = check_deno_specifier(&args[index]) {
+            } else if let Some(rule) = check_deno_specifier(&deno_operand(subcommand, &args[index]))
+            {
                 findings.push(Finding::new(rule, launcher, vec![args[index].clone()]));
             }
         }
         Scanned::Nothing => return false,
     }
     true
+}
+
+/// The module specifier of a Deno subcommand's operand. `deno x` runs a
+/// package: a name without a scheme or a path is an npm package (`deno x
+/// pkg@1.2.3` runs `npm:pkg@1.2.3`).
+fn deno_operand<'a>(subcommand: &str, operand: &'a str) -> Cow<'a, str> {
+    if subcommand != "x" || operand.contains(':') || operand.starts_with(['.', '/', '\\']) {
+        Cow::Borrowed(operand)
+    } else {
+        Cow::Owned(format!("npm:{operand}"))
+    }
 }
 
 /// `cmd /c ...`, `/k` or `/r`: the rest of the command line is a command
