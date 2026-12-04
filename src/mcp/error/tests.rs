@@ -369,7 +369,7 @@ fn samples() -> Vec<Error> {
         Error::ApprovalNotNeeded {
             server: "github".into(),
             what: "approval",
-            why: "it does not come from a Git source",
+            why: "it does not come from an inherited Dalo source",
             suggestions: Vec::new(),
         },
         Error::ExpectRequired {

@@ -298,8 +298,9 @@ pub enum ProblemCode {
     /// for a directory source).
     AuditFinding,
     /// An approval, accepted risk or revoked marker in `approvals.toml`
-    /// belongs to a source that is no longer a registered Git source with
-    /// the recorded URL.
+    /// belongs to a source id that is no longer a registered inherited Dalo
+    /// source (the id binds the URL, see `stable_id` in
+    /// `crate::mcp::source::inherited`).
     OrphanedApproval,
 }
 
@@ -309,10 +310,10 @@ pub fn orphan_message(orphan: &Orphan) -> String {
     let ApprovalKey { source, server } = &orphan.key;
     match orphan.kind {
         OrphanKind::Approval => format!(
-            "the approval of `{server}` from source `{source}` is orphaned: the source is no longer a registered Git source with the approved URL"
+            "the approval of `{server}` from source `{source}` is orphaned: the source is no longer a registered inherited Dalo source"
         ),
         OrphanKind::Revoked => format!(
-            "the revoked marker of `{server}` from source `{source}` is orphaned: the source is no longer a registered Git source with the revoked URL; it still blocks `{server}` from source `{source}`"
+            "the revoked marker of `{server}` from source `{source}` is orphaned: the source is no longer a registered inherited Dalo source; it still blocks `{server}` from source `{source}`"
         ),
     }
 }
@@ -781,7 +782,7 @@ fn apply_verdict(
             problems.push(located(
                 ProblemCode::PendingApproval,
                 format!(
-                    "`{name}` is held: its definition {file} in Git source `{source}` is not approved"
+                    "`{name}` is held: its definition {file} in inherited Dalo source `{source}` is not approved"
                 ),
             ));
             resolution.status = Status::Hold;
@@ -791,7 +792,7 @@ fn apply_verdict(
             problems.push(located(
                 ProblemCode::RiskNotAccepted,
                 format!(
-                    "`{name}` is held: the audit findings of {file} in Git source `{source}` are not accepted"
+                    "`{name}` is held: the audit findings of {file} in inherited Dalo source `{source}` are not accepted"
                 ),
             ));
             resolution.status = Status::Hold;

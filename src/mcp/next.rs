@@ -489,7 +489,9 @@ pub fn decide(
                 item.server,
                 item.source
                     .as_deref()
-                    .map_or_else(String::new, |source| format!(" from Git source `{source}`"))
+                    .map_or_else(String::new, |source| format!(
+                        " from inherited Dalo source `{source}`"
+                    ))
             ),
         )
         .about(&item.server);

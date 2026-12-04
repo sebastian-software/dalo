@@ -1,4 +1,4 @@
-//! The checks of the approval store file and the Git-backed sources:
+//! The checks of the approval store file and the inherited Dalo sources:
 //! `approvals`, `git` and `pending-approval`. Like every
 //! doctor check they run nothing: `git` is only looked up on `PATH`, and the
 //! approval state comes from the shared resolution.
@@ -45,12 +45,12 @@ pub(super) fn file_checks(
                 // orphan check cannot run.
                 checks.push(Check::ok(
                     CheckId::Approvals,
-                    "approvals.toml is valid; whether its entries belong to registered Git sources is not checked, because config.toml cannot be read",
+                    "approvals.toml is valid; whether its entries belong to registered inherited Dalo sources is not checked, because config.toml cannot be read",
                 ));
             } else if orphaned.is_empty() {
                 checks.push(Check::ok(
                     CheckId::Approvals,
-                    "approvals.toml is valid; every approval, accepted risk and revoked marker belongs to a registered Git source with its recorded URL",
+                    "approvals.toml is valid; every approval, accepted risk and revoked marker belongs to a registered inherited Dalo source",
                 ));
             }
             for orphan in orphaned {
@@ -59,7 +59,7 @@ pub(super) fn file_checks(
                         "it applies to nothing; re-adding the source with the same URL makes it apply again, another URL never does; delete its entries from approvals.toml by hand to drop it"
                     }
                     OrphanKind::Revoked => {
-                        "it still blocks the server from that source id, whatever its URL (a revoke is never undone by re-adding the source), and while the id is not a registered Git source it revokes the server when no source offers it; approve the server from the source to clear it, or delete the marker from approvals.toml by hand"
+                        "it still blocks the server from that source id (a revoke is never undone by re-adding the source), and while the id is not a registered inherited Dalo source it revokes the server when no source offers it; approve the server from the source to clear it, or delete the marker from approvals.toml by hand"
                     }
                 };
                 checks.push(
@@ -83,8 +83,8 @@ pub(super) fn file_checks(
     })
 }
 
-/// The `git` check: `warn` when a Git source is registered and `git` is not
-/// on `PATH`. Nothing is run.
+/// The `git` check: `warn` when an inherited Dalo source is registered and
+/// `git` is not on `PATH`. Nothing is run.
 pub(super) fn git_check(config: &Config, env: &Environment) -> Check {
     let ids: Vec<String> = config
         .sources
@@ -95,19 +95,19 @@ pub(super) fn git_check(config: &Config, env: &Environment) -> Check {
     if ids.is_empty() {
         return Check::ok(
             CheckId::Git,
-            "no Git source is registered, so `git` is not needed",
+            "no inherited Dalo source is registered, so `git` is not needed",
         );
     }
     let ids = ids.join(", ");
     match Git::locate(env) {
         Ok(_) => Check::ok(
             CheckId::Git,
-            format!("`git` is on PATH for the Git sources {ids}"),
+            format!("`git` is on PATH for the inherited Dalo sources {ids}"),
         ),
         Err(error) => {
             let mut check = Check::warn(
                 CheckId::Git,
-                format!("`git` is not on PATH, but the store has the Git sources {ids}"),
+                format!("`git` is not on PATH, but the store has the inherited Dalo sources {ids}"),
             )
             .hint("inherited Dalo sources are read from their checkouts with `git` and stay unavailable without it, so install git or put it on PATH");
             check.code = Some(error.code());
@@ -129,14 +129,14 @@ pub(super) fn pending_checks(resolution: &Resolution) -> Vec<Check> {
             let check = match server.reason? {
                 HoldReason::PendingApproval => Check::warn(
                     CheckId::PendingApproval,
-                    format!("`{name}` is held: its definition in Git source `{source}` is not approved"),
+                    format!("`{name}` is held: its definition in inherited Dalo source `{source}` is not approved"),
                 )
                 .hint(format!(
                     "review it with `dalo mcp approve {name} --dry-run`, then approve it with `--expect <definition_hash>`; until then sync keeps an existing entry unchanged"
                 )),
                 HoldReason::RiskNotAccepted => Check::warn(
                     CheckId::PendingApproval,
-                    format!("`{name}` is held: the audit findings of its definition in Git source `{source}` are not accepted"),
+                    format!("`{name}` is held: the audit findings of its definition in inherited Dalo source `{source}` are not accepted"),
                 )
                 .hint(format!(
                     "review them with `dalo mcp accept-risk {name} --reason <text> --dry-run`, then run it with `--expect <definition_hash>`; until then sync keeps an existing entry unchanged"

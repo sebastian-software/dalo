@@ -120,15 +120,16 @@ pub enum Command {
         #[arg(long, value_name = "SOURCE", conflicts_with_all = ["server", "harnesses"])]
         all_from: Option<String>,
     },
-    /// Approve a server's definition from a Git source, bound to its
-    /// `definition_hash`; `--dry-run` shows the approval view (including a
-    /// Codex tool approval policy) and the hash to pass. Earlier approved
-    /// hashes that grant `approve` where this one does not, or whose
-    /// definition cannot be resolved, are dropped.
+    /// Approve a server's definition from an inherited Dalo source, bound
+    /// to its `definition_hash`; `--dry-run` shows the approval view
+    /// (including a Codex tool approval policy) and the hash to pass.
+    /// Earlier approved hashes that grant `approve` where this one does
+    /// not, or whose definition cannot be resolved, are dropped.
     Approve {
         /// The server name.
         server: String,
-        /// The Git source; by default the source of the winning definition.
+        /// The inherited Dalo source; by default the source of the winning
+        /// definition.
         #[arg(long, value_name = "SOURCE")]
         source: Option<String>,
         /// The `definition_hash` from the preview; required without
@@ -136,9 +137,9 @@ pub enum Command {
         #[arg(long, value_name = "HASH")]
         expect: Option<String>,
     },
-    /// Accept the audit findings of a server's definition from a Git
-    /// source, bound to its `definition_hash` and the findings; does not
-    /// approve it.
+    /// Accept the audit findings of a server's definition from an
+    /// inherited Dalo source, bound to its `definition_hash` and the
+    /// findings; does not approve it.
     AcceptRisk {
         /// The server name.
         server: String,
@@ -151,14 +152,15 @@ pub enum Command {
         #[arg(long, value_name = "HASH")]
         expect: Option<String>,
     },
-    /// Revoke the approvals of a server from a Git source; the next sync
-    /// removes managed entries, or disables a Codex user-scope local-policy
-    /// entry while retaining its connection and machine-local approvals. No
-    /// lower definition takes its place.
+    /// Revoke the approvals of a server from an inherited Dalo source; the
+    /// next sync removes managed entries, or disables a Codex user-scope
+    /// local-policy entry while retaining its connection and machine-local
+    /// approvals. No lower definition takes its place.
     Revoke {
         /// The server name.
         server: String,
-        /// The Git source; by default the source of the winning definition.
+        /// The inherited Dalo source; by default the source of the winning
+        /// definition.
         #[arg(long, value_name = "SOURCE")]
         source: Option<String>,
     },

@@ -296,7 +296,7 @@ fn find_target<'a>(
             server,
             Some(id),
             what,
-            "the Git source does not offer it (or is unavailable)",
+            "the inherited Dalo source does not offer it (or is unavailable)",
         ));
     }
     Ok(Target {
