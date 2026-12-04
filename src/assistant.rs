@@ -517,7 +517,7 @@ fn uninstall_bundle_using(
     store::read_config(paths)?;
     finish_removal(paths, slot, dry_run)?;
     let skill_path = paths.local_skills_dir.join(slot);
-    let Some(receipt) = read_existing(&skill_path)? else {
+    let Some(receipt) = read_existing(&skill_path, slot)? else {
         return Ok(None);
     };
     if dry_run {
@@ -527,7 +527,7 @@ fn uninstall_bundle_using(
     move_out(&skill_path, &removal)?;
     // A change made between the check above and the move went along with the
     // slot. Such a slot goes back where it was, and nothing is deleted.
-    if !matches!(read_existing(&removal), Ok(Some(moved)) if moved == receipt) {
+    if !matches!(read_existing(&removal, slot), Ok(Some(moved)) if moved == receipt) {
         if let Err(error) = publish(&removal, &skill_path) {
             return Err(blocked(format!(
                 "the {slot} skill changed during its removal and could not be moved back: {error}; it is preserved at `{}`; move it back to `{}` yourself; install and uninstall refuse while it is there",
@@ -931,9 +931,10 @@ fn install_bundle_using(
             && source.subpath.is_none()
             && store::comparable_path(&source.path) == store::comparable_path(&paths.local_dir)
     }) {
-        return Err(blocked(
-            "the assistant requires the enabled, unnamespaced local source at this store's local directory",
-        ));
+        return Err(blocked(format!(
+            "the {} requires the enabled, unnamespaced local source at this store's local directory",
+            bundle_label(slot)
+        )));
     }
     require_real_directory(&paths.local_dir)?;
     require_real_directory(&paths.local_skills_dir)?;
@@ -949,7 +950,7 @@ fn install_bundle_using(
             transaction.display()
         )));
     }
-    let previous = read_existing(&skill_path)?;
+    let previous = read_existing(&skill_path, slot)?;
     let desired = bundle_receipt(version, files);
     let action = match &previous {
         Some(receipt) if *receipt == desired => AssistantInstallAction::Existing,
@@ -981,10 +982,11 @@ fn install_bundle_using(
             assistant_install::write_file(&staging, relative, content.as_bytes())?;
         }
         store::write_toml_atomic(&staging.join(RECEIPT), &desired)?;
-        if read_existing(&skill_path)? != previous {
-            return Err(blocked(
-                "the assistant changed during installation; retry after reviewing those changes",
-            ));
+        if read_existing(&skill_path, slot)? != previous {
+            return Err(blocked(format!(
+                "the {} changed during installation; retry after reviewing those changes",
+                bundle_label(slot)
+            )));
         }
         Ok(())
     })();
@@ -1000,10 +1002,11 @@ fn install_bundle_using(
         previous.as_ref().map(|_| backup.as_path()),
         |step| match step {
             InstallStep::VerifyBackup(moved) => {
-                if read_existing(moved)? != previous {
-                    return Err(blocked(
-                        "the previous assistant changed before replacement; preserving those changes",
-                    ));
+                if read_existing(moved, slot)? != previous {
+                    return Err(blocked(format!(
+                        "the previous {} changed before replacement; preserving those changes",
+                        bundle_label(slot)
+                    )));
                 }
                 Ok(())
             }
@@ -1035,7 +1038,18 @@ fn publish(from: &Path, to: &Path) -> DaloResult<()> {
     Ok(())
 }
 
-fn read_existing(path: &Path) -> DaloResult<Option<BundleReceipt>> {
+/// The bundle a slot holds, as messages name it: the assistant for the `dalo`
+/// slot, the skill of that name for any other slot.
+fn bundle_label(slot: &str) -> String {
+    if slot == "dalo" {
+        "assistant".to_owned()
+    } else {
+        format!("{slot} skill")
+    }
+}
+
+/// The verified receipt of the bundle at `path`, which belongs to `slot`.
+fn read_existing(path: &Path, slot: &str) -> DaloResult<Option<BundleReceipt>> {
     if !entry_exists(path)? {
         return Ok(None);
     }
@@ -1043,8 +1057,9 @@ fn read_existing(path: &Path) -> DaloResult<Option<BundleReceipt>> {
     let receipt_path = path.join(RECEIPT);
     if !fs::symlink_metadata(&receipt_path).is_ok_and(|metadata| metadata.is_file()) {
         return Err(blocked(format!(
-            "`{}` is not a recorded bundled assistant; preserve it and resolve the local dalo slot before installing",
-            path.display()
+            "`{}` is not a recorded bundled {}; preserve it and resolve the local {slot} slot before installing",
+            path.display(),
+            bundle_label(slot)
         )));
     }
     let receipt: BundleReceipt =
@@ -1065,7 +1080,8 @@ fn read_existing(path: &Path) -> DaloResult<Option<BundleReceipt>> {
     snapshot(path, path, &mut entries)?;
     if entries != receipt.entries {
         return Err(blocked(format!(
-            "the bundled assistant at `{}` has local changes; preserve or move your complete customized skill before installing another bundle",
+            "the bundled {} at `{}` has local changes; preserve or move your complete customized skill before installing another bundle",
+            bundle_label(slot),
             path.display()
         )));
     }
@@ -1655,7 +1671,10 @@ mod tests {
         fs::write(skill.join("SKILL.md"), "# Original").unwrap();
         assert_eq!(refresh_mcp(&paths), None);
         assert_eq!(
-            read_existing(&skill).unwrap().unwrap().dalo_version,
+            read_existing(&skill, MCP_SLOT)
+                .unwrap()
+                .unwrap()
+                .dalo_version,
             env!("CARGO_PKG_VERSION")
         );
     }
@@ -1677,5 +1696,43 @@ mod tests {
         assert!(serde_json::to_value(&report).unwrap()["warning"].is_string());
         let quiet = serde_json::to_value(status(&paths)).unwrap();
         assert!(quiet.get("warning").is_none(), "{quiet}");
+    }
+
+    #[test]
+    fn blocked_mcp_messages_name_the_dalo_mcp_slot() {
+        let (_temporary, paths) = store();
+        let skill = paths.local_skills_dir.join(MCP_SLOT);
+        fs::create_dir(&skill).unwrap();
+        for message in [
+            install_mcp(&paths, false).unwrap_err().to_string(),
+            uninstall_mcp(&paths, true).unwrap_err().to_string(),
+        ] {
+            assert!(
+                message.contains("is not a recorded bundled dalo-mcp skill"),
+                "{message}"
+            );
+            assert!(
+                message.contains("resolve the local dalo-mcp slot"),
+                "{message}"
+            );
+            assert!(!message.contains("local dalo slot"), "{message}");
+        }
+        fs::remove_dir(&skill).unwrap();
+        install_mcp(&paths, false).unwrap();
+        fs::write(skill.join("SKILL.md"), "My changes").unwrap();
+        let message = install_mcp(&paths, false).unwrap_err().to_string();
+        assert!(
+            message.contains("the bundled dalo-mcp skill at"),
+            "{message}"
+        );
+        // The assistant's own slot keeps its wording.
+        fs::create_dir(paths.local_skills_dir.join("dalo")).unwrap();
+        let message = install(&paths, false).unwrap_err().to_string();
+        assert!(
+            message.contains(
+                "not a recorded bundled assistant; preserve it and resolve the local dalo slot"
+            ),
+            "{message}"
+        );
     }
 }

@@ -153,6 +153,8 @@ fn bundled_skill_lives_in_the_local_source_and_preserves_edited_content() {
     let (ok, report) = assistant(home.path(), "uninstall");
     assert!(!ok);
     assert_eq!(report["error"]["code"], "assistant-blocked");
+    let hint = report["error"]["hint"].as_str().unwrap();
+    assert!(hint.contains("the bundled dalo-mcp skill at"), "{hint}");
     assert_eq!(
         fs::read_to_string(&skill).unwrap(),
         "user-authored content\n"
