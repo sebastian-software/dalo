@@ -271,6 +271,26 @@ fn usable_head(spec: &SourceSpec, r: &Registration) -> Result<(Git, CommitId)> {
     Ok((git, commit))
 }
 
+/// A snapshot of `spec` without files: available at `commit`, or
+/// unavailable for `unavailable`.
+fn empty_snapshot(
+    spec: &SourceSpec,
+    commit: Option<CommitId>,
+    unavailable: Option<Unavailable>,
+) -> SourceSnapshot {
+    SourceSnapshot {
+        inherited: true,
+        id: spec.id.clone(),
+        priority: 1,
+        available: unavailable.is_none(),
+        unavailable,
+        commit,
+        files: Vec::new(),
+        notices: Vec::new(),
+        revoked: BTreeSet::new(),
+    }
+}
+
 /// Reads the definitions at `commit`.
 fn read_tree(
     git: &Git,
@@ -279,17 +299,7 @@ fn read_tree(
     commit: &CommitId,
 ) -> Result<SourceSnapshot> {
     let dir = r.checkout.join(".git");
-    let mut snapshot = SourceSnapshot {
-        inherited: true,
-        id: spec.id.clone(),
-        priority: 1,
-        available: true,
-        unavailable: None,
-        commit: Some(commit.clone()),
-        files: Vec::new(),
-        notices: Vec::new(),
-        revoked: BTreeSet::new(),
-    };
+    let mut snapshot = empty_snapshot(spec, Some(commit.clone()), None);
     let mut tree = String::new();
     let components: Vec<_> = r
         .subpath
@@ -375,22 +385,15 @@ fn inspect(spec: &SourceSpec, r: &Registration) -> Result<(SourceSnapshot, Commi
 pub(super) fn scan(spec: &SourceSpec, registration: &Registration) -> SourceSnapshot {
     inspect(spec, registration)
         .map(|(snapshot, _)| snapshot)
-        .unwrap_or_else(|error| SourceSnapshot {
-            inherited: true,
-            id: spec.id.clone(),
-            priority: 1,
-            available: false,
-            unavailable: Some(match error {
+        .unwrap_or_else(|error| {
+            let unavailable = match error {
                 Error::SourceHeld { record, .. } => Unavailable::Held { record },
                 Error::InheritedSourceUnavailable { reason, .. } => {
                     Unavailable::Other(reason.to_owned())
                 }
                 other => Unavailable::Other(other.hint()),
-            }),
-            commit: None,
-            files: Vec::new(),
-            notices: Vec::new(),
-            revoked: BTreeSet::new(),
+            };
+            empty_snapshot(spec, None, Some(unavailable))
         })
 }
 
@@ -530,37 +533,33 @@ fn write_record(
         path: root.join("inherited.json"),
         kind: std::io::ErrorKind::InvalidData,
     })?;
-    ensure_sources_dir(paths)?;
-    match fs::symlink_metadata(&root) {
-        Ok(m) if m.is_dir() => {}
-        Ok(_) => return Err(Error::StorePathInvalid { path: root }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => crate::mcp::store::create_dir(&root)?,
-        Err(e) => return Err(Error::io("read", &root, &e)),
-    }
+    ensure_dir(&paths.sources)?;
+    ensure_dir(&root)?;
     write_atomic(&root.join("inherited.json"), &bytes)?;
     Ok(())
 }
 
-/// Creates `sources/` (mode `0700`) when it is missing. Refuses a
-/// `sources` entry that is not a directory, a symlink included, so nothing
-/// is ever written outside the store.
-fn ensure_sources_dir(paths: &StorePaths) -> Result<()> {
-    match fs::symlink_metadata(&paths.sources) {
+/// Creates a store directory (`sources/` or a source's record directory,
+/// mode `0700`) when it is missing. Refuses an entry that is not a
+/// directory, a symlink included, so nothing is ever written outside the
+/// store.
+fn ensure_dir(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() => Ok(()),
         Ok(_) => Err(Error::StorePathInvalid {
-            path: paths.sources.clone(),
+            path: path.to_path_buf(),
         }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            crate::mcp::store::create_dir(&paths.sources).or_else(|error| {
+            crate::mcp::store::create_dir(path).or_else(|error| {
                 // Another process may have created it meanwhile.
-                if fs::symlink_metadata(&paths.sources).is_ok_and(|m| m.is_dir()) {
+                if fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
                     Ok(())
                 } else {
                     Err(error)
                 }
             })
         }
-        Err(error) => Err(Error::io("read", &paths.sources, &error)),
+        Err(error) => Err(Error::io("read", path, &error)),
     }
 }
 

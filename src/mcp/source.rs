@@ -20,7 +20,7 @@ mod load;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::mcp::config::{Config, LOCAL_SOURCE_ID, SourceKind, SourceOrigin};
+use crate::mcp::config::{Config, LOCAL_SOURCE_ID, SourceEntry, SourceKind, SourceOrigin};
 use crate::mcp::definition::{OverrideSites, is_valid_name, parse_definition_with_sites};
 use crate::mcp::resolver::{FileEntry, FileProblem, Notice, SourceSnapshot};
 use crate::mcp::rule::Rule;
@@ -112,19 +112,22 @@ pub fn source_specs(paths: &StorePaths, config: &Config) -> Vec<SourceSpec> {
             root: paths.local_root.clone(),
         },
     }];
-    specs.extend(config.sources.iter().map(|source| {
-        let origin = match &source.origin {
-            SourceOrigin::Directory { path } => SpecOrigin::Directory { root: path.clone() },
-            SourceOrigin::Inherited(registration) => SpecOrigin::Inherited(registration.clone()),
-        };
-        SourceSpec {
-            id: source.id.clone(),
-            priority: source.priority,
-            builtin: false,
-            origin,
-        }
-    }));
+    specs.extend(config.sources.iter().map(user_spec));
     specs
+}
+
+/// The spec of a user source from `config.toml`.
+pub fn user_spec(source: &SourceEntry) -> SourceSpec {
+    let origin = match &source.origin {
+        SourceOrigin::Directory { path } => SpecOrigin::Directory { root: path.clone() },
+        SourceOrigin::Inherited(registration) => SpecOrigin::Inherited(registration.clone()),
+    };
+    SourceSpec {
+        id: source.id.clone(),
+        priority: source.priority,
+        builtin: false,
+        origin,
+    }
 }
 
 /// Whether the source root and its `servers/` directory are readable

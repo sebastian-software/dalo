@@ -37,7 +37,7 @@ use crate::mcp::output::{Report, Ui};
 use crate::mcp::resolver::ServerResolution;
 use crate::mcp::source::{
     SourceSpec, SpecOrigin, is_available, load_resolution, load_snapshots, offered_names, scan,
-    source_specs,
+    source_specs, user_spec,
 };
 use crate::mcp::status::{StatusOptions, status};
 use crate::mcp::store::{self, Environment, StoreLock, StorePaths};
@@ -615,18 +615,6 @@ fn source_json_with(spec: &SourceSpec, available: bool) -> Value {
     })
 }
 
-/// The spec of a registered user source.
-fn user_spec(paths: &StorePaths, entry: &SourceEntry) -> SourceSpec {
-    let config = Config {
-        sources: vec![entry.clone()],
-        selections: Vec::new(),
-    };
-    source_specs(paths, &config)
-        .into_iter()
-        .find(|spec| spec.id == entry.id)
-        .unwrap_or_else(|| unreachable!("source_specs lists every user source"))
-}
-
 fn init(paths: &StorePaths, ui: &mut Ui<'_>, dry_run: bool) -> Result<Report> {
     let report = store::init(paths, dry_run)?;
     for warning in &report.warnings {
@@ -714,7 +702,7 @@ fn source_add(
         config.sources.push(entry);
         Ok(())
     })?;
-    let spec = user_spec(paths, &added);
+    let spec = user_spec(&added);
     if !is_available(&spec) {
         ui.warn(&format!(
             "source `{}` has no readable servers/ directory; it is unavailable until one exists",
@@ -789,7 +777,7 @@ fn source_remove(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) -
                 selection.native_source = None;
             }
         }
-        let spec = user_spec(paths, &removed);
+        let spec = user_spec(&removed);
         let removed_names: BTreeSet<String> = offered_names(&scan(&spec)).into_iter().collect();
         let remaining: BTreeSet<String> = source_specs(paths, config)
             .iter()
@@ -826,20 +814,16 @@ fn source_remove(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) -
 fn source_refresh(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) -> Result<Report> {
     paths.require_initialized()?;
     let config = paths.load_config()?;
-    if id != LOCAL_SOURCE_ID && config.source(id).is_none() {
+    let Some(spec) = source_specs(paths, &config)
+        .into_iter()
+        .find(|spec| spec.id == id)
+    else {
         let ids = config.sources.iter().map(|source| source.id.as_str());
         return Err(Error::SourceNotFound {
             id: id.to_owned(),
             suggestions: suggest(id, ids.chain([LOCAL_SOURCE_ID])),
         });
-    }
-    let spec = source_specs(paths, &config)
-        .into_iter()
-        .find(|spec| spec.id == id)
-        .ok_or_else(|| Error::SourceNotFound {
-            id: id.to_owned(),
-            suggestions: Vec::new(),
-        })?;
+    };
     if spec.inherited().is_some() {
         use crate::mcp::source::inherited::{self, Hold};
         let _lock = if dry_run {

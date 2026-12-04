@@ -43,7 +43,7 @@ use crate::mcp::output::Report;
 use crate::mcp::process::ProcessRunner;
 use crate::mcp::resolver::Resolution;
 use crate::mcp::source::load_resolution;
-use crate::mcp::state::{Record, RecordKey, RecordState};
+use crate::mcp::state::{RecordKey, RecordState};
 use crate::mcp::store::{Environment, StorePaths};
 use crate::mcp::suggest::{did_you_mean, suggest};
 use crate::mcp::sync::{
@@ -312,27 +312,6 @@ pub(crate) fn missing_variables(definition: &Definition, var: VarLookup<'_>) -> 
         .collect()
 }
 
-/// The plain and the keyed hash of an entry, as `inventory` shows them: the
-/// owned read-back hash plain only when dalo mcp wrote it, and the actual hash
-/// keyed when it differs from that (or always, for a record dalo mcp did not
-/// write and for an unrecorded entry).
-pub(crate) fn shown_hashes(
-    store: &StoreView,
-    record: Option<&Record>,
-    actual: Option<&str>,
-) -> (Option<String>, Option<String>) {
-    match record.and_then(Record::hashes) {
-        Some(hashes) if hashes.written => {
-            let keyed = actual
-                .filter(|actual| *actual != hashes.readback)
-                .and_then(|actual| store.display(actual));
-            (Some(hashes.readback.clone()), keyed)
-        }
-        Some(hashes) => (None, store.display(actual.unwrap_or(&hashes.readback))),
-        None => (None, actual.and_then(|actual| store.display(actual))),
-    }
-}
-
 struct Context<'a> {
     env: &'a Environment,
     store: &'a StoreView,
@@ -467,7 +446,7 @@ fn location_status(context: &Context<'_>, adapter: &dyn Adapter, scope: Scope) -
         } else {
             actual.flatten().map(|entry| entry.hash.as_str())
         };
-        let (hash, display_hash) = shown_hashes(context.store, record, actual_hash);
+        let (hash, display_hash) = context.store.shown_hashes(record, actual_hash);
         let missing = match (state, server.and_then(|server| server.definition.as_ref())) {
             (DesiredState::Resolved, Some(definition)) => {
                 missing_variables(definition, context.var)

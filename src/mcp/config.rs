@@ -215,20 +215,20 @@ impl Config {
     pub(crate) fn source_document(&self) -> DocumentMut {
         let mut document = DocumentMut::new();
         document["schema_version"] = value(SCHEMA_VERSION);
-        let mut sources: Vec<_> = self.native_sources().collect();
-        sources.sort_by(|a, b| a.id.cmp(&b.id));
+        // The native sources are the directory sources: the ones with a path.
+        let mut sources: Vec<_> = self
+            .sources
+            .iter()
+            .filter_map(|source| Some((source, source.path()?)))
+            .collect();
+        sources.sort_by(|(a, _), (b, _)| a.id.cmp(&b.id));
         let mut array = ArrayOfTables::new();
-        for source in sources {
+        for (source, path) in sources {
             let mut table = Table::new();
             table["id"] = value(source.id.as_str());
             table["kind"] = value(source.kind().as_str());
-            match &source.origin {
-                SourceOrigin::Directory { path } => {
-                    table["path"] = value(path.to_string_lossy().as_ref());
-                    table["priority"] = value(i64::from(source.priority));
-                }
-                SourceOrigin::Inherited(_) => continue,
-            }
+            table["path"] = value(path.to_string_lossy().as_ref());
+            table["priority"] = value(i64::from(source.priority));
             array.push(table);
         }
         if !array.is_empty() {

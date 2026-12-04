@@ -341,6 +341,28 @@ impl StoreView {
     pub(crate) fn display(&self, hash: &str) -> Option<String> {
         self.key.as_ref().map(|key| key.display_hash(hash))
     }
+
+    /// The plain and the keyed hash of an entry, as `inventory` and
+    /// `status` show them: the owned read-back hash plain only when dalo mcp
+    /// wrote it, and the actual hash keyed when it differs from that (or
+    /// always, for a record dalo mcp did not write and for an unrecorded
+    /// entry).
+    pub(crate) fn shown_hashes(
+        &self,
+        record: Option<&Record>,
+        actual: Option<&str>,
+    ) -> (Option<String>, Option<String>) {
+        match record.and_then(Record::hashes) {
+            Some(hashes) if hashes.written => {
+                let keyed = actual
+                    .filter(|actual| *actual != hashes.readback)
+                    .and_then(|actual| self.display(actual));
+                (Some(hashes.readback.clone()), keyed)
+            }
+            Some(hashes) => (None, self.display(actual.unwrap_or(&hashes.readback))),
+            None => (None, actual.and_then(|actual| self.display(actual))),
+        }
+    }
 }
 
 /// The class of a planned user-scope entry; `None` when the planner wants an
@@ -420,7 +442,6 @@ fn classify_user(
         .map(|name| {
             let class = classes.get(name).copied().unwrap_or(Class::Unmanaged);
             let mut entry = EntryInventory::new(name, class);
-            let hashes = owned.get(name).and_then(Record::hashes);
             let full_actual = read
                 .entries
                 .get(name)
@@ -444,21 +465,11 @@ fn classify_user(
             } else {
                 full_actual
             };
-            match hashes {
-                Some(hashes) if hashes.written => {
-                    entry.hash = Some(hashes.readback.clone());
-                    if let Some(actual) = actual.filter(|actual| *actual != hashes.readback) {
-                        entry.display_hash = store.display(actual);
-                    }
-                }
-                // A taken-over record holds the foreign entry's hash.
-                Some(hashes) => {
-                    entry.display_hash = store.display(actual.unwrap_or(&hashes.readback));
-                }
-                None if class != Class::Pending => {
-                    entry.display_hash = actual.and_then(|actual| store.display(actual));
-                }
-                None => {}
+            // A taken-over record holds the foreign entry's hash; a pending
+            // entry without recorded hashes shows no hash.
+            let record = owned.get(name);
+            if class != Class::Pending || record.and_then(Record::hashes).is_some() {
+                (entry.hash, entry.display_hash) = store.shown_hashes(record, actual);
             }
             entry
         })
