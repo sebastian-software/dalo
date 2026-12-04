@@ -1109,13 +1109,16 @@ fn run(
     let inputs = ReadInputs::load(paths)?;
     if lock.is_some() {
         let snapshots = crate::mcp::source::load_snapshots(paths, &config);
-        // Every available inherited source is published, also with invalid
-        // definitions, so its hold anchor advances; a held source is not.
+        // Every available inherited source is published at the commit its
+        // scan read, also with invalid definitions, so its hold anchor
+        // advances; a held source is not.
         for spec in crate::mcp::source::source_specs(paths, &config) {
-            if spec.inherited().is_some()
-                && snapshots.iter().any(|s| s.id == spec.id && s.available)
-            {
-                crate::mcp::source::inherited::publish(paths, &spec, &config)?;
+            let scanned = snapshots
+                .iter()
+                .find(|s| s.id == spec.id && s.available)
+                .and_then(|s| s.commit.as_ref());
+            if let (Some(_), Some(commit)) = (spec.inherited(), scanned) {
+                crate::mcp::source::inherited::publish(paths, &spec, &config, commit)?;
             }
         }
     }

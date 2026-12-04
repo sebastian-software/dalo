@@ -284,6 +284,7 @@ fn read_tree(
         priority: 1,
         available: true,
         unavailable: None,
+        commit: Some(commit.clone()),
         files: Vec::new(),
         notices: Vec::new(),
         revoked: BTreeSet::new(),
@@ -385,6 +386,7 @@ pub(super) fn scan(spec: &SourceSpec, registration: &Registration) -> SourceSnap
                 }
                 other => Unavailable::Other(other.hint()),
             }),
+            commit: None,
             files: Vec::new(),
             notices: Vec::new(),
             revoked: BTreeSet::new(),
@@ -423,11 +425,7 @@ fn publish_head(
     config: &Config,
     write: bool,
 ) -> Result<Published> {
-    let r = spec.inherited().ok_or_else(|| Error::Io {
-        operation: "read the registration of inherited source",
-        path: spec.root().to_path_buf(),
-        kind: std::io::ErrorKind::InvalidInput,
-    })?;
+    let r = registration(spec)?;
     let (git, commit) = usable_head(spec, r)?;
     let released = hold(&git, spec, r, &commit)?;
     let mut snapshot = read_tree(&git, spec, r, &commit)?;
@@ -467,9 +465,39 @@ pub fn refresh(
     publish_head(paths, spec, config, !dry_run)
 }
 
-/// The regular publish of `sync`, under the store lock the caller holds.
-pub fn publish(paths: &StorePaths, spec: &SourceSpec, config: &Config) -> Result<()> {
-    publish_head(paths, spec, config, true).map(|_| ())
+/// The regular publish of `sync`, under the store lock the caller holds. It
+/// records `scanned`, the commit the scan read, and does not read the
+/// checkout's HEAD again; it checks that `scanned` descends from the
+/// record's commit, the check `source refresh` skips. A commit outside the
+/// anchor's history is not published, and the source counts as held
+/// (`source-held`).
+pub fn publish(
+    paths: &StorePaths,
+    spec: &SourceSpec,
+    config: &Config,
+    scanned: &CommitId,
+) -> Result<()> {
+    let r = registration(spec)?;
+    let git = Git::locate(&Environment::from_process())?;
+    if let Some(hold) = hold(&git, spec, r, scanned)? {
+        return Err(hold.error(&spec.id));
+    }
+    let mut snapshot = read_tree(&git, spec, r, scanned)?;
+    super::prepare_snapshots(
+        std::slice::from_mut(&mut snapshot),
+        config,
+        &super::ReadInputs::load(paths)?,
+    );
+    write_record(paths, spec, r, scanned, &snapshot)
+}
+
+/// The registration of an inherited source; a directory source has none.
+fn registration(spec: &SourceSpec) -> Result<&Registration> {
+    spec.inherited().ok_or_else(|| Error::Io {
+        operation: "read the registration of inherited source",
+        path: spec.root().to_path_buf(),
+        kind: std::io::ErrorKind::InvalidInput,
+    })
 }
 
 /// Writes the record of a fully inspected commit; files with an invalid
@@ -697,6 +725,96 @@ mod tests {
         ] {
             assert_ne!(other.unwrap(), id);
         }
+    }
+
+    /// Runs git in `dir` with an isolated configuration, or `None` without
+    /// git on `PATH`.
+    fn git_in(dir: &Path, home: &Path, args: &[&str]) -> Option<String> {
+        let output = std::process::Command::new("git")
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH")?)
+            .env("HOME", home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .output()
+            .ok()?;
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Some(String::from_utf8(output.stdout).unwrap().trim().to_owned())
+    }
+
+    #[test]
+    fn publish_for_sync_refuses_a_commit_outside_the_anchor_history() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let checkout = temp.path().join("checkout");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(checkout.join("servers")).unwrap();
+        fs::write(
+            checkout.join("servers/demo.toml"),
+            "name = \"demo\"\n[transport]\ntype = \"stdio\"\ncommand = \"one\"\n",
+        )
+        .unwrap();
+        let git = |args: &[&str]| git_in(&checkout, &home, args);
+        if git(&["init", "-q", "-b", "main"]).is_none() {
+            return;
+        }
+        let commit_all = |message: &str| {
+            git(&["add", "-A"]).unwrap();
+            git(&["commit", "-q", "-m", message]).unwrap();
+            CommitId::parse(&git(&["rev-parse", "HEAD"]).unwrap()).unwrap()
+        };
+        let first = commit_all("first");
+        fs::write(checkout.join("README"), "second").unwrap();
+        let second = commit_all("second");
+        // A sibling of `second`: it does not descend from it.
+        git(&["checkout", "-q", "-b", "other", first.to_string().as_str()]).unwrap();
+        fs::write(checkout.join("README"), "other").unwrap();
+        let other = commit_all("other");
+        git(&["checkout", "-q", "main"]).unwrap();
+
+        let parent = temp.path().join("dalo");
+        fs::create_dir_all(parent.join("mcp")).unwrap();
+        let paths = StorePaths::new(parent.join("mcp"));
+        let spec = SourceSpec {
+            id: "dalo-team".to_owned(),
+            priority: 1,
+            builtin: false,
+            origin: crate::mcp::source::SpecOrigin::Inherited(Registration {
+                parent,
+                registration: "team".to_owned(),
+                url: Some("/srv/team".to_owned()),
+                subpath: String::new(),
+                checkout: checkout.clone(),
+                enabled: true,
+            }),
+        };
+        let config = Config::default();
+        let commit_of = || {
+            let bytes = fs::read(paths.source_dir("dalo-team").join("inherited.json")).unwrap();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["commit"].clone()
+        };
+        // The first publish records the scanned commit, not HEAD.
+        publish(&paths, &spec, &config, &first).unwrap();
+        assert_eq!(commit_of(), first.to_string());
+        publish(&paths, &spec, &config, &second).unwrap();
+        assert_eq!(commit_of(), second.to_string());
+        let error = publish(&paths, &spec, &config, &other).unwrap_err();
+        assert!(
+            matches!(&error, Error::SourceHeld { id, record: None } if id == "dalo-team"),
+            "{error:?}"
+        );
+        assert_eq!(commit_of(), second.to_string());
+        // `source refresh` skips the check and accepts HEAD.
+        git(&["checkout", "-q", "other"]).unwrap();
+        let refreshed = refresh(&paths, &spec, &config, false).unwrap();
+        assert_eq!(refreshed.released, Some(Hold::Moved { from: second }));
+        assert_eq!(commit_of(), other.to_string());
     }
 
     #[test]

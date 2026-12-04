@@ -61,6 +61,9 @@ pub struct SourceSnapshot {
     /// Why an unavailable inherited source is unavailable; `None` for an
     /// available source and for a directory source.
     pub unavailable: Option<Unavailable>,
+    /// The commit an available inherited source was read from; `None`
+    /// otherwise. `sync` publishes exactly this commit.
+    pub commit: Option<crate::mcp::git::CommitId>,
     /// The `servers/*.toml` files.
     pub files: Vec<FileEntry>,
     /// Ignored entries in `servers/`.
@@ -840,6 +843,7 @@ mod tests {
             priority,
             available: true,
             unavailable: None,
+            commit: None,
             files,
             notices: Vec::new(),
             revoked: BTreeSet::new(),
