@@ -1545,10 +1545,17 @@ write the Dalo store, so without <code>--dry-run</code> they take that lock
 exclusively, as core writers do, with the same retry window and the same
 <code>store-locked</code>. They refuse, dry runs included, when the MCP store is not
 the <code>mcp</code> directory of the Dalo store.</p>
-<p>When several sources offer a server and a command needs one of them, it fails
-with <code>source-selection-required</code> and lists the offering IDs; repeat it with
-<code>--source &lt;id&gt;</code>. <code>server-not-offered</code> means the source named with <code>--source</code>
-does not offer the server. <code>dalo mcp assistant status</code> and the dry runs of
+<p>When several sources offer a server, or earlier syncs recorded different
+sources for it, and a command needs one of them, it fails with
+<code>source-selection-required</code> and lists the offering IDs; repeat it with
+<code>--source &lt;id&gt;</code>. <code>accept-risk</code> has no <code>--source</code>, so its hint names
+<code>dalo mcp select &lt;server&gt; --source &lt;id&gt;</code> first. <code>server-not-offered</code> means the
+source named with <code>--source</code>, or the selected source, does not offer the
+server; <code>revoke</code> accepts such a server only when <code>approvals.toml</code> already
+lists it for that source, so a mistyped name never records a marker. A held
+source fails with <code>source-held</code>, an otherwise unavailable one with
+<code>inherited-source-unavailable</code> and its reason, and <code>select &lt;server&gt; --source</code>
+with an unknown ID with <code>source-not-found</code>. <code>dalo mcp assistant status</code> and the dry runs of
 <code>install</code> and <code>uninstall</code> report <code>pending_removal</code>, the path of a
 <code>.assistant-removing-&lt;slot&gt;/</code> directory an interrupted removal left, or
 <code>null</code>.</p>

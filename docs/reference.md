@@ -1752,10 +1752,17 @@ exclusively, as core writers do, with the same retry window and the same
 `store-locked`. They refuse, dry runs included, when the MCP store is not
 the `mcp` directory of the Dalo store.
 
-When several sources offer a server and a command needs one of them, it fails
-with `source-selection-required` and lists the offering IDs; repeat it with
-`--source <id>`. `server-not-offered` means the source named with `--source`
-does not offer the server. `dalo mcp assistant status` and the dry runs of
+When several sources offer a server, or earlier syncs recorded different
+sources for it, and a command needs one of them, it fails with
+`source-selection-required` and lists the offering IDs; repeat it with
+`--source <id>`. `accept-risk` has no `--source`, so its hint names
+`dalo mcp select <server> --source <id>` first. `server-not-offered` means the
+source named with `--source`, or the selected source, does not offer the
+server; `revoke` accepts such a server only when `approvals.toml` already
+lists it for that source, so a mistyped name never records a marker. A held
+source fails with `source-held`, an otherwise unavailable one with
+`inherited-source-unavailable` and its reason, and `select <server> --source`
+with an unknown ID with `source-not-found`. `dalo mcp assistant status` and the dry runs of
 `install` and `uninstall` report `pending_removal`, the path of a
 `.assistant-removing-<slot>/` directory an interrupted removal left, or
 `null`.
