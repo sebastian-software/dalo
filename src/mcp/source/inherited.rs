@@ -67,6 +67,28 @@ pub fn is_inherited(source: &SourceEntry) -> bool {
     source.inherited().is_some()
 }
 
+/// The fixed reasons for which the scan of an inherited source finds it
+/// unavailable (see [`usable_head`] and [`read_tree`]).
+const NO_URL: &str = "team source has no URL";
+const DISABLED: &str = "the Dalo source is disabled";
+const DIRTY: &str = "the Dalo checkout is dirty";
+const NO_COMMIT: &str = "the Dalo checkout has no commit";
+const ROOT_MISSING: &str = "its scoped root is missing";
+const NOT_A_TREE: &str = "its servers path is not a regular Git tree";
+const TOO_MANY_ENTRIES: &str = "its servers tree has too many entries";
+const SCAN_REASONS: &[&str] = &[
+    NO_URL,
+    DISABLED,
+    DIRTY,
+    NO_COMMIT,
+    ROOT_MISSING,
+    NOT_A_TREE,
+    TOO_MANY_ENTRIES,
+];
+/// The reason for a scan that failed otherwise (a Git or I/O error), whose
+/// text is not a fixed reason.
+const NOT_INSPECTABLE: &str = "its checkout cannot be inspected; `dalo mcp source list` shows why";
+
 fn unavailable(id: &str, reason: &'static str) -> Error {
     Error::InheritedSourceUnavailable {
         id: id.to_owned(),
@@ -256,18 +278,18 @@ fn hold(git: &Git, spec: &SourceSpec, r: &Registration, head: &CommitId) -> Resu
 /// checkout's HEAD.
 fn usable_head(spec: &SourceSpec, r: &Registration) -> Result<(Git, CommitId)> {
     if r.url.is_none() {
-        return Err(unavailable(&spec.id, "team source has no URL"));
+        return Err(unavailable(&spec.id, NO_URL));
     }
     if !r.enabled {
-        return Err(unavailable(&spec.id, "the Dalo source is disabled"));
+        return Err(unavailable(&spec.id, DISABLED));
     }
     let git = Git::locate(&Environment::from_process())?;
     if git.checkout_dirty(&r.checkout)? {
-        return Err(unavailable(&spec.id, "the Dalo checkout is dirty"));
+        return Err(unavailable(&spec.id, DIRTY));
     }
     let commit = git
         .rev_parse_commit(&r.checkout.join(".git"), "HEAD")?
-        .ok_or_else(|| unavailable(&spec.id, "the Dalo checkout has no commit"))?;
+        .ok_or_else(|| unavailable(&spec.id, NO_COMMIT))?;
     Ok((git, commit))
 }
 
@@ -313,13 +335,10 @@ fn read_tree(
             if index + 1 == components.len() {
                 return Ok(snapshot);
             }
-            return Err(unavailable(&spec.id, "its scoped root is missing"));
+            return Err(unavailable(&spec.id, ROOT_MISSING));
         };
         if entry.kind != "tree" || entry.mode != "040000" {
-            return Err(unavailable(
-                &spec.id,
-                "its servers path is not a regular Git tree",
-            ));
+            return Err(unavailable(&spec.id, NOT_A_TREE));
         }
         if !tree.is_empty() {
             tree.push('/')
@@ -328,10 +347,7 @@ fn read_tree(
     }
     let entries = git.ls_tree(&dir, commit, &tree)?;
     if entries.len() > MAX_ENTRIES {
-        return Err(unavailable(
-            &spec.id,
-            "its servers tree has too many entries",
-        ));
+        return Err(unavailable(&spec.id, TOO_MANY_ENTRIES));
     }
     for entry in entries {
         let Ok(name) = std::str::from_utf8(&entry.name) else {
@@ -563,6 +579,28 @@ fn ensure_dir(path: &Path) -> Result<()> {
     }
 }
 
+/// The error for a command that needs `snapshot`, an unavailable inherited
+/// source: `source-held` for a held source, otherwise
+/// `inherited-source-unavailable` with the fixed reason its scan found.
+/// `None` when the source is available or a directory source.
+pub fn unavailable_error(snapshot: &SourceSnapshot) -> Option<Error> {
+    Some(match snapshot.unavailable.as_ref()? {
+        Unavailable::Held { record } => Error::SourceHeld {
+            id: snapshot.id.clone(),
+            record: record.clone(),
+        },
+        Unavailable::Other(text) => Error::InheritedSourceUnavailable {
+            id: snapshot.id.clone(),
+            reason: SCAN_REASONS
+                .iter()
+                .copied()
+                .find(|reason| reason == text)
+                .unwrap_or(NOT_INSPECTABLE),
+            path: None,
+        },
+    })
+}
+
 pub fn choose(
     paths: &StorePaths,
     config: &Config,
@@ -576,11 +614,12 @@ pub fn choose(
         .collect();
     if let Some(id) = explicit {
         if !offers.iter().any(|s| s.id == id) {
-            if let Some(record) = snapshots.iter().find(|s| s.id == id).and_then(|s| s.held()) {
-                return Err(Error::SourceHeld {
-                    id: id.to_owned(),
-                    record: record.map(Path::to_path_buf),
-                });
+            if let Some(error) = snapshots
+                .iter()
+                .find(|s| s.id == id)
+                .and_then(unavailable_error)
+            {
+                return Err(error);
             }
             return Err(Error::ServerNotOffered {
                 server: server.to_owned(),
@@ -614,6 +653,7 @@ pub fn choose(
             return Err(Error::SourceSelectionRequired {
                 server: server.to_owned(),
                 offers: offers.iter().map(|s| s.id.clone()).collect(),
+                select_first: false,
             });
         }
         return Ok(offers.first().map(|s| s.id.clone()));

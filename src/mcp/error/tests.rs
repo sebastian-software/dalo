@@ -197,9 +197,19 @@ fn inherited_source_hints_name_the_source_and_the_release_command() {
         Error::SourceSelectionRequired {
             server: "github".into(),
             offers: vec!["dalo-a".into(), "dalo-b".into()],
+            select_first: false,
         }
         .hint(),
         "`github` is offered by several sources (`dalo-a`, `dalo-b`); select one with `--source <id>`"
+    );
+    assert_eq!(
+        Error::SourceSelectionRequired {
+            server: "github".into(),
+            offers: vec!["dalo-a".into(), "dalo-b".into()],
+            select_first: true,
+        }
+        .hint(),
+        "`github` is offered by several sources (`dalo-a`, `dalo-b`); select one with `dalo mcp select github --source <id>`, then run the command again"
     );
     let config = Error::InheritedSourceUnavailable {
         id: String::new(),
@@ -292,6 +302,7 @@ fn samples() -> Vec<Error> {
         Error::SourceSelectionRequired {
             server: "github".into(),
             offers: vec!["dalo-team".into(), "local".into()],
+            select_first: false,
         },
         Error::ServerNotOffered {
             server: "github".into(),

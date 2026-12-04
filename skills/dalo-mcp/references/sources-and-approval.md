@@ -75,7 +75,15 @@ that is not approved is held (`pending-approval`): sync leaves its existing entr
   (`problem` names the file position and rule; the fix belongs in the repository).
 - `approval-changed` (exit 3): the definition changed after the preview. Stop and start again at
   step 1.
-- `approval-not-needed`: the definition comes from a directory source, which needs no approval.
+- `approval-not-needed`: the definition comes from a directory source, which needs no approval,
+  or no source offers the server.
+- `source-held` (exit 3): the selected or named source is held; see [Refresh](#refresh).
+- `source-selection-required`: several sources offer the server, or earlier syncs recorded
+  different sources for it. Ask the user which source they mean, then repeat the command with
+  `--source <id>`. `accept-risk` has no `--source`: (ask first) select the source with
+  `dalo mcp select <server> --source <id> --json`, then run `accept-risk` again.
+- `server-not-offered`: the selected or named source does not offer the server. Check the name
+  and `available` in `dalo mcp source list --json`.
 
 ## Audit findings
 
@@ -172,7 +180,8 @@ until the user approves the new version.
 managed entries, while a Codex local-policy entry is disabled with `enabled = false`, preserved
 with its approvals, and blocked from silent reactivation. No lower-priority definition takes its
 place. A later `approve` does not clear a local revocation block; release and fresh re-adoption are
-required.
+required. `revoke` needs a server the source offers, or one `approvals.toml` already lists for that
+source; any other name is `server-not-offered`, so a mistyped name never records a marker.
 
 ## Remove a source
 

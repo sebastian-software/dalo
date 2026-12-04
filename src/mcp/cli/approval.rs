@@ -41,6 +41,7 @@ use crate::mcp::output::{Report, Ui};
 use crate::mcp::redact::{ToolPolicyView, approval_view};
 use crate::mcp::resolver::{FileEntry, FileProblem, GateVerdict, SourceSnapshot};
 use crate::mcp::source::history;
+use crate::mcp::source::inherited::unavailable_error;
 use crate::mcp::source::{load_snapshots, offered_names, prepare_snapshots};
 use crate::mcp::state;
 use crate::mcp::store::{Environment, StoreLock, StorePaths};
@@ -77,12 +78,11 @@ impl Loaded {
         git_ids(&self.config)
     }
 
-    /// The names the Git sources offer (only `source`, when given), the
-    /// candidates of a server-name suggestion on a "not offered" path.
-    fn git_offered(&self, source: Option<&str>) -> Vec<String> {
+    /// The names the Git sources offer, the candidates of a server-name
+    /// suggestion when no source offers the server.
+    fn git_offered(&self) -> Vec<String> {
         self.snapshots
             .iter()
-            .filter(|snapshot| source.is_none_or(|id| snapshot.id == id))
             .filter(|snapshot| self.needs_approval(&snapshot.id))
             .flat_map(offered_names)
             .collect()
@@ -161,42 +161,47 @@ fn not_needed(server: &str, what: &'static str, why: &'static str) -> Error {
     }
 }
 
-/// [`not_needed`] on a "not offered" path, with the similar names the Git
-/// sources offer.
-fn not_offered(
-    loaded: &Loaded,
-    server: &str,
-    source: Option<&str>,
-    what: &'static str,
-    why: &'static str,
-) -> Error {
+/// [`not_needed`] when no source offers the server, with the similar names
+/// the Git sources offer.
+fn not_offered(loaded: &Loaded, server: &str, what: &'static str) -> Error {
     Error::ApprovalNotNeeded {
         server: server.to_owned(),
         what,
-        why,
-        suggestions: suggest(server, loaded.git_offered(source)),
+        why: "no source offers it",
+        suggestions: suggest(server, loaded.git_offered()),
     }
 }
 
 /// Finds the target: with `source`, that source's file for `server`;
 /// otherwise the highest-priority available file for `server`, which must
-/// come from a Git source. `require_file` refuses a (source, server) that
-/// the source does not offer. Without `require_file` (`revoke`), a source
-/// id that is no longer configured is accepted only when `approvals.toml`
-/// already holds an entry for that (source, server), so a mistyped id never
-/// records a permanent marker.
+/// come from a Git source. A source that does not offer the server is
+/// refused (`source-held` or `inherited-source-unavailable` when it cannot
+/// be read, `server-not-offered` otherwise), except for `revoke`
+/// (`require_file` false) when `approvals.toml` already holds an entry for
+/// that (source, server); the same holds for a source id that is no longer
+/// configured, refused as `source-not-found`. So a mistyped name or id
+/// never records a permanent marker. Several offering sources, or
+/// conflicting saved affiliations, without `--source` are
+/// `source-selection-required`; `has_source_option` is false for a command
+/// without `--source` (`accept-risk`), whose hint then names `select`.
 fn find_target<'a>(
     loaded: &'a Loaded,
     server: &str,
     source: Option<&str>,
     what: &'static str,
     require_file: bool,
+    has_source_option: bool,
 ) -> Result<Target<'a>> {
     let offered = |snapshot: &'a SourceSnapshot| {
         snapshot
             .files
             .iter()
             .find(|file| file.key.as_deref() == Some(server))
+    };
+    let selection_required = |offers: Vec<String>| Error::SourceSelectionRequired {
+        server: server.to_owned(),
+        offers,
+        select_first: !has_source_option,
     };
     let inherited_offer = loaded
         .snapshots
@@ -210,11 +215,7 @@ fn find_target<'a>(
             }
         }
         if recorded.len() > 1 {
-            return Err(not_needed(
-                server,
-                what,
-                "explicit --source required for conflicting saved affiliations",
-            ));
+            return Err(selection_required(recorded.into_iter().collect()));
         }
     }
     let selection = loaded.config.selection(server);
@@ -255,32 +256,22 @@ fn find_target<'a>(
             ordered.sort_by(|a, b| {
                 (Reverse(a.priority), a.id.as_str()).cmp(&(Reverse(b.priority), b.id.as_str()))
             });
-            if inherited_offer
-                && ordered
-                    .iter()
-                    .filter(|snapshot| offered(snapshot).is_some())
-                    .count()
-                    > 1
-            {
-                return Err(not_needed(
-                    server,
-                    what,
-                    "explicit --source required for ambiguous inherited offers",
+            let offers: Vec<(&SourceSnapshot, &FileEntry)> = ordered
+                .into_iter()
+                .filter_map(|snapshot| offered(snapshot).map(|file| (snapshot, file)))
+                .collect();
+            if inherited_offer && offers.len() > 1 {
+                return Err(selection_required(
+                    offers
+                        .iter()
+                        .map(|(snapshot, _)| snapshot.id.clone())
+                        .collect(),
                 ));
             }
-            let Some((snapshot, file)) = ordered
-                .into_iter()
-                .find_map(|snapshot| offered(snapshot).map(|file| (snapshot, file)))
-            else {
-                return Err(not_offered(
-                    loaded,
-                    server,
-                    None,
-                    what,
-                    "no source offers it",
-                ));
+            let Some((snapshot, file)) = offers.first() else {
+                return Err(not_offered(loaded, server, what));
             };
-            (snapshot.id.as_str(), Some(file))
+            (snapshot.id.as_str(), Some(*file))
         }
     };
     if !loaded.needs_approval(id) {
@@ -290,17 +281,18 @@ fn find_target<'a>(
             "its definition comes from a directory source",
         ));
     }
-    if require_file && file.is_none() {
-        return Err(not_offered(
-            loaded,
-            server,
-            Some(id),
-            what,
-            "the inherited Dalo source does not offer it (or is unavailable)",
-        ));
+    let key = ApprovalKey::new(id, server);
+    if file.is_none() && (require_file || !loaded.approvals.has_entry(&key)) {
+        if let Some(error) = loaded.snapshot(id).and_then(unavailable_error) {
+            return Err(error);
+        }
+        return Err(Error::ServerNotOffered {
+            server: server.to_owned(),
+            source_id: id.to_owned(),
+        });
     }
     Ok(Target {
-        key: ApprovalKey::new(id, server),
+        key,
         url: loaded
             .config
             .source(id)
@@ -530,7 +522,7 @@ pub(super) fn approve(
     paths.require_initialized()?;
     check_names(Some(server), source)?;
     let loaded = Loaded::read(paths)?;
-    let target = find_target(&loaded, server, source, "approval", true)?;
+    let target = find_target(&loaded, server, source, "approval", true, true)?;
     let hash = target.definition_hash();
     if !dry_run && expect.is_none() {
         return Err(Error::ExpectRequired {
@@ -560,7 +552,7 @@ pub(super) fn approve(
     if blocked.is_none() && !dry_run {
         let lock = lock(paths, ui)?;
         let locked = Loaded::read(paths)?;
-        let current = find_target(&locked, server, source, "approval", true)?;
+        let current = find_target(&locked, server, source, "approval", true, true)?;
         let current_hash = current.definition_hash();
         check_expect(server, expect, current_hash.as_deref())?;
         if current.key != target.key || blocked_reason(&current, &locked.approvals).is_some() {
@@ -652,7 +644,7 @@ pub(super) fn accept_risk(
     check_names(Some(server), None)?;
     check_reason(reason)?;
     let loaded = Loaded::read(paths)?;
-    let target = find_target(&loaded, server, None, "risk acceptance", true)?;
+    let target = find_target(&loaded, server, None, "risk acceptance", true, false)?;
     let Some(hash) = target.definition_hash() else {
         return Err(Error::ApprovalBlocked { count: 1 });
     };
@@ -674,7 +666,7 @@ pub(super) fn accept_risk(
     if !dry_run {
         let lock = lock(paths, ui)?;
         let locked = Loaded::read(paths)?;
-        let current = find_target(&locked, server, None, "risk acceptance", true)?;
+        let current = find_target(&locked, server, None, "risk acceptance", true, false)?;
         if current.key != target.key
             || current.definition_hash().as_deref() != Some(hash.as_str())
             || current.findings() != target.findings()
@@ -729,12 +721,12 @@ pub(super) fn revoke(
     paths.require_initialized()?;
     check_names(Some(server), source)?;
     let loaded = Loaded::read(paths)?;
-    let target = find_target(&loaded, server, source, "approval", false)?;
+    let target = find_target(&loaded, server, source, "approval", false, true)?;
     let mut had_approval = loaded.approvals.approval(&target.key).is_some();
     if !dry_run {
         let lock = lock(paths, ui)?;
         let locked = Loaded::read(paths)?;
-        let current = find_target(&locked, server, source, "approval", false)?;
+        let current = find_target(&locked, server, source, "approval", false, true)?;
         if current.key != target.key {
             return Err(Error::ApprovalChanged {
                 server: server.to_owned(),

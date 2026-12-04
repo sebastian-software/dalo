@@ -23,7 +23,7 @@ Relay `error.hint` in plain words, then take the next step:
 | `expect-required` | A preview step was skipped: run the preview, show it, then apply with its value. |
 | `approval-changed`, `adopt-entry-changed` | Something changed after the preview: stop, preview again, ask again. |
 | `approval-blocked` | Audit findings without an acceptance, or an invalid definition ([sources and approval](sources-and-approval.md)). |
-| `approval-not-needed` | The definition comes from a directory source, or has no findings to accept: nothing to do. |
+| `approval-not-needed` | The definition comes from a directory source, has no findings to accept, or no source offers the server: nothing to do. |
 | `reason-invalid` | Ask the user for a shorter one-line reason without secrets. |
 | `sync-blocked` | Read each blocked entry ([conflicts and drift](conflicts-and-drift.md)). |
 | `adopt-refused` | See the refusal table in [adoption](adoption.md). |
@@ -42,8 +42,8 @@ Relay `error.hint` in plain words, then take the next step:
 | `io-error` | A file operation failed. In a sandbox, this is the escalation trigger (`SKILL.md`). |
 | `git-timeout`, `git-failed`, `git-not-found` | The `git` process is missing, timed out or failed while dalo mcp read an inherited team source's checkout; the user installs `git` or checks the checkout with core Dalo. |
 | `source-held` | An inherited source is held: its checkout no longer descends from the commit dalo mcp last saw, or its record (the hint names the file) is unreadable or corrupt. Tell the user what moved and let them review the checkout with core Dalo, then preview `dalo mcp source refresh <id> --dry-run --json` and apply it without `--dry-run` (ask first; [sources and approval](sources-and-approval.md#refresh)). |
-| `source-selection-required` | Several sources offer the server; the hint lists their ids. Ask the user which one they mean, then repeat the command with `--source <id>`. |
-| `server-not-offered` | The source named with `--source` does not offer the server: check the name and `available` in `dalo mcp source list --json`. |
+| `source-selection-required` | Several sources offer the server, or earlier syncs recorded different sources for it; the hint lists their ids. Ask the user which one they mean, then repeat the command with `--source <id>`. `accept-risk` has no `--source`: (ask first) select the source with `dalo mcp select <server> --source <id> --json`, then run `accept-risk` again. |
+| `server-not-offered` | The source named with `--source`, or the selected source, does not offer the server (`revoke` also accepts a server `approvals.toml` already lists for that source): check the name and `available` in `dalo mcp source list --json`. |
 | `inherited-source-unavailable` | An inherited team source cannot be used, for the fixed reason in the hint (disabled, a dirty or empty checkout, a missing or unusual `servers` tree, an unsafe subpath, no URL, an id collision, or an unreadable Dalo configuration). The user fixes it with core Dalo (`dalo doctor` shows a broken configuration); dalo mcp never changes the checkout. |
 | `foreign-directory` | The store path holds something else: choose another path. |
 | `store-path-invalid` | When the message names the store path itself, it holds something else: choose another path. When it names `local/` or `sources/` inside the store, that entry is a symlink or not a directory, and dalo mcp never follows it: the user replaces it with a real directory. |

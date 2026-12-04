@@ -921,6 +921,16 @@ fn select(
         harnesses: harnesses.clone(),
     };
     let (replaced, names) = mutate(paths, ui, dry_run, |config| {
+        if let Some(id) = source
+            && id != LOCAL_SOURCE_ID
+            && config.source(id).is_none()
+        {
+            let ids = config.sources.iter().map(|source| source.id.as_str());
+            return Err(Error::SourceNotFound {
+                id: id.to_owned(),
+                suggestions: suggest(id, ids.chain([LOCAL_SOURCE_ID])),
+            });
+        }
         crate::mcp::sync::release::guard(paths, &[server.to_owned()].into(), &BTreeSet::new())?;
         crate::mcp::approval::load(paths)?;
         let snapshots = load_snapshots(paths, config);

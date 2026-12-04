@@ -191,14 +191,22 @@ pub enum Error {
     },
     /// Several sources offer the server and `--source` is missing.
     #[error(
-        "`{server}` is offered by several sources ({}); select one with `--source <id>`",
-        offers.iter().map(|id| format!("`{id}`")).collect::<Vec<_>>().join(", ")
+        "`{server}` is offered by several sources ({}); {}",
+        offers.iter().map(|id| format!("`{id}`")).collect::<Vec<_>>().join(", "),
+        if *select_first {
+            format!("select one with `dalo mcp select {server} --source <id>`, then run the command again")
+        } else {
+            "select one with `--source <id>`".to_owned()
+        }
     )]
     SourceSelectionRequired {
         /// The server name.
         server: String,
         /// The ids of the sources that offer it.
         offers: Vec<String>,
+        /// Whether the command has no `--source` (`accept-risk`), so the
+        /// hint names `dalo mcp select` instead.
+        select_first: bool,
     },
     /// The source named with `--source` does not offer the server.
     #[error(

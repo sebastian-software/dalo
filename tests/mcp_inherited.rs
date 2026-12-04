@@ -242,9 +242,58 @@ fn explicit_collision_and_parent_lock_contention() {
         hint.contains(&format!("`{id}`")) && hint.contains("`local`"),
         "{hint}"
     );
-    let (code, value, _) = json(&env, &["mcp", "select", "ghost", "--source", &id]);
+    // The approval commands need a source as well; `accept-risk` has no
+    // `--source`, so its hint names `select`.
+    let (code, value, _) = json(&env, &["mcp", "approve", "demo", "--dry-run"]);
     assert_eq!(code, 1, "{value:#}");
-    assert_eq!(value["error"]["code"], "server-not-offered");
+    assert_eq!(value["error"]["code"], "source-selection-required");
+    let hint = value["error"]["hint"].as_str().unwrap();
+    assert!(hint.ends_with("select one with `--source <id>`"), "{hint}");
+    let (code, value, _) = json(
+        &env,
+        &["mcp", "accept-risk", "demo", "--reason", "r", "--dry-run"],
+    );
+    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(value["error"]["code"], "source-selection-required");
+    let hint = value["error"]["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("`dalo mcp select demo --source <id>`"),
+        "{hint}"
+    );
+    let approvals = root.join(".dalo/mcp/approvals.toml");
+    let before = fs::read(&approvals).ok();
+    for args in [
+        vec!["mcp", "select", "ghost", "--source", id.as_str()],
+        vec![
+            "mcp",
+            "approve",
+            "ghost",
+            "--source",
+            id.as_str(),
+            "--dry-run",
+        ],
+        vec![
+            "mcp",
+            "revoke",
+            "ghost",
+            "--source",
+            id.as_str(),
+            "--dry-run",
+        ],
+        vec!["mcp", "revoke", "ghost", "--source", id.as_str()],
+    ] {
+        let (code, value, _) = json(&env, &args);
+        assert_eq!(code, 1, "{args:?}: {value:#}");
+        assert_eq!(value["error"]["code"], "server-not-offered", "{args:?}");
+    }
+    assert_eq!(fs::read(&approvals).ok(), before);
+    // A mistyped source id is `source-not-found`, with a suggestion.
+    let typo = format!("{id}x");
+    let (code, value, _) = json(&env, &["mcp", "select", "demo", "--source", &typo]);
+    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(value["error"]["code"], "source-not-found");
+    let hint = value["error"]["hint"].as_str().unwrap();
+    assert!(hint.contains(&format!("`{id}`")), "{hint}");
     ok(&env, &["mcp", "select", "demo", "--source", &id]);
 
     // A core Dalo command holding the parent store lock is waited for: a
@@ -616,14 +665,38 @@ fn a_team_source_without_a_url_is_refused_as_unavailable() {
             "{value:#}"
         );
     }
-    // It offers nothing, so nothing from it can be selected or approved.
-    let (code, value, _) = json(&env, &["mcp", "select", "demo", "--source", &id]);
-    assert_eq!(code, 1, "{value:#}");
-    assert_eq!(value["error"]["code"], "server-not-offered");
-    fails(
-        &env,
-        &["mcp", "approve", "demo", "--source", &id, "--dry-run"],
-    );
+    // Nothing from it can be selected, approved or revoked: each command
+    // names the fixed reason.
+    for args in [
+        vec!["mcp", "select", "demo", "--source", id.as_str()],
+        vec![
+            "mcp",
+            "approve",
+            "demo",
+            "--source",
+            id.as_str(),
+            "--dry-run",
+        ],
+        vec![
+            "mcp",
+            "revoke",
+            "demo",
+            "--source",
+            id.as_str(),
+            "--dry-run",
+        ],
+    ] {
+        let (code, value, _) = json(&env, &args);
+        assert_eq!(code, 4, "{args:?}: {value:#}");
+        assert_eq!(value["error"]["code"], "inherited-source-unavailable");
+        assert!(
+            value["error"]["hint"]
+                .as_str()
+                .unwrap()
+                .contains("team source has no URL"),
+            "{value:#}"
+        );
+    }
     fs::write(
         root.join(".dalo/mcp/local/servers/native.toml"),
         "name = \"native\"\n[transport]\ntype = \"stdio\"\ncommand = \"native\"\n",
@@ -903,13 +976,30 @@ fn a_held_source_names_source_held_and_its_release_command() {
     assert!(next.contains(&release), "{next}");
 
     // A command that needs the held source returns `source-held`.
-    let (code, value, _) = json(&env, &["mcp", "select", "demo", "--source", &id]);
-    assert_eq!(code, 3, "{value:#}");
-    assert_eq!(value["error"]["code"], "source-held");
-    assert!(
-        value["error"]["hint"].as_str().unwrap().contains(&release),
-        "{value:#}"
-    );
+    for args in [
+        vec!["mcp", "select", "demo", "--source", id.as_str()],
+        vec!["mcp", "approve", "demo", "--dry-run"],
+        vec![
+            "mcp",
+            "approve",
+            "demo",
+            "--source",
+            id.as_str(),
+            "--dry-run",
+        ],
+        vec!["mcp", "accept-risk", "demo", "--reason", "r", "--dry-run"],
+    ] {
+        let (code, value, _) = json(&env, &args);
+        assert_eq!(code, 3, "{args:?}: {value:#}");
+        assert_eq!(value["error"]["code"], "source-held", "{args:?}");
+        assert!(
+            value["error"]["hint"].as_str().unwrap().contains(&release),
+            "{value:#}"
+        );
+    }
+    // `revoke` of the approved server still works: `approvals.toml` lists it.
+    let value = json_ok(&env, &["mcp", "revoke", "demo", "--dry-run"]);
+    assert_eq!(value["data"]["had_approval"], true, "{value:#}");
 
     ok(&env, &["mcp", "source", "refresh", &id]);
     let (_, value, _) = json(&env, &["mcp", "resolve"]);

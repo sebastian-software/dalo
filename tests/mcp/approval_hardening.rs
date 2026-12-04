@@ -104,7 +104,7 @@ fn invalid_names_are_refused_before_anything_is_written() {
 }
 
 #[test]
-fn unknown_names_are_refused_or_revoked_ahead() {
+fn unknown_names_are_refused() {
     let (env, team) = setup();
     // Without `--source` nothing offers it: refused, nothing written.
     let before = snapshot(&store(&env));
@@ -123,19 +123,27 @@ fn unknown_names_are_refused_or_revoked_ahead() {
     let (code, value, _) = env.json(&["revoke", "github", "--source", "nosuch"]);
     assert_eq!((code, error_code(&value)), (1, "source-not-found"));
     assert_eq!(snapshot(&store(&env)), before);
-    // With `--source`, a valid name the source does not offer (yet) is
-    // revoked ahead; the file stays valid.
-    let (code, value, _) = env.json(&["revoke", "nobody", "--source", &team.id]);
-    assert_eq!(code, 0, "{value}");
-    assert_eq!(value["data"]["had_approval"], false);
-    let approvals = fs::read_to_string(store(&env).join("approvals.toml")).unwrap();
-    assert!(approvals.contains("server = \"nobody\""), "{approvals}");
-    let (code, value, _) = env.json(&["resolve"]);
-    assert_eq!(code, 0, "{value}");
-    assert!(
-        problems(&value, "orphaned-approval").is_empty(),
-        "{value:#}"
-    );
+    // With `--source`, a name the source does not offer and that
+    // `approvals.toml` does not list is refused too, so a mistyped name
+    // never records a permanent marker.
+    for args in [
+        vec!["revoke", "nobody", "--source", team.id.as_str()],
+        vec![
+            "revoke",
+            "nobody",
+            "--source",
+            team.id.as_str(),
+            "--dry-run",
+        ],
+    ] {
+        let (code, value, _) = env.json(&args);
+        assert_eq!(
+            (code, error_code(&value)),
+            (1, "server-not-offered"),
+            "{args:?}"
+        );
+    }
+    assert_eq!(snapshot(&store(&env)), before);
 }
 
 #[test]
