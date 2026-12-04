@@ -37,13 +37,15 @@ directory, credentials, unmanaged settings, definitions or approvals. Scoped pur
 is refused; store-wide purge must account for every target (ask first).
 
 <!--
-Maintainer conventions, checked by tests/skill_lint.rs (see CONTRIBUTING.md):
+Maintainer conventions. No test enforces them: review checks them by hand for every change to
+this skill and its references.
 - Write every CLI call as a backticked `dalo mcp ...` command, inline or in a sh code block. It must
-  parse against the CLI; `<placeholder>` words and a trailing `...` are allowed.
+  name commands and flags that exist in the CLI; `<placeholder>` words and a trailing `...` are
+  allowed.
 - Every apply of a command that has `--expect` carries `--expect`.
 - "(ask first)" is the consent marker. Every sentence, table row or code line that names a risky
-  step carries it; the risky steps are listed in tests/skill_lint/commands.rs (RISKY,
-  RISKY_BARE_FLAGS and RISKY_TEXT). This comment is linted like the text around it.
+  step carries it: a step that writes or removes anything in the store, a harness or settings
+  file or a client root, including every approval, revocation and accepted risk.
 - Commands that read harness, settings or store files or print the environment may be named only
   between the denylist:start and denylist:end markers.
 - A json-fields marker (with the command key) precedes a list of `path`: `value`, ... items; a
