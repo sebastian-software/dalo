@@ -2,27 +2,13 @@
 //! pass-through wrappers run their operand command, which is audited.
 
 use super::env::changes_execution;
+use super::scan::{OptionSpec, Scanned, option_spec, scan};
 use super::{AuditRule, Finding};
 
-/// A shell whose command-string options make it opaque.
-pub(super) struct Shell {
-    /// Short option letters that run a command string (`-c`).
-    script_letters: &'static str,
-    /// Short option letters that take the next argument (`-o pipefail`).
-    value_letters: &'static str,
-    /// Long options that run a command string (`--command`).
-    long_script: &'static [&'static str],
-    /// Long options that take the next argument (`--rcfile f`).
-    long_values: &'static [&'static str],
-    /// Long options known to take no value (`--login`); any other long
-    /// option might take the next argument.
-    long_flags: &'static [&'static str],
-}
-
-const POSIX_SHELL: Shell = Shell {
+/// The options of a POSIX shell: `-c` runs a command string.
+const POSIX_SHELL: OptionSpec = OptionSpec {
     script_letters: "c",
     value_letters: "oO",
-    long_script: &[],
     long_values: &["--rcfile", "--init-file", "--emulate"],
     long_flags: &[
         "--login",
@@ -36,9 +22,11 @@ const POSIX_SHELL: Shell = Shell {
         "--help",
         "--version",
     ],
+    shell: true,
+    ..option_spec()
 };
 
-const FISH: Shell = Shell {
+const FISH: OptionSpec = OptionSpec {
     script_letters: "cC",
     value_letters: "dfop",
     long_script: &["--command", "--init-command"],
@@ -52,10 +40,12 @@ const FISH: Shell = Shell {
         "--help",
         "--version",
     ],
+    shell: true,
+    ..option_spec()
 };
 
 /// The shells whose `-c` script is opaque.
-pub(super) fn shell(program: &str) -> Option<&'static Shell> {
+pub(super) fn shell(program: &str) -> Option<&'static OptionSpec> {
     const POSIX: &[&str] = &[
         "sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "yash", "csh", "tcsh",
     ];
@@ -74,78 +64,11 @@ pub(super) fn shell(program: &str) -> Option<&'static Shell> {
 /// An unknown long option may have taken that operand as its value: when a
 /// command-string option follows later, the unknown option is returned
 /// (fail closed).
-pub(super) fn shell_script(shell: &Shell, args: &[String]) -> Option<Vec<String>> {
-    let mut index = 0;
-    // The last unknown long option without an `=value`.
-    let mut unknown: Option<&str> = None;
-    let operand = |index: usize, unknown: Option<&str>| {
-        let unknown = unknown?;
-        args[index..]
-            .iter()
-            .any(|later| is_script_option(shell, later))
-            .then(|| vec![unknown.to_owned()])
-    };
-    while index < args.len() {
-        let arg = args[index].as_str();
-        if arg == "--" || arg == "-" {
-            return operand(index, unknown);
-        }
-        if arg.starts_with("--") {
-            let (name, inline) = match arg.split_once('=') {
-                Some((name, _)) => (name, true),
-                None => (arg, false),
-            };
-            if shell.long_script.contains(&name) {
-                let mut found = vec![arg.to_owned()];
-                if !inline {
-                    found.extend(args.get(index + 1).cloned());
-                }
-                return Some(found);
-            }
-            if !inline && shell.long_values.contains(&name) {
-                index += 2;
-                unknown = None;
-            } else {
-                index += 1;
-                unknown = (!inline && !shell.long_flags.contains(&name)).then_some(arg);
-            }
-            continue;
-        }
-        // An operand (a script file) ends the options.
-        let Some(letters) = arg.strip_prefix('-').or_else(|| arg.strip_prefix('+')) else {
-            return operand(index, unknown);
-        };
-        unknown = None;
-        let values = letters
-            .chars()
-            .filter(|letter| shell.value_letters.contains(*letter))
-            .count();
-        if arg.starts_with('-')
-            && letters
-                .chars()
-                .any(|letter| shell.script_letters.contains(letter))
-        {
-            let mut found = vec![arg.to_owned()];
-            found.extend(args.get(index + 1 + values).cloned());
-            return Some(found);
-        }
-        index += 1 + values;
+pub(super) fn shell_script(shell: &OptionSpec, args: &[String]) -> Option<Vec<String>> {
+    match scan(shell, args) {
+        Scanned::Code(_, found) => Some(found),
+        _ => None,
     }
-    None
-}
-
-/// Whether `arg` runs a command string: a `-` cluster with a script letter
-/// or a long script option.
-fn is_script_option(shell: &Shell, arg: &str) -> bool {
-    if arg.starts_with("--") {
-        let name = arg.split_once('=').map_or(arg, |(name, _)| name);
-        return shell.long_script.contains(&name);
-    }
-    arg.strip_prefix('-').is_some_and(|letters| {
-        letters
-            .chars()
-            .any(|letter| shell.script_letters.contains(letter))
-    })
 }
 
 /// A wrapper that runs its operand command: `env` or a pass-through

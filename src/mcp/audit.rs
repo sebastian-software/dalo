@@ -74,6 +74,7 @@
 mod env;
 mod interpreter;
 mod runner;
+mod scan;
 mod spec;
 mod tables;
 mod wrapper;
