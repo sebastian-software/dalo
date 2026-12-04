@@ -1049,9 +1049,7 @@ mod tests {
             let team = SourceSnapshot {
                 inherited: true,
                 available: false,
-                unavailable: Some(Unavailable::Held {
-                    record: held,
-                }),
+                unavailable: Some(Unavailable::Held { record: held }),
                 ..source("dalo-team", 1, Vec::new())
             };
             let other = SourceSnapshot {
