@@ -7,10 +7,12 @@
 //! ```
 //!
 //! Warnings always go to stderr, so stdout stays valid JSON. Text output is
-//! plain and does not depend on colour. Control characters in text output
-//! (from file names, for example) are escaped `escape_debug`-style, so a
-//! name cannot inject terminal escape sequences; JSON output escapes them
-//! itself.
+//! plain and does not depend on colour. Characters in text output that
+//! `escape_debug` would escape (from file names, for example) are printed
+//! as `\u{…}` or `\n`-style escapes, so a name cannot inject terminal escape
+//! sequences, reorder the line with a bidirectional control, or hide text
+//! behind an invisible format character; JSON output escapes control
+//! characters itself and keeps every other character as it is.
 
 use std::io::{self, Write};
 
@@ -60,18 +62,59 @@ pub fn envelope(data: Option<&Value>, problems: &[Problem], error: Option<&Error
     })
 }
 
-/// Escapes control characters `escape_debug`-style (`\u{1b}`, `\n`, ...),
-/// except the ones in `keep`.
+/// Escapes `text` for the text output, `escape_debug`-style (`\u{1b}`,
+/// `\n`, `\u{202e}`, ...), except the characters in `keep`, quotes and
+/// backslashes, which are printed as they are.
+///
+/// The decision is made per character. The first character of `text` is
+/// escaped when `char::escape_debug` escapes it; every later character is
+/// escaped when `str::escape_debug` would escape it at that position. This
+/// escapes control characters, bidirectional controls, zero-width and
+/// other format characters, line and paragraph separators, Unicode tag
+/// characters and spaces other than U+0020, while a combining mark after a
+/// letter stays as it is, so a decomposed name (common in macOS paths)
+/// stays readable; a combining mark that starts `text` is escaped. No text
+/// is rebuilt from escaped output, so a backslash followed by `n` in `text`
+/// stays those two characters and never becomes a line break.
 pub fn escape_control(text: &str, keep: &[char]) -> String {
     let mut escaped = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c.is_control() && !keep.contains(&c) {
+    for (index, c) in text.chars().enumerate() {
+        if keep.contains(&c) || matches!(c, '"' | '\'' | '\\') {
+            escaped.push(c);
+        } else if index == 0 {
             escaped.extend(c.escape_debug());
         } else {
-            escaped.push(c);
+            push_escaped_later(c, &mut escaped);
         }
     }
     escaped
+}
+
+/// Appends what `str::escape_debug` produces for `c` at a position after
+/// the first. That function escapes a grapheme extender only at the start
+/// of its input, so `c` is placed after an `a`, which it never escapes, and
+/// the `a` is skipped.
+fn push_escaped_later(c: char, escaped: &mut String) {
+    let mut pair = String::with_capacity(1 + c.len_utf8());
+    pair.push('a');
+    pair.push(c);
+    escaped.extend(pair.escape_debug().skip(1));
+}
+
+/// A field of a text rendering: one value that comes from outside Dalo,
+/// such as an entry name, a path, a notice or a hint naming a path from a
+/// harness file a cloned repository controls (`.mcp.json`, a project Codex
+/// config). The text layouts keep their own line breaks and tab
+/// separators, so every character [`escape_control`] escapes is escaped
+/// here with no exception: a raw `\n` or `\t` in a name cannot forge a
+/// line such as a `managed` entry.
+pub(crate) fn escape_field(text: &str) -> String {
+    escape_control(text, &[])
+}
+
+/// A path as a field of a text rendering (see [`escape_field`]).
+pub(crate) fn display_field(path: &std::path::Path) -> String {
+    escape_field(&display(path))
 }
 
 /// Renders a problem as one text line, with control characters escaped.
@@ -340,5 +383,88 @@ mod tests {
         assert!(!text.contains('\u{1b}'));
         let parsed: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed["problems"][0]["file"], "servers/\u{1b}[31mred.toml");
+    }
+
+    /// Characters that `escape_debug` escapes after a letter: a
+    /// bidirectional override, a line separator, a narrow no-break space, a
+    /// newline, and two invisible grapheme extenders (a Unicode tag
+    /// character and a zero-width non-joiner).
+    const ESCAPED_AFTER_A_LETTER: &[(char, &str)] = &[
+        ('\u{202e}', "\\u{202e}"),
+        ('\u{2028}', "\\u{2028}"),
+        ('\u{202f}', "\\u{202f}"),
+        ('\n', "\\n"),
+        ('\u{e0041}', "\\u{e0041}"),
+        ('\u{200c}', "\\u{200c}"),
+    ];
+
+    #[test]
+    fn invisible_and_format_characters_are_escaped_after_a_letter() {
+        for &(c, expected) in ESCAPED_AFTER_A_LETTER {
+            let field = format!("a{c}b");
+            assert_eq!(escape_field(&field), format!("a{expected}b"), "{c:?}");
+            // The report body keeps line breaks only.
+            let body = escape_control(&field, &['\n', '\t']);
+            if c == '\n' {
+                assert_eq!(body, field);
+            } else {
+                assert_eq!(body, format!("a{expected}b"), "{c:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn combining_marks_stay_after_a_letter_only() {
+        // A decomposed `ü` stays readable.
+        assert_eq!(escape_field("mu\u{308}nchen"), "mu\u{308}nchen");
+        // A lone combining mark at the start of a field is escaped.
+        assert_eq!(escape_field("\u{308}x"), "\\u{308}x");
+        assert_eq!(escape_field("\u{308}"), "\\u{308}");
+    }
+
+    #[test]
+    fn backslashes_and_quotes_are_printed_as_they_are() {
+        // A literal backslash followed by `n` stays two characters.
+        let field = "a\\nb \"q\" 'r'";
+        assert_eq!(escape_field(field), field);
+        assert!(!escape_field(field).contains('\n'));
+        assert_eq!(escape_control(field, &['\n', '\t']), field);
+        // An escaped real newline next to a literal one stays distinct.
+        assert_eq!(escape_field("\\n\n"), "\\n\\n");
+        assert_eq!(escape_field("\\"), "\\");
+    }
+
+    #[test]
+    fn printable_text_is_unchanged() {
+        let text = "Grüße — café → ok\ttab";
+        assert_eq!(escape_control(text, &['\n', '\t']), text);
+        assert_eq!(escape_field("\u{a0}"), "\\u{a0}");
+        assert_eq!(escape_field(""), "");
+    }
+
+    #[test]
+    fn display_field_escapes_a_path() {
+        let path = std::path::Path::new("/h/a\u{202e}b\nc");
+        assert_eq!(display_field(path), "/h/a\\u{202e}b\\nc");
+    }
+
+    #[test]
+    fn warnings_and_errors_use_the_same_rule() {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut ui = Ui::new(false, &mut out, &mut err);
+        ui.warn("x\u{202e}y\u{2028}z");
+        let mut report = Report::new(json!({}), "a\u{202e}b\nc".into());
+        let mut p = problem();
+        p.message = "m\u{e0041}n".into();
+        report.problems.push(p);
+        assert_eq!(ui.success(&report), 0);
+        assert_eq!(
+            String::from_utf8(err).unwrap(),
+            "warning: x\\u{202e}y\\u{2028}z\n"
+        );
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.starts_with("a\\u{202e}b\nc\n"), "{out:?}");
+        assert!(out.contains("m\\u{e0041}n"), "{out:?}");
     }
 }

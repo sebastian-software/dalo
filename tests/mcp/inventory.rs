@@ -574,3 +574,51 @@ fn untrusted_names_cannot_inject_text_lines() {
     let project = scope(&data, "claude", "project", None);
     assert_eq!(entry(project, forged)["name"], forged);
 }
+
+/// Invisible and reordering characters in entry names are escaped in the
+/// text form, a decomposed name stays readable, and the JSON document keeps
+/// every name as it is.
+#[test]
+fn invisible_characters_in_names_are_escaped() {
+    let env = TestEnv::new();
+    let setup = env.install_real_setup();
+    let cases = [
+        ("bidi\u{202e}txt.js", "bidi\\u{202e}txt.js"),
+        ("line\u{2028}sep", "line\\u{2028}sep"),
+        ("tag\u{e0041}x", "tag\\u{e0041}x"),
+        ("zw\u{200c}nj", "zw\\u{200c}nj"),
+        ("nnbsp\u{202f}x", "nnbsp\\u{202f}x"),
+        ("back\\nslash", "back\\nslash"),
+        ("mu\u{308}nchen", "mu\u{308}nchen"),
+        ("\u{308}lone", "\\u{308}lone"),
+    ];
+    let servers: serde_json::Map<String, serde_json::Value> = cases
+        .iter()
+        .map(|(name, _)| {
+            (
+                (*name).to_owned(),
+                serde_json::json!({ "command": "node", "args": ["s.js"] }),
+            )
+        })
+        .collect();
+    let document = serde_json::json!({ "mcpServers": servers });
+    fs::write(setup.repo.join(".mcp.json"), document.to_string()).unwrap();
+    let (code, stdout, stderr) = env.text_in(&setup.cwd, &["inventory"]);
+    assert_eq!(code, 0, "{stderr}");
+    for c in ['\u{202e}', '\u{2028}', '\u{e0041}', '\u{200c}', '\u{202f}'] {
+        assert!(!stdout.contains(c), "{c:?} in {stdout}");
+    }
+    for (_, shown) in cases {
+        assert!(
+            stdout.contains(&format!("  {shown}\t")),
+            "{shown}: {stdout}"
+        );
+    }
+    // The literal backslash and `n` add no line.
+    assert!(!stdout.contains("\nslash"), "{stdout}");
+    let data = inventory(&env, &setup);
+    let project = scope(&data, "claude", "project", None);
+    for (name, _) in cases {
+        assert_eq!(entry(project, name)["name"], name);
+    }
+}
