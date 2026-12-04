@@ -157,6 +157,8 @@ pub enum DoctorCode {
     SourceClean,
     /// Source has local changes.
     DirtySource,
+    /// A source is fetched over the unencrypted `git://` transport.
+    InsecureGitTransport,
     /// An enabled source's checkout is missing from disk.
     SourceMissing,
     /// A source inventory is partial, so sync preserves existing links.
@@ -1466,6 +1468,21 @@ fn check_sources(
     findings: &mut Vec<DoctorFinding>,
 ) {
     for source in config.sources.iter().filter(|source| source.enabled) {
+        if let Some(url) = source
+            .url
+            .as_deref()
+            .filter(|url| git::uses_insecure_git_transport(url))
+        {
+            findings.push(finding_warning(
+                DoctorCode::InsecureGitTransport,
+                format!(
+                    "source `{}` {}",
+                    source.id,
+                    git::insecure_git_transport_message(url)
+                ),
+                None,
+            ));
+        }
         // An enabled source whose checkout cannot be read degrades sync, so it
         // must be a hard error (matching `status`/`sync --check`), not a vague
         // "could not check dirty state" warning that lets `doctor --check`
@@ -2227,6 +2244,7 @@ fn code_name(code: DoctorCode) -> &'static str {
         DoctorCode::UnreadableTargetDirectory => "unreadable_target_directory",
         DoctorCode::SourceClean => "source_clean",
         DoctorCode::DirtySource => "dirty_source",
+        DoctorCode::InsecureGitTransport => "insecure_git_transport",
         DoctorCode::SourceMissing => "source_missing",
         DoctorCode::SourceInventoryDegraded => "source_inventory_degraded",
         DoctorCode::SourceProvenanceOk => "source_provenance_ok",
@@ -2983,6 +3001,39 @@ mod tests {
                 && finding.next_command.as_deref()
                     == Some(format!("git -C '{}' status", team_repo.display()).as_str())
         }));
+    }
+
+    #[test]
+    fn check_sources_should_warn_about_git_protocol_sources() {
+        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let store = temp_dir.path().join("store");
+        store::init_store(store.clone(), false).expect("init should succeed");
+        let team_repo = temp_dir.path().join("team");
+        create_dirty_git_repo(&team_repo);
+        write_config_with_dirty_sources(&store, &team_repo, None);
+        let paths = StorePaths::new(store.clone());
+        let mut config = store::read_config(&paths).expect("config should read");
+        config.sources[0].url = Some("git://example.invalid/team.git".to_owned());
+        store::write_config(&paths, &config).expect("config should be written");
+
+        let report = run_doctor(&store);
+
+        assert!(report.findings.iter().any(|finding| {
+            finding.code == DoctorCode::InsecureGitTransport
+                && finding.severity == DoctorSeverity::Warning
+                && finding.message.contains("source `team`")
+                && finding.message.contains("git://example.invalid/team.git")
+        }));
+
+        config.sources[0].url = Some("https://example.invalid/team.git".to_owned());
+        store::write_config(&paths, &config).expect("config should be written");
+        let report = run_doctor(&store);
+        assert!(
+            !report
+                .findings
+                .iter()
+                .any(|finding| finding.code == DoctorCode::InsecureGitTransport)
+        );
     }
 
     #[test]
