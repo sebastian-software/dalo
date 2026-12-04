@@ -971,7 +971,8 @@ mod tests {
         let paths = StorePaths::new(parent.join("mcp"));
         std::fs::create_dir_all(&parent).unwrap();
         crate::mcp::store::init(&paths, false).unwrap();
-        let dalo_config = parent.join("config.toml");
+        // The hint names the canonical path (`/private/var/...` on macOS).
+        let dalo_config = std::fs::canonicalize(&parent).unwrap().join("config.toml");
         std::fs::write(&dalo_config, "sources = [\n").unwrap();
         let env = Environment {
             home: Some(temp.path().join("home").into_os_string()),
