@@ -1,18 +1,16 @@
 //! Guarded, local `git` operations on the Dalo team checkouts behind
-//! inherited sources. This is the only module of `dalo mcp` that runs `git`;
-//! it never reaches the network.
+//! inherited sources. This is the only module of `dalo mcp` that runs `git`.
+//! Every call reads a checkout that core Dalo cloned and updates: its status,
+//! commits, trees, blobs and file history. No call fetches, clones or
+//! pushes, and none writes to the repository.
 //!
 //! Every call runs through [`crate::mcp::process`] without a shell and carries the
 //! same hardening:
 //!
-//! - `-c core.hooksPath=/dev/null -c core.fsmonitor=false
-//!   -c transfer.fsckObjects=true -c gc.auto=0`, so no hook or fsmonitor of a
-//!   cloned repository (or of the user's configuration) runs, fetched objects
-//!   are checked, and an automatic gc never drops the pin;
-//! - `GIT_ALLOW_PROTOCOL=https:ssh:file` (`git:` is unauthenticated, `ext::`
-//!   and the other remote helpers run commands), `GIT_PROTOCOL_FROM_USER=0`,
-//!   `GIT_TERMINAL_PROMPT=0`, and `GIT_ASKPASS` and `SSH_ASKPASS` set to the
-//!   empty value, which disables an askpass program, `core.askPass` included;
+//! - `-c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0`, so
+//!   no hook or fsmonitor of a team repository (or of the user's
+//!   configuration) runs and an automatic gc never drops a commit dalo mcp
+//!   still reads;
 //! - `GIT_NO_REPLACE_OBJECTS=1`, so no replace ref changes what a commit or
 //!   tree reads as;
 //! - inherited variables that would redirect, rewrite or trace git are
@@ -31,6 +29,16 @@
 //! - object ids are validated first ([`CommitId`], [`is_object_id`]), and
 //!   `--` or `--end-of-options` precedes positional arguments where git
 //!   supports it.
+//!
+//! Defense in depth, as no call asks git for a remote: the transport is
+//! restricted through the helper of core Dalo's Git calls, with a narrower
+//! list (`GIT_ALLOW_PROTOCOL=https:ssh:file`, where `git:` is unauthenticated
+//! and `ext::` and the other remote helpers run commands;
+//! `GIT_PROTOCOL_FROM_USER=0`; `GIT_TERMINAL_PROMPT=0`), and `GIT_ASKPASS`
+//! and `SSH_ASKPASS` are set to the empty value, which disables an askpass
+//! program, `core.askPass` included. A remote access that git starts by
+//! itself, such as a lazy fetch of an object a partial clone lacks, still
+//! cannot run a remote helper or prompt.
 //!
 //! git's output is never printed or persisted. On a timeout the runner
 //! terminates Git and its process group.
@@ -51,17 +59,16 @@ use crate::mcp::store::Environment;
 
 /// Timeout of the local calls.
 pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(60);
-/// The protocols git may use.
+/// The protocols git may use (defense in depth; no call asks git for a
+/// remote).
 pub const ALLOWED_PROTOCOLS: &str = "https:ssh:file";
 
 /// The configuration overrides of every call.
-const HARDENING: [&str; 8] = [
+const HARDENING: [&str; 6] = [
     "-c",
     "core.hooksPath=/dev/null",
     "-c",
     "core.fsmonitor=false",
-    "-c",
-    "transfer.fsckObjects=true",
     "-c",
     "gc.auto=0",
 ];
@@ -109,8 +116,9 @@ pub struct TreeEntry {
 pub struct Git {
     program: PathBuf,
     path: Option<OsString>,
-    /// Variables set (`Some`) or removed (`None`) on every call; only tests
-    /// use it (to isolate git's configuration).
+    /// Variables set (`Some`) or removed (`None`) on every call, to isolate
+    /// git's configuration in tests.
+    #[cfg(test)]
     extra_env: Vec<(OsString, Option<OsString>)>,
 }
 
@@ -122,6 +130,7 @@ impl Git {
         Ok(Self {
             program,
             path: env.path.clone(),
+            #[cfg(test)]
             extra_env: Vec::new(),
         })
     }
@@ -154,6 +163,7 @@ impl Git {
         if let Some(dir) = git_dir {
             invocation = invocation.env("GIT_DIR", dir);
         }
+        #[cfg(test)]
         for (name, value) in &self.extra_env {
             invocation = match value {
                 Some(value) => invocation.env(name, value),
