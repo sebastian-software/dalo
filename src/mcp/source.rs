@@ -1,12 +1,10 @@
 //! Source scanning: reads `servers/*.toml` of a source root into a
 //! [`SourceSnapshot`] for the resolver.
 //!
-//! A directory source is scanned at its root. A Git source is scanned at its
-//! snapshot, `<store>/sources/<id>/snapshot` (see [`snapshot`]), and only
-//! when the snapshot's stamp equals the pin in `lock.toml`; a missing
-//! snapshot, a missing pin or a stamp that differs makes it unavailable. No
-//! `git` runs here. [`load_resolution`] is the one pipeline every command
-//! resolves through.
+//! A directory source is scanned at its root. An inherited source (a Dalo
+//! team checkout, see [`inherited`]) is read from the committed tree of its
+//! checkout. [`load_resolution`] is the one pipeline every command resolves
+//! through.
 //!
 //! Only regular files are accepted; symlinks are not followed. Files over
 //! 64 KiB are rejected. Hidden files, non-`.toml` files and subdirectories are
@@ -15,20 +13,15 @@
 //! `foo`; a stem that breaks the name rule is a per-file problem and shadows
 //! nothing.
 
-pub mod git_source;
 pub mod history;
 pub mod inherited;
 mod load;
-pub mod refresh;
-pub mod snapshot;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::mcp::config::{Config, LOCAL_SOURCE_ID, SourceKind, SourceOrigin};
 use crate::mcp::definition::{OverrideSites, is_valid_name, parse_definition_with_sites};
-use crate::mcp::git::CommitId;
-use crate::mcp::lockfile::LockFile;
 use crate::mcp::resolver::{FileEntry, FileProblem, Notice, SourceSnapshot};
 use crate::mcp::rule::Rule;
 use crate::mcp::store::{CappedReadError, StorePaths, read_regular_capped};
@@ -40,6 +33,9 @@ pub use load::{
 
 /// Maximum size of a definition file.
 pub const MAX_DEFINITION_BYTES: u64 = 64 * 1024;
+
+/// Maximum number of entries read from an inherited source's `servers/` tree.
+pub const MAX_ENTRIES: usize = 1000;
 
 /// A source to scan: the built-in `local` source or a user source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,28 +58,8 @@ pub enum SpecOrigin {
         /// Directory containing `servers/`.
         root: PathBuf,
     },
-    /// A native Git source with a local, pinned snapshot.
-    Git {
-        /// Directory containing the snapshot's `servers/`.
-        root: PathBuf,
-        /// Git configuration and pin.
-        git: GitSpec,
-    },
     /// A read-only view of a registered Dalo team checkout.
     Inherited(inherited::Registration),
-}
-
-/// The Git side of a [`SourceSpec`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GitSpec {
-    /// The remote URL.
-    pub url: String,
-    /// The followed ref.
-    pub reference: String,
-    /// Whether the source is trusted.
-    pub trusted: bool,
-    /// The pinned commit from `lock.toml`; `None` when none is recorded.
-    pub pin: Option<CommitId>,
 }
 
 impl SourceSpec {
@@ -91,14 +67,14 @@ impl SourceSpec {
     pub fn kind(&self) -> SourceKind {
         match self.origin {
             SpecOrigin::Directory { .. } => SourceKind::Directory,
-            SpecOrigin::Git { .. } | SpecOrigin::Inherited(_) => SourceKind::Git,
+            SpecOrigin::Inherited(_) => SourceKind::Git,
         }
     }
 
     /// The source root used by the scanner.
     pub fn root(&self) -> &Path {
         match &self.origin {
-            SpecOrigin::Directory { root } | SpecOrigin::Git { root, .. } => root,
+            SpecOrigin::Directory { root } => root,
             SpecOrigin::Inherited(registration) => &registration.checkout,
         }
     }
@@ -108,41 +84,27 @@ impl SourceSpec {
         self.root().join("servers")
     }
 
-    /// The location shown to the user: the root of a directory source,
-    /// the store directory of a native Git source, or the directory
-    /// containing the Dalo team checkout.
+    /// The location shown to the user: the root of a directory source, or
+    /// the directory containing the Dalo team checkout.
     pub fn location(&self) -> &Path {
         let root = self.root();
         match self.origin {
             SpecOrigin::Directory { .. } => root,
-            SpecOrigin::Git { .. } | SpecOrigin::Inherited(_) => root.parent().unwrap_or(root),
+            SpecOrigin::Inherited(_) => root.parent().unwrap_or(root),
         }
     }
 
     pub(crate) fn inherited(&self) -> Option<&inherited::Registration> {
         match &self.origin {
             SpecOrigin::Inherited(registration) => Some(registration),
-            SpecOrigin::Directory { .. } | SpecOrigin::Git { .. } => None,
-        }
-    }
-
-    /// Whether a Git source's snapshot is stamped with its pin; always true
-    /// for a directory source.
-    fn snapshot_current(&self) -> bool {
-        match &self.origin {
-            SpecOrigin::Directory { .. } | SpecOrigin::Inherited(_) => true,
-            SpecOrigin::Git { root, git } => git
-                .pin
-                .as_ref()
-                .is_some_and(|pin| snapshot::stamp_matches(root, pin)),
+            SpecOrigin::Directory { .. } => None,
         }
     }
 }
 
 /// All sources of a store: the built-in `local` source (priority 0, root
-/// `<store>/local`) followed by the user sources from `config.toml`, Git
-/// sources with their pin from `lock`.
-pub fn source_specs(paths: &StorePaths, config: &Config, lock: &LockFile) -> Vec<SourceSpec> {
+/// `<store>/local`) followed by the user sources from `config.toml`.
+pub fn source_specs(paths: &StorePaths, config: &Config) -> Vec<SourceSpec> {
     let mut specs = vec![SourceSpec {
         id: LOCAL_SOURCE_ID.to_owned(),
         priority: 0,
@@ -154,15 +116,6 @@ pub fn source_specs(paths: &StorePaths, config: &Config, lock: &LockFile) -> Vec
     specs.extend(config.sources.iter().map(|source| {
         let origin = match &source.origin {
             SourceOrigin::Directory { path } => SpecOrigin::Directory { root: path.clone() },
-            SourceOrigin::Git(git) => SpecOrigin::Git {
-                root: paths.git_source(&source.id).join(git_source::SNAPSHOT_DIR),
-                git: GitSpec {
-                    url: git.url.clone(),
-                    reference: git.reference.clone(),
-                    trusted: git.trusted,
-                    pin: lock.pin(&source.id).cloned(),
-                },
-            },
             SourceOrigin::Inherited(registration) => SpecOrigin::Inherited(registration.clone()),
         };
         SourceSpec {
@@ -176,12 +129,12 @@ pub fn source_specs(paths: &StorePaths, config: &Config, lock: &LockFile) -> Vec
 }
 
 /// Whether the source root and its `servers/` directory are readable
-/// directories and, for a Git source, the snapshot matches the pin.
+/// directories; an inherited source must also pass its inspection.
 pub fn is_available(spec: &SourceSpec) -> bool {
     if let Some(registration) = spec.inherited() {
         return inherited::scan(spec, registration).available;
     }
-    spec.root().is_dir() && fs::read_dir(spec.servers()).is_ok() && spec.snapshot_current()
+    spec.root().is_dir() && fs::read_dir(spec.servers()).is_ok()
 }
 
 /// Scans a source. An unavailable source yields an empty snapshot with
@@ -199,7 +152,7 @@ pub fn scan(spec: &SourceSpec) -> SourceSnapshot {
         notices: Vec::new(),
         revoked: std::collections::BTreeSet::new(),
     };
-    if !spec.root().is_dir() || !spec.snapshot_current() {
+    if !spec.root().is_dir() {
         return snapshot;
     }
     let servers = spec.servers();
@@ -470,30 +423,16 @@ mod tests {
     fn specs_start_with_the_builtin_local_source() {
         let paths = StorePaths::new(PathBuf::from("/store"));
         let config = Config {
-            sources: vec![
-                crate::mcp::config::SourceEntry {
-                    id: "team".to_owned(),
-                    priority: 3,
-                    origin: SourceOrigin::Directory {
-                        path: PathBuf::from("/srv/team"),
-                    },
+            sources: vec![crate::mcp::config::SourceEntry {
+                id: "team".to_owned(),
+                priority: 3,
+                origin: SourceOrigin::Directory {
+                    path: PathBuf::from("/srv/team"),
                 },
-                crate::mcp::config::SourceEntry {
-                    id: "personal".to_owned(),
-                    priority: 4,
-                    origin: SourceOrigin::Git(crate::mcp::config::GitOrigin {
-                        url: "/srv/git/personal.git".to_owned(),
-                        reference: "main".to_owned(),
-                        trusted: false,
-                    }),
-                },
-            ],
+            }],
             selections: Vec::new(),
         };
-        let mut lock = LockFile::default();
-        let pin = CommitId::parse(&"c".repeat(40)).unwrap();
-        lock.set_pin("personal", pin.clone(), "refs/heads/main".to_owned());
-        let specs = source_specs(&paths, &config, &lock);
+        let specs = source_specs(&paths, &config);
         assert_eq!(specs[0].id, "local");
         assert_eq!(specs[0].priority, 0);
         assert!(specs[0].builtin);
@@ -502,56 +441,6 @@ mod tests {
         assert_eq!(specs[1].id, "team");
         assert!(!specs[1].builtin);
         assert_eq!(specs[1].location(), Path::new("/srv/team"));
-        assert_eq!(specs[2].kind(), SourceKind::Git);
-        assert_eq!(
-            specs[2].root(),
-            Path::new("/store/sources/personal/snapshot")
-        );
-        assert_eq!(specs[2].location(), Path::new("/store/sources/personal"));
-        let SpecOrigin::Git { git, .. } = &specs[2].origin else {
-            panic!("expected native Git spec");
-        };
-        assert_eq!(git.pin, Some(pin));
-    }
-
-    #[test]
-    fn git_snapshots_are_read_only_when_stamped_with_the_pin() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("snapshot");
-        fs::create_dir_all(root.join("servers")).unwrap();
-        fs::write(root.join("servers/github.toml"), VALID).unwrap();
-        let pin = CommitId::parse(&"d".repeat(40)).unwrap();
-        let mut spec = SourceSpec {
-            origin: SpecOrigin::Git {
-                root: root.clone(),
-                git: GitSpec {
-                    url: "/srv/x.git".to_owned(),
-                    reference: "main".to_owned(),
-                    trusted: false,
-                    pin: None,
-                },
-            },
-            ..spec(&root)
-        };
-        // No pin recorded.
-        assert!(!scan(&spec).available);
-        assert!(!is_available(&spec));
-        let SpecOrigin::Git { git, .. } = &mut spec.origin else {
-            panic!("expected native Git spec");
-        };
-        git.pin = Some(pin.clone());
-        // No stamp.
-        assert!(!scan(&spec).available);
-        fs::write(
-            root.join(snapshot::STAMP_FILE),
-            format!("{}\n", "e".repeat(40)),
-        )
-        .unwrap();
-        assert!(!scan(&spec).available);
-        fs::write(root.join(snapshot::STAMP_FILE), format!("{pin}\n")).unwrap();
-        let scanned = scan(&spec);
-        assert!(scanned.available);
-        assert!(is_available(&spec));
-        assert_eq!(offered_names(&scanned), ["github"]);
+        assert_eq!(specs.len(), 2);
     }
 }

@@ -6,9 +6,9 @@
 //! `local` source is implicit and never persisted here. This module does no
 //! I/O; [`crate::mcp::store`] reads and writes the file.
 //!
-//! A source is a `directory` (an absolute canonical `path`) or a `git`
-//! source (`url`, `ref`, `trusted`, no `path`): its location is derived as
-//! `<store>/sources/<id>` and its pinned commit lives in `lock.toml`.
+//! A persisted source is a `directory` with an absolute canonical `path`.
+//! Inherited Dalo team sources are projected from the parent Dalo store at
+//! load time and never persisted here.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -64,22 +64,8 @@ pub enum SourceOrigin {
         /// Absolute canonical path of the source root.
         path: PathBuf,
     },
-    /// A Git remote.
-    Git(GitOrigin),
     /// A read-only team checkout projected from the parent Dalo store.
     Inherited(Registration),
-}
-
-/// The `config.toml` fields of a Git source.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GitOrigin {
-    /// The remote URL, validated by [`crate::mcp::git::validate_url`] on input and by
-    /// [`crate::mcp::git::validate_url_syntax`] when `config.toml` is parsed.
-    pub url: String,
-    /// The branch or tag that is followed.
-    pub reference: String,
-    /// Whether the source is trusted (allows `approve --all-from`).
-    pub trusted: bool,
 }
 
 /// A registered user source.
@@ -98,7 +84,7 @@ impl SourceEntry {
     pub fn kind(&self) -> SourceKind {
         match self.origin {
             SourceOrigin::Directory { .. } => SourceKind::Directory,
-            SourceOrigin::Git(_) | SourceOrigin::Inherited(_) => SourceKind::Git,
+            SourceOrigin::Inherited(_) => SourceKind::Git,
         }
     }
 
@@ -106,22 +92,13 @@ impl SourceEntry {
     pub fn path(&self) -> Option<&Path> {
         match &self.origin {
             SourceOrigin::Directory { path } => Some(path),
-            SourceOrigin::Git(_) | SourceOrigin::Inherited(_) => None,
-        }
-    }
-
-    /// The fields of a native Git source.
-    pub fn git(&self) -> Option<&GitOrigin> {
-        match &self.origin {
-            SourceOrigin::Git(git) => Some(git),
-            SourceOrigin::Directory { .. } | SourceOrigin::Inherited(_) => None,
+            SourceOrigin::Inherited(_) => None,
         }
     }
 
     /// The remote identity used to bind approvals for a Git-backed source.
     pub fn approval_url(&self) -> Option<&str> {
         match &self.origin {
-            SourceOrigin::Git(git) => Some(&git.url),
             SourceOrigin::Inherited(registration) => Some(&registration.url),
             SourceOrigin::Directory { .. } => None,
         }
@@ -130,7 +107,7 @@ impl SourceEntry {
     pub(crate) fn inherited(&self) -> Option<&Registration> {
         match &self.origin {
             SourceOrigin::Inherited(registration) => Some(registration),
-            SourceOrigin::Directory { .. } | SourceOrigin::Git(_) => None,
+            SourceOrigin::Directory { .. } => None,
         }
     }
 }
@@ -242,12 +219,6 @@ impl Config {
                     table["path"] = value(path.to_string_lossy().as_ref());
                     table["priority"] = value(i64::from(source.priority));
                 }
-                SourceOrigin::Git(git) => {
-                    table["url"] = value(git.url.as_str());
-                    table["ref"] = value(git.reference.as_str());
-                    table["priority"] = value(i64::from(source.priority));
-                    table["trusted"] = value(git.trusted);
-                }
                 SourceOrigin::Inherited(_) => continue,
             }
             array.push(table);
@@ -331,34 +302,20 @@ fn sources(node: &Node) -> Parse<Vec<SourceEntry>> {
         let NodeKind::Table(entries) = &item.kind else {
             return Err(Rule::WrongType);
         };
-        let git = find(entries, "kind").is_some_and(
-            |kind| matches!(&kind.value.kind, NodeKind::String(text) if text == "git"),
-        );
-        check_keys(
-            entries,
-            if git {
-                &["id", "kind", "url", "ref", "priority", "trusted"]
-            } else {
-                &["id", "kind", "path", "priority"]
-            },
-        )?;
+        check_keys(entries, &["id", "kind", "path", "priority"])?;
 
         let id = string(entries, "id")?;
         check(is_valid_name(id) && id != LOCAL_SOURCE_ID, Rule::NameRule)?;
         check(ids.insert(id.to_owned()), Rule::DuplicateEntry)?;
 
         let kind = string(entries, "kind")?;
-        check(kind == "directory" || kind == "git", Rule::InvalidValue)?;
+        check(kind == "directory", Rule::InvalidValue)?;
 
-        let origin = if git {
-            SourceOrigin::Git(git_origin(entries)?)
-        } else {
-            let path = string(entries, "path")?;
-            check(Path::new(path).is_absolute(), Rule::InvalidValue)?;
-            check(paths.insert(path.to_owned()), Rule::DuplicateEntry)?;
-            SourceOrigin::Directory {
-                path: PathBuf::from(path),
-            }
+        let path = string(entries, "path")?;
+        check(Path::new(path).is_absolute(), Rule::InvalidValue)?;
+        check(paths.insert(path.to_owned()), Rule::DuplicateEntry)?;
+        let origin = SourceOrigin::Directory {
+            path: PathBuf::from(path),
         };
 
         let NodeKind::Integer(priority) = required(entries, "priority")?.kind else {
@@ -377,30 +334,6 @@ fn sources(node: &Node) -> Parse<Vec<SourceEntry>> {
         });
     }
     Ok(sources)
-}
-
-/// The `url`, `ref` and `trusted` fields of a Git source.
-fn git_origin(entries: &[Entry]) -> Parse<GitOrigin> {
-    let url = string(entries, "url")?;
-    check(
-        crate::mcp::git::validate_url_syntax(url).is_ok(),
-        Rule::InvalidValue,
-    )?;
-    let reference = string(entries, "ref")?;
-    check(
-        crate::mcp::git::validate_ref_syntax(reference).is_ok(),
-        Rule::InvalidValue,
-    )?;
-    let trusted = match find(entries, "trusted").map(|entry| &entry.value.kind) {
-        None => false,
-        Some(NodeKind::Boolean(trusted)) => *trusted,
-        Some(_) => return Err(Rule::WrongType),
-    };
-    Ok(GitOrigin {
-        url: url.to_owned(),
-        reference: reference.to_owned(),
-        trusted,
-    })
 }
 
 #[cfg(test)]
@@ -491,7 +424,13 @@ mod tests {
             (source(&ok.replace("\"team\"", "\"Team\"")), Rule::NameRule),
             (source(&ok.replace("\"team\"", "\"local\"")), Rule::NameRule),
             (source(&ok.replace("directory", "svn")), Rule::InvalidValue),
-            (source(&ok.replace("directory", "git")), Rule::UnknownKey),
+            (source(&ok.replace("directory", "git")), Rule::InvalidValue),
+            (
+                format!(
+                    "{v}[[sources]]\nid = \"p\"\nkind = \"git\"\nurl = \"https://h/me/d.git\"\nref = \"main\"\npriority = 2\n"
+                ),
+                Rule::UnknownKey,
+            ),
             (
                 source(&ok.replace("/srv/team", "srv/team")),
                 Rule::InvalidValue,
@@ -549,72 +488,5 @@ mod tests {
             serde_json::to_string(&SourceKind::Directory).unwrap(),
             "\"directory\""
         );
-    }
-
-    #[test]
-    fn git_sources_round_trip_and_are_strict() {
-        let config = Config {
-            sources: vec![SourceEntry {
-                id: "personal".to_owned(),
-                priority: 20,
-                origin: SourceOrigin::Git(GitOrigin {
-                    url: "git@github.com:me/mcp.git".to_owned(),
-                    reference: "main".to_owned(),
-                    trusted: true,
-                }),
-            }],
-            selections: Vec::new(),
-        };
-        let (text, parsed) = round_trip(&config);
-        assert_eq!(
-            text,
-            "schema_version = 2\n\n[[sources]]\nid = \"personal\"\nkind = \"git\"\n\
-             url = \"git@github.com:me/mcp.git\"\nref = \"main\"\npriority = 20\ntrusted = true\n"
-        );
-        assert_eq!(parsed, config);
-        let source = &parsed.sources[0];
-        assert_eq!(source.kind(), SourceKind::Git);
-        assert_eq!(source.path(), None);
-        assert!(source.git().unwrap().trusted);
-
-        let v = "schema_version = 2\n[[sources]]\n";
-        let ok = "id = \"p\"\nkind = \"git\"\nurl = \"https://h/me/d.git\"\nref = \"main\"\npriority = 2";
-        let untrusted = Registry::parse(&format!("{v}{ok}\n")).unwrap().config;
-        assert!(!untrusted.sources[0].git().unwrap().trusted);
-        assert_eq!(untrusted.sources[0].git().unwrap().reference, "main");
-        let directory = Registry::parse(
-            "schema_version = 2\n[[sources]]\nid = \"d\"\nkind = \"directory\"\npath = \"/d\"\npriority = 1\n",
-        )
-        .unwrap()
-        .config;
-        assert!(directory.sources[0].git().is_none());
-        assert_eq!(directory.sources[0].kind(), SourceKind::Directory);
-        let cases = [
-            (format!("{v}{ok}\npath = \"/x\"\n"), Rule::UnknownKey),
-            (format!("{v}{ok}\ntrusted = 1\n"), Rule::WrongType),
-            (
-                format!(
-                    "{v}{}\n",
-                    ok.replace("https://h/me/d.git", "https://u:p@h/d")
-                ),
-                Rule::InvalidValue,
-            ),
-            (
-                format!("{v}{}\n", ok.replace("\"main\"", "\"-x\"")),
-                Rule::InvalidValue,
-            ),
-            (
-                format!("{v}{}\n", ok.replace("ref = \"main\"\n", "")),
-                Rule::MissingField,
-            ),
-            (
-                format!("{v}{}\n", ok.replace("url = \"https://h/me/d.git\"\n", "")),
-                Rule::MissingField,
-            ),
-        ];
-        for (text, rule) in cases {
-            assert!(Registry::parse(&text).is_err(), "{text}");
-            assert_eq!(corrupt_rule(&text), rule, "{text}");
-        }
     }
 }

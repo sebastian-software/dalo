@@ -27,7 +27,7 @@ the user which entry changed and offer:
 - Keep the hand edit and stop managing the entry: (ask first)
   `dalo mcp unmanage <server> --harness <harness> --dry-run --json`, then the same without
   `--dry-run` (ask first).
-- Make the change permanent: change the definition at its source (the directory or Git
+- Make the change permanent: change the definition at its source (the directory or the team
   repository), then sync.
 - Leave it: every sync keeps reporting it and changes nothing.
 
@@ -45,7 +45,7 @@ policy only", the tool/mode pairs it names differ from the definition. This is o
   `dalo mcp sync --take-over <server> --json` (ask first): discards those modes, so Codex asks
   again for those tools.
 - For a definition without `tool_policy`, keep the mode: add it to the definition first
-  (`[harness.codex.tools.<tool>]` with `approval_mode`), then take over; the rendering then equals the entry. A definition from a Git
+  (`[harness.codex.tools.<tool>]` with `approval_mode`), then take over; the rendering then equals the entry. A definition from an inherited
   source cannot be changed locally: the user changes it upstream and approves it, or (ask first)
   stops managing the entry with `dalo mcp unmanage <server> --harness codex --dry-run --json` and
   then without `--dry-run` (ask first).
@@ -53,7 +53,7 @@ policy only", the tool/mode pairs it names differ from the definition. This is o
 When the definition has a `tool_policy`, the remedy is to change `tool_policy`, never to add a
 Codex override: dalo mcp rejects a native approval key next to it (`tool-policy-native-conflict`). To
 keep an "always allow", the user sets that tool to `allow` in `tool_policy` at the definition's
-source (a Git-source definition changes upstream and needs a new approval). Then preview with
+source (an inherited definition changes upstream and needs a new approval). Then preview with
 `dalo mcp sync --harness codex --take-over <server> --dry-run --json` and apply with
 `dalo mcp sync --harness codex --take-over <server> --json` (ask first). Say that an `allow` also
 reaches Claude Code when the policy does. A denied tool removed from `disabled_tools` by hand is no
@@ -104,7 +104,7 @@ why:
 
 | Reason | Next step |
 |---|---|
-| `pending-approval` | Approve the Git-source definition ([sources and approval](sources-and-approval.md)). |
+| `pending-approval` | Approve the inherited definition ([sources and approval](sources-and-approval.md)). |
 | `risk-not-accepted` | Accept the audit findings, then approve ([sources and approval](sources-and-approval.md)). |
 | `invalid-winner` | The winning definition is invalid; the `problems` of `dalo mcp resolve --json` name the file, position and rule. Fix it at its source; a lower copy is never used instead. |
 | `source-unavailable` | A source is missing or unreadable: `dalo mcp source list --json` shows `available`. |

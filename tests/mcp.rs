@@ -10,12 +10,8 @@ mod codex_approval_policy_edges;
 mod codex_local_policy;
 #[path = "mcp/common/mod.rs"]
 mod common;
-#[path = "mcp/git_hardening.rs"]
-mod git_hardening;
 #[path = "mcp/git_health.rs"]
 mod git_health;
-#[path = "mcp/git_sources.rs"]
-mod git_sources;
 #[path = "mcp/insecure_http_workflow.rs"]
 mod insecure_http_workflow;
 #[path = "mcp/inventory.rs"]
@@ -42,7 +38,5 @@ mod tool_policy_removal;
 mod tool_policy_reporting;
 #[path = "mcp/tool_policy_sync.rs"]
 mod tool_policy_sync;
-#[path = "mcp/two_machines.rs"]
-mod two_machines;
 #[path = "mcp/uninstall.rs"]
 mod uninstall;

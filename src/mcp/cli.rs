@@ -1,12 +1,10 @@
 //! Command-line definitions, dispatch and rendering.
 //!
-//! Mutating commands (`init`, `source add`, `source add-git`, `source
-//! refresh`, `source trust`, `source remove`, `select`, `unselect`,
-//! `approve`, `accept-risk`, `revoke`, `sync`, `unmanage`, `adopt --apply`,
-//! `uninstall --apply`) take the store lock, then read `config.toml`, then
-//! write; each creates a missing display-hash key (`.hash-key`) under the
-//! lock. `source add-git` clones and `source refresh` fetches before they
-//! take the lock. Read-only
+//! Mutating commands (`init`, `source add`, `source refresh`, `source
+//! remove`, `select`, `unselect`, `approve`, `accept-risk`, `revoke`, `sync`,
+//! `unmanage`, `adopt --apply`, `uninstall --apply`) take the store lock,
+//! then read `config.toml`, then write; each creates a missing display-hash
+//! key (`.hash-key`) under the lock. Read-only
 //! commands (`resolve`, `source list`, `inventory`, `status`, `doctor`,
 //! `next`, `adopt` and `uninstall` without `--apply`) and every `--dry-run`
 //! take no lock and write nothing in the store. The `assistant` commands write only
@@ -14,7 +12,6 @@
 
 mod approval;
 mod assistant;
-mod source_git;
 mod target;
 
 use std::collections::BTreeSet;
@@ -34,18 +31,16 @@ use crate::mcp::doctor::{DoctorOptions, doctor};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey;
 use crate::mcp::inventory::{InventoryOptions, inventory};
-use crate::mcp::lockfile;
 use crate::mcp::next::next;
 use crate::mcp::output::display;
 use crate::mcp::output::{Report, Ui};
 use crate::mcp::resolver::ServerResolution;
-use crate::mcp::source::git_source;
 use crate::mcp::source::{
     ReadInputs, SourceSpec, SpecOrigin, is_available, load_resolution, load_snapshots,
     offered_names, scan, source_specs,
 };
 use crate::mcp::status::{StatusOptions, status};
-use crate::mcp::store::{self, Environment, StoreLock, StorePaths, StoreWarning};
+use crate::mcp::store::{self, Environment, StoreLock, StorePaths};
 use crate::mcp::suggest::{did_you_mean, suggest};
 use crate::mcp::sync::{SyncOptions, sync, unmanage};
 use crate::mcp::uninstall::{UninstallOptions, uninstall};
@@ -60,10 +55,9 @@ use crate::mcp::uninstall::{UninstallOptions, uninstall};
     long_about = None,
     arg_required_else_help = true,
     after_help = "Examples:\n  dalo mcp init\n  dalo mcp source add ~/team-mcp --id team --priority 10\n  \
-                  dalo mcp source add-git git@github.com:me/mcp.git --id personal --trusted\n  \
-                  dalo mcp source refresh personal --dry-run\n  \
+                  dalo mcp source refresh <source> --dry-run\n  \
                   dalo mcp approve github --expect <definition_hash>\n  \
-                  dalo mcp select github --harness claude\n  dalo mcp select --all-from personal\n  \
+                  dalo mcp select github --harness claude\n  dalo mcp select --all-from team\n  \
                   dalo mcp resolve --json\n  \
                   dalo mcp inventory\n  dalo mcp adopt claude:user:github codex:user:github\n  \
                   dalo mcp sync --dry-run\n  dalo mcp status --auth\n  dalo mcp doctor\n  dalo mcp next\n  \
@@ -133,17 +127,12 @@ pub enum Command {
     /// definition cannot be resolved, are dropped.
     Approve {
         /// The server name.
-        #[arg(required_unless_present = "all_from")]
-        server: Option<String>,
+        server: String,
         /// The Git source; by default the source of the winning definition.
-        #[arg(long, value_name = "SOURCE", conflicts_with = "all_from")]
+        #[arg(long, value_name = "SOURCE")]
         source: Option<String>,
-        /// Approve every clean server of a trusted Git source; `--expect`
-        /// then takes its pinned commit.
-        #[arg(long, value_name = "SOURCE", conflicts_with = "server")]
-        all_from: Option<String>,
-        /// The `definition_hash` from the preview (the pinned commit with
-        /// `--all-from`); required without `--dry-run`.
+        /// The `definition_hash` from the preview; required without
+        /// `--dry-run`.
         #[arg(long, value_name = "HASH")]
         expect: Option<String>,
     },
@@ -370,60 +359,16 @@ pub enum SourceCommand {
         #[arg(long)]
         priority: u32,
     },
-    /// Register a Git repository with `servers/<name>.toml` files: clone it
-    /// into the store, pin a commit and snapshot its definitions.
-    AddGit {
-        /// The remote: `https://...`, `ssh://...`, `git@host:org/repo.git`,
-        /// `file:///...` or an absolute path; no password, query or fragment.
-        url: String,
-        /// The source id (neutral name rule); derived from the URL's last
-        /// path segment by default.
-        #[arg(long)]
-        id: Option<String>,
-        /// The branch or tag to follow; the remote's default branch by
-        /// default.
-        #[arg(long = "ref", value_name = "REF")]
-        reference: Option<String>,
-        /// Pin this commit (40 or 64 hex characters) instead of the head of
-        /// the ref; it must be reachable from the ref.
-        #[arg(long, value_name = "SHA")]
-        commit: Option<String>,
-        /// Priority, at least 1 and unique; one above the highest user
-        /// source by default.
-        #[arg(long)]
-        priority: Option<u32>,
-        /// Trust the source, which allows `approve --all-from`.
-        #[arg(long)]
-        trusted: bool,
-    },
-    /// Fetch a Git source's ref, show the change set, and move the pin
-    /// (a moved pin never approves anything).
+    /// Validate an inherited Dalo source and record its snapshot; a
+    /// directory source has nothing to refresh.
     Refresh {
         /// The source id.
         id: String,
-        /// Accept a rewritten ref (force-push or moved tag) or a missing pin.
-        #[arg(long)]
-        allow_rewrite: bool,
-    },
-    /// Mark a Git source trusted or untrusted; trust only allows `approve
-    /// --all-from`.
-    #[command(group(clap::ArgGroup::new("state").required(true).args(["on", "off"])))]
-    Trust {
-        /// The source id.
-        id: String,
-        /// Trust the source.
-        #[arg(long)]
-        on: bool,
-        /// Stop trusting the source.
-        #[arg(long)]
-        off: bool,
     },
     /// List the sources, including the built-in `local` source (read-only).
     List,
-    /// Unregister a source; a Git source's clone, snapshot and pin are
-    /// deleted. Repeating it finishes a Git source removal that failed
-    /// after unregistering the source. The built-in `local` source cannot
-    /// be removed.
+    /// Unregister a directory source. The built-in `local` source and
+    /// inherited Dalo sources cannot be removed here.
     Remove {
         /// The source id.
         id: String,
@@ -557,40 +502,7 @@ fn dispatch_one(
             SourceCommand::Add { path, id, priority } => {
                 source_add(&paths, env, ui, path, id, *priority, dry_run)
             }
-            SourceCommand::AddGit {
-                url,
-                id,
-                reference,
-                commit,
-                priority,
-                trusted,
-            } => source_git::add_git(
-                &paths,
-                env,
-                ui,
-                &git_source::AddGitOptions {
-                    url,
-                    id: id.as_deref(),
-                    reference: reference.as_deref(),
-                    commit: commit.as_deref(),
-                    priority: *priority,
-                    trusted: *trusted,
-                    dry_run,
-                },
-            ),
-            SourceCommand::Refresh { id, allow_rewrite } => source_git::refresh(
-                &paths,
-                env,
-                ui,
-                &crate::mcp::source::refresh::RefreshOptions {
-                    id,
-                    allow_rewrite: *allow_rewrite,
-                    dry_run,
-                },
-            ),
-            SourceCommand::Trust { id, on, off: _ } => {
-                approval::trust(&paths, ui, id, *on, dry_run)
-            }
+            SourceCommand::Refresh { id } => source_refresh(&paths, ui, id, dry_run),
             SourceCommand::List => source_list(&paths),
             SourceCommand::Remove { id } => source_remove(&paths, ui, id, dry_run),
         },
@@ -609,24 +521,17 @@ fn dispatch_one(
         Command::Approve {
             server,
             source,
-            all_from,
             expect,
         } => {
-            return match (all_from, server) {
-                (Some(id), _) => {
-                    approval::approve_all(&paths, env, ui, id, expect.as_deref(), dry_run)
-                }
-                (None, Some(server)) => approval::approve(
-                    &paths,
-                    env,
-                    ui,
-                    server,
-                    source.as_deref(),
-                    expect.as_deref(),
-                    dry_run,
-                ),
-                (None, None) => unreachable!("clap requires a server or --all-from"),
-            };
+            return approval::approve(
+                &paths,
+                env,
+                ui,
+                server,
+                source.as_deref(),
+                expect.as_deref(),
+                dry_run,
+            );
         }
         Command::AcceptRisk {
             server,
@@ -653,36 +558,6 @@ fn mutate<T>(
     dry_run: bool,
     change: impl FnOnce(&mut Config) -> Result<T>,
 ) -> Result<T> {
-    mutate_then(
-        paths,
-        ui,
-        dry_run,
-        |config| change(config).map(|value| (value, (), ConfigChange::Save)),
-        |_, ()| Ok(Vec::new()),
-    )
-}
-
-/// Whether the `change` step of [`mutate_then`] wants `config.toml`
-/// written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ConfigChange {
-    /// Write the changed configuration.
-    Save,
-    /// The configuration is unchanged; it is not rewritten.
-    Unchanged,
-}
-
-/// [`mutate`] with a second step that runs under the lock after
-/// `config.toml` was written (never in a dry run), with the second value
-/// `change` returned. When `change` returns [`ConfigChange::Unchanged`],
-/// `config.toml` is not rewritten and the second step still runs.
-fn mutate_then<T, U>(
-    paths: &StorePaths,
-    ui: &mut Ui<'_>,
-    dry_run: bool,
-    change: impl FnOnce(&mut Config) -> Result<(T, U, ConfigChange)>,
-    after: impl FnOnce(&StoreLock, U) -> Result<Vec<StoreWarning>>,
-) -> Result<T> {
     paths.require_initialized()?;
     let lock = if dry_run {
         None
@@ -696,16 +571,11 @@ fn mutate_then<T, U>(
     {
         ui.warn(&warning.to_string());
     }
-    let (result, rest, config_change) = change(&mut config)?;
-    if let Some(lock) = &lock {
-        if config_change == ConfigChange::Save
-            && let Some(warning) = paths.save_config(lock, &config)?
-        {
-            ui.warn(&warning.to_string());
-        }
-        for warning in after(lock, rest)? {
-            ui.warn(&warning.to_string());
-        }
+    let result = change(&mut config)?;
+    if let Some(lock) = &lock
+        && let Some(warning) = paths.save_config(lock, &config)?
+    {
+        ui.warn(&warning.to_string());
     }
     Ok(result)
 }
@@ -725,20 +595,11 @@ fn source_json(spec: &SourceSpec) -> Value {
     }
 }
 
-/// The source object; `url`, `ref`, `commit` and `trusted` are `null` for a
-/// directory source.
+/// The source object; `url` and `commit` are `null` for a directory source.
 fn source_json_with(spec: &SourceSpec, available: bool) -> Value {
-    let (url, reference, commit, trusted) = match &spec.origin {
-        SpecOrigin::Directory { .. } => (None, None, None, None),
-        SpecOrigin::Git { git, .. } => (
-            Some(git.url.as_str()),
-            Some(git.reference.as_str()),
-            git.pin.as_ref().map(|pin| pin.as_str()),
-            Some(git.trusted),
-        ),
-        SpecOrigin::Inherited(registration) => {
-            (Some(registration.url.as_str()), None, None, Some(false))
-        }
+    let url = match &spec.origin {
+        SpecOrigin::Directory { .. } => None,
+        SpecOrigin::Inherited(registration) => Some(registration.url.as_str()),
     };
     json!({
         "id": spec.id,
@@ -748,19 +609,17 @@ fn source_json_with(spec: &SourceSpec, available: bool) -> Value {
         "builtin": spec.builtin,
         "available": available,
         "url": url,
-        "ref": reference,
-        "commit": commit,
-        "trusted": trusted,
+        "commit": Value::Null,
     })
 }
 
 /// The spec of a registered user source.
-fn user_spec(paths: &StorePaths, entry: &SourceEntry, pins: &lockfile::LockFile) -> SourceSpec {
+fn user_spec(paths: &StorePaths, entry: &SourceEntry) -> SourceSpec {
     let config = Config {
         sources: vec![entry.clone()],
         selections: Vec::new(),
     };
-    source_specs(paths, &config, pins)
+    source_specs(paths, &config)
         .into_iter()
         .find(|spec| spec.id == entry.id)
         .unwrap_or_else(|| unreachable!("source_specs lists every user source"))
@@ -853,7 +712,7 @@ fn source_add(
         config.sources.push(entry);
         Ok(())
     })?;
-    let spec = user_spec(paths, &added, &lockfile::LockFile::default());
+    let spec = user_spec(paths, &added);
     if !is_available(&spec) {
         ui.warn(&format!(
             "source `{}` has no readable servers/ directory; it is unavailable until one exists",
@@ -876,8 +735,7 @@ fn source_add(
 
 fn source_list(paths: &StorePaths) -> Result<Report> {
     let config = paths.load_config()?;
-    let pins = lockfile::load(paths)?;
-    let mut specs = source_specs(paths, &config, &pins);
+    let mut specs = source_specs(paths, &config);
     specs.sort_by_key(|spec| std::cmp::Reverse(spec.priority));
     let sources: Vec<Value> = specs.iter().map(source_json).collect();
     let mut text = String::from("ID\tPRIORITY\tKIND\tSTATUS\tPATH");
@@ -907,16 +765,6 @@ fn source_list(paths: &StorePaths) -> Result<Report> {
     Ok(Report::new(json!({ "sources": sources }), text))
 }
 
-/// What `source remove` removed, or would remove in a dry run.
-enum Removal {
-    /// A registered source, with the selected servers no other source
-    /// offers.
-    Source { spec: SourceSpec, lost: Vec<String> },
-    /// The leftover pin and checkout of a Git source id that `config.toml`
-    /// no longer lists (a removal that failed after unregistering it).
-    Leftover(git_source::Leftover),
-}
-
 fn source_remove(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) -> Result<Report> {
     if id == LOCAL_SOURCE_ID
         || paths
@@ -926,93 +774,33 @@ fn source_remove(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) -
     {
         return Err(Error::SourceIdReserved);
     }
-    let removal = mutate_then(
-        paths,
-        ui,
-        dry_run,
-        |config| {
-            // Loaded before `config.toml` is written, so a corrupt
-            // `lock.toml` fails the command before anything changes.
-            let pins = lockfile::load(paths)?;
-            let Some(position) = config.sources.iter().position(|s| s.id == id) else {
-                // Not registered: finish a removal that failed after
-                // unregistering the id, without rewriting `config.toml`.
-                let not_found = || Error::SourceNotFound {
-                    id: id.to_owned(),
-                    suggestions: suggest(id, config.sources.iter().map(|s| &s.id)),
-                };
-                // No path is built from an id `add-git` never accepts.
-                if !is_valid_name(id) {
-                    return Err(not_found());
-                }
-                let leftover = git_source::leftover(paths, id, &pins)?;
-                if !leftover.any() {
-                    return Err(not_found());
-                }
-                return Ok((
-                    Removal::Leftover(leftover),
-                    Some(pins),
-                    ConfigChange::Unchanged,
-                ));
-            };
-            let git = config.sources[position].git().is_some();
-            if git {
-                // Refused before anything is written: the removal never
-                // deletes outside the store.
-                git_source::sources_dir_state(paths)?;
+    let (spec, lost) = mutate(paths, ui, dry_run, |config| {
+        let Some(position) = config.sources.iter().position(|s| s.id == id) else {
+            return Err(Error::SourceNotFound {
+                id: id.to_owned(),
+                suggestions: suggest(id, config.sources.iter().map(|s| &s.id)),
+            });
+        };
+        let removed = config.sources.remove(position);
+        for selection in &mut config.selections {
+            if selection.native_source.as_deref() == Some(id) {
+                selection.native_source = None;
             }
-            let removed = config.sources.remove(position);
-            for selection in &mut config.selections {
-                if selection.native_source.as_deref() == Some(id) {
-                    selection.native_source = None;
-                }
-            }
-            let spec = user_spec(paths, &removed, &pins);
-            let removed_names: BTreeSet<String> = offered_names(&scan(&spec)).into_iter().collect();
-            let remaining: BTreeSet<String> = source_specs(paths, config, &pins)
-                .iter()
-                .flat_map(|spec| offered_names(&scan(spec)))
-                .collect();
-            let lost: Vec<String> = config
-                .selections
-                .iter()
-                .map(|selection| selection.server.clone())
-                .filter(|server| removed_names.contains(server) && !remaining.contains(server))
-                .collect();
-            Ok((
-                Removal::Source { spec, lost },
-                git.then_some(pins),
-                ConfigChange::Save,
-            ))
-        },
-        |lock, pins| {
-            // A Git source's clone, snapshot and pin go; its approvals stay
-            // and are reported as orphaned.
-            match pins {
-                Some(pins) => git_source::forget(paths, lock, id, pins),
-                None => Ok(Vec::new()),
-            }
-        },
-    )?;
-    let (spec, lost) = match removal {
-        Removal::Source { spec, lost } => (spec, lost),
-        Removal::Leftover(leftover) => {
-            let text = format!(
-                "{}{} leftover state of source `{id}`",
-                prefix(dry_run),
-                if dry_run { "cleaned up" } else { "Cleaned up" },
-            );
-            return Ok(Report::new(
-                json!({
-                    "source": Value::Null,
-                    "cleanup": { "id": id, "pin": leftover.pin, "checkout": leftover.checkout },
-                    "no_longer_offered": [],
-                    "dry_run": dry_run,
-                }),
-                text,
-            ));
         }
-    };
+        let spec = user_spec(paths, &removed);
+        let removed_names: BTreeSet<String> = offered_names(&scan(&spec)).into_iter().collect();
+        let remaining: BTreeSet<String> = source_specs(paths, config)
+            .iter()
+            .flat_map(|spec| offered_names(&scan(spec)))
+            .collect();
+        let lost: Vec<String> = config
+            .selections
+            .iter()
+            .map(|selection| selection.server.clone())
+            .filter(|server| removed_names.contains(server) && !remaining.contains(server))
+            .collect();
+        Ok((spec, lost))
+    })?;
     for server in &lost {
         ui.warn(&format!(
             "selected server `{server}` is no longer offered by any source"
@@ -1027,6 +815,48 @@ fn source_remove(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) -
     Ok(Report::new(
         json!({ "source": source_json(&spec), "no_longer_offered": lost, "dry_run": dry_run }),
         text,
+    ))
+}
+
+/// `source refresh <id>`: validates an inherited Dalo source and records its
+/// snapshot (a dry run only validates); `local` and directory sources are
+/// read as they are and have nothing to refresh.
+fn source_refresh(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) -> Result<Report> {
+    paths.require_initialized()?;
+    let config = paths.load_config()?;
+    if id != LOCAL_SOURCE_ID && config.source(id).is_none() {
+        let ids = config.sources.iter().map(|source| source.id.as_str());
+        return Err(Error::SourceNotFound {
+            id: id.to_owned(),
+            suggestions: suggest(id, ids.chain([LOCAL_SOURCE_ID])),
+        });
+    }
+    let spec = source_specs(paths, &config)
+        .into_iter()
+        .find(|spec| spec.id == id)
+        .ok_or_else(|| Error::SourceNotFound {
+            id: id.to_owned(),
+            suggestions: Vec::new(),
+        })?;
+    if spec.inherited().is_some() {
+        if dry_run {
+            crate::mcp::source::inherited::validate(paths, &spec, &config)?;
+        } else {
+            let _lock = StoreLock::acquire(paths)?;
+            crate::mcp::source::inherited::publish(paths, &spec)?;
+        }
+        let source = source_json(&spec);
+        return Ok(Report::new(
+            json!({"provenance": source["provenance"], "source": source, "dry_run": dry_run}),
+            format!("{}Validated inherited Dalo source `{id}`", prefix(dry_run)),
+        ));
+    }
+    ui.warn(&format!(
+        "source `{id}` is a directory source; it is read as it is and has nothing to refresh"
+    ));
+    Ok(Report::new(
+        json!({ "source": source_json(&spec), "dry_run": dry_run }),
+        format!("Source `{id}` is a directory source; nothing to refresh"),
     ))
 }
 
@@ -1057,8 +887,8 @@ fn select(
     };
     let (replaced, names) = mutate(paths, ui, dry_run, |config| {
         crate::mcp::sync::release::guard(paths, &[server.to_owned()].into(), &BTreeSet::new())?;
-        let inputs = ReadInputs::load(paths)?;
-        let snapshots = load_snapshots(paths, config, &inputs);
+        ReadInputs::load(paths)?;
+        let snapshots = load_snapshots(paths, config);
         let names: BTreeSet<String> = snapshots.iter().flat_map(offered_names).collect();
         selection.source = crate::mcp::source::inherited::choose(
             paths,

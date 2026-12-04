@@ -9,7 +9,6 @@ use crate::mcp::approval::{self, ApprovalKey, Approvals, Orphan};
 use crate::mcp::audit::audit;
 use crate::mcp::config::{Config, Selection, SourceEntry};
 use crate::mcp::error::Result;
-use crate::mcp::lockfile::{self, LockFile};
 use crate::mcp::resolver::{Problem, Resolution, SourceSnapshot, resolve_with_detached};
 use crate::mcp::store::StorePaths;
 use crate::mcp::validate::validate;
@@ -19,33 +18,23 @@ use super::{scan, source_specs};
 /// The store files that read-time resolution needs besides `config.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReadInputs {
-    /// `lock.toml`: the pins the Git snapshots must be stamped with.
-    pub lock: LockFile,
     /// `approvals.toml`: the input of the approval and audit gate.
     pub approvals: Approvals,
 }
 
 impl ReadInputs {
-    /// Loads `lock.toml` and `approvals.toml`; missing files are empty.
+    /// Loads `approvals.toml`; a missing file is empty.
     pub fn load(paths: &StorePaths) -> Result<Self> {
         Ok(Self {
-            lock: lockfile::load(paths)?,
             approvals: approval::load(paths)?,
         })
     }
 }
 
-/// Scans local directories, native Git snapshots and inherited Dalo team
-/// checkouts. Only inherited checkouts require a live Git inspection.
-pub fn load_snapshots(
-    paths: &StorePaths,
-    config: &Config,
-    inputs: &ReadInputs,
-) -> Vec<SourceSnapshot> {
-    source_specs(paths, config, &inputs.lock)
-        .iter()
-        .map(scan)
-        .collect()
+/// Scans local directories and inherited Dalo team checkouts. Only inherited
+/// checkouts require a live Git inspection.
+pub fn load_snapshots(paths: &StorePaths, config: &Config) -> Vec<SourceSnapshot> {
+    source_specs(paths, config).iter().map(scan).collect()
 }
 
 /// Validates scanned snapshots against every adapter, applies the approval
@@ -145,7 +134,7 @@ fn apply_gate(snapshots: &mut [SourceSnapshot], config: &Config, approvals: &App
 
 /// Scans, validates, gates and resolves the selections of `config`.
 pub fn load_resolution(paths: &StorePaths, config: &Config, inputs: &ReadInputs) -> Resolution {
-    let mut snapshots = load_snapshots(paths, config, inputs);
+    let mut snapshots = load_snapshots(paths, config);
     let mut selections = config.selections.clone();
     if config.sources.iter().any(super::inherited::is_inherited)
         && let Ok(state) = crate::mcp::state::load(paths)

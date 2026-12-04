@@ -802,7 +802,7 @@ pub fn next(
     warnings: &mut Vec<String>,
 ) -> Result<Report> {
     let store = StoreView::load(paths, warnings)?;
-    let mut snapshots = load_snapshots(paths, &store.config, &store.inputs);
+    let mut snapshots = load_snapshots(paths, &store.config);
     let resolution = resolve_snapshots(
         &mut snapshots,
         &store.config,

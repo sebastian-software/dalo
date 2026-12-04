@@ -1036,13 +1036,11 @@ fn run(
             .iter()
             .any(crate::mcp::source::inherited::is_inherited)
     }) {
-        let inputs = ReadInputs::load(paths)?;
-        let inherited_names: BTreeSet<String> =
-            crate::mcp::source::source_specs(paths, &config, &inputs.lock)
-                .iter()
-                .filter(|spec| spec.inherited().is_some())
-                .flat_map(|s| crate::mcp::source::offered_names(&crate::mcp::source::scan(s)))
-                .collect();
+        let inherited_names: BTreeSet<String> = crate::mcp::source::source_specs(paths, &config)
+            .iter()
+            .filter(|spec| spec.inherited().is_some())
+            .flat_map(|s| crate::mcp::source::offered_names(&crate::mcp::source::scan(s)))
+            .collect();
         let mut changed = false;
         for index in 0..config.selections.len() {
             if config.selections[index].source.is_none()
@@ -1056,8 +1054,7 @@ fn run(
                     .and_then(|(_, r)| r.meta.source.clone())
                     .or_else(|| config.selections[index].native_source.clone())
                     .or_else(|| {
-                        let inputs = ReadInputs::load(paths).ok()?;
-                        let snapshots = load_snapshots(paths, &config, &inputs);
+                        let snapshots = load_snapshots(paths, &config);
                         inherited::choose(paths, &config, &snapshots, &server, None)
                             .ok()
                             .flatten()
@@ -1109,9 +1106,9 @@ fn run(
     }
     let inputs = ReadInputs::load(paths)?;
     if lock.is_some() {
-        let mut snapshots = crate::mcp::source::load_snapshots(paths, &config, &inputs);
+        let mut snapshots = crate::mcp::source::load_snapshots(paths, &config);
         crate::mcp::source::prepare_snapshots(&mut snapshots, &config, &inputs);
-        for spec in crate::mcp::source::source_specs(paths, &config, &inputs.lock) {
+        for spec in crate::mcp::source::source_specs(paths, &config) {
             if spec.inherited().is_some()
                 && snapshots.iter().any(|s| {
                     s.id == spec.id && s.available && s.files.iter().all(|f| f.outcome.is_ok())

@@ -292,28 +292,7 @@ fn samples() -> Vec<Error> {
         Error::CurrentDirUnavailable,
         Error::HashKeyCorrupt { path: path.clone() },
         Error::HashKeyUnavailable,
-        Error::SourceUrlInvalid {
-            rule: Rule::UrlUserinfo,
-        },
-        Error::SourceRefInvalid { what: "ref" },
-        Error::SourceCommitUnreachable {
-            id: "team".into(),
-            reference: "main".into(),
-            commit: "0".repeat(40),
-        },
-        Error::SourceRewrite {
-            id: "team".into(),
-            reference: "main".into(),
-        },
-        Error::SourceRefDeleted {
-            id: "team".into(),
-            reference: "main".into(),
-        },
-        Error::SourceChanged { id: "team".into() },
-        Error::ApprovalBlocked {
-            count: 1,
-            untrusted: None,
-        },
+        Error::ApprovalBlocked { count: 1 },
         Error::ApprovalNotNeeded {
             server: "github".into(),
             what: "approval",
@@ -330,12 +309,6 @@ fn samples() -> Vec<Error> {
         Error::ApprovalChanged {
             server: "github".into(),
         },
-        Error::LockCorrupt {
-            path: path.clone(),
-            line: 1,
-            column: 1,
-            field: "pins[0].commit".into(),
-        },
         Error::ApprovalsCorrupt {
             path: path.clone(),
             line: 1,
@@ -344,10 +317,6 @@ fn samples() -> Vec<Error> {
         },
         Error::GitNotFound,
         Error::GitTimeout { operation: "clone" },
-        Error::GitAuthFailed { operation: "clone" },
-        Error::GitHostUnknown { operation: "clone" },
-        Error::GitUnreachable { operation: "clone" },
-        Error::GitRefNotFound { operation: "clone" },
         Error::GitFailed {
             operation: "ls-tree",
             status: "exit status 128".into(),
@@ -406,25 +375,14 @@ fn samples() -> Vec<Error> {
             | Error::CurrentDirUnavailable
             | Error::HashKeyCorrupt { .. }
             | Error::HashKeyUnavailable
-            | Error::SourceUrlInvalid { .. }
-            | Error::SourceRefInvalid { .. }
-            | Error::SourceCommitUnreachable { .. }
-            | Error::SourceRewrite { .. }
-            | Error::SourceRefDeleted { .. }
-            | Error::SourceChanged { .. }
             | Error::ApprovalBlocked { .. }
             | Error::ApprovalNotNeeded { .. }
             | Error::ExpectRequired { .. }
             | Error::ReasonInvalid { .. }
             | Error::ApprovalChanged { .. }
-            | Error::LockCorrupt { .. }
             | Error::ApprovalsCorrupt { .. }
             | Error::GitNotFound
             | Error::GitTimeout { .. }
-            | Error::GitAuthFailed { .. }
-            | Error::GitHostUnknown { .. }
-            | Error::GitUnreachable { .. }
-            | Error::GitRefNotFound { .. }
             | Error::GitFailed { .. }
             | Error::Io { .. } => {}
         }

@@ -121,10 +121,6 @@ fn discovery_selection_snapshot_and_source_loss() {
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
     assert!(config.contains(&format!("source = \"{id}\"")), "{config}");
     assert!(!config.contains(&format!("id = \"{id}\"")), "{config}");
-    fails(root, &["mcp", "source", "trust", &id, "--on"]);
-    fails(root, &["mcp", "approve", "--all-from", &id, "--dry-run"]).stderr(
-        predicates::str::contains(format!("source `{id}` is not trusted")),
-    );
     let refresh = ok(root, &["mcp", "source", "refresh", &id, "--json"]);
     let refresh: serde_json::Value = serde_json::from_slice(&refresh.get_output().stdout).unwrap();
     let refreshed = &refresh["data"]["source"];
@@ -157,8 +153,8 @@ fn discovery_selection_snapshot_and_source_loss() {
     assert_eq!(listed["commit"], value["commit"]);
     assert_eq!(listed["kind"], "git");
     assert_eq!(listed["url"], value["identity"]["url"]);
-    assert!(listed["ref"].is_null());
-    assert_eq!(listed["trusted"], false);
+    assert!(listed.get("ref").is_none(), "{listed:#}");
+    assert!(listed.get("trusted").is_none(), "{listed:#}");
     let provenance = || listed_source()["provenance"].clone();
     let current = &listed["provenance"];
     assert_eq!(current["commit"], value["commit"]);
@@ -511,15 +507,14 @@ args = ["example-mcp"]
     // which source the user intended to authorize.
     let definition = fs::read(checkout.join("team/servers/demo.toml")).unwrap();
     fs::write(repo.join("servers/demo.toml"), definition).unwrap();
-    git(&repo, &["init", "-b", "main"]);
-    commit(&repo);
     cli(root)
-        .args(["mcp", "source", "add-git"])
+        .args(["mcp", "source", "add"])
         .arg(&repo)
         .args(["--id", "native", "--priority", "99"])
         .assert()
         .success();
-    // Without a saved affiliation ambiguity must fail for every command.
+    // Without a saved affiliation every command fails: the higher-priority
+    // directory source wins and needs no approval.
     for args in [
         vec!["mcp", "approve", "demo", "--dry-run"],
         vec![
@@ -585,59 +580,40 @@ args = ["example-mcp"]
 }
 
 #[test]
-fn approval_and_reselection_use_the_latest_native_owner_after_a_collision() {
+fn approval_commands_and_reselection_use_the_latest_native_owner_after_a_collision() {
     let home = setup();
     let root = home.path();
     let definition =
         "name = \"native\"\n[transport]\ntype = \"http\"\nurl = \"https://example.test/mcp\"\n";
     for (id, priority) in [("first", "10"), ("second", "20")] {
-        let repo = root.join(id);
-        fs::create_dir_all(repo.join("servers")).unwrap();
-        fs::write(repo.join("servers/native.toml"), definition).unwrap();
-        git(&repo, &["init", "-b", "main"]);
-        commit(&repo);
+        let dir = root.join(id);
+        fs::create_dir_all(dir.join("servers")).unwrap();
+        fs::write(dir.join("servers/native.toml"), definition).unwrap();
         cli(root)
-            .args(["mcp", "source", "add-git"])
-            .arg(&repo)
+            .args(["mcp", "source", "add"])
+            .arg(&dir)
             .args(["--id", id, "--priority", priority])
             .assert()
             .success();
         if id == "first" {
             ok(root, &["mcp", "select", "native"]);
         }
-        let output = cli(root)
-            .args([
-                "mcp",
-                "approve",
-                "native",
-                "--source",
-                id,
-                "--dry-run",
-                "--json",
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        let preview: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        cli(root)
-            .args(["mcp", "approve", "native", "--source", id, "--expect"])
-            .arg(hash(&preview).unwrap())
-            .assert()
-            .success();
         ok(root, &["mcp", "sync", "--harness", "codex"]);
     }
     let checkout = root.join(".dalo/sources/team/checkout");
     fs::write(checkout.join("team/servers/native.toml"), definition).unwrap();
     commit(&checkout);
 
+    // Approval commands follow the latest native owner, a directory source
+    // that needs no approval, instead of the later inherited offer.
     for operation in ["approve", "revoke"] {
         let output = cli(root)
             .args(["mcp", operation, "native", "--dry-run", "--json"])
             .output()
             .unwrap();
-        assert!(output.status.success());
-        let preview: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(preview["data"]["source"], "second", "{preview:#}");
+        assert!(!output.status.success());
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["error"]["code"], "approval-not-needed", "{value:#}");
     }
     ok(root, &["mcp", "select", "native"]);
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();

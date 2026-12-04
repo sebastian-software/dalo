@@ -900,11 +900,9 @@ fn hold_pending_approval_keeps_the_rules_as_last_approved() {
     let git_bin = env.git_bin();
     let env = env.with_path(&[git_bin, claude_bin]);
     env.init();
-    let remote = env.remote("personal");
-    remote.write("servers/gh.toml", definition("gh", TOOLS));
-    remote.commit("first");
-    let (code, value, err) = env.json(&["source", "add-git", &remote.url(), "--id", "personal"]);
-    assert_eq!(code, 0, "{value} {err}");
+    let team = env.team("personal");
+    team.write("servers/gh.toml", definition("gh", TOOLS));
+    team.commit("first");
     select(&env, "gh");
     let hash = definition_hash(&env, "gh");
     let (code, value, _) = env.json(&["approve", "gh", "--expect", &hash]);
@@ -913,16 +911,14 @@ fn hold_pending_approval_keeps_the_rules_as_last_approved() {
     assert_eq!(code, 0, "{value:#}");
     assert!(has(&env, "deny", DELETE));
     // Upstream allows everything now; the new hash waits for approval.
-    remote.write(
+    team.write(
         "servers/gh.toml",
         definition(
             "gh",
             "read = \"allow\"\nwrite = \"allow\"\ndelete = \"allow\"\n",
         ),
     );
-    remote.commit("allow all");
-    let (code, value, err) = env.json(&["source", "refresh", "personal"]);
-    assert_eq!(code, 0, "{value} {err}");
+    team.commit("allow all");
     remove_by_hand(&env, "deny", DELETE);
     let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");

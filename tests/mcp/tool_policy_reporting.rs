@@ -622,14 +622,13 @@ fn adopt_never_imports_native_rules_or_a_codex_policy_into_tool_policy() {
 fn the_approval_preview_shows_the_policy_its_notes_and_conflicts() {
     let env = TestEnv::new().with_git();
     env.init();
-    let remote = env.remote("team");
-    remote.write(
+    let team = env.team("team");
+    team.write(
         "servers/gh.toml",
         tools("gh", "\"get.user\" = \"deny\"\nread = \"allow\"\n"),
     );
-    remote.write("servers/plain.toml", stdio("plain", "/usr/local/bin/plain"));
-    remote.commit("first");
-    ok(&env, &["source", "add-git", &remote.url(), "--id", "team"]);
+    team.write("servers/plain.toml", stdio("plain", "/usr/local/bin/plain"));
+    team.commit("first");
     write_json(
         &settings(&env),
         &json!({

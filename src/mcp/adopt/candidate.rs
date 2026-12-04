@@ -685,7 +685,7 @@ fn resolve_with(
     definition: &Definition,
     sites: crate::mcp::definition::OverrideSites,
 ) -> BTreeMap<Harness, Desired> {
-    let mut snapshots = load_snapshots(context.paths, config, &context.inputs);
+    let mut snapshots = load_snapshots(context.paths, config);
     let Some(local) = snapshots
         .iter_mut()
         .find(|snapshot| snapshot.id == LOCAL_SOURCE_ID && snapshot.available)

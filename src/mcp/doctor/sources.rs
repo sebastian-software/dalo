@@ -1,19 +1,12 @@
-//! The checks of the Git sources and their store files: `lock`,
-//! `approvals`, `source-leftover`, `git` and `pending-approval`. Like every
+//! The checks of the approval store file and the Git-backed sources:
+//! `approvals`, `git` and `pending-approval`. Like every
 //! doctor check they run nothing: `git` is only looked up on `PATH`, and the
 //! approval state comes from the shared resolution.
 
-use std::collections::BTreeMap;
-use std::fs;
-
 use crate::mcp::approval::{self, OrphanKind};
-use crate::mcp::config::{Config, LOCAL_SOURCE_ID, SourceKind};
-use crate::mcp::definition::is_valid_name;
-use crate::mcp::error::Error;
+use crate::mcp::config::{Config, SourceKind};
 use crate::mcp::git::Git;
-use crate::mcp::lockfile::{self, LockFile};
 use crate::mcp::resolver::{HoldReason, Resolution, Status, orphan_message};
-use crate::mcp::source::git_source::{self, SourcesDir};
 use crate::mcp::source::{ReadInputs, orphaned_approvals};
 use crate::mcp::store::{Environment, StorePaths};
 
@@ -33,38 +26,15 @@ pub(super) fn insecure_http_checks(resolution: &Resolution) -> Vec<Check> {
     }).collect()
 }
 
-/// The `lock` and `approvals` checks. Returns the loaded files, or `None`
-/// when one of them is corrupt; the checks that need the store are then
-/// left out, as for a corrupt `config.toml`. Orphaned approvals need
-/// `config`; without it only the file is checked.
+/// The `approvals` check. Returns the loaded file, or `None` when it is
+/// corrupt; the checks that need the store are then left out, as for a
+/// corrupt `config.toml`. Orphaned approvals need `config`; without it only
+/// the file is checked.
 pub(super) fn file_checks(
     paths: &StorePaths,
     config: Option<&Config>,
     checks: &mut Vec<Check>,
 ) -> Option<ReadInputs> {
-    let lock = match lockfile::load(paths) {
-        Ok(lock) => {
-            let pins = lock.pins().count();
-            checks.push(Check::ok(
-                CheckId::Lock,
-                if pins == 0 {
-                    "lock.toml holds no pin (no Git source is pinned)".to_owned()
-                } else {
-                    format!(
-                        "lock.toml is valid ({pins} pin{})",
-                        if pins == 1 { "" } else { "s" }
-                    )
-                },
-            ));
-            Some(lock)
-        }
-        Err(error) => {
-            checks.push(Check::error(CheckId::Lock, &error).hint(
-                "fix lock.toml by hand (dalo mcp never rewrites a corrupt file); the checks that need the store are skipped",
-            ));
-            None
-        }
-    };
     let approvals = match approval::load(paths) {
         Ok(approvals) => {
             let orphaned = config
@@ -109,93 +79,8 @@ pub(super) fn file_checks(
         }
     };
     Some(ReadInputs {
-        lock: lock?,
         approvals: approvals?,
     })
-}
-
-/// The `source-leftover` check: one `warn` per id with leftover Git-source
-/// state, a pin in `lock.toml` or a `sources/<id>` entry of any kind (a
-/// plain file or a symlink included, which `source remove <id>` also
-/// unlinks) whose name passes the name rule, while `config.toml` registers
-/// no Git source with that id (a `source remove` that failed after
-/// unregistering it). `local` and every entry failing the name rule (such
-/// as `.tmp-*`) are ignored. A `sources` entry that is not a real
-/// directory, or cannot be read, is one
-/// `warn` with its error code, and nothing is scanned. Read-only; no
-/// findings means no check (the caller adds the `ok`).
-pub(super) fn leftover_checks(paths: &StorePaths, config: &Config, lock: &LockFile) -> Vec<Check> {
-    let unreadable = |error: &Error, hint: &str| {
-        vec![
-            Check::warn(
-                CheckId::SourceLeftover,
-                format!("{error}; leftover state of removed Git sources is not checked"),
-            )
-            .code(error.code())
-            .hint(hint),
-        ]
-    };
-    let entries = match git_source::sources_dir_state(paths) {
-        Ok(SourcesDir::Missing) => Vec::new(),
-        Ok(SourcesDir::Present) => match fs::read_dir(&paths.sources)
-            .and_then(|entries| entries.collect::<std::io::Result<Vec<_>>>())
-        {
-            Ok(entries) => entries,
-            Err(error) => {
-                let error = Error::io("read", &paths.sources, &error);
-                return unreadable(&error, "make the directory readable for your user");
-            }
-        },
-        Err(error) => {
-            return unreadable(
-                &error,
-                "replace it with a real directory inside the store; dalo mcp never follows a symlink there",
-            );
-        }
-    };
-    // id -> (pin, checkout)
-    let mut found: BTreeMap<String, (bool, bool)> = BTreeMap::new();
-    for (id, _) in lock.pins() {
-        found.entry(id.to_owned()).or_default().0 = true;
-    }
-    for entry in entries {
-        if let Some(name) = entry.file_name().to_str()
-            && is_valid_name(name)
-        {
-            found.entry(name.to_owned()).or_default().1 = true;
-        }
-    }
-    found
-        .into_iter()
-        .filter(|(id, _)| id != LOCAL_SOURCE_ID)
-        .filter_map(|(id, (pin, checkout))| {
-            let registered = config.source(&id);
-            if registered.is_some_and(|source| source.kind() == SourceKind::Git) {
-                return None;
-            }
-            let what = match (pin, checkout) {
-                (true, true) => format!("its pin in lock.toml and sources/{id} remain"),
-                (true, false) => "its pin in lock.toml remains".to_owned(),
-                _ => format!("sources/{id} remains"),
-            };
-            let check = if registered.is_some() {
-                Check::warn(
-                    CheckId::SourceLeftover,
-                    format!("`{id}` is registered as a directory source, but state of a removed Git source `{id}` is left: {what}"),
-                )
-                .hint(format!(
-                    "remove the directory source with `dalo mcp source remove {id}`, then run `dalo mcp source remove {id}` again to clean the Git leftover (to keep the directory source, register it again afterwards with `dalo mcp source add <path> --id {id} --priority <n>`), or replace it with `dalo mcp source add-git`"
-                ))
-            } else {
-                Check::warn(
-                    CheckId::SourceLeftover,
-                    format!("Git source `{id}` is not registered, but {what} (a removal that did not finish)"),
-                )
-                .hint(format!("dalo mcp source remove {id}"))
-            };
-            Some(check.code("source-leftover"))
-        })
-        .collect()
 }
 
 /// The `git` check: `warn` when a Git source is registered and `git` is not
@@ -217,14 +102,14 @@ pub(super) fn git_check(config: &Config, env: &Environment) -> Check {
     match Git::locate(env) {
         Ok(_) => Check::ok(
             CheckId::Git,
-            format!("`git` is on PATH for the Git sources {ids}; read-only commands never run it"),
+            format!("`git` is on PATH for the Git sources {ids}"),
         ),
         Err(error) => {
             let mut check = Check::warn(
                 CheckId::Git,
                 format!("`git` is not on PATH, but the store has the Git sources {ids}"),
             )
-            .hint("resolve, status, sync and the other read-only work run from the snapshots without it; `source add-git` and `source refresh` need it, so install git or put it on PATH");
+            .hint("inherited Dalo sources are read from their checkouts with `git` and stay unavailable without it, so install git or put it on PATH");
             check.code = Some(error.code());
             check
         }

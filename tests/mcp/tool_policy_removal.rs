@@ -187,11 +187,9 @@ fn revoke_removes_the_entry_and_only_its_owned_rules() {
     let git_bin = env.git_bin();
     let env = env.with_path(&[git_bin, claude_bin]);
     env.init();
-    let remote = env.remote("personal");
-    remote.write("servers/gh.toml", definition("gh", TOOLS));
-    remote.commit("first");
-    let (code, value, err) = env.json(&["source", "add-git", &remote.url(), "--id", "personal"]);
-    assert_eq!(code, 0, "{value} {err}");
+    let team = env.team("personal");
+    team.write("servers/gh.toml", definition("gh", TOOLS));
+    team.commit("first");
     select(&env, "gh");
     let (code, value, _) = env.json(&["resolve"]);
     assert_eq!(code, 0, "{value}");

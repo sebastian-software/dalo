@@ -1,5 +1,6 @@
-//! Guarded `git` operations. This is the only module that runs `git`, and
-//! only mutating commands and dry runs call it; read-only commands never do.
+//! Guarded, local `git` operations on the Dalo team checkouts behind
+//! inherited sources. This is the only module of `dalo mcp` that runs `git`;
+//! it never reaches the network.
 //!
 //! Every call runs through [`crate::mcp::process`] without a shell and carries the
 //! same hardening:
@@ -12,11 +13,6 @@
 //!   and the other remote helpers run commands), `GIT_PROTOCOL_FROM_USER=0`,
 //!   `GIT_TERMINAL_PROMPT=0`, and `GIT_ASKPASS` and `SSH_ASKPASS` set to the
 //!   empty value, which disables an askpass program, `core.askPass` included;
-//! - on every network call, unless `GIT_SSH_COMMAND`, `GIT_SSH` or
-//!   `core.sshCommand` is configured,
-//!   `GIT_SSH_COMMAND=ssh -oBatchMode=yes -oConnectTimeout=15`: an `https`
-//!   URL can turn into an SSH one through a `url.<base>.insteadOf` rewrite of
-//!   the user's configuration, so the typed URL's scheme does not decide;
 //! - `GIT_NO_REPLACE_OBJECTS=1`, so no replace ref changes what a commit or
 //!   tree reads as;
 //! - inherited variables that would redirect, rewrite or trace git are
@@ -24,24 +20,20 @@
 //!   object locations (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_OBJECT_DIRECTORY`,
 //!   ...), the ancestry and ref overrides (`GIT_SHALLOW_FILE`,
 //!   `GIT_GRAFT_FILE`, `GIT_REPLACE_REF_BASE`, `GIT_QUARANTINE_PATH`) and
-//!   `GIT_CONFIG` (read by `git config` only, so it would fake the
-//!   `core.sshCommand` lookup). A repository is always named explicitly
-//!   through `GIT_DIR`, and every other call runs in a directory dalo-mcp
-//!   created, with `GIT_CEILING_DIRECTORIES` stopping the repository
-//!   discovery there;
-//! - the user's git configuration is honoured on purpose (proxies, CA
-//!   bundles, credential helpers, `insteadOf` rewrites), the variables that
-//!   carry it (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`,
-//!   `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`) included: the hardening
-//!   `-c` options are appended after `GIT_CONFIG_PARAMETERS` and
-//!   `GIT_CONFIG_COUNT`, so they win over every configured value;
-//! - user input is validated first ([`validate_url`], [`validate_ref_syntax`],
-//!   [`CommitId`]), and `--` or `--end-of-options` precedes positional
-//!   arguments where git supports it.
+//!   `GIT_CONFIG`. A repository is always named explicitly through
+//!   `GIT_DIR`, with `GIT_CEILING_DIRECTORIES` stopping the repository
+//!   discovery above its working directory;
+//! - the user's git configuration is honoured, the variables that carry it
+//!   (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_PARAMETERS`,
+//!   `GIT_CONFIG_COUNT`) included: the hardening `-c` options are appended
+//!   after `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`, so they win over
+//!   every configured value;
+//! - object ids are validated first ([`CommitId`], [`is_object_id`]), and
+//!   `--` or `--end-of-options` precedes positional arguments where git
+//!   supports it.
 //!
-//! Network calls (`clone`, `fetch`, `ls-remote`) have their own 120 s timeout
-//! and classify stderr into stable error codes; git's output is never printed
-//! or persisted. On a timeout the runner terminates Git and its process group.
+//! git's output is never printed or persisted. On a timeout the runner
+//! terminates Git and its process group.
 
 mod validate;
 
@@ -49,28 +41,18 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use validate::{
-    CommitId, GitUrl, is_object_id, validate_ref_syntax, validate_url, validate_url_syntax,
-};
+pub use validate::{CommitId, is_object_id, validate_url_syntax};
 
-use crate::git::SSH_CONFIG_ARGS;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::process::{
-    DEFAULT_MAX_OUTPUT, Exit, Invocation, Output, ProcessRunner, RunError, StderrClass,
-    find_program,
+    DEFAULT_MAX_OUTPUT, Exit, Invocation, Output, ProcessRunner, RunError, find_program,
 };
 use crate::mcp::store::Environment;
 
-/// Timeout of the network calls `clone`, `fetch` and `ls-remote`.
-pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 /// Timeout of the local calls.
 pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(60);
 /// The protocols git may use.
 pub const ALLOWED_PROTOCOLS: &str = "https:ssh:file";
-/// The SSH command used unless the user configured one.
-pub const DEFAULT_SSH_COMMAND: &str = "ssh -oBatchMode=yes -oConnectTimeout=15";
-/// The ref that keeps the pinned commit reachable in a clone.
-pub const PIN_REF: &str = "refs/dalo-mcp/pin";
 
 /// The configuration overrides of every call.
 const HARDENING: [&str; 8] = [
@@ -181,47 +163,6 @@ impl Git {
         invocation
     }
 
-    /// The value of an inherited variable as a call sees it.
-    fn inherited(&self, name: &str) -> Option<OsString> {
-        match self.extra_env.iter().find(|(set, _)| set == name) {
-            Some((_, value)) => value.clone(),
-            None => std::env::var_os(name),
-        }
-    }
-
-    /// A network call: classified stderr, the network timeout and the
-    /// batch-mode SSH command unless one is configured. It is set whatever
-    /// the scheme of the typed URL, because a `url.<base>.insteadOf` rewrite
-    /// can turn an `https` URL into an SSH one.
-    fn network(&self, cwd: &Path, git_dir: Option<&Path>) -> Result<Invocation> {
-        let mut invocation = self
-            .invocation(cwd, git_dir)
-            .classify_stderr()
-            .timeout(NETWORK_TIMEOUT);
-        if !self.ssh_command_configured(cwd)? {
-            invocation = invocation.env("GIT_SSH_COMMAND", DEFAULT_SSH_COMMAND);
-        }
-        Ok(invocation)
-    }
-
-    /// Whether the user configured an SSH command (`GIT_SSH_COMMAND`,
-    /// `GIT_SSH` or `core.sshCommand`).
-    fn ssh_command_configured(&self, cwd: &Path) -> Result<bool> {
-        if self.inherited("GIT_SSH_COMMAND").is_some() || self.inherited("GIT_SSH").is_some() {
-            return Ok(true);
-        }
-        let output = self.run(
-            "config",
-            self.invocation(cwd, None).args(SSH_CONFIG_ARGS),
-            DEFAULT_MAX_OUTPUT,
-        )?;
-        match output.exit {
-            Exit::Code(0) => Ok(true),
-            Exit::Code(1) => Ok(false),
-            _ => Err(failure("config", &output)),
-        }
-    }
-
     fn run(&self, operation: &'static str, invocation: Invocation, cap: usize) -> Result<Output> {
         let runner = ProcessRunner {
             timeout: LOCAL_TIMEOUT,
@@ -266,92 +207,6 @@ impl Git {
         Ok(output.truncated || !output.stdout.is_empty())
     }
 
-    /// Checks a ref with `git check-ref-format --allow-onelevel`, after the
-    /// syntax checks of [`validate_ref_syntax`].
-    pub fn check_ref_format(&self, cwd: &Path, reference: &str) -> Result<()> {
-        validate_ref_syntax(reference)?;
-        // `check-ref-format` has no `--`; the leading `-` is excluded above.
-        let output = self.run(
-            "check-ref-format",
-            self.invocation(cwd, None)
-                .args(["check-ref-format", "--allow-onelevel", reference]),
-            DEFAULT_MAX_OUTPUT,
-        )?;
-        match output.exit {
-            Exit::Code(0) => Ok(()),
-            Exit::Code(1) => Err(Error::SourceRefInvalid { what: "ref" }),
-            _ => Err(failure("check-ref-format", &output)),
-        }
-    }
-
-    /// Clones `url` into `dest` without a checkout and without submodules,
-    /// through the transport even for a local path (`--no-local`, so objects
-    /// are checked), with an empty template. With `branch`, that branch or
-    /// tag is cloned (`HEAD` points at it).
-    pub fn clone_repo(
-        &self,
-        cwd: &Path,
-        url: &GitUrl,
-        branch: Option<&str>,
-        dest: &Path,
-    ) -> Result<()> {
-        let mut invocation = self.network(cwd, None)?.args([
-            "clone",
-            "--quiet",
-            "--no-checkout",
-            "--no-recurse-submodules",
-            "--no-local",
-            "--template=",
-        ]);
-        if let Some(branch) = branch {
-            validate_ref_syntax(branch)?;
-            invocation = invocation.arg(format!("--branch={branch}"));
-        }
-        let invocation = invocation.arg("--").arg(url.as_str()).arg(dest.as_os_str());
-        self.run_ok("clone", invocation).map(|_| ())
-    }
-
-    /// Fetches `refspecs` from `url` into the repository at `git_dir`,
-    /// without submodules. Git may also update `FETCH_HEAD`; callers use
-    /// the named destination ref for verification.
-    pub fn fetch(
-        &self,
-        cwd: &Path,
-        git_dir: &Path,
-        url: &GitUrl,
-        refspecs: &[String],
-    ) -> Result<()> {
-        let invocation = self
-            .network(cwd, Some(git_dir))?
-            .args(["fetch", "--quiet", "--no-recurse-submodules", "--"])
-            .arg(url.as_str())
-            .args(refspecs);
-        self.run_ok("fetch", invocation).map(|_| ())
-    }
-
-    /// Lists the refs of `url` matching `pattern` as (commit, ref name).
-    pub fn ls_remote(
-        &self,
-        cwd: &Path,
-        url: &GitUrl,
-        pattern: &str,
-    ) -> Result<Vec<(String, String)>> {
-        validate_ref_syntax(pattern)?;
-        let invocation = self
-            .network(cwd, None)?
-            .args(["ls-remote", "--"])
-            .arg(url.as_str())
-            .arg(pattern);
-        let output = self.run_ok("ls-remote", invocation)?;
-        Ok(String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| {
-                let (oid, name) = line.split_once('\t')?;
-                is_object_id(oid).then(|| (oid.to_owned(), name.to_owned()))
-            })
-            .collect())
-    }
-
     /// Resolves `rev` to a commit in the repository at `git_dir`; `None`
     /// when it does not name one.
     pub fn rev_parse_commit(&self, git_dir: &Path, rev: &str) -> Result<Option<CommitId>> {
@@ -367,24 +222,6 @@ impl Git {
             Exit::Code(1) => Ok(None),
             _ => Err(failure("rev-parse", &output)),
         }
-    }
-
-    /// The branch `HEAD` points at (`main` for `refs/heads/main`); `None`
-    /// for a detached `HEAD`.
-    pub fn head_branch(&self, git_dir: &Path) -> Result<Option<String>> {
-        let output = self.run_ok(
-            "rev-parse",
-            self.invocation(work_dir(git_dir), Some(git_dir)).args([
-                "rev-parse",
-                "--symbolic-full-name",
-                "HEAD",
-            ]),
-        )?;
-        Ok(String::from_utf8_lossy(&output.stdout)
-            .trim()
-            .strip_prefix("refs/heads/")
-            .filter(|branch| validate_ref_syntax(branch).is_ok())
-            .map(str::to_owned))
     }
 
     /// Lists the tree `<commit>:<dir>` non-recursively, with the size of
@@ -422,27 +259,6 @@ impl Git {
             return Err(failure("cat-file", &output));
         }
         Ok((!output.truncated && output.stdout.len() <= max).then_some(output.stdout))
-    }
-
-    /// Whether `ancestor` is an ancestor of (or equal to) `descendant`.
-    pub fn is_ancestor(
-        &self,
-        git_dir: &Path,
-        ancestor: &CommitId,
-        descendant: &CommitId,
-    ) -> Result<bool> {
-        let output = self.run(
-            "merge-base",
-            self.invocation(work_dir(git_dir), Some(git_dir))
-                .args(["merge-base", "--is-ancestor", "--"])
-                .args([ancestor.as_str(), descendant.as_str()]),
-            DEFAULT_MAX_OUTPUT,
-        )?;
-        match output.exit {
-            Exit::Code(0) => Ok(true),
-            Exit::Code(1) => Ok(false),
-            _ => Err(failure("merge-base", &output)),
-        }
     }
 
     /// The blob ids that the file at `path` had in the history of every ref
@@ -487,20 +303,6 @@ impl Git {
         }
         Ok(parse_raw_versions(&output.stdout))
     }
-
-    /// Points [`PIN_REF`] at `commit`, so it stays reachable.
-    pub fn update_pin(&self, git_dir: &Path, commit: &CommitId) -> Result<()> {
-        self.run_ok(
-            "update-ref",
-            self.invocation(work_dir(git_dir), Some(git_dir)).args([
-                "update-ref",
-                "--no-deref",
-                PIN_REF,
-                commit.as_str(),
-            ]),
-        )
-        .map(|_| ())
-    }
 }
 
 /// The working directory of a call on a repository: the directory that
@@ -520,20 +322,14 @@ fn checked_oid<'a>(oid: &'a str, operation: &'static str) -> Result<&'a str> {
     }
 }
 
-/// Maps a failed call to its error code; git's output is never part of it.
+/// Maps a failed call to its error; git's output is never part of it.
 fn failure(operation: &'static str, output: &Output) -> Error {
-    match output.stderr_class {
-        Some(StderrClass::AuthFailed) => Error::GitAuthFailed { operation },
-        Some(StderrClass::HostUnknown) => Error::GitHostUnknown { operation },
-        Some(StderrClass::Unreachable) => Error::GitUnreachable { operation },
-        Some(StderrClass::RefNotFound) => Error::GitRefNotFound { operation },
-        Some(StderrClass::Failed) | None => Error::GitFailed {
-            operation,
-            status: match output.exit {
-                Exit::Code(code) => format!("exit status {code}"),
-                Exit::Signal(signal) => format!("signal {signal}"),
-                Exit::Unknown => "unknown status".to_owned(),
-            },
+    Error::GitFailed {
+        operation,
+        status: match output.exit {
+            Exit::Code(code) => format!("exit status {code}"),
+            Exit::Signal(signal) => format!("signal {signal}"),
+            Exit::Unknown => "unknown status".to_owned(),
         },
     }
 }

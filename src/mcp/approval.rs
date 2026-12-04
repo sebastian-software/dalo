@@ -58,9 +58,8 @@
 //! The file follows the `config.toml` rules: created on the first write,
 //! written atomically under the store lock, parsed strictly. Any deviation
 //! makes it corrupt (`approvals-corrupt`, exit 3) and it is never rewritten.
-//! URLs are parsed with [`validate_url_syntax`] only: the secret rules run
-//! when a URL is entered, so a later, stricter heuristic never turns the
-//! file corrupt. [`save`] refuses to write what [`Approvals::parse`] would
+//! URLs are parsed with [`validate_url_syntax`] only (no secret rules), so
+//! a later, stricter heuristic never turns the file corrupt. [`save`] refuses to write what [`Approvals::parse`] would
 //! reject.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1173,10 +1172,9 @@ mod tests {
         ];
         // A risk accepted after a revoke keeps the marker.
         assert!(Approvals::parse(&format!("{v}{revoked}{risk}"), Path::new("x")).is_ok());
-        // Stored URLs get the syntax check only: a URL the secret rules
-        // would now reject on input still parses.
+        // Stored URLs get the syntax check only: a URL with a secret-like
+        // segment still parses.
         let secretish = "https://h/ghp_abcdefghijklmnopqrstuvwxyz0123456789/defs.git";
-        assert!(crate::mcp::git::validate_url(secretish).is_err());
         assert!(
             Approvals::parse(
                 &format!("{v}{}", approval.replace(URL, secretish)),

@@ -94,10 +94,9 @@ fn approved_git_cleartext_warning_remains_after_risk_acceptance_and_sync() {
     let env = env.with_path(&[claude, codex, git]);
     env.init();
     fs::write(env.codex_config(), "").unwrap();
-    let remote = env.remote("team");
-    remote.write("servers/clear.toml", CLEAR);
-    remote.commit("cleartext definition");
-    ok(&env, &["source", "add-git", &remote.url(), "--id", "team"]);
+    let team = env.team("team");
+    team.write("servers/clear.toml", CLEAR);
+    team.commit("cleartext definition");
     ok(&env, &["select", "clear", "--harness", "codex"]);
     let resolved = ok(&env, &["resolve"]);
     let server = &resolved["data"]["servers"][0];
@@ -230,10 +229,9 @@ fn approved_git_cleartext_change_needs_new_approval_then_revoke_removes_entry() 
     let env = env.with_path(&[claude, codex, git]);
     env.init();
     fs::write(env.codex_config(), "").unwrap();
-    let remote = env.remote("team");
-    remote.write("servers/clear.toml", CLEAR);
-    remote.commit("cleartext definition");
-    ok(&env, &["source", "add-git", &remote.url(), "--id", "team"]);
+    let team = env.team("team");
+    team.write("servers/clear.toml", CLEAR);
+    team.commit("cleartext definition");
     ok(&env, &["select", "clear", "--harness", "codex"]);
 
     let resolved = ok(&env, &["resolve"]);
@@ -255,12 +253,11 @@ fn approved_git_cleartext_change_needs_new_approval_then_revoke_removes_entry() 
     ok(&env, &["sync", "--harness", "codex"]);
     let synced = fs::read(env.codex_config()).unwrap();
 
-    remote.write(
+    team.write(
         "servers/clear.toml",
         CLEAR.replace("private-path", "changed-path"),
     );
-    remote.commit("change cleartext definition");
-    ok(&env, &["source", "refresh", "team"]);
+    team.commit("change cleartext definition");
     let changed = ok(&env, &["resolve"]);
     assert_eq!(changed["data"]["servers"][0]["status"], "hold");
     assert_eq!(changed["data"]["servers"][0]["reason"], "pending-approval");

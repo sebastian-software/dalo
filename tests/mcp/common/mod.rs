@@ -281,8 +281,15 @@ impl TestEnv {
     /// the test root) and the coverage variables of `cargo llvm-cov`
     /// (`LLVM_PROFILE_FILE`, `CARGO_LLVM_COV*`) are passed on.
     pub fn cmd(&self) -> Command {
-        let mut cmd = cargo_bin_cmd!("dalo");
+        let mut cmd = self.dalo();
         cmd.arg("mcp");
+        cmd
+    }
+
+    /// A core `dalo` command (without `mcp`) with the same isolated
+    /// environment as [`TestEnv::cmd`].
+    pub fn dalo(&self) -> Command {
+        let mut cmd = cargo_bin_cmd!("dalo");
         cmd.env_clear();
         for (name, value) in std::env::vars_os() {
             let keep = name.to_str().is_some_and(|name| {
@@ -362,6 +369,53 @@ impl TestEnv {
         let servers = self.default_store().join("local/servers");
         fs::create_dir_all(&servers).expect("create local/servers");
         fs::write(servers.join(format!("{name}.toml")), text).expect("write definition");
+    }
+
+    /// Registers a Dalo team source `name` in the parent Dalo store
+    /// (`dalo init` and `dalo source add`, both idempotent for the store),
+    /// initializes the MCP store and returns the inherited MCP source. The
+    /// team repository starts with one commit holding a `README`; the
+    /// definitions are written and committed in the Dalo checkout with
+    /// [`Team::write`] and [`Team::commit`]. Needs [`TestEnv::with_git`].
+    pub fn team(&self, name: &str) -> Team {
+        let remote = self.remote(name);
+        remote.write("README", "team definitions\n");
+        remote.commit("initial");
+        self.dalo().arg("init").assert().success();
+        self.dalo()
+            .args(["source", "add", name])
+            .arg(&remote.work)
+            .assert()
+            .success();
+        self.init();
+        let (code, value, err) = self.json(&["source", "list"]);
+        assert_eq!(code, 0, "{value} {err}");
+        let id = value["data"]["sources"]
+            .as_array()
+            .expect("sources")
+            .iter()
+            .find(|source| source["provenance"]["registration"] == name)
+            .and_then(|source| source["id"].as_str())
+            .unwrap_or_else(|| panic!("no inherited source for {name}: {value:#}"))
+            .to_owned();
+        let url = value["data"]["sources"]
+            .as_array()
+            .expect("sources")
+            .iter()
+            .find(|source| source["id"] == id.as_str())
+            .and_then(|source| source["url"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        Team {
+            checkout: self
+                .home()
+                .join(".dalo/sources")
+                .join(name)
+                .join("checkout"),
+            id,
+            url,
+            remote,
+        }
     }
 
     /// Creates a source directory `<root>/<name>` with a `servers/`
@@ -764,6 +818,50 @@ impl Remote {
     /// Runs `git <args>` on the bare repository.
     pub fn bare_git(&self, args: &[&str]) -> String {
         self.git_in(&self.bare, args)
+    }
+}
+
+/// A Dalo team source as `dalo mcp` sees it: an inherited source read from
+/// the committed tree of its Dalo checkout.
+pub struct Team {
+    /// The Dalo checkout, `~/.dalo/sources/<name>/checkout`.
+    pub checkout: PathBuf,
+    /// The inherited MCP source id (`dalo-<hash>`).
+    pub id: String,
+    /// The remote URL the approvals are bound to.
+    pub url: String,
+    remote: Remote,
+}
+
+impl Team {
+    /// Writes a file in the checkout, creating its directories.
+    pub fn write(&self, path: &str, bytes: impl AsRef<[u8]>) {
+        let target = self.checkout.join(path);
+        fs::create_dir_all(target.parent().expect("parent")).expect("create dirs");
+        fs::write(target, bytes).expect("write checkout file");
+    }
+
+    /// Removes a file from the checkout.
+    pub fn remove(&self, path: &str) {
+        fs::remove_file(self.checkout.join(path)).expect("remove checkout file");
+    }
+
+    /// Runs `git <args>` in the checkout with the builders' isolation.
+    pub fn git(&self, args: &[&str]) -> String {
+        self.remote.git_in(&self.checkout, args)
+    }
+
+    /// Stages every change in the checkout, commits and returns the new
+    /// commit id; `dalo mcp` reads the new definitions at once.
+    pub fn commit(&self, message: &str) -> String {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "--allow-empty", "-m", message]);
+        self.head()
+    }
+
+    /// The commit id of `HEAD` in the checkout.
+    pub fn head(&self) -> String {
+        self.git(&["rev-parse", "HEAD"]).trim().to_owned()
     }
 }
 

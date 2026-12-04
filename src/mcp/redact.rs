@@ -25,8 +25,8 @@
 //! name (see [`safe_key`]) is replaced by [`REDACTED_KEY`].
 //!
 //! **The approval view** ([`approval_view`]) is the one documented exception:
-//! for a definition from a Git source, the refresh change set,
-//! `approve`, `accept-risk` and the pending-approval detail additionally
+//! for a definition from a Git source, `approve`, `accept-risk` and the
+//! pending-approval detail additionally
 //! show `command`, `args`, the URL path and the `harness.codex.cwd`
 //! override, so an approval is never blind. These have already passed the
 //! secret rules. The Codex approval policy is part of every view and is
@@ -44,7 +44,7 @@ mod local;
 mod policy;
 mod tool_policy;
 pub use local::LocalPolicyObservation;
-pub use tool_policy::{ToolPolicyChanges, ToolPolicyView, new_allow_warning};
+pub use tool_policy::{ToolPolicyView, new_allow_warning};
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;

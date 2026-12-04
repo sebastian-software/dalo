@@ -10,19 +10,16 @@
 //! store is reported as `error` checks instead of aborting, and the checks
 //! that need the store are then left out.
 //!
-//! The checks, in output order: `store`, `state`, `hash-key`, `lock`,
-//! `approvals`, `source-leftover` (only when `config.toml`, `state.toml`,
-//! `lock.toml` and `approvals.toml` loaded), `harness-version` (per
-//! adapter, see `version`), `git`,
+//! The checks, in output order: `store`, `state`, `hash-key`, `approvals`,
+//! `harness-version` (per adapter, see `version`), `git`,
 //! `discovery` (only when it fails), `harness-config`,
 //! `drift`, `location-changed`, `pending`, `recurring-vanish`, `shadowing`,
 //! `static-token`, `pending-approval`, `name-length`, `permission-rules`
 //! (only when the store holds owned `deny` or `ask` rule records),
 //! `credential-names`, `managed-policy`, and with `--auth` `login`. A check
 //! without findings reports one `ok`. Messages name harnesses, scopes, files, entries and
-//! variables only. A corrupt `lock.toml` or `approvals.toml` is an `error`
-//! check like a corrupt `config.toml` (see `sources`), and `git` is never
-//! run.
+//! variables only. A corrupt `approvals.toml` is an `error` check like a
+//! corrupt `config.toml` (see `sources`), and `git` is never run.
 
 mod render;
 mod sources;
@@ -74,13 +71,8 @@ pub enum CheckId {
     State,
     /// `.hash-key`: present and valid.
     HashKey,
-    /// `lock.toml`: valid.
-    Lock,
     /// `approvals.toml`: valid, without orphaned approvals.
     Approvals,
-    /// A pin or a `sources/` entry of a Git source id that `config.toml`
-    /// does not register as a Git source (a failed `source remove`).
-    SourceLeftover,
     /// The harness CLI's presence and `--version`.
     HarnessVersion,
     /// `git` is on `PATH` when a Git source is registered.
@@ -124,9 +116,7 @@ impl CheckId {
             CheckId::Store => "store",
             CheckId::State => "state",
             CheckId::HashKey => "hash-key",
-            CheckId::Lock => "lock",
             CheckId::Approvals => "approvals",
-            CheckId::SourceLeftover => "source-leftover",
             CheckId::HarnessVersion => "harness-version",
             CheckId::Git => "git",
             CheckId::Discovery => "discovery",
@@ -259,8 +249,8 @@ pub struct DoctorOptions {
 struct Loaded {
     config: Option<Config>,
     state: Option<State>,
-    /// `lock.toml` and `approvals.toml`; `None` when one is corrupt or the
-    /// store is not initialized.
+    /// `approvals.toml`; `None` when it is corrupt or the store is not
+    /// initialized.
     inputs: Option<ReadInputs>,
 }
 
@@ -324,15 +314,6 @@ fn store_checks(paths: &StorePaths, checks: &mut Vec<Check>) -> Loaded {
             .hint("remove .hash-key and run `dalo mcp init` to create a new one"),
     });
     let inputs = sources::file_checks(paths, config.as_ref(), checks);
-    if let (Some(config), Some(_), Some(inputs)) = (&config, &state, &inputs) {
-        let found = sources::leftover_checks(paths, config, &inputs.lock);
-        or_ok(
-            checks,
-            found,
-            CheckId::SourceLeftover,
-            "no pin or checkout of an unregistered Git source is left in the store",
-        );
-    }
     Loaded {
         config,
         state,
@@ -938,7 +919,6 @@ mod tests {
         assert_eq!(Severity::Warn.as_str(), "warn");
         assert_eq!(CheckId::RecurringVanish.as_str(), "recurring-vanish");
         assert_eq!(CheckId::HashKey.as_str(), "hash-key");
-        assert_eq!(CheckId::SourceLeftover.as_str(), "source-leftover");
         assert!(Severity::Error > Severity::Warn && Severity::Warn > Severity::Ok);
     }
 }

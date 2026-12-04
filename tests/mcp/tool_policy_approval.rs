@@ -1,18 +1,17 @@
-//! The neutral `tool_policy` in the approval flow of a Git source: a
-//! policy change is a hash change (`hold(pending-approval)` until `approve --expect <new hash>`), `source refresh` shows
-//! the pin-to-pin `tool_policy` diff and warns about a new `allow`,
-//! `approve` warns about every new neutral `allow` (`new_allows`), the
-//! rollback guard drops an earlier hash that lacks a new `deny`
-//! (`lost-deny`, a native `enabled_tools` or `disabled_tools` included) or
-//! allows a tool on Claude Code beyond it (also when the new hash approves
-//! every Codex tool), and `approve --all-from` shows the conflicting manual
-//! permission rules.
+//! The neutral `tool_policy` in the approval flow of an inherited source: a
+//! policy change is a hash change (`hold(pending-approval)` until `approve
+//! --expect <new hash>`), `approve` warns about every new neutral `allow`
+//! (`new_allows`), the rollback guard drops an earlier hash that lacks a new
+//! `deny` (`lost-deny`, a native `enabled_tools` or `disabled_tools`
+//! included) or allows a tool on Claude Code beyond it (also when the new
+//! hash approves every Codex tool), and `approve` shows the conflicting
+//! manual permission rules.
 
 use super::common;
 
 use std::fs;
 
-use common::{Remote, TestEnv, snapshot};
+use common::{Team, TestEnv};
 use serde_json::{Value, json};
 
 const ALLOW_WARNING: &str =
@@ -28,30 +27,20 @@ fn neutral(tools: &str) -> String {
     web(&format!("[tool_policy.tools]\n{tools}"))
 }
 
-/// A store with Codex present and a remote `personal` offering `web` with
-/// `definition`, registered as a Git source; `web` selected for Codex.
-fn setup(definition: &str, trusted: bool) -> (TestEnv, Remote) {
+/// A store with Codex present and a Dalo team source `personal` offering
+/// `web` with `definition`; `web` selected for Codex.
+fn setup(definition: &str) -> (TestEnv, Team) {
     let env = TestEnv::new().with_git();
-    let git = env.git_bin();
-    let env = env.with_path(&[git]);
-    env.init();
+    let team = env.team("personal");
     fs::create_dir_all(env.codex_home()).unwrap();
     fs::write(env.codex_config(), "").unwrap();
-    let remote = env.remote("personal");
-    remote.write("servers/web.toml", definition);
-    remote.commit("first");
-    let url = remote.url();
-    let mut args = vec!["source", "add-git", url.as_str(), "--id", "personal"];
-    if trusted {
-        args.push("--trusted");
-    }
-    let (code, value, err) = env.json(&args);
-    assert_eq!(code, 0, "{value} {err}");
+    team.write("servers/web.toml", definition);
+    team.commit("first");
     env.cmd()
         .args(["select", "web", "--harness", "codex"])
         .assert()
         .success();
-    (env, remote)
+    (env, team)
 }
 
 fn resolved(env: &TestEnv) -> Value {
@@ -96,7 +85,7 @@ fn store(env: &TestEnv) -> std::path::PathBuf {
 
 #[test]
 fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
-    let (env, remote) = setup(&neutral("read = \"ask\"\ndelete = \"deny\"\n"), false);
+    let (env, team) = setup(&neutral("read = \"ask\"\ndelete = \"deny\"\n"));
     // The first approval: no `allow`, so nothing new.
     let (code, preview, _) = env.json(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0, "{preview}");
@@ -108,41 +97,11 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
     let written = fs::read_to_string(env.codex_config()).unwrap();
 
     // `read` becomes `allow`, `wipe` is denied: a new hash.
-    remote.write(
+    team.write(
         "servers/web.toml",
         neutral("read = \"allow\"\ndelete = \"deny\"\nwipe = \"deny\"\n"),
     );
-    remote.commit("allow read");
-    let before = snapshot(&store(&env));
-    let (code, text, _) = env.text(&["--dry-run", "source", "refresh", "personal"]);
-    assert_eq!(code, 0, "{text}");
-    assert_eq!(snapshot(&store(&env)), before);
-    for line in [
-        "tool_policy: read: ask -> allow",
-        "tool_policy: wipe: absent -> deny",
-        ALLOW_WARNING,
-        "approval policy: disabled_tools: wipe: absent -> listed",
-    ] {
-        assert!(text.contains(line), "{line}: {text}");
-    }
-    let (code, value, _) = env.json(&["source", "refresh", "personal"]);
-    assert_eq!(code, 0, "{value}");
-    let change = &value["data"]["changes"][0];
-    assert_eq!(change["approval"], "pending-approval");
-    assert_eq!(
-        change["tool_policy_changes"],
-        json!({
-            "tools": [
-                {"tool": "read", "before": "ask", "after": "allow"},
-                {"tool": "wipe", "before": null, "after": "deny"},
-            ],
-            "limit_to": null,
-        })
-    );
-    assert_eq!(
-        change["approval_policy_changes"]["deny_changes"],
-        json!([{"tool": "wipe", "before": false, "after": true}])
-    );
+    team.commit("allow read");
     let second = hash(&env);
     assert_ne!(first, second);
     assert_eq!(resolved(&env)["status"], "hold");
@@ -186,34 +145,26 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
     );
 
     // A rollback to the first definition needs a new review.
-    remote.write(
+    team.write(
         "servers/web.toml",
         neutral("read = \"ask\"\ndelete = \"deny\"\n"),
     );
-    remote.commit("rollback");
-    let (code, value, _) = env.json(&["source", "refresh", "personal"]);
-    assert_eq!(code, 0, "{value}");
-    assert_eq!(value["data"]["changes"][0]["approval"], "pending-approval");
+    team.commit("rollback");
+    assert_eq!(hash(&env), first);
+    assert_eq!(resolved(&env)["reason"], "pending-approval");
 }
 
 #[test]
 fn native_denies_drop_an_earlier_policy_without_them() {
     // (a) A native `disabled_tools` next to `approve` for every tool.
-    let (env, remote) = setup(&neutral("x = \"ask\"\n"), false);
+    let (env, team) = setup(&neutral("x = \"ask\"\n"));
     let first = hash(&env);
     approve(&env);
-    remote.write(
+    team.write(
         "servers/web.toml",
         web("[harness.codex]\ndefault_tools_approval_mode = \"approve\"\ndisabled_tools = [\"x\"]\n"),
     );
-    remote.commit("native");
-    let (code, value, _) = env.json(&["source", "refresh", "personal"]);
-    assert_eq!(code, 0, "{value}");
-    // The policy is dropped: every tool leaves it.
-    assert_eq!(
-        value["data"]["changes"][0]["tool_policy_changes"]["tools"],
-        json!([{"tool": "x", "before": "ask", "after": null}])
-    );
+    team.commit("native");
     let value = approve(&env);
     assert_eq!(
         value["data"]["dropped_hashes"],
@@ -224,16 +175,14 @@ fn native_denies_drop_an_earlier_policy_without_them() {
 
     // (b) A native `enabled_tools` against an earlier policy that allows
     // `b`.
-    let (env, remote) = setup(&neutral("a = \"ask\"\nb = \"allow\"\n"), false);
+    let (env, team) = setup(&neutral("a = \"ask\"\nb = \"allow\"\n"));
     let first = hash(&env);
     approve(&env);
-    remote.write(
+    team.write(
         "servers/web.toml",
         web("[harness.codex]\nenabled_tools = [\"a\"]\n"),
     );
-    remote.commit("enabled");
-    let (code, value, _) = env.json(&["source", "refresh", "personal"]);
-    assert_eq!(code, 0, "{value}");
+    team.commit("enabled");
     let value = approve(&env);
     let dropped = value["data"]["dropped_hashes"].as_array().unwrap();
     assert_eq!(dropped.len(), 1, "{value}");
@@ -244,18 +193,16 @@ fn native_denies_drop_an_earlier_policy_without_them() {
 #[test]
 fn approving_every_codex_tool_drops_an_earlier_claude_code_allow() {
     // The first hash allows `x` on both clients.
-    let (env, remote) = setup(&neutral("x = \"allow\"\n"), false);
+    let (env, team) = setup(&neutral("x = \"allow\"\n"));
     let first = hash(&env);
     approve(&env);
     // The new hash has no `tool_policy` and approves every Codex tool:
     // nothing is broader on Codex, but the Claude Code `allow` is.
-    remote.write(
+    team.write(
         "servers/web.toml",
         web("[harness.codex]\ndefault_tools_approval_mode = \"approve\"\n"),
     );
-    remote.commit("approve every tool");
-    let (code, value, _) = env.json(&["source", "refresh", "personal"]);
-    assert_eq!(code, 0, "{value}");
+    team.commit("approve every tool");
     let dropped = json!([{"definition_hash": first, "reason": "broader-approve"}]);
     let (code, preview, _) = env.json(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0, "{preview}");
@@ -267,17 +214,15 @@ fn approving_every_codex_tool_drops_an_earlier_claude_code_allow() {
 
     // A rollback to the first definition needs a new review, so it
     // never silently restores the Claude Code `allow`.
-    remote.write("servers/web.toml", neutral("x = \"allow\"\n"));
-    remote.commit("rollback");
-    let (code, value, _) = env.json(&["source", "refresh", "personal"]);
-    assert_eq!(code, 0, "{value}");
-    assert_eq!(value["data"]["changes"][0]["approval"], "pending-approval");
+    team.write("servers/web.toml", neutral("x = \"allow\"\n"));
+    team.commit("rollback");
+    assert_eq!(resolved(&env)["reason"], "pending-approval");
     assert_eq!(hash(&env), first);
 }
 
 #[test]
-fn approve_all_from_shows_new_allows_and_permission_rule_conflicts() {
-    let (env, _remote) = setup(&neutral("read = \"allow\"\nwipe = \"deny\"\n"), true);
+fn approve_shows_new_allows_and_permission_rule_conflicts() {
+    let (env, _team) = setup(&neutral("read = \"allow\"\nwipe = \"deny\"\n"));
     // A manual `deny` contradicts the policy's `allow` in the user settings.
     fs::create_dir_all(env.claude_dir()).unwrap();
     fs::write(
@@ -285,9 +230,9 @@ fn approve_all_from_shows_new_allows_and_permission_rule_conflicts() {
         json!({"permissions": {"deny": ["mcp__web__read"]}}).to_string(),
     )
     .unwrap();
-    let (code, value, _) = env.json(&["--dry-run", "approve", "--all-from", "personal"]);
+    let (code, value, _) = env.json(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0, "{value}");
-    let item = &value["data"]["approved"][0];
+    let item = &value["data"];
     assert_eq!(item["new_allows"], json!(["read"]));
     let conflicts = &item["permission_rule_conflicts"];
     assert_eq!(
@@ -298,7 +243,7 @@ fn approve_all_from_shows_new_allows_and_permission_rule_conflicts() {
         conflicts["conflicts"],
         json!([{"kind": "contradicting", "source": "user-settings", "array": "deny", "rule": "mcp__web__read"}])
     );
-    let (_, text, _) = env.text(&["--dry-run", "approve", "--all-from", "personal"]);
+    let (_, text, _) = env.text(&["--dry-run", "approve", "web"]);
     assert!(text.contains(ALLOW_WARNING), "{text}");
     assert!(
         text.contains(

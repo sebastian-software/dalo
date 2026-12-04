@@ -56,7 +56,7 @@ use crate::mcp::adapter::{
 };
 use crate::mcp::state::{AdoptedFrom, Hashes, Record, RecordMeta, ReplacedField};
 
-pub use conflicts::{PreviewConflicts, preview_conflicts};
+pub use conflicts::preview_conflicts;
 #[cfg(test)]
 pub use executor::SyncHooks;
 pub(crate) use executor::desired_for;

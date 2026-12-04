@@ -37,17 +37,17 @@ pub const LOCK_RETRY_DELAYS: [Duration; 7] = [
 /// Store entries that may exist in a (possibly partial) store directory.
 /// `state.toml` is written by `sync`; `.hash-key` by `init` and by any
 /// mutating command that finds it missing (see [`crate::mcp::hashkey`]);
-/// `lock.toml` (pinned commits) and `sources/` (Git clones and snapshots) by
-/// `source add-git`; `approvals.toml` by `approve`, `accept-risk` and
+/// `inherited-sources.json` and `sources/` (the `inherited.json` snapshot of
+/// each inherited source) by `source refresh` and the commands that select
+/// or approve from an inherited source; `approvals.toml` by `approve`, `accept-risk` and
 /// `revoke`; `destination-locks/` by a Claude settings write without a user
 /// runtime directory (see `crate::destination_lock`).
-pub const KNOWN_ENTRIES: [&str; 10] = [
+pub const KNOWN_ENTRIES: [&str; 9] = [
     "config.toml",
     "local",
     ".lock",
     "state.toml",
     ".hash-key",
-    "lock.toml",
     "approvals.toml",
     "inherited-sources.json",
     "sources",
@@ -272,11 +272,9 @@ pub struct StorePaths {
     pub state: PathBuf,
     /// `.hash-key`, the key of the display hashes (see [`crate::mcp::hashkey`]).
     pub hash_key: PathBuf,
-    /// `lock.toml`, the pinned commits of the Git sources.
-    pub pins: PathBuf,
     /// `approvals.toml`: approvals, revoked markers and accepted risks.
     pub approvals: PathBuf,
-    /// `sources/`, one directory per Git source (`repo/` and `snapshot/`).
+    /// `sources/`, one directory per inherited source (`inherited.json`).
     pub sources: PathBuf,
 }
 
@@ -293,7 +291,6 @@ impl StorePaths {
             lock: root.join(".lock"),
             state: root.join("state.toml"),
             hash_key: root.join(".hash-key"),
-            pins: root.join("lock.toml"),
             approvals: root.join("approvals.toml"),
             sources: root.join("sources"),
             root,
@@ -308,8 +305,8 @@ impl StorePaths {
         })
     }
 
-    /// The location of a Git source, `sources/<id>`.
-    pub fn git_source(&self, id: &str) -> PathBuf {
+    /// The store directory of an inherited source, `sources/<id>`.
+    pub fn source_dir(&self, id: &str) -> PathBuf {
         self.sources.join(id)
     }
 

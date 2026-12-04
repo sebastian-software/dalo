@@ -139,7 +139,7 @@ After the user confirms, pass one `--expect` per entry with the `display_hash` o
 |---|---|---|
 | `--keep-literal <NAME>` | an env literal is not a secret (a mode, a public URL) | the value is stored in the definition; refused when it looks like a secret |
 | `--var <field>=<NAME>` | the proposed header variable is refused or not what the user uses | the header reads `<NAME>`; the field is native (`headers.Authorization` for Claude Code, `http_headers.<Header>` for Codex) |
-| `--allow-insecure-http` | a non-loopback plain HTTP URL is refused | explicitly set `transport.allow_insecure_http = true`; this is metadata and a cleartext warning, not Git risk acceptance or approval |
+| `--allow-insecure-http` | a non-loopback plain HTTP URL is refused | explicitly set `transport.allow_insecure_http = true`; this is metadata and a cleartext warning, not risk acceptance or approval |
 | `--to-user-scope` | adopting a `project` entry | a user entry is added; the project entry keeps its literals and still wins in that project |
 | `--from <harness>:<scope>` | the verdict is `conflict` | that origin's content wins; the other harness's entry is rewritten to it, and literals only the other origin had are lost |
 | `--oauth-supported` | a static token for a server that also offers OAuth | keeps the token and records OAuth support; doctor then warns `static-token` |

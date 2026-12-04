@@ -43,7 +43,7 @@
 //! ([`crate::mcp::store::KNOWN_ENTRIES`], `.hash-key` included) inside the resolved store root
 //! and then the root itself when it is empty. It never follows a symlink
 //! inside the store, and registered sources live outside the store. The CLI
-//! refuses a symlinked store root before any command runs. `sources/` (the Git clones and snapshots) is deleted with the
+//! refuses a symlinked store root before any command runs. `sources/` (the inherited-source snapshots) is deleted with the
 //! store; a `local/` that is a Git repository blocks the purge
 //! (`local-is-git`) unless `--include-local-repo` is given. The error
 //! precedence is 3, 4, 1, 0, as for `sync`.

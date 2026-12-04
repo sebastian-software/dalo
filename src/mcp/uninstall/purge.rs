@@ -5,8 +5,8 @@
 //! is unlinked, never followed, and [`fs::remove_dir_all`] does not follow
 //! symlinks inside `local/` either, so nothing outside the store (such as
 //! a registered directory source) is deleted. `sources/` holds only the
-//! re-creatable Git clones and snapshots and is deleted. A `local/` that is a Git repository (`local/.git` exists, the
-//! personal source of the multi-machine flow) may hold unpushed work, so it
+//! re-creatable inherited-source snapshots and is deleted. A `local/` that is a Git repository (`local/.git` exists)
+//! may hold unpushed work, so it
 //! blocks the purge (`local-is-git`) unless `--include-local-repo` is given.
 //! A `local` that is a symlink is only unlinked, its target (a Git
 //! repository or not) is left as it is: it never blocks the purge, and a

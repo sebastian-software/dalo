@@ -104,9 +104,7 @@
       "store",
       "state",
       "hash-key",
-      "lock",
       "approvals",
-      "source-leftover",
       "harness-version",
       "git",
       "discovery",
@@ -195,7 +193,6 @@
       "audit-finding",
       "orphaned-approval"
     ],
-    "source refresh.tool_permission": ["allow", "ask", "deny"],
     "status.actual": ["present", "absent", "unknown"],
     "status.array": ["deny", "ask"],
     "status.desired": ["resolved", "held", "revoked", "not-selected"],
@@ -295,13 +292,9 @@
     "doctor-failed": 1,
     "expect-required": 1,
     "foreign-directory": 1,
-    "git-auth-failed": 4,
     "git-failed": 4,
-    "git-host-unknown": 4,
     "git-not-found": 4,
-    "git-ref-not-found": 4,
     "git-timeout": 4,
-    "git-unreachable": 4,
     "harness-cli-failed": 1,
     "harness-cli-not-found": 4,
     "harness-cli-timeout": 4,
@@ -316,7 +309,6 @@
     "home-unset": 4,
     "invalid-name": 1,
     "io-error": 4,
-    "lock-corrupt": 3,
     "not-managed": 1,
     "not-selected": 1,
     "priority-invalid": 1,
@@ -328,8 +320,6 @@
     "release-conflict": 3,
     "release-state-save-failed": 3,
     "schema-unsupported": 3,
-    "source-changed": 3,
-    "source-commit-unreachable": 1,
     "source-id-reserved": 1,
     "source-id-taken": 1,
     "source-not-found": 1,
@@ -338,10 +328,6 @@
     "source-path-not-found": 1,
     "source-path-not-utf8": 1,
     "source-path-registered": 1,
-    "source-ref-deleted": 1,
-    "source-ref-invalid": 1,
-    "source-rewrite": 1,
-    "source-url-invalid": 1,
     "state-corrupt": 3,
     "store-locked": 3,
     "store-not-initialized": 1,
@@ -526,46 +512,6 @@
         "url": null,
         "url_path": null,
         "variables": ["GITHUB_TOKEN"]
-      }
-    },
-    "approve --all-from": {
-      "approved": [
-        {
-          "approval_policy": {
-            "default_mode": "prompt",
-            "hidden": [],
-            "tools": [{"tool": "web_fetch", "mode": "approve"}]
-          },
-          "definition_hash": "<64 hex>",
-          "dropped_hashes": [{"definition_hash": "<64 hex>", "reason": "broader-approve"}],
-          "file": "servers/github.toml",
-          "newly_approved": true,
-          "server": "github"
-        }
-      ],
-      "blocked": [
-        {
-          "approval_policy": null,
-          "definition_hash": "<64 hex>",
-          "file": "servers/fetch.toml",
-          "findings": [{"rule": "unpinned-npm-package", "launcher": "npx", "args": ["pkg@latest"]}],
-          "reason": "risk-not-accepted",
-          "server": "fetch"
-        }
-      ],
-      "commit": "<commit>",
-      "dry_run": false,
-      "source": {
-        "available": true,
-        "builtin": false,
-        "commit": "<commit>",
-        "id": "personal",
-        "kind": "git",
-        "path": "/home/me/.dalo/mcp/sources/personal",
-        "priority": 11,
-        "ref": "main",
-        "trusted": true,
-        "url": "git@github.com:me/mcp.git"
       }
     },
     "doctor": {
@@ -814,8 +760,6 @@
       "kind": "directory",
       "path": "/home/me/team-mcp",
       "priority": 10,
-      "ref": null,
-      "trusted": null,
       "url": null
     },
     "source add": {
@@ -828,25 +772,7 @@
         "kind": "directory",
         "path": "/home/me/team-mcp",
         "priority": 10,
-        "ref": null,
-        "trusted": null,
         "url": null
-      }
-    },
-    "source add-git": {
-      "dry_run": false,
-      "offered": ["github", "linear"],
-      "source": {
-        "available": true,
-        "builtin": false,
-        "commit": "4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
-        "id": "personal",
-        "kind": "git",
-        "path": "/home/me/.dalo/mcp/sources/personal",
-        "priority": 11,
-        "ref": "main",
-        "trusted": true,
-        "url": "git@github.com:me/mcp.git"
       }
     },
     "source list": {
@@ -859,8 +785,6 @@
           "kind": "directory",
           "path": "/home/me/team-mcp",
           "priority": 10,
-          "ref": null,
-          "trusted": null,
           "url": null
         },
         {
@@ -871,81 +795,45 @@
           "kind": "directory",
           "path": "/home/me/.dalo/mcp/local",
           "priority": 0,
-          "ref": null,
-          "trusted": null,
           "url": null
         }
       ]
     },
     "source refresh": {
-      "changes": [
-        {
-          "approval": "pending-approval",
-          "approval_policy_changes": {
-            "after": {
-              "default_mode": null,
-              "hidden": [],
-              "tools": [{"tool": "web_fetch", "mode": "approve"}]
-            },
-            "before": {"default_mode": null, "tools": [{"tool": "web_fetch", "mode": "prompt"}], "hidden": []},
-            "changes": [
-              {
-                "after": "approve",
-                "before": "prompt",
-                "field": "tools.web_fetch.approval_mode",
-                "tool": "web_fetch"
-              }
-            ]
-          },
-          "change": "changed",
-          "definition_hash": "<64 hex>",
-          "file": "servers/github.toml",
-          "findings": [{"rule": "unpinned-npm-package", "launcher": "npx", "args": ["pkg@latest"]}],
-          "previous_hash": "<64 hex>",
-          "problem": {"rule": "secret-prefix", "field": "transport.args[1]", "line": 6, "column": 22},
-          "server": "github",
-          "tool_policy_changes": {
-            "limit_to": {"before": null, "after": ["codex"]},
-            "tools": [{"tool": "web_fetch", "before": "ask", "after": "allow"}]
-          },
-          "view": {
-            "allow_insecure_http": false,
-            "approval_policy": null,
-            "args": ["-y", "@modelcontextprotocol/server-github@2025.4.8"],
-            "auth": null,
-            "command": "npx",
-            "cwd": null,
-            "env": ["GITHUB_TOKEN"],
-            "headers": [],
-            "hidden": [],
-            "insecure_http_warning": null,
-            "local_policy": null,
-            "oauth_client_id": false,
-            "override_keys": [],
-            "policy_ownership": null,
-            "transport": "stdio",
-            "url": null,
-            "url_path": null,
-            "variables": ["GITHUB_TOKEN"]
-          }
-        }
-      ],
-      "commit": "<new commit>",
       "dry_run": false,
-      "previous_commit": "<old commit>",
-      "recloned": false,
-      "rewrite": false,
+      "provenance": {
+        "commit": "<commit>",
+        "kind": "dalo-team",
+        "parent_store": "/home/me/.dalo",
+        "registration": "team",
+        "stale_snapshot": null,
+        "subpath": "",
+        "unavailable_reason": null,
+        "url": "git@github.com:acme/team.git"
+      },
       "source": {
         "available": true,
         "builtin": false,
-        "commit": "<new commit>",
-        "id": "personal",
+        "commit": "<commit>",
+        "id": "dalo-<hash>",
         "kind": "git",
-        "path": "/home/me/.dalo/mcp/sources/personal",
-        "priority": 11,
-        "ref": "main",
-        "trusted": true,
-        "url": "git@github.com:me/mcp.git"
+        "path": "/home/me/.dalo/mcp/sources/dalo-<hash>",
+        "priority": 10,
+        "provenance": {},
+        "url": "git@github.com:acme/team.git"
+      }
+    },
+    "source refresh (directory)": {
+      "dry_run": false,
+      "source": {
+        "available": true,
+        "builtin": false,
+        "commit": null,
+        "id": "team",
+        "kind": "directory",
+        "path": "/home/me/team-mcp",
+        "priority": 10,
+        "url": null
       }
     },
     "source remove": {
@@ -959,31 +847,7 @@
         "kind": "directory",
         "path": "/home/me/team-mcp",
         "priority": 10,
-        "ref": null,
-        "trusted": null,
         "url": null
-      }
-    },
-    "source remove (leftover cleanup)": {
-      "cleanup": {"id": "personal", "pin": false, "checkout": true},
-      "dry_run": false,
-      "no_longer_offered": [],
-      "source": null
-    },
-    "source trust": {
-      "changed": true,
-      "dry_run": false,
-      "source": {
-        "available": true,
-        "builtin": false,
-        "commit": "<commit>",
-        "id": "personal",
-        "kind": "git",
-        "path": "/home/me/.dalo/mcp/sources/personal",
-        "priority": 11,
-        "ref": "main",
-        "trusted": true,
-        "url": "git@github.com:me/mcp.git"
       }
     },
     "status": {

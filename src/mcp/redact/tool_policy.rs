@@ -1,6 +1,6 @@
 //! The `tool_policy` part of the redacted definition views: the neutral policy of a definition and its native
-//! rendering per client, in the approval views (`approve`, `accept-risk`,
-//! the refresh change set) and the adoption preview.
+//! rendering per client, in the approval views (`approve`, `accept-risk`)
+//! and the adoption preview.
 //!
 //! Every tool name of a policy passed validation (`is_accepted_tool_name`,
 //! the secret-shape rule included), so the names, their permissions, the
@@ -232,135 +232,11 @@ impl ToolPolicyView {
 }
 
 /// The warning line for a neutral `allow` that is new (in `approve`
-/// against the approved hashes, in `source refresh` pin to pin).
+/// against the approved hashes).
 pub fn new_allow_warning(tool: &str) -> String {
     format!(
         "new `allow` in tool_policy: {tool}: the harnesses call this tool without asking for approval"
     )
-}
-
-/// One tool whose neutral permission differs between two definitions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ToolPermissionChange {
-    /// The protocol tool name (an accepted name).
-    pub tool: String,
-    /// `allow`, `ask` or `deny` before; `None` when the tool is not listed.
-    pub before: Option<&'static str>,
-    /// `allow`, `ask` or `deny` after; `None` when the tool is not listed.
-    pub after: Option<&'static str>,
-}
-
-/// A changed `limit_to`: each side sorted, `None` when absent (every
-/// client).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct LimitToChange {
-    /// `limit_to` before.
-    pub before: Option<Vec<Harness>>,
-    /// `limit_to` after.
-    pub after: Option<Vec<Harness>>,
-}
-
-/// How the neutral `tool_policy` changed between two definitions (the
-/// pin-to-pin diff of `source refresh`): the tools whose permission was
-/// added, removed or changed, sorted by tool, and a changed `limit_to`
-/// (`None` when unchanged). A definition without `tool_policy` counts as an
-/// empty policy without `limit_to`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ToolPolicyChanges {
-    /// The changed tools.
-    pub tools: Vec<ToolPermissionChange>,
-    /// The changed `limit_to`, or `None`.
-    pub limit_to: Option<LimitToChange>,
-}
-
-impl ToolPolicyChanges {
-    /// The diff of `before` against `after`; `None` when neither has
-    /// `tool_policy` or both have the same one. Only accepted tool names
-    /// are shown (validation admits no other).
-    pub fn between(before: &Definition, after: &Definition) -> Option<Self> {
-        let (old, new) = (before.tool_policy.as_ref(), after.tool_policy.as_ref());
-        if old.is_none() && new.is_none() {
-            return None;
-        }
-        let permission = |policy: Option<&crate::mcp::definition::ToolPolicy>, tool: &str| {
-            policy
-                .and_then(|policy| policy.tools.get(tool))
-                .map(|permission| permission.as_str())
-        };
-        let names: std::collections::BTreeSet<&String> = old
-            .iter()
-            .chain(new.iter())
-            .flat_map(|policy| policy.tools.keys())
-            .filter(|tool| crate::mcp::adapter::codex::policy::is_accepted_tool_name(tool))
-            .collect();
-        let tools: Vec<ToolPermissionChange> = names
-            .into_iter()
-            .filter_map(|tool| {
-                let (before, after) = (permission(old, tool), permission(new, tool));
-                (before != after).then(|| ToolPermissionChange {
-                    tool: tool.clone(),
-                    before,
-                    after,
-                })
-            })
-            .collect();
-        let limit = |policy: Option<&crate::mcp::definition::ToolPolicy>| {
-            policy
-                .and_then(|policy| policy.limit_to.as_ref())
-                .map(|limit| limit.iter().copied().collect::<Vec<_>>())
-        };
-        let (old_limit, new_limit) = (limit(old), limit(new));
-        let limit_to = (old_limit != new_limit).then_some(LimitToChange {
-            before: old_limit,
-            after: new_limit,
-        });
-        (!tools.is_empty() || limit_to.is_some()).then_some(Self { tools, limit_to })
-    }
-
-    /// The tools that become `allow`, sorted.
-    pub fn new_allows(&self) -> Vec<&str> {
-        self.tools
-            .iter()
-            .filter(|change| change.after == Some(Permission::Allow.as_str()))
-            .map(|change| change.tool.as_str())
-            .collect()
-    }
-
-    /// The text lines: `tool_policy: <tool>: <before> -> <after>` (`absent`
-    /// for an unlisted tool) and `tool_policy: limit_to: <before> ->
-    /// <after>` (`all` when absent).
-    pub fn text(&self) -> Vec<String> {
-        let limit = |limit: &Option<Vec<Harness>>| {
-            limit.as_ref().map_or_else(
-                || "all".to_owned(),
-                |limit| {
-                    limit
-                        .iter()
-                        .map(|harness| harness.as_str())
-                        .collect::<Vec<_>>()
-                        .join(",")
-                },
-            )
-        };
-        self.tools
-            .iter()
-            .map(|change| {
-                format!(
-                    "tool_policy: {}: {} -> {}",
-                    change.tool,
-                    change.before.unwrap_or("absent"),
-                    change.after.unwrap_or("absent")
-                )
-            })
-            .chain(self.limit_to.iter().map(|change| {
-                format!(
-                    "tool_policy: limit_to: {} -> {}",
-                    limit(&change.before),
-                    limit(&change.after)
-                )
-            }))
-            .collect()
-    }
 }
 
 #[cfg(test)]
@@ -441,42 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pin_to_pin_diff_lists_changed_tools_and_limit_to() {
-        let plain = definition("");
-        let old =
-            definition("[tool_policy.tools]\nread = \"ask\"\nkeep = \"deny\"\ngone = \"allow\"\n");
-        let new = definition(
-            "[tool_policy]\nlimit_to = [\"codex\"]\n[tool_policy.tools]\nread = \"allow\"\nkeep = \"deny\"\nadded = \"deny\"\n",
-        );
-        assert_eq!(ToolPolicyChanges::between(&plain, &plain), None);
-        assert_eq!(ToolPolicyChanges::between(&old, &old), None);
-        let changes = ToolPolicyChanges::between(&old, &new).unwrap();
-        assert_eq!(
-            serde_json::to_value(&changes).unwrap(),
-            json!({
-                "tools": [
-                    {"tool": "added", "before": null, "after": "deny"},
-                    {"tool": "gone", "before": "allow", "after": null},
-                    {"tool": "read", "before": "ask", "after": "allow"},
-                ],
-                "limit_to": {"before": null, "after": ["codex"]},
-            })
-        );
-        assert_eq!(
-            changes.text(),
-            [
-                "tool_policy: added: absent -> deny",
-                "tool_policy: gone: allow -> absent",
-                "tool_policy: read: ask -> allow",
-                "tool_policy: limit_to: all -> codex",
-            ]
-        );
-        assert_eq!(changes.new_allows(), ["read"]);
+    fn new_allow_warnings_name_the_tool() {
         assert!(new_allow_warning("read").starts_with("new `allow` in tool_policy: read: "));
-        // A dropped policy lists every tool as removed.
-        let dropped = ToolPolicyChanges::between(&old, &plain).unwrap();
-        assert_eq!(dropped.tools.len(), 3);
-        assert!(dropped.tools.iter().all(|change| change.after.is_none()));
-        assert_eq!(dropped.limit_to, None);
     }
 }

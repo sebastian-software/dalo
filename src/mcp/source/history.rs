@@ -1,20 +1,20 @@
-//! The definitions behind earlier approved hashes of a Git source, read from
-//! the history of its store clone, for the rollback guard of `approve`
-//! ([`crate::mcp::approval::Approvals::approve_guarded`]).
+//! The definitions behind earlier approved hashes of an inherited source,
+//! read from the history of its Dalo team checkout, for the rollback guard of
+//! `approve` ([`crate::mcp::approval::Approvals::approve_guarded`]).
 //!
 //! `approvals.toml` keeps hashes only, so the definition behind an earlier
 //! approved `definition_hash` is found again: every version that
-//! `servers/<server>.toml` had in any commit reachable from a ref of the
-//! clone (`refs/dalo-mcp/pin`, the fetched ref and the cloned refs) is listed
-//! with [`Git::file_versions`], newest first, and read and parsed until
-//! every wanted hash is found. A blob whose definition hashes to a wanted
-//! hash *is* that definition, whichever commit or ref it came from.
+//! `servers/<server>.toml` (below the registered subpath) had in any commit
+//! reachable from a ref of the checkout is listed with
+//! [`Git::file_versions`], newest first, and read and parsed until every
+//! wanted hash is found. A blob whose definition hashes to a wanted hash *is*
+//! that definition, whichever commit or ref it came from.
 //!
-//! A hash that is not found (a commit dropped by an accepted rewrite and
-//! a re-clone, a missing or broken clone, `git` not on `PATH`, a version over
-//! the size cap, more than [`MAX_VERSIONS`] versions) is left out of the
-//! result; the guard then drops it (fail safe), so restoring it needs a new
-//! approval. Nothing is written and nothing is fetched.
+//! A hash that is not found (a commit dropped by a rewrite, a missing or
+//! broken checkout, `git` not on `PATH`, a version over the size cap, more
+//! than [`MAX_VERSIONS`] versions) is left out of the result; the guard then
+//! drops it (fail safe), so restoring it needs a new approval. Nothing is
+//! written and nothing is fetched.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,14 +24,13 @@ use crate::mcp::git::Git;
 use crate::mcp::store::{Environment, StorePaths};
 
 use super::MAX_DEFINITION_BYTES;
-use super::git_source::REPO_DIR;
 
 /// The maximum number of file versions read for one lookup.
 pub const MAX_VERSIONS: usize = 1000;
 
 /// The guard policies ([`GuardPolicy::resolved`]: the neutral and the
 /// native form) of the definitions behind `wanted` (earlier approved
-/// `definition_hash` values of `server` in the Git source `id`), by hash. A
+/// `definition_hash` values of `server` in the inherited source `id`), by hash. A
 /// hash that cannot be resolved, or whose definition carries an invalid
 /// policy part, is missing from the result.
 pub fn approved_policies(
@@ -45,13 +44,9 @@ pub fn approved_policies(
     if wanted.is_empty() {
         return found;
     }
-    let (git_dir, file) =
-        super::inherited::history_location(paths, id, server).unwrap_or_else(|| {
-            (
-                paths.git_source(id).join(REPO_DIR).join(".git"),
-                format!("servers/{server}.toml"),
-            )
-        });
+    let Some((git_dir, file)) = super::inherited::history_location(paths, id, server) else {
+        return found;
+    };
     if !std::fs::symlink_metadata(&git_dir).is_ok_and(|metadata| metadata.is_dir()) {
         return found;
     }

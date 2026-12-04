@@ -324,7 +324,7 @@ pub(crate) struct Context<'a> {
     pub(crate) options: &'a AdoptOptions<'a>,
     pub(crate) repository: PathBuf,
     pub(crate) key: Option<HashKey>,
-    /// `lock.toml` and `approvals.toml`, for the shared resolution.
+    /// `approvals.toml`, for the shared resolution.
     pub(crate) inputs: ReadInputs,
 }
 

@@ -18,7 +18,6 @@ use crate::mcp::rule::Rule;
 
 pub use serialize::to_toml;
 pub use tool_policy::{Permission, ToolPolicy};
-pub(crate) use walk::secret_rule;
 
 /// Maximum length of a neutral name.
 ///

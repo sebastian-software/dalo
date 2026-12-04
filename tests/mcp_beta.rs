@@ -233,15 +233,13 @@ fn explicit_project_is_rejected_for_mcp() {
 #[test]
 fn all_from_conflicts_with_a_server_name() {
     let home = tempfile::tempdir().unwrap();
-    for command_name in ["approve", "select"] {
-        let output = command(home.path())
-            .args(["mcp", command_name, "server", "--all-from", "personal"])
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(2), "{command_name}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("cannot be used with"), "{stderr}");
-    }
+    let output = command(home.path())
+        .args(["mcp", "select", "server", "--all-from", "personal"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot be used with"), "{stderr}");
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
 

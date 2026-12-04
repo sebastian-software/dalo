@@ -61,7 +61,7 @@ optional; it never deletes the client directory.
 ## 2. Delete the store (optional)
 
 (ask first) Preview with `dalo mcp uninstall --purge --json` and show `purge.entries`: the store's
-configuration, definitions, write state, approvals and Git clones. It cannot be undone. Directory
+configuration, definitions, write state, approvals and inherited source snapshots. It cannot be undone. Directory
 sources outside the store are never touched. Then, after explicit consent:
 `dalo mcp uninstall --apply --purge --json` (ask first).
 

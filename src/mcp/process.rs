@@ -15,12 +15,7 @@
 //! echo foreign secrets from a broken config line. Errors name only the
 //! program, the exit status or signal, and `timeout` or `not-found`.
 //!
-//! An invocation can opt into [`Invocation::classify_stderr`]: stderr is then
-//! read up to [`STDERR_CAP`] bytes, matched in memory against fixed `git`
-//! patterns and reduced to a [`StderrClass`]. The text itself is dropped right
-//! after matching; it is never printed, persisted or kept in [`Output`]. An
-//! invocation can also carry its own timeout ([`Invocation::timeout`]), which
-//! the network `git` calls use.
+//! An invocation can carry its own timeout ([`Invocation::timeout`]).
 //!
 //! Git runs in a separate process group, which is terminated on timeout.
 //! Other invocations terminate only the direct child on a process timeout;
@@ -43,8 +38,6 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const DEFAULT_MAX_OUTPUT: usize = 1024 * 1024;
 /// Interval of the `try_wait` polling.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
-/// Cap on the stderr bytes read for [`Invocation::classify_stderr`].
-pub const STDERR_CAP: usize = 64 * 1024;
 
 /// One program invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,9 +53,6 @@ pub struct Invocation {
     pub remove: Vec<OsString>,
     /// The child's working directory; `None` inherits dalo-mcp's.
     pub cwd: Option<PathBuf>,
-    /// Whether stderr is read (capped) and classified into
-    /// [`Output::stderr_class`]; otherwise it is drained and dropped.
-    pub classify_stderr: bool,
     /// The timeout of this invocation; `None` uses the runner's.
     pub timeout: Option<Duration>,
 }
@@ -76,7 +66,6 @@ impl Invocation {
             env: Vec::new(),
             remove: Vec::new(),
             cwd: None,
-            classify_stderr: false,
             timeout: None,
         }
     }
@@ -116,99 +105,11 @@ impl Invocation {
         self
     }
 
-    /// Reads stderr (capped) and classifies it; see [`StderrClass`].
-    pub fn classify_stderr(mut self) -> Self {
-        self.classify_stderr = true;
-        self
-    }
-
-    /// Sets the timeout of this invocation, output included.
+    /// Sets the timeout of this invocation.
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
         self
     }
-}
-
-/// The class of a `git` failure, matched in memory against fixed patterns of
-/// its stderr. The text is never kept; only the class is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StderrClass {
-    /// Authentication failed or credentials would have been prompted for.
-    AuthFailed,
-    /// The SSH host key is unknown or changed.
-    HostUnknown,
-    /// The host or repository cannot be reached.
-    Unreachable,
-    /// The requested ref does not exist on the remote.
-    RefNotFound,
-    /// Any other failure.
-    Failed,
-}
-
-/// Fixed stderr patterns (lowercase), checked in this order.
-const STDERR_PATTERNS: [(StderrClass, &[&str]); 4] = [
-    (
-        StderrClass::HostUnknown,
-        &[
-            "host key verification failed",
-            "no ed25519 host key is known",
-            "no ecdsa host key is known",
-            "no rsa host key is known",
-            "remote host identification has changed",
-        ],
-    ),
-    (
-        StderrClass::AuthFailed,
-        &[
-            "authentication failed",
-            "permission denied (publickey",
-            "permission denied, please try again",
-            "could not read username",
-            "could not read password",
-            "terminal prompts disabled",
-            "invalid username or password",
-            "access denied",
-            "the requested url returned error: 401",
-            "the requested url returned error: 403",
-        ],
-    ),
-    (
-        StderrClass::RefNotFound,
-        &[
-            "not found in upstream",
-            "couldn't find remote ref",
-            "could not find remote branch",
-        ],
-    ),
-    (
-        StderrClass::Unreachable,
-        &[
-            "could not resolve host",
-            "could not resolve hostname",
-            "name or service not known",
-            "connection refused",
-            "connection timed out",
-            "operation timed out",
-            "network is unreachable",
-            "no route to host",
-            "failed to connect",
-            "could not connect",
-            "does not appear to be a git repository",
-            "repository not found",
-            "does not exist",
-            "the requested url returned error: 404",
-            "could not read from remote repository",
-        ],
-    ),
-];
-
-/// Classifies `git` stderr. Matching is case-insensitive and in memory only.
-pub fn classify_git_stderr(stderr: &[u8]) -> StderrClass {
-    let text = String::from_utf8_lossy(stderr).to_lowercase();
-    STDERR_PATTERNS
-        .iter()
-        .find(|(_, patterns)| patterns.iter().any(|pattern| text.contains(pattern)))
-        .map_or(StderrClass::Failed, |(class, _)| *class)
 }
 
 /// How a finished program ended.
@@ -231,9 +132,6 @@ pub struct Output {
     pub stdout: Vec<u8>,
     /// Whether stdout exceeded the cap and was cut.
     pub truncated: bool,
-    /// The class of stderr, with [`Invocation::classify_stderr`] and a
-    /// non-zero exit; `None` otherwise.
-    pub stderr_class: Option<StderrClass>,
 }
 
 impl Output {
@@ -250,7 +148,6 @@ impl fmt::Debug for Output {
             .field("exit", &self.exit)
             .field("stdout", &format_args!("<{} bytes>", self.stdout.len()))
             .field("truncated", &self.truncated)
-            .field("stderr_class", &self.stderr_class)
             .finish()
     }
 }
@@ -412,10 +309,9 @@ impl ProcessRunner {
         }
         let (stderr_sender, stderr_receiver) = mpsc::channel();
         if let Some(stderr) = child.stderr.take() {
-            let classify = invocation.classify_stderr;
             thread::spawn(move || {
-                let (bytes, _) = drain(stderr, if classify { STDERR_CAP } else { 0 });
-                let _ = stderr_sender.send(classify.then(|| classify_git_stderr(&bytes)));
+                drain(stderr, 0);
+                let _ = stderr_sender.send(());
             });
         }
         let timeout = || RunError::Timeout {
@@ -456,28 +352,14 @@ impl ProcessRunner {
             })?
             .ok_or_else(timeout)?;
         let exit = exit_of(status);
-        let ((stdout, truncated), stderr_class) = match git_output {
-            Some(output) => output,
-            None => {
-                let stdout = read_stdout()?;
-                let stderr_class = if invocation.classify_stderr && exit != Exit::Code(0) {
-                    read_stderr()?
-                } else {
-                    None
-                };
-                (stdout, stderr_class)
-            }
-        };
-        let stderr_class = if exit == Exit::Code(0) {
-            None
-        } else {
-            stderr_class
+        let (stdout, truncated) = match git_output {
+            Some((stdout, ())) => stdout,
+            None => read_stdout()?,
         };
         Ok(Output {
             exit,
             stdout,
             truncated,
-            stderr_class,
         })
     }
 }
@@ -550,7 +432,6 @@ mod tests {
             exit: Exit::Code(0),
             stdout: b"ghp_secret".to_vec(),
             truncated: false,
-            stderr_class: None,
         };
         assert!(output.success());
         assert!(!format!("{output:?}").contains("ghp_secret"));
@@ -636,45 +517,6 @@ mod tests {
     }
 
     #[test]
-    fn git_stderr_is_classified_by_fixed_patterns() {
-        let cases: [(&[u8], StderrClass); 9] = [
-            (
-                b"Host key verification failed.\r\nfatal: Could not read from remote repository.",
-                StderrClass::HostUnknown,
-            ),
-            (
-                b"git@github.com: Permission denied (publickey).",
-                StderrClass::AuthFailed,
-            ),
-            (
-                b"fatal: could not read Username for 'https://x': terminal prompts disabled",
-                StderrClass::AuthFailed,
-            ),
-            (
-                b"fatal: Remote branch nope not found in upstream origin",
-                StderrClass::RefNotFound,
-            ),
-            (
-                b"fatal: couldn't find remote ref refs/heads/nope",
-                StderrClass::RefNotFound,
-            ),
-            (
-                b"ssh: Could not resolve hostname nowhere: Name or service not known",
-                StderrClass::Unreachable,
-            ),
-            (
-                b"fatal: '/srv/x.git' does not appear to be a git repository",
-                StderrClass::Unreachable,
-            ),
-            (b"fatal: something else entirely", StderrClass::Failed),
-            (b"\xff\xfe", StderrClass::Failed),
-        ];
-        for (stderr, class) in cases {
-            assert_eq!(classify_git_stderr(stderr), class, "{stderr:?}");
-        }
-    }
-
-    #[test]
     fn git_timeout_terminates_a_helper_that_keeps_stderr_open() {
         let temp = tempfile::tempdir().unwrap();
         let invocation = Invocation::new("/bin/sh")
@@ -693,40 +535,9 @@ mod tests {
     }
 
     #[test]
-    fn classified_stderr_keeps_only_the_class_and_timeouts_are_per_invocation() {
+    fn timeouts_are_per_invocation() {
         let runner = ProcessRunner::default();
         let path = std::env::var_os("PATH");
-        let output = runner
-            .run(
-                &Invocation::new("sh")
-                    .args([
-                        "-c",
-                        "echo 'fatal: Authentication failed for CANARY' >&2; exit 128",
-                    ])
-                    .classify_stderr(),
-                path.as_deref(),
-            )
-            .unwrap();
-        assert_eq!(output.stderr_class, Some(StderrClass::AuthFailed));
-        assert!(!format!("{output:?}").contains("CANARY"));
-        // A successful run is not classified.
-        let output = runner
-            .run(
-                &Invocation::new("sh")
-                    .args(["-c", "echo noise >&2"])
-                    .classify_stderr(),
-                path.as_deref(),
-            )
-            .unwrap();
-        assert_eq!(output.stderr_class, None);
-        // Without the opt-in, stderr is never classified.
-        let output = runner
-            .run(
-                &Invocation::new("sh").args(["-c", "echo x >&2; exit 1"]),
-                path.as_deref(),
-            )
-            .unwrap();
-        assert_eq!(output.stderr_class, None);
         let error = runner
             .run(
                 &Invocation::new("sh")

@@ -28,18 +28,15 @@
 //! server names, source ids and entry references when one is mistyped,
 //! from data the command already read, without changing its behavior.
 //!
-//! Git sources: [`git`] is the only module that runs `git`, and only
-//! mutating commands and dry runs call it. `source add-git` clones into the
-//! store, pins a commit in `lock.toml` ([`lockfile`]) and materializes the
-//! accepted definitions into a snapshot that [`source`] scans at read time
-//! like a directory, so read-only commands never run `git`; `source
-//! refresh` fetches, detects rewrites and moves the pin. [`approval`] holds
-//! the approvals file, and [`audit`] is the pure, table-driven launcher
+//! Inherited sources: [`source::inherited`] projects the Dalo team checkouts
+//! of the parent Dalo store read-only into the MCP sources; [`git`] is the
+//! only module that runs `git`, to inspect those checkouts. [`approval`]
+//! holds the approvals file, and [`audit`] is the pure, table-driven launcher
 //! audit. Every command resolves through [`source::load_resolution`], whose
-//! gate gives each Git-source definition its approval verdict, which the
-//! pure [`resolver`] turns into `hold(pending-approval)`,
+//! gate gives each inherited-source definition its approval verdict, which
+//! the pure [`resolver`] turns into `hold(pending-approval)`,
 //! `hold(risk-not-accepted)` or `revoked`, and which reports approvals of
-//! sources that are gone as `orphaned-approval`. `doctor` checks `lock.toml`,
+//! sources that are gone as `orphaned-approval`. `doctor` checks
 //! `approvals.toml`, `git` on `PATH` and the servers waiting for approval.
 
 pub mod adapter;
@@ -56,7 +53,6 @@ pub mod error;
 pub mod git;
 pub mod hashkey;
 pub mod inventory;
-pub mod lockfile;
 pub mod next;
 pub mod output;
 pub mod process;

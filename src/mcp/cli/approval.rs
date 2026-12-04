@@ -1,25 +1,23 @@
-//! The approval commands: `approve`, `approve --all-from`, `accept-risk`,
-//! `revoke`, `source trust` and `select --all-from`.
+//! The approval commands: `approve`, `accept-risk`, `revoke` and
+//! `select --all-from`.
 //!
 //! Each takes no prompt and supports `--dry-run` and `--json`. The preview
 //! (a dry run, or the report of an applied run) shows a Git-source
 //! definition through the approval view ([`crate::mcp::redact::approval_view`]),
 //! with its `definition_hash` and audit findings. Applying binds to the
-//! preview: `approve` and `accept-risk` need `--expect <definition_hash>`,
-//! `approve --all-from` needs `--expect <pinned commit>`; under the store
-//! lock everything is read again and a mismatch is `approval-changed`
-//! (exit 3) with nothing written.
+//! preview: `approve` and `accept-risk` need `--expect <definition_hash>`;
+//! under the store lock everything is read again and a mismatch is
+//! `approval-changed` (exit 3) with nothing written.
 //!
 //! The preview shows the complete Codex tool approval policy of every
-//! definition (`approval_policy` in the view, and on every item of
-//! `approve --all-from`), and in text the `approve` warning below every
-//! policy that contains `approve`. Recording a new approved hash runs the
+//! definition (`approval_policy` in the view), and in text the `approve`
+//! warning below every policy that contains `approve`. Recording a new approved hash runs the
 //! rollback guard ([`Approvals::approve_guarded`]): the earlier approved
 //! hashes it drops are reported as `dropped_hashes`, in the dry run as what
 //! the run would drop.
 //!
-//! A definition with `tool_policy` also gets `new_allows` (on `approve` and
-//! on each item of `approve --all-from`): every tool a neutral `allow`
+//! A definition with `tool_policy` also gets `new_allows` (on `approve`):
+//! every tool a neutral `allow`
 //! grants on a client where no approved hash of the (source, server)
 //! granted `allow` (Codex `approve`) yet, with a warning line each in text.
 //! The earlier hashes are resolved from the source's history like those of
@@ -34,17 +32,13 @@ use crate::mcp::approval::{
     self, AcceptedRisk, ApprovalKey, Approvals, DroppedHash, GuardPolicy, MAX_REASON_CHARS,
 };
 use crate::mcp::audit::findings_hash;
-use crate::mcp::config::{
-    Config, HarnessSet, LOCAL_SOURCE_ID, Selection, SourceEntry, SourceOrigin,
-};
+use crate::mcp::config::{Config, HarnessSet, LOCAL_SOURCE_ID, Selection, SourceEntry};
 use crate::mcp::credential::secret_value_heuristic;
 use crate::mcp::definition::{Definition, is_valid_name};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey;
 use crate::mcp::output::{Report, Ui};
-use crate::mcp::redact::{
-    APPROVE_WARNING, ApprovalPolicyView, ToolPolicyView, approval_view, definition_policy_view,
-};
+use crate::mcp::redact::{ToolPolicyView, approval_view};
 use crate::mcp::resolver::{FileEntry, FileProblem, GateVerdict, SourceSnapshot};
 use crate::mcp::source::history;
 use crate::mcp::source::{ReadInputs, load_snapshots, offered_names, prepare_snapshots};
@@ -52,7 +46,7 @@ use crate::mcp::state;
 use crate::mcp::store::{Environment, StoreLock, StorePaths};
 use crate::mcp::suggest::suggest;
 
-use super::{mutate, prefix, source_json, user_spec};
+use super::{mutate, prefix};
 
 /// The store read for an approval command: config, lock and approvals, and
 /// the validated and gated snapshots.
@@ -67,7 +61,7 @@ impl Loaded {
     fn read(paths: &StorePaths) -> Result<Self> {
         let config = paths.load_config()?;
         let inputs = ReadInputs::load(paths)?;
-        let mut snapshots = load_snapshots(paths, &config, &inputs);
+        let mut snapshots = load_snapshots(paths, &config);
         prepare_snapshots(&mut snapshots, &config, &inputs);
         Ok(Self {
             paths: paths.clone(),
@@ -634,308 +628,7 @@ pub(super) fn approve(
             hash.as_deref().unwrap_or_default()
         ));
     }
-    let error = blocked.map(|_| Error::ApprovalBlocked {
-        count: 1,
-        untrusted: None,
-    });
-    Ok((Report::new(data, text), error))
-}
-
-/// One server of `approve --all-from`.
-struct Planned {
-    server: String,
-    file: String,
-    definition_hash: Option<String>,
-    /// The policy the rollback guard compares.
-    policy: GuardPolicy,
-    /// The shown approval policy; `None` without one.
-    policy_view: Option<ApprovalPolicyView>,
-    /// The shown neutral `tool_policy`; `None` without one.
-    tool_policy: Option<ToolPolicyView>,
-    findings: Vec<crate::mcp::audit::Finding>,
-    blocked: Option<&'static str>,
-    newly: bool,
-    /// The earlier approved hashes the rollback guard drops (or would).
-    dropped: Vec<DroppedHash>,
-    /// The new neutral allows (see the module comment).
-    new_allows: Vec<String>,
-    /// The conflicting manual permission rules of a `tool_policy` that
-    /// reaches Claude Code ([`crate::mcp::sync::preview_conflicts`]).
-    conflicts: Option<crate::mcp::sync::PreviewConflicts>,
-}
-
-impl Planned {
-    /// The policy and warning lines below the item.
-    fn policy_text(&self) -> String {
-        let mut text = String::new();
-        if let Some(tool_policy) = &self.tool_policy {
-            text.push_str(&format!("\n    {}", tool_policy.text_parts().join(" ")));
-            for line in tool_policy.note_lines() {
-                text.push_str(&format!("\n    {line}"));
-            }
-            text.push_str(&new_allows_text(&self.new_allows, "    "));
-            for line in self.conflicts.iter().flat_map(|conflicts| conflicts.text()) {
-                text.push_str(&format!("\n    {line}"));
-            }
-        }
-        let Some(view) = &self.policy_view else {
-            return text;
-        };
-        let shown = view.text();
-        if !shown.is_empty() {
-            text.push_str(&format!("\n    approval_policy: {shown}"));
-        }
-        if !view.hidden.is_empty() {
-            text.push_str(&format!(
-                "\n    approval_policy not shown: {}",
-                view.hidden.join(",")
-            ));
-        }
-        if view.grants_approve() {
-            text.push_str(&format!("\n    {APPROVE_WARNING}"));
-        }
-        text
-    }
-}
-
-/// Adds `tool_policy` to an item of `approve --all-from` when its
-/// definition has one, with `new_allows` on an approved item and
-/// `permission_rule_conflicts` when the policy reaches Claude Code; without
-/// it the item is unchanged.
-fn with_tool_policy(mut item: Value, planned: &Planned, approved: bool) -> Value {
-    if let (Some(view), Some(object)) = (&planned.tool_policy, item.as_object_mut()) {
-        object.insert("tool_policy".to_owned(), json!(view));
-        if approved {
-            object.insert("new_allows".to_owned(), json!(planned.new_allows));
-        }
-        if let Some(conflicts) = &planned.conflicts {
-            object.insert("permission_rule_conflicts".to_owned(), json!(conflicts));
-        }
-    }
-    item
-}
-
-/// What `approve --all-from` would approve and block.
-fn plan_all(
-    paths: &StorePaths,
-    env: &Environment,
-    loaded: &Loaded,
-    id: &str,
-    url: &str,
-) -> Vec<Planned> {
-    let Some(snapshot) = loaded.snapshot(id) else {
-        return Vec::new();
-    };
-    let approvals = &loaded.inputs.approvals;
-    let mut files: Vec<&FileEntry> = snapshot
-        .files
-        .iter()
-        .filter(|file| file.key.is_some())
-        .collect();
-    files.sort_by(|a, b| a.key.cmp(&b.key));
-    files
-        .into_iter()
-        .map(|file| {
-            let server = file.key.clone().unwrap_or_default();
-            let target = Target {
-                key: ApprovalKey::new(id, &server),
-                url: url.to_owned(),
-                file: Some(file),
-            };
-            let hash = target.definition_hash();
-            let blocked = if approvals.is_revoked(&target.key) {
-                Some("revoked")
-            } else {
-                blocked_reason(&target, approvals)
-            };
-            let newly = !hash
-                .as_deref()
-                .is_some_and(|hash| approvals.is_approved(&target.key, url, hash));
-            Planned {
-                server,
-                file: file.file.clone(),
-                definition_hash: hash,
-                policy: definition_policy(target.definition()),
-                policy_view: target.definition().and_then(definition_policy_view),
-                tool_policy: target.definition().and_then(ToolPolicyView::of),
-                findings: file.findings.clone(),
-                blocked,
-                newly,
-                dropped: Vec::new(),
-                new_allows: Vec::new(),
-                conflicts: target.definition().and_then(|definition| {
-                    crate::mcp::sync::preview_conflicts(paths, env, definition)
-                }),
-            }
-        })
-        .collect()
-}
-
-/// `approve --all-from <source> --expect <pinned commit>`.
-pub(super) fn approve_all(
-    paths: &StorePaths,
-    env: &Environment,
-    ui: &mut Ui<'_>,
-    id: &str,
-    expect: Option<&str>,
-    dry_run: bool,
-) -> Result<(Report, Option<Error>)> {
-    paths.require_initialized()?;
-    check_names(None, Some(id))?;
-    let loaded = Loaded::read(paths)?;
-    let Some(entry) = loaded.config.source(id) else {
-        return Err(if id == LOCAL_SOURCE_ID {
-            not_needed(id, "approval", "it is a directory source")
-        } else {
-            Error::SourceNotFound {
-                id: id.to_owned(),
-                suggestions: suggest(id, loaded.git_ids()),
-            }
-        });
-    };
-    let git = match &entry.origin {
-        SourceOrigin::Git(git) if git.trusted => git,
-        SourceOrigin::Git(_) | SourceOrigin::Inherited(_) => {
-            return Err(Error::ApprovalBlocked {
-                count: 0,
-                untrusted: Some(id.to_owned()),
-            });
-        }
-        SourceOrigin::Directory { .. } => {
-            return Err(not_needed(id, "approval", "it is a directory source"));
-        }
-    };
-    if !dry_run && expect.is_none() {
-        return Err(Error::ExpectRequired {
-            command: "approve --all-from",
-            value: "pinned commit",
-        });
-    }
-    let pin = loaded
-        .inputs
-        .lock
-        .pin(id)
-        .map(|pin| pin.as_str().to_owned());
-    check_expect(id, expect, pin.as_deref())?;
-    let mut planned = plan_all(paths, env, &loaded, id, &git.url);
-    if dry_run {
-        for item in planned.iter_mut().filter(|item| item.blocked.is_none()) {
-            let hash = item.definition_hash.clone().unwrap_or_default();
-            (item.dropped, item.new_allows) = preview_drops(
-                paths,
-                env,
-                &loaded.inputs.approvals,
-                &ApprovalKey::new(id, &item.server),
-                &git.url,
-                &hash,
-                &item.policy,
-            );
-        }
-    } else {
-        let lock = lock(paths, ui)?;
-        let locked = Loaded::read(paths)?;
-        let same_source = locked.config.source(id) == Some(entry);
-        let locked_pin = locked
-            .inputs
-            .lock
-            .pin(id)
-            .map(|pin| pin.as_str().to_owned());
-        if !same_source || locked_pin != pin {
-            return Err(Error::ApprovalChanged {
-                server: id.to_owned(),
-            });
-        }
-        planned = plan_all(paths, env, &locked, id, &git.url);
-        let mut approvals = locked.inputs.approvals;
-        let mut changed = false;
-        for item in planned.iter_mut().filter(|item| item.blocked.is_none()) {
-            let hash = item.definition_hash.clone().unwrap_or_default();
-            let key = ApprovalKey::new(id, &item.server);
-            let earlier = earlier_policies(paths, env, &approvals, &key, &git.url, &hash);
-            item.new_allows = new_allows(&approvals, &key, &git.url, &hash, &item.policy, &earlier);
-            (item.newly, item.dropped) =
-                approvals.approve_guarded(&key, &git.url, &hash, &item.policy, &earlier);
-            changed |= item.newly || !item.dropped.is_empty();
-        }
-        if changed {
-            save(paths, ui, &lock, &approvals)?;
-        }
-    }
-    let spec = user_spec(paths, entry, &loaded.inputs.lock);
-    let approved: Vec<Value> = planned
-        .iter()
-        .filter(|item| item.blocked.is_none())
-        .map(|item| {
-            with_tool_policy(
-                json!({
-                    "server": item.server,
-                    "file": item.file,
-                    "definition_hash": item.definition_hash,
-                    "newly_approved": item.newly,
-                    "approval_policy": item.policy_view,
-                    "dropped_hashes": item.dropped,
-                }),
-                item,
-                true,
-            )
-        })
-        .collect();
-    let blocked: Vec<Value> = planned
-        .iter()
-        .filter_map(|item| {
-            item.blocked.map(|reason| {
-                with_tool_policy(
-                    json!({
-                        "server": item.server,
-                        "file": item.file,
-                        "reason": reason,
-                        "definition_hash": item.definition_hash,
-                        "findings": item.findings,
-                        "approval_policy": item.policy_view,
-                    }),
-                    item,
-                    false,
-                )
-            })
-        })
-        .collect();
-    let mut text = format!(
-        "{}{} {} {} from source `{id}` at {}",
-        prefix(dry_run),
-        if dry_run { "approved" } else { "Approved" },
-        approved.len(),
-        if approved.len() == 1 {
-            "server"
-        } else {
-            "servers"
-        },
-        pin.as_deref().map_or("-", |pin| &pin[..pin.len().min(12)]),
-    );
-    for item in &planned {
-        match (item.blocked, &item.definition_hash) {
-            (None, Some(hash)) => {
-                text.push_str(&format!("\n  approved {}: {hash}", item.server));
-                text.push_str(&item.policy_text());
-                text.push_str(&dropped_text(&item.dropped, dry_run, "    "));
-            }
-            (Some(reason), _) => {
-                text.push_str(&format!("\n  blocked {}: {reason}", item.server));
-                text.push_str(&item.policy_text());
-            }
-            (None, None) => {}
-        }
-    }
-    let error = (!blocked.is_empty()).then_some(Error::ApprovalBlocked {
-        count: blocked.len(),
-        untrusted: None,
-    });
-    let data = json!({
-        "source": source_json(&spec),
-        "commit": pin,
-        "approved": approved,
-        "blocked": blocked,
-        "dry_run": dry_run,
-    });
+    let error = blocked.map(|_| Error::ApprovalBlocked { count: 1 });
     Ok((Report::new(data, text), error))
 }
 
@@ -970,10 +663,7 @@ pub(super) fn accept_risk(
     let loaded = Loaded::read(paths)?;
     let target = find_target(&loaded, server, None, "risk acceptance", true)?;
     let Some(hash) = target.definition_hash() else {
-        return Err(Error::ApprovalBlocked {
-            count: 1,
-            untrusted: None,
-        });
+        return Err(Error::ApprovalBlocked { count: 1 });
     };
     if target.findings().is_empty() {
         return Err(not_needed(
@@ -1090,64 +780,6 @@ pub(super) fn revoke(
     ))
 }
 
-/// `source trust <id> --on|--off`. Trust only allows `approve --all-from`;
-/// on a directory source it has no effect.
-pub(super) fn trust(
-    paths: &StorePaths,
-    ui: &mut Ui<'_>,
-    id: &str,
-    on: bool,
-    dry_run: bool,
-) -> Result<Report> {
-    paths.require_initialized()?;
-    check_names(None, Some(id))?;
-    let (entry, changed) = mutate(paths, ui, dry_run, |config| {
-        let Some(entry) = config.sources.iter_mut().find(|source| source.id == id) else {
-            return Err(if id == LOCAL_SOURCE_ID {
-                Error::SourceIdReserved
-            } else {
-                Error::SourceNotFound {
-                    id: id.to_owned(),
-                    suggestions: suggest(id, git_ids(config)),
-                }
-            });
-        };
-        let changed = match &mut entry.origin {
-            SourceOrigin::Git(git) => {
-                let changed = git.trusted != on;
-                git.trusted = on;
-                changed
-            }
-            SourceOrigin::Directory { .. } => false,
-            SourceOrigin::Inherited(_) => return Err(Error::SourceIdReserved),
-        };
-        Ok((entry.clone(), changed))
-    })?;
-    if entry.git().is_none() {
-        ui.warn(&format!(
-            "source `{id}` is a directory source; trust has no effect on it"
-        ));
-    }
-    let pins = crate::mcp::lockfile::load(paths)?;
-    let spec = user_spec(paths, &entry, &pins);
-    let state = if on { "trusted" } else { "untrusted" };
-    let text = if entry.git().is_none() {
-        format!("Source `{id}` is a directory source; nothing changed")
-    } else if changed {
-        format!(
-            "{}{} source `{id}` {state}",
-            prefix(dry_run),
-            if dry_run { "marked" } else { "Marked" }
-        )
-    } else {
-        format!("Source `{id}` is already {state}")
-    };
-    Ok(Report::new(
-        json!({ "source": source_json(&spec), "changed": changed, "dry_run": dry_run }),
-        text,
-    ))
-}
-
 /// `select --all-from <source>`: selects every server the source offers
 /// that is not selected yet, for all harnesses. It never unselects or
 /// changes an existing selection.
@@ -1167,8 +799,8 @@ pub(super) fn select_all_from(
                 suggestions: suggest(id, ids.chain([LOCAL_SOURCE_ID])),
             });
         }
-        let inputs = ReadInputs::load(paths)?;
-        let mut offered: Vec<String> = load_snapshots(paths, config, &inputs)
+        ReadInputs::load(paths)?;
+        let mut offered: Vec<String> = load_snapshots(paths, config)
             .iter()
             .find(|snapshot| snapshot.id == id)
             .map(offered_names)

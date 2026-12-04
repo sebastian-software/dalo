@@ -1,15 +1,15 @@
-//! Git sources in the read-only health views: the doctor checks `lock`,
+//! Inherited Dalo sources in the read-only health views: the doctor checks
 //! `approvals` (orphaned approvals), `git` and `pending-approval`; the
-//! `orphaned-approval` problem of `resolve` and `sync` with its URL binding;
-//! and how `status` and `inventory` show held and revoked servers in text
-//! form. Every remote is a local bare repository; no test uses the network.
+//! `orphaned-approval` problem of `resolve` and `sync`; and how `status` and
+//! `inventory` show held and revoked servers in text form. Every team source
+//! is a local repository; no test uses the network.
 
 use super::common;
 
 use std::fs;
 
 use crate::common::{ok, store};
-use common::{Remote, TestEnv, snapshot};
+use common::{Team, TestEnv, snapshot};
 use serde_json::Value;
 
 /// A clean definition: `npx` with an exact version.
@@ -26,24 +26,19 @@ fn unpinned(name: &str) -> String {
     )
 }
 
-/// A store with Codex present and the Git source `personal` offering
-/// `github` (clean) and `fetch` (unpinned), both selected for Codex.
-fn setup() -> (TestEnv, Remote) {
+/// A store with Codex present and the inherited team source `personal`
+/// offering `github` (clean) and `fetch` (unpinned), both selected for Codex.
+fn setup() -> (TestEnv, Team) {
     let env = TestEnv::new().with_git();
-    env.init();
+    let team = env.team("personal");
     fs::write(env.codex_config(), "").unwrap();
-    let remote = env.remote("personal");
-    remote.write("servers/github.toml", pinned("github"));
-    remote.write("servers/fetch.toml", unpinned("fetch"));
-    remote.commit("first");
-    ok(
-        &env,
-        &["source", "add-git", &remote.url(), "--id", "personal"],
-    );
+    team.write("servers/github.toml", pinned("github"));
+    team.write("servers/fetch.toml", unpinned("fetch"));
+    team.commit("first");
     for name in ["github", "fetch"] {
         ok(&env, &["select", name, "--harness", "codex"]);
     }
-    (env, remote)
+    (env, team)
 }
 
 fn hash_of(env: &TestEnv, name: &str) -> String {
@@ -129,17 +124,15 @@ fn orphaned(env: &TestEnv) -> Vec<String> {
 }
 
 #[test]
-fn doctor_reports_git_lock_approvals_and_pending_approval() {
-    let (env, _remote) = setup();
+fn doctor_reports_git_approvals_and_pending_approval() {
+    let (env, team) = setup();
     let (code, value) = doctor(&env);
     assert_eq!(code, 0, "{value:#}");
-    let lock = check(&value, "lock");
-    assert_eq!(lock["severity"], "ok");
-    assert!(lock["message"].as_str().unwrap().contains("1 pin"));
     assert_eq!(check(&value, "approvals")["severity"], "ok");
     let git = check(&value, "git");
     assert_eq!(git["severity"], "ok");
-    assert!(git["message"].as_str().unwrap().contains("`personal`"));
+    let id = format!("`{}`", team.id);
+    assert!(git["message"].as_str().unwrap().contains(&id), "{git}");
     // Both selected servers wait for approval; one `warn` each.
     let pending = checks(&value, "pending-approval");
     let servers: Vec<&str> = pending
@@ -202,7 +195,7 @@ fn doctor_reports_git_lock_approvals_and_pending_approval() {
 
 #[test]
 fn doctor_warns_when_git_is_missing_and_never_runs_it() {
-    let (env, _remote) = setup();
+    let (env, _team) = setup();
     let before = snapshot(&store(&env));
     let output = env
         .cmd()
@@ -215,7 +208,7 @@ fn doctor_warns_when_git_is_missing_and_never_runs_it() {
     let git = check(&value, "git");
     assert_eq!(git["severity"], "warn");
     assert_eq!(git["code"], "git-not-found");
-    assert!(git["hint"].as_str().unwrap().contains("source refresh"));
+    assert!(git["hint"].as_str().unwrap().contains("inherited"));
     // Read-only work goes on without git.
     let output = env
         .cmd()
@@ -234,40 +227,14 @@ fn doctor_warns_when_git_is_missing_and_never_runs_it() {
     let git = check(&value, "git");
     assert_eq!(git["severity"], "ok");
     assert!(git["message"].as_str().unwrap().contains("not needed"));
-    assert_eq!(check(&value, "lock")["severity"], "ok");
     assert_eq!(check(&value, "approvals")["severity"], "ok");
     assert_eq!(check(&value, "pending-approval")["severity"], "ok");
 }
 
 #[test]
-fn doctor_reports_corrupt_lock_and_approvals_as_errors() {
-    let (env, _remote) = setup();
+fn doctor_reports_corrupt_approvals_as_errors() {
+    let (env, _team) = setup();
     approve(&env, "github");
-    let lock = store(&env).join("lock.toml");
-    let good = fs::read_to_string(&lock).unwrap();
-    let corrupt = "schema_version = 1\n[[pins]]\nsource = \"personal\"\ncommit = \"main\"\n";
-    fs::write(&lock, corrupt).unwrap();
-    let (code, value) = doctor(&env);
-    assert_eq!(code, 1, "{value:#}");
-    assert_eq!(value["error"]["code"], "doctor-failed");
-    let check_lock = check(&value, "lock");
-    assert_eq!(check_lock["severity"], "error");
-    assert_eq!(check_lock["code"], "lock-corrupt");
-    assert!(check_lock["hint"].as_str().unwrap().contains("by hand"));
-    // The checks that need the store are left out; discovery did not fail.
-    for id in [
-        "harness-config",
-        "drift",
-        "pending-approval",
-        "static-token",
-        "discovery",
-    ] {
-        assert!(checks(&value, id).is_empty(), "{id}: {value:#}");
-    }
-    assert_eq!(value["data"]["summary"]["error"], 1);
-    assert_eq!(fs::read_to_string(&lock).unwrap(), corrupt);
-
-    fs::write(&lock, good).unwrap();
     let approvals = store(&env).join("approvals.toml");
     fs::write(&approvals, "schema_version = 1\nbogus = 1\n").unwrap();
     let (code, value) = doctor(&env);
@@ -275,7 +242,6 @@ fn doctor_reports_corrupt_lock_and_approvals_as_errors() {
     let check_approvals = check(&value, "approvals");
     assert_eq!(check_approvals["severity"], "error");
     assert_eq!(check_approvals["code"], "approvals-corrupt");
-    assert_eq!(check(&value, "lock")["severity"], "ok");
     assert!(checks(&value, "drift").is_empty());
     assert_eq!(
         fs::read_to_string(&approvals).unwrap(),
@@ -284,15 +250,24 @@ fn doctor_reports_corrupt_lock_and_approvals_as_errors() {
 }
 
 #[test]
-fn orphaned_approvals_are_reported_and_bound_to_the_url() {
-    let (env, remote) = setup();
+fn orphaned_approvals_are_reported_when_the_source_is_removed() {
+    let (env, team) = setup();
     approve(&env, "github");
     accept_and_approve_fetch(&env);
     assert!(orphaned(&env).is_empty());
 
     // Removing the source keeps its approvals; they are orphaned.
-    ok(&env, &["source", "remove", "personal"]);
-    assert_eq!(orphaned(&env), ["personal/fetch", "personal/github"]);
+    let output = env
+        .dalo()
+        .args(["source", "remove", "personal"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let id = &team.id;
+    assert_eq!(
+        orphaned(&env),
+        [format!("{id}/fetch"), format!("{id}/github")]
+    );
     let (code, value, _) = env.json(&["sync", "--harness", "codex", "--dry-run"]);
     assert_eq!(code, 0, "{value:#}");
     let codes: Vec<&str> = value["problems"]
@@ -309,54 +284,27 @@ fn orphaned_approvals_are_reported_and_bound_to_the_url() {
     for check in found {
         assert_eq!(check["severity"], "warn");
         assert_eq!(check["code"], "orphaned-approval");
-        assert!(check["message"].as_str().unwrap().contains("`personal`"));
+        let quoted = format!("`{id}`");
+        assert!(
+            check["message"].as_str().unwrap().contains(&quoted),
+            "{check}"
+        );
     }
     let (_, text, _) = env.text(&["resolve"]);
     assert!(text.contains("orphaned"), "{text}");
-
-    // Re-added with the same URL, the approvals apply again.
-    ok(
-        &env,
-        &["source", "add-git", &remote.url(), "--id", "personal"],
-    );
-    assert!(orphaned(&env).is_empty());
-    let value = ok(&env, &["resolve"]);
-    for server in value["data"]["servers"].as_array().unwrap() {
-        assert_eq!(server["status"], "resolved", "{server}");
-    }
-
-    // Re-added under the same id from another URL, they never do.
-    ok(&env, &["source", "remove", "personal"]);
-    let other = env.remote("mirror");
-    other.write("servers/github.toml", pinned("github"));
-    other.write("servers/fetch.toml", unpinned("fetch"));
-    other.commit("same definitions");
-    ok(
-        &env,
-        &["source", "add-git", &other.url(), "--id", "personal"],
-    );
-    assert_eq!(orphaned(&env), ["personal/fetch", "personal/github"]);
-    let value = ok(&env, &["resolve"]);
-    for server in value["data"]["servers"].as_array().unwrap() {
-        assert_eq!(server["reason"], "pending-approval", "{server}");
-    }
-    // Approving under the new URL replaces the old record.
-    approve(&env, "github");
-    assert_eq!(orphaned(&env), ["personal/fetch"]);
 }
 
 #[test]
 fn status_and_inventory_show_held_and_revoked_servers_in_text() {
-    let (env, remote) = setup();
+    let (env, team) = setup();
     approve(&env, "github");
     accept_and_approve_fetch(&env);
     ok(&env, &["sync", "--harness", "codex"]);
-    remote.write(
+    team.write(
         "servers/github.toml",
         pinned("github").replace("1.0.0", "2.0.0"),
     );
-    remote.commit("bump");
-    ok(&env, &["source", "refresh", "personal"]);
+    team.commit("bump");
     ok(&env, &["revoke", "fetch"]);
 
     let (code, text, _) = env.text(&["status"]);

@@ -300,7 +300,7 @@ pub(crate) struct StoreView {
     pub(crate) state: State,
     /// The display-hash key, if the store has one.
     pub(crate) key: Option<HashKey>,
-    /// `lock.toml` and `approvals.toml`, for the shared resolution.
+    /// `approvals.toml`, for the shared resolution.
     pub(crate) inputs: ReadInputs,
 }
 

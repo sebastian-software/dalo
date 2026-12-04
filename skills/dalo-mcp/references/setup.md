@@ -37,10 +37,11 @@ decides.
    - a directory: `dalo mcp source add <path> --id <id> --priority <n> --dry-run --json`, then the
      same without `--dry-run`. A higher priority wins a name; the built-in `local` source has 0;
      priorities are unique;
-   - a Git repository: see [sources and approval](sources-and-approval.md);
-   - a Dalo team repository: use its existing Dalo source registration. Find
-     its inherited source ID in `dalo mcp source list --json` and use that ID
-     with `--source` to resolve same-named offers.
+   - a Git repository: register it as a Dalo team source with core Dalo
+     (`dalo source add <id> <url-or-path>`), or reuse an existing registration. Find its
+     inherited source ID in `dalo mcp source list --json` and use that ID with `--source` to
+     resolve same-named offers. Its servers need approval
+     ([sources and approval](sources-and-approval.md)).
 3. `dalo mcp source list --json` shows every source, `local` included.
 4. Select servers: `dalo mcp select <server> --dry-run --json`, then without `--dry-run`. Without
    `--harness` the server goes to every harness, future ones included; `--harness claude` or
@@ -79,29 +80,25 @@ To add servers later, adopt them into `local`; then the user commits, and (ask f
 `git push` again. While `local/.git` exists, the store cannot be purged: (ask first) the preview
 `dalo mcp uninstall --purge --json` reports `local-is-git`.
 
-**Every other machine.** One setup run, with a confirmation at each step:
+**Every other machine.** Register the repository with core Dalo, for example
+`dalo source add personal <remote-url>` (see the `dalo` skill for its preview). Then one setup run,
+with a confirmation at each step:
 
 ```sh
 dalo mcp init --dry-run --json
 dalo mcp init --json
-dalo mcp source add-git <remote-url> --id personal --trusted --dry-run --json   # (ask first): trust
-dalo mcp source add-git <remote-url> --id personal --trusted --json             # (ask first)
-dalo mcp approve --all-from personal --dry-run --json
-dalo mcp approve <server> --source personal --dry-run --json   # for every server in approved[]
-dalo mcp approve --all-from personal --expect <commit> --json  # one confirmation for the batch
-dalo mcp select --all-from personal --dry-run --json
-dalo mcp select --all-from personal --json
+dalo mcp source list --json                                   # the inherited id: dalo-<hash>
+dalo mcp select --all-from <id> --dry-run --json
+dalo mcp select --all-from <id> --json
+dalo mcp approve <server> --source <id> --dry-run --json      # for every selected server
+dalo mcp approve <server> --source <id> --expect <definition_hash> --json
 dalo mcp sync --dry-run --json
 dalo mcp sync --json
 ```
 
-- `--commit <sha>` on `source add-git` pins exactly the commit the first machine pushed.
-- Show every server of the batch before the one confirmation. If the user rejects or doubts any
-  of them, do not batch: approve the others one by one, each with its own `--expect`
-  ([sources and approval](sources-and-approval.md)).
-- A server with audit findings is blocked from the batch; it needs `accept-risk` and its own
-  `approve`. The batch then exits 1 (`approval-blocked`), but its clean servers are approved:
-  continue with `select`.
+- Approve every server on its own: show its preview, ask for a confirmation for that one server
+  and pass its own `--expect` ([sources and approval](sources-and-approval.md)).
+- A server with audit findings needs `accept-risk` before its `approve`; until then it stays held.
 - After the sync, run the after-sync check in `SKILL.md`. Name the variables in
   `missing_variables` of `dalo mcp status --json` for the user to set on this machine, and run the
   login flow for OAuth servers ([auth and logins](auth-and-logins.md)).

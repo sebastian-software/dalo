@@ -31,32 +31,26 @@ fn ls_tree_output_is_parsed_strictly() {
 }
 
 #[test]
-fn failures_map_to_stable_codes() {
-    let output = |class| Output {
+fn failures_map_to_a_stable_code() {
+    let output = || Output {
         exit: Exit::Code(128),
         stdout: Vec::new(),
         truncated: false,
-        stderr_class: class,
     };
-    let code = |class| failure("clone", &output(class)).code();
-    assert_eq!(code(Some(StderrClass::AuthFailed)), "git-auth-failed");
-    assert_eq!(code(Some(StderrClass::HostUnknown)), "git-host-unknown");
-    assert_eq!(code(Some(StderrClass::Unreachable)), "git-unreachable");
-    assert_eq!(code(Some(StderrClass::RefNotFound)), "git-ref-not-found");
-    assert_eq!(code(Some(StderrClass::Failed)), "git-failed");
-    let error = failure("ls-tree", &output(None));
+    assert_eq!(failure("ls-tree", &output()).code(), "git-failed");
+    let error = failure("ls-tree", &output());
     assert_eq!(
         error.hint(),
         "`git ls-tree` failed (exit status 128); its output is not shown"
     );
     let signal = Output {
         exit: Exit::Signal(9),
-        ..output(None)
+        ..output()
     };
     assert!(failure("x", &signal).hint().contains("signal 9"));
     let unknown = Output {
         exit: Exit::Unknown,
-        ..output(None)
+        ..output()
     };
     assert!(failure("x", &unknown).hint().contains("unknown status"));
     assert!(checked_oid("HEAD", "cat-file").is_err());
@@ -126,7 +120,7 @@ fn build(git: &Git, dir: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-/// A bare repository with two commits on `main` (the second adds
+/// A repository `work` with two commits on `main` (the second adds
 /// `servers/a.toml` and a 100-byte `big.toml`) and a tag `v1` on the first.
 fn origin(git: &Git, temp: &Path) -> (PathBuf, CommitId, CommitId) {
     let work = temp.join("work");
@@ -147,8 +141,7 @@ fn origin(git: &Git, temp: &Path) -> (PathBuf, CommitId, CommitId) {
     build(git, &work, &["add", "-A"]);
     build(git, &work, &["commit", "-q", "-m", "two"]);
     let second = CommitId::parse(build(git, &work, &["rev-parse", "HEAD"]).trim()).unwrap();
-    build(git, temp, &["clone", "-q", "--bare", "work", "origin.git"]);
-    (temp.join("origin.git"), first, second)
+    (work, first, second)
 }
 
 #[test]
@@ -158,40 +151,23 @@ fn guarded_operations_on_a_local_repository() {
     let Some(git) = isolated_git(&temp) else {
         return;
     };
-    let (origin, first, second) = origin(&git, &temp);
-    let url = validate_url(origin.to_str().unwrap()).unwrap();
-    let staging = temp.join("staging");
-    std::fs::create_dir(&staging).unwrap();
-
-    git.check_ref_format(&staging, "main").unwrap();
-    assert!(matches!(
-        git.check_ref_format(&staging, "a..b"),
-        Err(Error::SourceRefInvalid { what: "ref" })
-    ));
-    assert!(matches!(
-        git.check_ref_format(&staging, "-x"),
-        Err(Error::SourceRefInvalid { .. })
-    ));
-
-    let repo = staging.join("repo");
-    git.clone_repo(&staging, &url, None, &repo).unwrap();
-    let git_dir = repo.join(".git");
-    assert_eq!(git.head_branch(&git_dir).unwrap().as_deref(), Some("main"));
+    let (work, first, second) = origin(&git, &temp);
+    let git_dir = work.join(".git");
     assert_eq!(
         git.rev_parse_commit(&git_dir, "HEAD").unwrap(),
         Some(second.clone())
     );
     assert_eq!(
+        git.rev_parse_commit(&git_dir, "v1").unwrap(),
+        Some(first.clone())
+    );
+    assert_eq!(
         git.rev_parse_commit(&git_dir, &"0".repeat(40)).unwrap(),
         None
     );
-    assert!(git.is_ancestor(&git_dir, &first, &second).unwrap());
-    assert!(!git.is_ancestor(&git_dir, &second, &first).unwrap());
-    git.update_pin(&git_dir, &first).unwrap();
-    assert_eq!(
-        git.rev_parse_commit(&git_dir, PIN_REF).unwrap(),
-        Some(first.clone())
-    );
+    assert!(!git.checkout_dirty(&work).unwrap());
+    std::fs::write(work.join("servers/a.toml"), "changed").unwrap();
+    assert!(git.checkout_dirty(&work).unwrap());
 
     let root = git.ls_tree(&git_dir, &second, "").unwrap();
     assert!(
@@ -214,41 +190,6 @@ fn guarded_operations_on_a_local_repository() {
     );
     assert!(git.ls_tree(&git_dir, &first, "servers").is_err());
     assert!(git.read_blob(&git_dir, "HEAD", 10).is_err());
-
-    let refs = git.ls_remote(&staging, &url, "refs/tags/v1").unwrap();
-    assert_eq!(refs, [(first.to_string(), "refs/tags/v1".to_owned())]);
-    git.fetch(
-        &staging,
-        &git_dir,
-        &url,
-        &["+refs/heads/main:refs/remotes/origin/main".to_owned()],
-    )
-    .unwrap();
-
-    // A tag clone has a detached HEAD.
-    let tagged = staging.join("tagged");
-    git.clone_repo(&staging, &url, Some("v1"), &tagged).unwrap();
-    assert_eq!(git.head_branch(&tagged.join(".git")).unwrap(), None);
-    assert!(matches!(
-        git.clone_repo(&staging, &url, Some("nope"), &staging.join("nope")),
-        Err(Error::GitRefNotFound { operation: "clone" })
-    ));
-    let missing = validate_url(temp.join("missing.git").to_str().unwrap()).unwrap();
-    assert!(matches!(
-        git.clone_repo(&staging, &missing, None, &staging.join("missing")),
-        Err(Error::GitUnreachable { operation: "clone" })
-    ));
-    // Without a user-configured SSH command, the batch-mode one is used.
-    assert!(!git.ssh_command_configured(&staging).unwrap());
-    let mut with_env = git.clone();
-    with_env.extra_env.retain(|(name, _)| name != "GIT_SSH");
-    with_env
-        .extra_env
-        .push(("GIT_SSH".into(), Some("/usr/bin/ssh".into())));
-    assert!(with_env.ssh_command_configured(&staging).unwrap());
-    let config = temp.join("home/.gitconfig");
-    std::fs::write(&config, "[core]\n\tsshCommand = ssh -i /dev/null\n").unwrap();
-    assert!(git.ssh_command_configured(&staging).unwrap());
 }
 
 #[test]
@@ -352,19 +293,4 @@ fn file_versions_with_config(config: &str) {
             .is_empty()
     );
     assert!(git.file_versions(&temp.join("missing"), "x").is_err());
-}
-
-#[test]
-fn git_itself_refuses_the_ext_transport() {
-    let temp = tempfile::tempdir().unwrap();
-    let temp = temp.path().canonicalize().unwrap();
-    let Some(git) = isolated_git(&temp) else {
-        return;
-    };
-    let marker = temp.join("pwned");
-    // Even if URL validation were bypassed, `GIT_ALLOW_PROTOCOL` blocks it.
-    let url = GitUrl::unchecked(&format!("ext::sh -c touch% {}", marker.display()));
-    let result = git.clone_repo(&temp, &url, None, &temp.join("clone"));
-    assert!(result.is_err());
-    assert!(!marker.exists());
 }

@@ -628,28 +628,23 @@ fn claude_tool_policy_sync_matches_the_contract() {
     assert_eq!(value["data"]["rules_left_behind"], Value::Null);
 }
 
-/// The tool-policy fields of the approval flow: `tool_policy_changes` of
-/// `source refresh`, and `dropped_hashes` (with `lost-deny`), `new_allows`
-/// and `permission_rule_conflicts` of `approve`, against the documented
-/// shapes and value lists.
+/// The tool-policy fields of `approve`: `dropped_hashes` (with
+/// `lost-deny`), `new_allows` and `permission_rule_conflicts`, against the
+/// documented shapes and value lists.
 #[test]
 fn tool_policy_approval_documents_match_the_contract() {
     let env = TestEnv::new().with_git();
-    env.init();
-    let remote = env.remote("personal");
+    let team = env.team("personal");
     let web = |policy: &str| {
         format!(
             "name = \"web\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\nargs = [\"-y\", \"web-mcp@1.0.0\"]\n{policy}"
         )
     };
-    remote.write(
+    team.write(
         "servers/web.toml",
         web("[tool_policy.tools]\nread = \"ask\"\n"),
     );
-    remote.commit("first");
-    let url = remote.url();
-    let (code, value, _) = env.json(&["source", "add-git", url.as_str(), "--id", "personal"]);
-    assert_eq!(code, 0, "{value}");
+    team.commit("first");
     env.json(&["select", "web"]);
     let approve = |env: &TestEnv| {
         let (code, preview, _) = env.json(&["--dry-run", "approve", "web"]);
@@ -667,11 +662,11 @@ fn tool_policy_approval_documents_match_the_contract() {
 
     // `read` becomes `allow`, `wipe` is denied, and the policy is limited to
     // Claude Code, where a manual `deny` contradicts the `allow`.
-    remote.write(
+    team.write(
         "servers/web.toml",
         web("[tool_policy]\nlimit_to = [\"claude\"]\n[tool_policy.tools]\nread = \"allow\"\nwipe = \"deny\"\n"),
     );
-    remote.commit("second");
+    team.commit("second");
     fs::create_dir_all(env.claude_dir()).unwrap();
     fs::write(
         env.claude_dir().join("settings.json"),
@@ -690,29 +685,6 @@ fn tool_policy_approval_documents_match_the_contract() {
         assert!(removed.is_some_and(|policy| policy.is_object()), "{value}");
         value
     };
-    let (code, value, _) = env.json(&["source", "refresh", "personal"]);
-    assert_eq!(code, 0, "{value}");
-    check_success(
-        &without_view_policy(&value, "changes/0/view"),
-        "source refresh",
-    );
-    let refresh = "source refresh";
-    let changes = &value["data"]["changes"][0]["tool_policy_changes"];
-    assert_shape(
-        &example(refresh)["changes"][0]["tool_policy_changes"],
-        changes,
-        "tool_policy_changes",
-    );
-    let permissions = allowed("source refresh.tool_permission");
-    for tool in changes["tools"].as_array().unwrap() {
-        assert_in_or_null(&permissions, &tool["before"], "before");
-        assert_in_or_null(&permissions, &tool["after"], "after");
-    }
-    assert_eq!(
-        changes["limit_to"],
-        json!({ "before": null, "after": ["claude"] })
-    );
-
     let (_, value) = approve(&env);
     let mut data = value["data"].clone();
     // The keys a `tool_policy` adds to the documented `approve` document.
@@ -1091,9 +1063,8 @@ fn permission_rules_match_the_contract() {
     let position = |id: &str| order.iter().position(|check| *check == id).unwrap();
     assert!(position("name-length") < position("permission-rules"));
     assert!(position("permission-rules") < position("credential-names"));
-    // The leftover check follows `approvals` and precedes `harness-version`.
-    assert!(position("approvals") < position("source-leftover"));
-    assert!(position("source-leftover") < position("harness-version"));
+    // `approvals` precedes `harness-version`.
+    assert!(position("approvals") < position("harness-version"));
 }
 
 #[test]
@@ -1119,37 +1090,6 @@ fn doctor_matches_the_contract() {
     assert_eq!(code, 1);
     check_failure_with_data(&value, "doctor", "doctor-failed");
     check_all(&value);
-}
-
-/// A cleanup-only `source remove` (the id is no longer registered, its pin
-/// and checkout remain) has its own document.
-#[test]
-fn source_remove_leftover_cleanup_matches_the_contract() {
-    let name = "source remove (leftover cleanup)";
-    let env = TestEnv::new().with_git();
-    env.init();
-    let remote = env.remote("personal");
-    remote.write("servers/github.toml", stdio("github", "npx"));
-    remote.commit("first");
-    let (code, value, _) = env.json(&["source", "add-git", remote.url().as_str()]);
-    assert_eq!(code, 0, "{value}");
-    // The configuration entry is gone, the pin and the checkout remain.
-    let config = env.default_store().join("config.toml");
-    fs::write(&config, "schema_version = 2\n").unwrap();
-    for (args, dry_run) in [
-        (vec!["--dry-run", "source", "remove", "personal"], true),
-        (vec!["source", "remove", "personal"], false),
-    ] {
-        let (code, value, err) = env.json(&args);
-        assert_eq!(code, 0, "{args:?}: {value:#} {err}");
-        check_success(&value, name);
-        assert_eq!(value["data"]["source"], Value::Null, "{value:#}");
-        assert_eq!(value["data"]["dry_run"], dry_run);
-        assert_eq!(value["data"]["cleanup"]["id"], "personal");
-        assert_eq!(value["data"]["cleanup"]["pin"], true);
-        assert_eq!(value["data"]["cleanup"]["checkout"], true);
-        assert_eq!(value["data"]["no_longer_offered"], json!([]));
-    }
 }
 
 #[test]
@@ -1231,28 +1171,65 @@ fn uninstall_matches_the_contract() {
     assert!(value["data"]["sync"].is_object());
 }
 
+/// An inherited Dalo team source in `source list` and `source refresh`, and
+/// the directory form of `source refresh`.
 #[test]
-fn git_source_documents_match_the_contract() {
+fn inherited_source_documents_match_the_contract() {
     let env = TestEnv::new().with_git();
-    env.init();
-    let remote = env.remote("personal");
-    remote.write("servers/github.toml", stdio("github", "npx"));
-    remote.commit("first");
-    let url = remote.url();
-    for args in [
-        vec!["--dry-run", "source", "add-git", url.as_str(), "--trusted"],
-        vec!["source", "add-git", url.as_str(), "--trusted"],
-    ] {
-        let value = success(&env, &args, "source add-git");
-        assert_shape(example("source"), &value["data"]["source"], "source");
-    }
-    let value = success(&env, &["source", "list"], "source list");
-    assert_eq!(value["data"]["sources"][0]["kind"], "git");
-    success(&env, &["source", "remove", "personal"], "source remove");
-    let (code, value, _) = env.json(&["source", "add-git", "https://u:p@github.com/x.git"]);
-    assert_eq!(code, 1);
+    let team = env.team("personal");
+    team.write("servers/github.toml", stdio("github", "npx"));
+    let commit = team.commit("first");
+    // An inherited source carries the extra `provenance` key in `source
+    // list` too; its shape is the source of the `source refresh` example.
+    let (code, value, err) = env.json(&["source", "list"]);
+    assert_eq!(code, 0, "{value:#} {err}");
     assert_shape(example("envelope"), &value, "envelope");
-    assert_eq!(value["error"]["code"], "source-url-invalid");
+    let sources = value["data"]["sources"].as_array().unwrap();
+    for source in sources {
+        let documented = if source.get("provenance").is_some() {
+            &example("source refresh")["source"]
+        } else {
+            &example("source list")["sources"][0]
+        };
+        assert_shape(documented, source, "source list.sources[]");
+    }
+    let inherited = sources
+        .iter()
+        .find(|source| source["id"] == team.id.as_str())
+        .unwrap_or_else(|| panic!("{value:#}"));
+    assert_eq!(inherited["kind"], "git");
+    assert_eq!(inherited["url"], team.url.as_str());
+    assert_eq!(inherited["commit"], commit.as_str());
+    assert_shape(
+        &example("source refresh")["provenance"],
+        &inherited["provenance"],
+        "provenance",
+    );
+    for (args, dry_run) in [
+        (
+            vec!["--dry-run", "source", "refresh", team.id.as_str()],
+            true,
+        ),
+        (vec!["source", "refresh", team.id.as_str()], false),
+    ] {
+        let value = success(&env, &args, "source refresh");
+        assert_eq!(value["data"]["dry_run"], dry_run);
+        assert_eq!(value["data"]["source"]["commit"], commit.as_str());
+        assert_eq!(value["data"]["provenance"]["commit"], commit.as_str());
+        assert_eq!(
+            value["data"]["provenance"],
+            value["data"]["source"]["provenance"]
+        );
+    }
+    let (code, value, err) = env.json(&["source", "refresh", "local"]);
+    assert_eq!(code, 0, "{value:#} {err}");
+    check_success(&value, "source refresh (directory)");
+    assert!(err.contains("nothing to refresh"), "{err}");
+    // An inherited source is removed through Dalo, not `dalo mcp`.
+    let (code, value, _) = env.json(&["source", "remove", team.id.as_str()]);
+    assert_eq!(code, 1, "{value:#}");
+    assert_shape(example("envelope"), &value, "envelope");
+    assert_eq!(value["error"]["code"], "source-id-reserved");
 }
 
 /// Checks the envelope of a run that failed with `code` but carries `data`
@@ -1267,18 +1244,14 @@ fn check_with_error(value: &Value, name: &str, code: &str) {
 #[test]
 fn approval_documents_match_the_contract() {
     let env = TestEnv::new().with_git();
-    env.init();
-    let remote = env.remote("personal");
-    remote.write(
+    let team = env.team("personal");
+    team.write(
         "servers/github.toml",
         "name = \"github\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\nargs = [\"-y\", \"gh-mcp@1.0.0\"]\n",
     );
-    remote.write("servers/fetch.toml", stdio("fetch", "uvx"));
-    remote.write("servers/broken.toml", "name = ");
-    remote.commit("first");
-    let url = remote.url();
-    let (code, _, _) = env.json(&["source", "add-git", url.as_str(), "--id", "personal"]);
-    assert_eq!(code, 0);
+    team.write("servers/fetch.toml", stdio("fetch", "uvx"));
+    team.write("servers/broken.toml", "name = ");
+    team.commit("first");
     success(&env, &["select", "github"], "select");
     let value = success(&env, &["resolve"], "resolve");
     assert_eq!(value["data"]["servers"][0]["reason"], "pending-approval");
@@ -1315,36 +1288,15 @@ fn approval_documents_match_the_contract() {
         success(&env, &args, "accept-risk");
     }
     for args in [
-        vec!["--dry-run", "source", "trust", "personal", "--on"],
-        vec!["source", "trust", "personal", "--on"],
-    ] {
-        success(&env, &args, "source trust");
-    }
-    let (code, value, _) = env.json(&["--dry-run", "approve", "--all-from", "personal"]);
-    assert_eq!(code, 1);
-    check_with_error(&value, "approve --all-from", "approval-blocked");
-    let pin = remote.head();
-    let (code, value, _) = env.json(&["approve", "--all-from", "personal", "--expect", &pin]);
-    assert_eq!(code, 1);
-    check_with_error(&value, "approve --all-from", "approval-blocked");
-    for args in [
-        vec!["--dry-run", "select", "--all-from", "personal"],
-        vec!["select", "--all-from", "personal"],
+        vec!["--dry-run", "select", "--all-from", team.id.as_str()],
+        vec!["select", "--all-from", team.id.as_str()],
     ] {
         success(&env, &args, "select --all-from");
     }
-    remote.write("servers/github.toml", stdio("github", "npx"));
-    remote.write("servers/linear.toml", stdio("linear", "npx"));
-    remote.remove("servers/broken.toml");
-    remote.commit("second");
-    for args in [
-        vec!["--dry-run", "source", "refresh", "personal"],
-        vec!["source", "refresh", "personal"],
-    ] {
-        let value = success(&env, &args, "source refresh");
-        assert_shape(example("source"), &value["data"]["source"], "source");
-        assert_eq!(value["data"]["changes"].as_array().unwrap().len(), 3);
-    }
+    team.write("servers/github.toml", stdio("github", "npx"));
+    team.write("servers/linear.toml", stdio("linear", "npx"));
+    team.remove("servers/broken.toml");
+    team.commit("second");
     success(&env, &["resolve"], "resolve");
     for args in [
         vec!["--dry-run", "revoke", "fetch"],
@@ -1373,9 +1325,12 @@ fn approval_documents_match_the_contract() {
         assert_shape(example("envelope"), &value, "envelope");
         assert_eq!(value["error"]["code"], code);
     }
-    // A removed Git source leaves orphaned approvals: a documented problem
+    // A removed team source leaves orphaned approvals: a documented problem
     // in `resolve` and an `approvals` warning in `doctor`.
-    success(&env, &["source", "remove", "personal"], "source remove");
+    env.dalo()
+        .args(["source", "remove", "personal"])
+        .assert()
+        .success();
     let value = success(&env, &["resolve"], "resolve");
     let orphaned: Vec<&Value> = value["problems"]
         .as_array()
@@ -1395,7 +1350,7 @@ fn approval_documents_match_the_contract() {
     );
     assert_eq!(orphaned[1]["server"], "github");
     for problem in orphaned {
-        assert_eq!(problem["source"], "personal");
+        assert_eq!(problem["source"], team.id.as_str());
     }
     let value = success(&env, &["doctor"], "doctor");
     let approvals: Vec<&Value> = value["data"]["checks"]
@@ -1413,14 +1368,12 @@ fn approval_documents_match_the_contract() {
     assert_eq!(approvals.len(), 2, "{approvals:?}");
 }
 
-/// The approval documents with a Codex tool approval policy: the policy on
-/// every `approve --all-from` item, the refresh policy diff, and hashes
-/// dropped by the rollback guard.
+/// The approval documents with a Codex tool approval policy: the policy in
+/// the approval view, and hashes dropped by the rollback guard.
 #[test]
 fn approval_policy_documents_match_the_contract() {
     let env = TestEnv::new().with_git();
-    env.init();
-    let remote = env.remote("personal");
+    let team = env.team("personal");
     let web = |tools: &str| {
         format!(
             "name = \"web\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\nargs = [\"-y\", \"web-mcp@1.0.0\"]\n\
@@ -1428,51 +1381,21 @@ fn approval_policy_documents_match_the_contract() {
         )
     };
     let tool = |name: &str| format!("[harness.codex.tools.{name}]\napproval_mode = \"approve\"\n");
-    remote.write(
+    team.write(
         "servers/web.toml",
         web(&format!("{}{}", tool("search"), tool("web_fetch"))),
     );
-    remote.write(
-        "servers/fetch.toml",
-        format!(
-            "{}[harness.codex]\ndefault_tools_approval_mode = \"approve\"\n",
-            stdio("fetch", "uvx")
-        ),
-    );
-    remote.commit("first");
-    let url = remote.url();
-    let (code, _, _) = env.json(&[
-        "source",
-        "add-git",
-        url.as_str(),
-        "--id",
-        "personal",
-        "--trusted",
-    ]);
-    assert_eq!(code, 0);
-    let pin = remote.head();
-    let (code, value, _) = env.json(&["approve", "--all-from", "personal", "--expect", &pin]);
-    assert_eq!(code, 1);
-    check_with_error(&value, "approve --all-from", "approval-blocked");
-    assert!(value["data"]["approved"][0]["approval_policy"].is_object());
-    assert!(value["data"]["blocked"][0]["approval_policy"].is_object());
+    team.commit("first");
+    let value = success(&env, &["--dry-run", "approve", "web"], "approve");
+    assert!(value["data"]["view"]["approval_policy"].is_object());
+    let hash = value["data"]["definition_hash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    success(&env, &["approve", "web", "--expect", &hash], "approve");
 
-    remote.write("servers/web.toml", web(&tool("web_fetch")));
-    remote.commit("narrow");
-    for args in [
-        vec!["--dry-run", "source", "refresh", "personal"],
-        vec!["source", "refresh", "personal"],
-    ] {
-        let value = success(&env, &args, "source refresh");
-        let change = &value["data"]["changes"][0];
-        assert_eq!(change["server"], "web");
-        assert!(change["approval_policy_changes"].is_object(), "{change}");
-        assert!(change["approval_policy_changes"]["changes"][0].is_object());
-    }
-    let (code, value, _) = env.json(&["--dry-run", "approve", "--all-from", "personal"]);
-    assert_eq!(code, 1);
-    check_with_error(&value, "approve --all-from", "approval-blocked");
-    assert!(value["data"]["approved"][0]["dropped_hashes"][0].is_object());
+    team.write("servers/web.toml", web(&tool("web_fetch")));
+    team.commit("narrow");
     let value = success(&env, &["--dry-run", "approve", "web"], "approve");
     assert!(value["data"]["view"]["approval_policy"].is_object());
     assert!(value["data"]["dropped_hashes"][0].is_object());

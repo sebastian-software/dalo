@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{MAX_DEFINITION_BYTES, SourceSpec, snapshot::MAX_ENTRIES};
+use super::{MAX_DEFINITION_BYTES, MAX_ENTRIES, SourceSpec};
 use crate::mcp::config::{Config, SourceEntry, SourceOrigin};
 use crate::mcp::definition::{OverrideSites, is_valid_name, parse_definition_with_sites};
 use crate::mcp::error::{Error, Result};
@@ -310,8 +310,8 @@ pub fn publish(paths: &StorePaths, spec: &SourceSpec) -> Result<()> {
         serde_json::to_vec(&serde_json::json!({"identity":identity,"commit":commit,"files":files}))
             .map_err(|_| invalid("snapshot encoding"))?;
     remember(paths, &config)?;
-    let root = paths.git_source(&spec.id);
-    super::git_source::ensure_sources_dir(paths)?;
+    let root = paths.source_dir(&spec.id);
+    ensure_sources_dir(paths)?;
     match fs::symlink_metadata(&root) {
         Ok(m) if m.is_dir() => {}
         Ok(_) => return Err(Error::StorePathInvalid { path: root }),
@@ -320,6 +320,29 @@ pub fn publish(paths: &StorePaths, spec: &SourceSpec) -> Result<()> {
     }
     write_atomic(&root.join("inherited.json"), &bytes)?;
     Ok(())
+}
+
+/// Creates `sources/` (mode `0700`) when it is missing. Refuses a
+/// `sources` entry that is not a directory, a symlink included, so nothing
+/// is ever written outside the store.
+fn ensure_sources_dir(paths: &StorePaths) -> Result<()> {
+    match fs::symlink_metadata(&paths.sources) {
+        Ok(metadata) if metadata.is_dir() => Ok(()),
+        Ok(_) => Err(Error::StorePathInvalid {
+            path: paths.sources.clone(),
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            crate::mcp::store::create_dir(&paths.sources).or_else(|error| {
+                // Another process may have created it meanwhile.
+                if fs::symlink_metadata(&paths.sources).is_ok_and(|m| m.is_dir()) {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            })
+        }
+        Err(error) => Err(Error::io("read", &paths.sources, &error)),
+    }
 }
 
 pub fn choose(
@@ -476,12 +499,10 @@ pub fn remembered_url(paths: &StorePaths, id: &str) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::git::CommitId;
-    use crate::mcp::lockfile::LockFile;
     use crate::mcp::source::{SpecOrigin, source_specs};
 
     #[test]
-    fn registration_wire_format_and_native_pin_separation() {
+    fn registration_wire_format() {
         let wire = r#"{"schema_version":2,"sources":{"dalo-team":{"parent":"/dalo","registration":"team","url":"https://example.test/team.git","subpath":"team","checkout":"/dalo/checkout","enabled":true}}}"#;
         let mut registry: Registry = serde_json::from_str(wire).unwrap();
         assert_eq!(serde_json::to_string(&registry).unwrap(), wire);
@@ -493,7 +514,6 @@ mod tests {
             origin: SourceOrigin::Inherited(registration.clone()),
         };
         assert_eq!(entry.approval_url(), Some("https://example.test/team.git"));
-        assert!(entry.git().is_none());
         let config = Config {
             sources: vec![entry],
             selections: Vec::new(),
@@ -502,13 +522,7 @@ mod tests {
         stored.update(None, &config).unwrap();
         assert_eq!(stored.render(), "schema_version = 2\n");
 
-        let mut lock = LockFile::default();
-        lock.set_pin(
-            id,
-            CommitId::parse(&"a".repeat(40)).unwrap(),
-            "refs/heads/main".to_owned(),
-        );
-        let specs = source_specs(&StorePaths::new(PathBuf::from("/dalo/mcp")), &config, &lock);
+        let specs = source_specs(&StorePaths::new(PathBuf::from("/dalo/mcp")), &config);
         assert_eq!(specs[1].origin, SpecOrigin::Inherited(registration));
     }
 
