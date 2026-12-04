@@ -1,6 +1,6 @@
 //! Read-only projection of registered Dalo team checkouts into MCP sources.
 //! IDs bind the canonical parent store, registration, remote and scoped root.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::path::{Component, Path, PathBuf};
 
@@ -18,17 +18,11 @@ use crate::mcp::store::{
     CappedReadError, Environment, StorePaths, read_regular_capped, write_atomic,
 };
 
-const REGISTRY_FILE: &str = "inherited-sources.json";
-const REGISTRY_SCHEMA_VERSION: u32 = 2;
-const MAX_REGISTRY_BYTES: u64 = 10 * 1024 * 1024;
-
-/// Identity and checkout of a Dalo team source. Its serialized form is
-/// shared by the inherited identity registry and snapshot diagnostics.
-/// Unknown fields are refused (fail closed), like every other persisted MCP
-/// format: a field this version does not know would be dropped on the next
-/// write.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// Identity and checkout of a Dalo team source, taken from the current Dalo
+/// registration on every load and never stored on its own. Its serialized
+/// form is the `identity` of the per-source record `inherited.json` and of
+/// its snapshot diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Registration {
     parent: PathBuf,
     registration: String,
@@ -38,32 +32,12 @@ pub struct Registration {
     enabled: bool,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Registry {
-    schema_version: u32,
-    sources: BTreeMap<String, Registration>,
-}
-
-fn read_registry(path: &Path) -> Result<Registry> {
-    let bytes = match read_regular_capped(path, MAX_REGISTRY_BYTES) {
-        Ok(bytes) => bytes,
-        Err(CappedReadError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Registry {
-                schema_version: REGISTRY_SCHEMA_VERSION,
-                sources: BTreeMap::new(),
-            });
-        }
-        Err(_) => return Err(invalid("cannot read inherited source registry")),
-    };
-    let registry: Registry = serde_json::from_slice(&bytes)
-        .map_err(|_| invalid("inherited source registry is corrupt"))?;
-    if registry.schema_version != REGISTRY_SCHEMA_VERSION {
-        return Err(invalid("unsupported inherited source registry schema"));
-    }
-    Ok(registry)
-}
-
+/// The source id of a Dalo team source, and the identity binding of
+/// everything `approvals.toml` records for it: a hash of the canonical
+/// parent store, the registration id, the URL and the normalized subpath.
+/// A change to any of them yields a new id, which has no approvals, so
+/// `approvals.toml` stores no URL of its own. The caller refuses a team
+/// source without a URL before calling this, so every id binds a location.
 fn stable_id(parent: &Path, registration: &str, url: &str, subpath: &str) -> Result<String> {
     let identity = serde_json::to_vec(&(parent, registration, url, subpath))
         .map_err(|_| invalid("source identity"))?;
@@ -132,7 +106,11 @@ pub fn extend(paths: &StorePaths, config: &mut Config) -> Result<()> {
             .to_str()
             .ok_or_else(|| invalid("non-UTF-8 inherited subpath"))?
             .replace('\\', "/");
-        let url = source.url.clone().unwrap_or_default();
+        // Without a URL the id would bind no location; such a source is
+        // refused before an id is built, like an unsafe subpath above.
+        let Some(url) = source.url.clone().filter(|url| !url.is_empty()) else {
+            return Err(invalid("team source has no URL"));
+        };
         let id = stable_id(&parent, &source.id, &url, &subpath)?;
         if config.source(&id).is_some() {
             return Err(invalid("inherited/native source ID collision"));
@@ -376,7 +354,6 @@ pub fn publish(paths: &StorePaths, spec: &SourceSpec) -> Result<()> {
     let bytes =
         serde_json::to_vec(&serde_json::json!({"identity":identity,"commit":commit,"files":files}))
             .map_err(|_| invalid("snapshot encoding"))?;
-    remember(paths, &config)?;
     let root = paths.source_dir(&spec.id);
     ensure_sources_dir(paths)?;
     match fs::symlink_metadata(&root) {
@@ -515,68 +492,32 @@ pub fn inspect_provenance(spec: &SourceSpec) -> Option<(bool, serde_json::Value)
     ))
 }
 
-/// Retain complete source identities independently of the current Dalo config.
-/// Called only under the MCP lock, before persisting dependent selections or trust.
-pub fn remember(paths: &StorePaths, config: &Config) -> Result<()> {
-    let mut entries = config
-        .sources
-        .iter()
-        .filter_map(|source| {
-            source
-                .inherited()
-                .map(|registration| (&source.id, registration))
-        })
-        .peekable();
-    if entries.peek().is_none() {
-        return Ok(());
-    }
-    let path = paths.root.join(REGISTRY_FILE);
-    let mut registry = read_registry(&path)?;
-    for (id, registration) in entries {
-        registry.sources.insert(id.clone(), registration.clone());
-    }
-    let bytes = serde_json::to_vec(&registry).map_err(|_| invalid("source registry encoding"))?;
-    write_atomic(&path, &bytes)?;
-    Ok(())
-}
-
-/// Resolve a lost identity for revocation only. Never used to authorize a new
-/// approval or to load definitions from a stale checkout or snapshot.
-pub fn remembered_url(paths: &StorePaths, id: &str) -> Result<Option<String>> {
-    let registry = read_registry(&paths.root.join(REGISTRY_FILE))?;
-    let Some(r) = registry.sources.get(id) else {
-        return Ok(None);
-    };
-    let parent = paths
-        .root
-        .parent()
-        .ok_or_else(|| invalid("missing parent store"))?;
-    let parent = fs::canonicalize(parent).map_err(|_| invalid("missing parent store"))?;
-    let expected_id = stable_id(&parent, &r.registration, &r.url, &r.subpath)?;
-    if r.parent != parent || id != expected_id {
-        return Err(invalid("inherited source identity mismatch"));
-    }
-    Ok(Some(r.url.clone()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mcp::source::{SpecOrigin, source_specs};
 
     #[test]
-    fn registration_wire_format() {
-        let wire = r#"{"schema_version":2,"sources":{"dalo-team":{"parent":"/dalo","registration":"team","url":"https://example.test/team.git","subpath":"team","checkout":"/dalo/checkout","enabled":true}}}"#;
-        let mut registry: Registry = serde_json::from_str(wire).unwrap();
-        assert_eq!(serde_json::to_string(&registry).unwrap(), wire);
-        let id = "dalo-team";
-        let registration = registry.sources.remove(id).unwrap();
+    fn registration_serializes_as_the_record_identity() {
+        let registration = Registration {
+            parent: PathBuf::from("/dalo"),
+            registration: "team".to_owned(),
+            url: "https://example.test/team.git".to_owned(),
+            subpath: "team".to_owned(),
+            checkout: PathBuf::from("/dalo/checkout"),
+            enabled: true,
+        };
+        assert_eq!(
+            serde_json::to_string(&registration).unwrap(),
+            r#"{"parent":"/dalo","registration":"team","url":"https://example.test/team.git","subpath":"team","checkout":"/dalo/checkout","enabled":true}"#
+        );
         let entry = SourceEntry {
-            id: id.to_owned(),
+            id: "dalo-team".to_owned(),
             priority: 1,
             origin: SourceOrigin::Inherited(registration.clone()),
         };
-        assert_eq!(entry.approval_url(), Some("https://example.test/team.git"));
+        assert!(entry.needs_approval());
+        assert_eq!(entry.url(), Some("https://example.test/team.git"));
         let config = Config {
             sources: vec![entry],
             selections: Vec::new(),
@@ -590,6 +531,21 @@ mod tests {
     }
 
     #[test]
+    fn the_id_binds_every_part_of_the_identity() {
+        let parent = Path::new("/dalo");
+        let id = stable_id(parent, "team", "/srv/team repo", "team").unwrap();
+        assert!(id.starts_with("dalo-") && id.len() == 32, "{id}");
+        for other in [
+            stable_id(Path::new("/other"), "team", "/srv/team repo", "team"),
+            stable_id(parent, "other", "/srv/team repo", "team"),
+            stable_id(parent, "team", "/srv/team@repo", "team"),
+            stable_id(parent, "team", "/srv/team repo", ""),
+        ] {
+            assert_ne!(other.unwrap(), id);
+        }
+    }
+
+    #[test]
     fn definition_stems_strip_exactly_one_suffix() {
         assert_eq!(definition_stem("github.toml"), Some("github"));
         assert_eq!(definition_stem("github.toml.toml"), Some("github.toml"));
@@ -597,17 +553,5 @@ mod tests {
         assert_eq!(definition_stem(".hidden.toml"), None);
         assert_eq!(definition_stem("README.md"), None);
         assert_eq!(definition_stem("github.TOML"), None);
-    }
-
-    #[test]
-    fn registry_with_unknown_fields_is_refused() {
-        let registration = r#"{"parent":"/dalo","registration":"team","url":"https://example.test/team.git","subpath":"team","checkout":"/dalo/checkout","enabled":true,"future":1}"#;
-        assert!(serde_json::from_str::<Registration>(registration).is_err());
-        let wire = format!(r#"{{"schema_version":2,"sources":{{"dalo-team":{registration}}}}}"#);
-        assert!(serde_json::from_str::<Registry>(&wire).is_err());
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(REGISTRY_FILE);
-        fs::write(&path, &wire).unwrap();
-        assert!(read_registry(&path).is_err());
     }
 }

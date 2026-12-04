@@ -1717,6 +1717,17 @@ Changes to the endpoint, launcher or tool permissions require review again.
 If the selected team source becomes unavailable, MCP reports the affected
 servers and holds their existing entries in the client.
 
+An inherited source ID is derived from the parent store, the registration,
+its URL and its subpath, and that ID is what approvals bind to. Registering
+the repository again with another URL or subpath creates a new ID that
+needs fresh approvals; the old approvals remain as orphans, which
+`dalo mcp revoke <server> --source <old-id>` can still revoke. A team source
+without a URL in the Dalo configuration binds no location, so `dalo mcp`
+commands report an error that names it instead of offering its servers.
+`mcp/approvals.toml` uses schema 2: each entry names the source ID and the
+server, without a URL. A schema 1 file from an earlier beta is refused with
+`schema-unsupported`.
+
 
 ## Exit Codes
 

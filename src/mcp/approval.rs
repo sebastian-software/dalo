@@ -4,32 +4,34 @@
 //! that consumes it runs at resolve time.
 //!
 //! ```toml
-//! schema_version = 1
+//! schema_version = 2
 //!
 //! [[approvals]]
-//! source = "personal"
+//! source = "dalo-0123456789abcdef0123456789a"
 //! server = "github"
-//! url = "git@github.com:me/mcp.git"
 //! hashes = ["<definition_hash>", "<definition_hash>"]
 //!
 //! [[revoked]]
-//! source = "personal"
+//! source = "dalo-0123456789abcdef0123456789a"
 //! server = "github"
-//! url = "git@github.com:me/mcp.git"
 //!
 //! [[accepted_risks]]
-//! source = "personal"
+//! source = "dalo-0123456789abcdef0123456789a"
 //! server = "github"
-//! url = "git@github.com:me/mcp.git"
 //! definition_hash = "<definition_hash>"
 //! findings_hash = "<findings hash>"
 //! reason = "pinned by digest upstream"
 //! accepted_at = 1793462400
 //! ```
 //!
+//! - Every entry is keyed by (source id, server name) alone. The id of an
+//!   inherited source is its location binding: it hashes the parent store,
+//!   the registration, the URL and the subpath
+//!   ([`crate::mcp::source::inherited`]), so a source re-added with another
+//!   URL gets a new id that has no approvals. The file stores no URL.
 //! - An approval keeps a *set* of approved `definition_hash` values per
 //!   (source, server), so a rollback to an earlier approved commit needs no
-//!   re-approval. It applies only while the source's URL matches `url`.
+//!   re-approval.
 //! - **Rollback guard:** a rollback must not silently restore a broader
 //!   automatic approval or lose a `deny`. Recording a *new* approved hash
 //!   ([`Approvals::approve_guarded`]) drops every earlier hash of that set
@@ -45,22 +47,20 @@
 //!   The format is unchanged.
 //! - A revoked marker is recorded by `revoke`, which also drops the
 //!   approvals and accepted risks of that (source, server); a later approval
-//!   clears it. It records the source URL at revoke time, but blocks the
-//!   (source, server) whatever the current URL (fail closed: a revoke is
-//!   never undone by re-adding the source); a marker whose source is no
-//!   longer a registered Git source with that URL is reported as orphaned.
-//! - An accepted risk is bound to the source URL, the `definition_hash` and
-//!   the findings hash; it does not approve, and it does not clear a revoked
-//!   marker (so a revoked server with findings can be accepted, then
-//!   approved). An approval under a new URL drops the risks accepted under
-//!   another one.
+//!   clears it. It blocks the (source, server) as long as it exists (fail
+//!   closed); a marker whose source id is no longer a configured source that
+//!   needs approval is reported as orphaned.
+//! - An accepted risk is bound to the `definition_hash` and the findings
+//!   hash; it does not approve, and it does not clear a revoked marker (so a
+//!   revoked server with findings can be accepted, then approved).
 //!
 //! The file follows the `config.toml` rules: created on the first write,
-//! written atomically under the store lock, parsed strictly. Any deviation
-//! makes it corrupt (`approvals-corrupt`, exit 3) and it is never rewritten.
-//! URLs are parsed with [`validate_url_syntax`] only (no secret rules), so
-//! a later, stricter heuristic never turns the file corrupt. [`save`] refuses to write what [`Approvals::parse`] would
-//! reject.
+//! written atomically under the store lock, parsed strictly. The schema
+//! version is checked before anything else: version 1, which still bound
+//! entries to a stored URL, is `schema-unsupported` and has no reader. Any
+//! other deviation, a `url` key included, makes it corrupt
+//! (`approvals-corrupt`, exit 3) and it is never rewritten. [`save`]
+//! refuses to write what [`Approvals::parse`] would reject.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -69,10 +69,9 @@ use serde::Serialize;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Table, value};
 
 use crate::mcp::audit::{Finding, findings_hash};
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::error::{Error, Result};
-use crate::mcp::git::validate_url_syntax;
 use crate::mcp::resolver::GateVerdict;
 use crate::mcp::spanned::{self, Corrupt, Entry, Node, NodeKind, Parse, corrupt, find};
 use crate::mcp::store::{StoreLock, StorePaths, StoreWarning, write_atomic};
@@ -103,11 +102,9 @@ impl ApprovalKey {
     }
 }
 
-/// The approved definition hashes of a (source, server), bound to a URL.
+/// The approved definition hashes of a (source, server).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Approval {
-    /// The source URL at approval time.
-    pub url: String,
     /// The approved `definition_hash` values; never empty.
     pub hashes: BTreeSet<String>,
 }
@@ -115,8 +112,6 @@ pub struct Approval {
 /// An accepted audit risk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcceptedRisk {
-    /// The source URL at acceptance time.
-    pub url: String,
     /// The `definition_hash` the acceptance is bound to.
     pub definition_hash: String,
     /// The hash of the audit findings (rule ids and matched arguments).
@@ -165,8 +160,8 @@ pub struct DroppedHash {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Approvals {
     approvals: BTreeMap<ApprovalKey, Approval>,
-    /// Revoked markers, with the source URL at revoke time.
-    revoked: BTreeMap<ApprovalKey, String>,
+    /// Revoked markers.
+    revoked: BTreeSet<ApprovalKey>,
     risks: BTreeMap<(ApprovalKey, String), AcceptedRisk>,
 }
 
@@ -179,8 +174,8 @@ pub enum OrphanKind {
     Revoked,
 }
 
-/// An entry of `approvals.toml` whose source is not a registered Git
-/// source with the recorded URL.
+/// An entry of `approvals.toml` whose source id is not a configured source
+/// that needs approval.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Orphan {
     /// The (source, server).
@@ -198,70 +193,58 @@ fn is_hash(text: &str) -> bool {
 }
 
 impl Approvals {
-    /// Whether `definition_hash` is approved for `key` under `url`.
-    pub fn is_approved(&self, key: &ApprovalKey, url: &str, definition_hash: &str) -> bool {
-        self.approvals.get(key).is_some_and(|approval| {
-            approval.url == url && approval.hashes.contains(definition_hash)
-        })
+    /// Whether `definition_hash` is approved for `key`.
+    pub fn is_approved(&self, key: &ApprovalKey, definition_hash: &str) -> bool {
+        self.approvals
+            .get(key)
+            .is_some_and(|approval| approval.hashes.contains(definition_hash))
     }
 
-    /// The approval record of `key`, whatever its URL.
+    /// The approval record of `key`.
     pub fn approval(&self, key: &ApprovalKey) -> Option<&Approval> {
         self.approvals.get(key)
     }
 
-    /// Approves `definition_hash` for `key` under `url` and clears a revoked
-    /// marker. An approval recorded under another URL is replaced, and risks
-    /// accepted under another URL are dropped, so a re-added source with a
-    /// new URL starts from scratch. Returns whether the hash was newly
-    /// approved.
-    pub fn approve(&mut self, key: &ApprovalKey, url: &str, definition_hash: &str) -> bool {
-        self.revoked.remove(key);
-        self.risks
-            .retain(|(risk_key, _), risk| risk_key != key || risk.url == url);
-        let approval = self
-            .approvals
-            .entry(key.clone())
-            .or_insert_with(|| Approval {
-                url: url.to_owned(),
-                hashes: BTreeSet::new(),
-            });
-        if approval.url != url {
-            approval.url = url.to_owned();
-            approval.hashes.clear();
-        }
-        approval.hashes.insert(definition_hash.to_owned())
+    /// Whether the file holds an approval, an accepted risk or a revoked
+    /// marker for `key`.
+    pub fn has_entry(&self, key: &ApprovalKey) -> bool {
+        self.approvals.contains_key(key)
+            || self.revoked.contains(key)
+            || self.risks.keys().any(|(risk_key, _)| risk_key == key)
     }
 
-    /// The approved hashes of `key` under `url`, sorted; empty when the
-    /// approval is recorded under another URL or not at all.
-    pub fn approved_hashes(&self, key: &ApprovalKey, url: &str) -> BTreeSet<String> {
+    /// Approves `definition_hash` for `key` and clears a revoked marker.
+    /// Returns whether the hash was newly approved.
+    pub fn approve(&mut self, key: &ApprovalKey, definition_hash: &str) -> bool {
+        self.revoked.remove(key);
+        self.approvals
+            .entry(key.clone())
+            .or_insert_with(|| Approval {
+                hashes: BTreeSet::new(),
+            })
+            .hashes
+            .insert(definition_hash.to_owned())
+    }
+
+    /// The approved hashes of `key`, sorted; empty when it has no approval.
+    pub fn approved_hashes(&self, key: &ApprovalKey) -> BTreeSet<String> {
         self.approvals
             .get(key)
-            .filter(|approval| approval.url == url)
             .map(|approval| approval.hashes.clone())
             .unwrap_or_default()
     }
 
     /// The earlier approved hashes the rollback guard checks when
-    /// `definition_hash` is approved for `key` under `url`: the other
-    /// hashes of the set, sorted. Empty when the hash is approved already
-    /// (nothing new is recorded) and when the approval starts from scratch
-    /// (no record, or one under another URL). They are checked even when
-    /// `approved` grants `approve` to every Codex tool and uses no deny
-    /// (`GuardPolicy::skips_guard`): nothing can be broader on Codex
-    /// then, but an earlier neutral `allow` can still reach Claude Code
-    /// ([`Self::rollback_drops`]).
-    pub fn guarded_hashes(
-        &self,
-        key: &ApprovalKey,
-        url: &str,
-        definition_hash: &str,
-    ) -> BTreeSet<String> {
+    /// `definition_hash` is approved for `key`: the other hashes of the
+    /// set, sorted. Empty when the hash is approved already (nothing new is
+    /// recorded) and when the approval starts from scratch (no record).
+    /// They are checked even when `approved` grants `approve` to every
+    /// Codex tool and uses no deny (`GuardPolicy::skips_guard`): nothing
+    /// can be broader on Codex then, but an earlier neutral `allow` can
+    /// still reach Claude Code ([`Self::rollback_drops`]).
+    pub fn guarded_hashes(&self, key: &ApprovalKey, definition_hash: &str) -> BTreeSet<String> {
         match self.approvals.get(key) {
-            Some(approval) if approval.url == url && !approval.hashes.contains(definition_hash) => {
-                approval.hashes.clone()
-            }
+            Some(approval) if !approval.hashes.contains(definition_hash) => approval.hashes.clone(),
             _ => BTreeSet::new(),
         }
     }
@@ -280,12 +263,11 @@ impl Approvals {
     pub fn rollback_drops(
         &self,
         key: &ApprovalKey,
-        url: &str,
         definition_hash: &str,
         approved: &GuardPolicy,
         earlier: &BTreeMap<String, GuardPolicy>,
     ) -> Vec<DroppedHash> {
-        self.guarded_hashes(key, url, definition_hash)
+        self.guarded_hashes(key, definition_hash)
             .into_iter()
             .filter_map(|hash| {
                 let reason = match earlier.get(&hash) {
@@ -306,13 +288,12 @@ impl Approvals {
     pub fn approve_guarded(
         &mut self,
         key: &ApprovalKey,
-        url: &str,
         definition_hash: &str,
         approved: &GuardPolicy,
         earlier: &BTreeMap<String, GuardPolicy>,
     ) -> (bool, Vec<DroppedHash>) {
-        let dropped = self.rollback_drops(key, url, definition_hash, approved, earlier);
-        let newly = self.approve(key, url, definition_hash);
+        let dropped = self.rollback_drops(key, definition_hash, approved, earlier);
+        let newly = self.approve(key, definition_hash);
         if let Some(approval) = self.approvals.get_mut(key) {
             for item in &dropped {
                 approval.hashes.remove(&item.definition_hash);
@@ -321,76 +302,66 @@ impl Approvals {
         (newly, dropped)
     }
 
-    /// Whether `key` carries a revoked marker, whatever its URL.
+    /// Whether `key` carries a revoked marker.
     pub fn is_revoked(&self, key: &ApprovalKey) -> bool {
-        self.revoked.contains_key(key)
+        self.revoked.contains(key)
     }
 
-    /// The servers of `source` that carry a revoked marker, whatever its URL.
+    /// The servers of `source` that carry a revoked marker.
     pub fn revoked_servers<'a>(&'a self, source: &'a str) -> impl Iterator<Item = &'a str> + 'a {
         self.revoked
-            .keys()
+            .iter()
             .filter(move |key| key.source == source)
             .map(|key| key.server.as_str())
     }
 
-    /// Every (source, server) that carries a revoked marker, whatever its
-    /// URL, in (source, server) order.
+    /// Every (source, server) that carries a revoked marker, in (source,
+    /// server) order.
     pub fn revoked_keys(&self) -> impl Iterator<Item = &ApprovalKey> {
-        self.revoked.keys()
+        self.revoked.iter()
     }
 
-    /// Revokes `key` under the source URL `url`: drops its approvals and
-    /// accepted risks and records a revoked marker. Returns whether anything
-    /// was approved before.
-    pub fn revoke(&mut self, key: &ApprovalKey, url: &str) -> bool {
+    /// Revokes `key`: drops its approvals and accepted risks and records a
+    /// revoked marker. Returns whether anything was approved before.
+    pub fn revoke(&mut self, key: &ApprovalKey) -> bool {
         self.risks.retain(|(risk_key, _), _| risk_key != key);
-        self.revoked.insert(key.clone(), url.to_owned());
+        self.revoked.insert(key.clone());
         self.approvals.remove(key).is_some()
     }
 
-    /// The accepted risk of `key` for `definition_hash` under `url`.
-    pub fn accepted_risk(
-        &self,
-        key: &ApprovalKey,
-        url: &str,
-        definition_hash: &str,
-    ) -> Option<&AcceptedRisk> {
-        self.risks
-            .get(&(key.clone(), definition_hash.to_owned()))
-            .filter(|risk| risk.url == url)
+    /// The accepted risk of `key` for `definition_hash`.
+    pub fn accepted_risk(&self, key: &ApprovalKey, definition_hash: &str) -> Option<&AcceptedRisk> {
+        self.risks.get(&(key.clone(), definition_hash.to_owned()))
     }
 
-    /// Whether an accepted risk of `key` matches `definition_hash` under
-    /// `url` and the hash of `findings`. No findings need no acceptance.
+    /// Whether an accepted risk of `key` matches `definition_hash` and the
+    /// hash of `findings`. No findings need no acceptance.
     pub fn risk_accepted(
         &self,
         key: &ApprovalKey,
-        url: &str,
         definition_hash: &str,
         findings: &[Finding],
     ) -> bool {
         findings.is_empty()
             || self
-                .accepted_risk(key, url, definition_hash)
+                .accepted_risk(key, definition_hash)
                 .is_some_and(|risk| risk.findings_hash == findings_hash(findings))
     }
 
-    /// The gate verdict on a Git-source definition: `revoked` first, then
-    /// `pending-approval` unless the hash is approved under `url`, then
-    /// `risk-not-accepted` unless the findings are accepted.
+    /// The gate verdict on a definition of a source that needs approval:
+    /// `revoked` first, then `pending-approval` unless the hash is approved,
+    /// then `risk-not-accepted` unless the findings are accepted.
     pub fn verdict(
         &self,
         key: &ApprovalKey,
-        url: &str,
         definition_hash: &str,
         findings: &[Finding],
     ) -> GateVerdict {
         if self.is_revoked(key) {
             GateVerdict::Revoked
-        } else if !self.is_approved(key, url, definition_hash) {
+        } else if !self.is_approved(key, definition_hash) {
             GateVerdict::PendingApproval
-        } else if !self.risk_accepted(key, url, definition_hash, findings) {
+        } else if !self.risk_accepted(key, definition_hash, findings) {
             GateVerdict::RiskNotAccepted
         } else {
             GateVerdict::Approved
@@ -403,27 +374,21 @@ impl Approvals {
             .insert((key.clone(), risk.definition_hash.clone()), risk);
     }
 
-    /// The approvals, accepted risks and revoked markers whose source is
-    /// not a registered Git source with the recorded URL, one per (key,
-    /// kind). `url_of` returns the current URL of a registered Git source.
-    pub fn orphaned<'a>(&self, url_of: impl Fn(&str) -> Option<&'a str>) -> Vec<Orphan> {
-        let approvals = self
-            .approvals
-            .iter()
-            .map(|(key, approval)| (key, approval.url.as_str(), OrphanKind::Approval));
+    /// The approvals, accepted risks and revoked markers whose source id is
+    /// not a configured source that needs approval, one per (key, kind).
+    /// `needs_approval` says whether a source id is one.
+    pub fn orphaned(&self, needs_approval: impl Fn(&str) -> bool) -> Vec<Orphan> {
+        let approvals = self.approvals.keys().map(|key| (key, OrphanKind::Approval));
         let risks = self
             .risks
-            .iter()
-            .map(|((key, _), risk)| (key, risk.url.as_str(), OrphanKind::Approval));
-        let revoked = self
-            .revoked
-            .iter()
-            .map(|(key, url)| (key, url.as_str(), OrphanKind::Revoked));
+            .keys()
+            .map(|(key, _)| (key, OrphanKind::Approval));
+        let revoked = self.revoked.iter().map(|key| (key, OrphanKind::Revoked));
         let orphaned: BTreeSet<Orphan> = approvals
             .chain(risks)
             .chain(revoked)
-            .filter(|(key, url, _)| url_of(&key.source) != Some(*url))
-            .map(|(key, _, kind)| Orphan {
+            .filter(|(key, _)| !needs_approval(&key.source))
+            .map(|(key, kind)| Orphan {
                 key: key.clone(),
                 kind,
             })
@@ -451,7 +416,6 @@ impl Approvals {
             let mut array = ArrayOfTables::new();
             for (key, approval) in &self.approvals {
                 let mut table = key_table(key);
-                table["url"] = value(approval.url.as_str());
                 let mut hashes = Array::new();
                 for hash in &approval.hashes {
                     hashes.push(hash.as_str());
@@ -463,10 +427,8 @@ impl Approvals {
         }
         if !self.revoked.is_empty() {
             let mut array = ArrayOfTables::new();
-            for (key, url) in &self.revoked {
-                let mut table = key_table(key);
-                table["url"] = value(url.as_str());
-                array.push(table);
+            for key in &self.revoked {
+                array.push(key_table(key));
             }
             document["revoked"] = toml_edit::Item::ArrayOfTables(array);
         }
@@ -474,7 +436,6 @@ impl Approvals {
             let mut array = ArrayOfTables::new();
             for ((key, _), risk) in &self.risks {
                 let mut table = key_table(key);
-                table["url"] = value(risk.url.as_str());
                 table["definition_hash"] = value(risk.definition_hash.as_str());
                 table["findings_hash"] = value(risk.findings_hash.as_str());
                 table["reason"] = value(risk.reason.as_str());
@@ -528,10 +489,6 @@ impl<'e> Item<'e> {
             self.string("server", is_valid_name)?,
         ))
     }
-
-    fn url(&self) -> Parse<&'e str> {
-        self.string("url", |url| validate_url_syntax(url).is_ok())
-    }
 }
 
 /// The tables of an optional array of tables.
@@ -578,9 +535,8 @@ fn parse_tables(root: &[Entry]) -> Parse<Approvals> {
     }
     let mut approvals = Approvals::default();
     for item in items(root, "approvals")? {
-        item.check_keys(&["source", "server", "url", "hashes"])?;
+        item.check_keys(&["source", "server", "hashes"])?;
         let key = item.key()?;
-        let url = item.url()?;
         let hashes_entry = item.entry("hashes")?;
         let NodeKind::Array(nodes) = &hashes_entry.value.kind else {
             return corrupt(item.field("hashes"), hashes_entry.value_offset());
@@ -595,21 +551,17 @@ fn parse_tables(root: &[Entry]) -> Parse<Approvals> {
         if hashes.is_empty() {
             return corrupt(item.field("hashes"), hashes_entry.value_offset());
         }
-        let approval = Approval {
-            url: url.to_owned(),
-            hashes,
-        };
+        let approval = Approval { hashes };
         if approvals.approvals.insert(key, approval).is_some() {
             return corrupt(item.base, item.offset);
         }
     }
     for item in items(root, "revoked")? {
-        item.check_keys(&["source", "server", "url"])?;
+        item.check_keys(&["source", "server"])?;
         let key = item.key()?;
-        let url = item.url()?.to_owned();
         // A revoked key has no approvals: `revoke` drops them and `approve`
         // clears the marker.
-        if approvals.approvals.contains_key(&key) || approvals.revoked.insert(key, url).is_some() {
+        if approvals.approvals.contains_key(&key) || !approvals.revoked.insert(key) {
             return corrupt(item.base, item.offset);
         }
     }
@@ -617,7 +569,6 @@ fn parse_tables(root: &[Entry]) -> Parse<Approvals> {
         item.check_keys(&[
             "source",
             "server",
-            "url",
             "definition_hash",
             "findings_hash",
             "reason",
@@ -625,7 +576,6 @@ fn parse_tables(root: &[Entry]) -> Parse<Approvals> {
         ])?;
         let key = item.key()?;
         let risk = AcceptedRisk {
-            url: item.url()?.to_owned(),
             definition_hash: item.string("definition_hash", is_hash)?.to_owned(),
             findings_hash: item.string("findings_hash", is_hash)?.to_owned(),
             reason: item
@@ -687,9 +637,6 @@ pub fn save(
         }
         Err(error) => return Err(error),
     }
-    if paths.is_initialized() {
-        crate::mcp::source::inherited::remember(paths, &paths.load_config()?)?;
-    }
     write_atomic(&paths.approvals, text.as_bytes())
 }
 
@@ -697,15 +644,12 @@ pub fn save(
 mod tests {
     use super::*;
 
-    const URL: &str = "git@github.com:me/mcp.git";
-
     fn hash(c: char) -> String {
         c.to_string().repeat(64)
     }
 
     fn risk(definition: char) -> AcceptedRisk {
         AcceptedRisk {
-            url: URL.to_owned(),
             definition_hash: hash(definition),
             findings_hash: hash('f'),
             reason: "pinned upstream by digest".to_owned(),
@@ -724,38 +668,31 @@ mod tests {
     fn approve_revoke_and_accept() {
         let key = ApprovalKey::new("personal", "github");
         let mut approvals = Approvals::default();
-        assert!(!approvals.is_approved(&key, URL, &hash('a')));
-        assert!(approvals.approve(&key, URL, &hash('a')));
-        assert!(approvals.approve(&key, URL, &hash('b')));
-        assert!(!approvals.approve(&key, URL, &hash('b')));
+        assert!(!approvals.is_approved(&key, &hash('a')));
+        assert!(approvals.approve(&key, &hash('a')));
+        assert!(approvals.approve(&key, &hash('b')));
+        assert!(!approvals.approve(&key, &hash('b')));
         // A rollback to an earlier approved hash stays approved.
-        assert!(approvals.is_approved(&key, URL, &hash('a')));
-        // The approval is bound to the URL.
-        assert!(!approvals.is_approved(&key, "https://other/x.git", &hash('a')));
+        assert!(approvals.is_approved(&key, &hash('a')));
+        // The approval is bound to the (source, server) alone.
+        assert!(!approvals.is_approved(&ApprovalKey::new("other", "github"), &hash('a')));
         approvals.accept_risk(&key, risk('a'));
-        assert!(approvals.accepted_risk(&key, URL, &hash('a')).is_some());
-        assert!(
-            approvals
-                .accepted_risk(&key, "https://other/x.git", &hash('a'))
-                .is_none()
-        );
-        assert!(approvals.accepted_risk(&key, URL, &hash('b')).is_none());
-        assert!(approvals.revoke(&key, URL));
+        assert!(approvals.accepted_risk(&key, &hash('a')).is_some());
+        assert!(approvals.accepted_risk(&key, &hash('b')).is_none());
+        assert!(approvals.revoke(&key));
         assert!(approvals.is_revoked(&key));
         assert!(approvals.approval(&key).is_none());
-        assert!(approvals.accepted_risk(&key, URL, &hash('a')).is_none());
-        assert!(!approvals.revoke(&key, URL));
+        assert!(approvals.accepted_risk(&key, &hash('a')).is_none());
+        assert!(!approvals.revoke(&key));
         assert_eq!(
             approvals.revoked_servers("personal").collect::<Vec<_>>(),
             ["github"]
         );
         assert_eq!(approvals.revoked_servers("other").count(), 0);
-        // A later approval clears the marker; a new URL starts from scratch.
-        approvals.approve(&key, "https://new/x.git", &hash('c'));
+        // A later approval clears the marker and starts from scratch.
+        approvals.approve(&key, &hash('c'));
         assert!(!approvals.is_revoked(&key));
-        assert_eq!(approvals.approval(&key).unwrap().hashes.len(), 1);
-        approvals.approve(&key, URL, &hash('d'));
-        assert!(!approvals.is_approved(&key, URL, &hash('c')));
+        assert_eq!(approvals.approval(&key).unwrap().hashes, [hash('c')].into());
     }
 
     #[test]
@@ -776,19 +713,19 @@ mod tests {
         // The first approval has nothing to guard.
         let earlier = BTreeMap::new();
         assert_eq!(
-            approvals.approve_guarded(&key, URL, &hash('a'), &broad, &earlier),
+            approvals.approve_guarded(&key, &hash('a'), &broad, &earlier),
             (true, Vec::new())
         );
         // A definition without a policy is free to come and go.
-        approvals.approve(&key, URL, &hash('n'));
+        approvals.approve(&key, &hash('n'));
         // Approving the narrower `b`: `a` granted `approve` to `search`.
         let earlier: BTreeMap<String, GuardPolicy> =
             [(hash('a'), broad.clone()), (hash('n'), none.clone())].into();
         assert_eq!(
-            approvals.guarded_hashes(&key, URL, &hash('b')),
+            approvals.guarded_hashes(&key, &hash('b')),
             [hash('a'), hash('n')].into()
         );
-        let (newly, dropped) = approvals.approve_guarded(&key, URL, &hash('b'), &narrow, &earlier);
+        let (newly, dropped) = approvals.approve_guarded(&key, &hash('b'), &narrow, &earlier);
         assert!(newly);
         assert_eq!(
             dropped,
@@ -797,19 +734,18 @@ mod tests {
                 reason: DropReason::BroaderApprove
             }]
         );
-        assert!(!approvals.is_approved(&key, URL, &hash('a')));
-        assert!(approvals.is_approved(&key, URL, &hash('n')));
-        assert!(approvals.is_approved(&key, URL, &hash('b')));
+        assert!(!approvals.is_approved(&key, &hash('a')));
+        assert!(approvals.is_approved(&key, &hash('n')));
+        assert!(approvals.is_approved(&key, &hash('b')));
         // Re-approving `a` later is a fresh review; the narrower `b` stays,
         // because it grants nothing beyond `a`.
         let earlier: BTreeMap<String, GuardPolicy> =
             [(hash('b'), narrow.clone()), (hash('n'), none.clone())].into();
-        let (_, dropped) = approvals.approve_guarded(&key, URL, &hash('a'), &broad, &earlier);
+        let (_, dropped) = approvals.approve_guarded(&key, &hash('a'), &broad, &earlier);
         assert!(dropped.is_empty());
         // An unresolved earlier hash is dropped (fail safe); an already
         // approved hash records nothing new and drops nothing.
-        let (newly, dropped) =
-            approvals.approve_guarded(&key, URL, &hash('c'), &none, &BTreeMap::new());
+        let (newly, dropped) = approvals.approve_guarded(&key, &hash('c'), &none, &BTreeMap::new());
         assert!(newly);
         assert_eq!(dropped.len(), 3);
         assert!(
@@ -818,30 +754,30 @@ mod tests {
                 .all(|item| item.reason == DropReason::Unresolved)
         );
         assert_eq!(approvals.approval(&key).unwrap().hashes, [hash('c')].into());
-        assert!(approvals.guarded_hashes(&key, URL, &hash('c')).is_empty());
+        assert!(approvals.guarded_hashes(&key, &hash('c')).is_empty());
         // A policy that approves every Codex tool still drops an unresolved
         // earlier hash: it could carry a Claude Code `allow` (fail closed).
         let all = policy(Some(Approve), &[("web", Approve)]);
         assert_eq!(
-            approvals.rollback_drops(&key, URL, &hash('d'), &all, &BTreeMap::new()),
+            approvals.rollback_drops(&key, &hash('d'), &all, &BTreeMap::new()),
             [DroppedHash {
                 definition_hash: hash('c'),
                 reason: DropReason::Unresolved
             }]
         );
-        // Another URL starts from scratch.
+        // Another source id starts from scratch.
         assert!(
             approvals
-                .guarded_hashes(&key, "https://h/x.git", &hash('d'))
+                .guarded_hashes(&ApprovalKey::new("other", "github"), &hash('d'))
                 .is_empty()
         );
         // Changes between the other modes stay free.
         let mut approvals = Approvals::default();
-        approvals.approve(&key, URL, &hash('p'));
+        approvals.approve(&key, &hash('p'));
         let earlier: BTreeMap<String, GuardPolicy> =
             [(hash('p'), policy(Some(Prompt), &[("web", Auto)]))].into();
         let (_, dropped) =
-            approvals.approve_guarded(&key, URL, &hash('q'), &policy(Some(Auto), &[]), &earlier);
+            approvals.approve_guarded(&key, &hash('q'), &policy(Some(Auto), &[]), &earlier);
         assert!(dropped.is_empty());
         assert_eq!(approvals.approval(&key).unwrap().hashes.len(), 2);
         assert_eq!(
@@ -875,11 +811,11 @@ mod tests {
         };
         let key = ApprovalKey::new("personal", "web");
         let mut approvals = Approvals::default();
-        approvals.approve(&key, URL, &hash('a'));
-        assert_eq!(approvals.approved_hashes(&key, URL), [hash('a')].into());
+        approvals.approve(&key, &hash('a'));
+        assert_eq!(approvals.approved_hashes(&key), [hash('a')].into());
         assert!(
             approvals
-                .approved_hashes(&key, "https://h/x.git")
+                .approved_hashes(&ApprovalKey::new("other", "web"))
                 .is_empty()
         );
         // `approve` for every tool and no deny: a resolved earlier hash
@@ -887,11 +823,11 @@ mod tests {
         // dropped (fail closed).
         let all = GuardPolicy::of(&definition("default_tools_approval_mode = \"approve\"\n"));
         assert_eq!(
-            approvals.guarded_hashes(&key, URL, &hash('b')),
+            approvals.guarded_hashes(&key, &hash('b')),
             [hash('a')].into()
         );
         assert_eq!(
-            approvals.rollback_drops(&key, URL, &hash('b'), &all, &BTreeMap::new()),
+            approvals.rollback_drops(&key, &hash('b'), &all, &BTreeMap::new()),
             [DroppedHash {
                 definition_hash: hash('a'),
                 reason: DropReason::Unresolved
@@ -900,7 +836,7 @@ mod tests {
         let earlier: BTreeMap<String, GuardPolicy> = [(hash('a'), GuardPolicy::default())].into();
         assert!(
             approvals
-                .rollback_drops(&key, URL, &hash('b'), &all, &earlier)
+                .rollback_drops(&key, &hash('b'), &all, &earlier)
                 .is_empty()
         );
         // A deny bypasses the shortcut: the unresolved earlier hash is
@@ -910,7 +846,7 @@ mod tests {
             "default_tools_approval_mode = \"approve\"\ndisabled_tools = [\"x\"]\n",
         ));
         assert_eq!(
-            approvals.rollback_drops(&key, URL, &hash('b'), &denies, &BTreeMap::new()),
+            approvals.rollback_drops(&key, &hash('b'), &denies, &BTreeMap::new()),
             [DroppedHash {
                 definition_hash: hash('a'),
                 reason: DropReason::Unresolved
@@ -918,7 +854,7 @@ mod tests {
         );
         let earlier: BTreeMap<String, GuardPolicy> = [(hash('a'), all)].into();
         assert_eq!(
-            approvals.rollback_drops(&key, URL, &hash('b'), &denies, &earlier),
+            approvals.rollback_drops(&key, &hash('b'), &denies, &earlier),
             [DroppedHash {
                 definition_hash: hash('a'),
                 reason: DropReason::BroaderApprove
@@ -927,7 +863,7 @@ mod tests {
         let enabled = GuardPolicy::of(&definition("enabled_tools = [\"a\"]\n"));
         let earlier: BTreeMap<String, GuardPolicy> = [(hash('a'), GuardPolicy::default())].into();
         assert_eq!(
-            approvals.rollback_drops(&key, URL, &hash('b'), &enabled, &earlier),
+            approvals.rollback_drops(&key, &hash('b'), &enabled, &earlier),
             [DroppedHash {
                 definition_hash: hash('a'),
                 reason: DropReason::LostDeny
@@ -959,11 +895,11 @@ mod tests {
         ));
         let key = ApprovalKey::new("personal", "web");
         let mut approvals = Approvals::default();
-        approvals.approve(&key, URL, &hash('a'));
-        approvals.approve(&key, URL, &hash('c'));
+        approvals.approve(&key, &hash('a'));
+        approvals.approve(&key, &hash('c'));
         let earlier: BTreeMap<String, GuardPolicy> =
             [(hash('a'), allows), (hash('c'), codex_only)].into();
-        let (newly, dropped) = approvals.approve_guarded(&key, URL, &hash('b'), &all, &earlier);
+        let (newly, dropped) = approvals.approve_guarded(&key, &hash('b'), &all, &earlier);
         assert!(newly);
         // The Codex-only allow is no broader than `approve` for every tool.
         assert_eq!(
@@ -973,8 +909,8 @@ mod tests {
                 reason: DropReason::BroaderApprove
             }]
         );
-        assert!(!approvals.is_approved(&key, URL, &hash('a')));
-        assert!(approvals.is_approved(&key, URL, &hash('c')));
+        assert!(!approvals.is_approved(&key, &hash('a')));
+        assert!(approvals.is_approved(&key, &hash('c')));
     }
 
     #[test]
@@ -985,10 +921,10 @@ mod tests {
         let other = audit_command("uvx", &["other".to_owned()]);
         let mut approvals = Approvals::default();
         let verdict = |approvals: &Approvals, findings: &[Finding]| {
-            approvals.verdict(&key, URL, &hash('a'), findings)
+            approvals.verdict(&key, &hash('a'), findings)
         };
         assert_eq!(verdict(&approvals, &[]), GateVerdict::PendingApproval);
-        approvals.approve(&key, URL, &hash('a'));
+        approvals.approve(&key, &hash('a'));
         assert_eq!(verdict(&approvals, &[]), GateVerdict::Approved);
         assert_eq!(verdict(&approvals, &findings), GateVerdict::RiskNotAccepted);
         approvals.accept_risk(
@@ -1001,12 +937,12 @@ mod tests {
         assert_eq!(verdict(&approvals, &findings), GateVerdict::Approved);
         // Changed findings invalidate the acceptance.
         assert_eq!(verdict(&approvals, &other), GateVerdict::RiskNotAccepted);
-        assert!(!approvals.risk_accepted(&key, "https://h/x.git", &hash('a'), &findings));
-        approvals.revoke(&key, URL);
+        assert!(!approvals.risk_accepted(&key, &hash('b'), &findings));
+        approvals.revoke(&key);
         assert_eq!(verdict(&approvals, &[]), GateVerdict::Revoked);
-        // The marker blocks whatever the current URL (fail closed).
+        // The marker blocks every hash (fail closed).
         assert_eq!(
-            approvals.verdict(&key, "https://new/x.git", &hash('a'), &[]),
+            approvals.verdict(&key, &hash('b'), &[]),
             GateVerdict::Revoked
         );
         // A risk accepted after the revoke keeps the marker until approval.
@@ -1020,71 +956,91 @@ mod tests {
         assert!(approvals.is_revoked(&key));
         let parsed = Approvals::parse(&approvals.render(), Path::new("x")).unwrap();
         assert_eq!(parsed, approvals);
-        approvals.approve(&key, URL, &hash('a'));
+        approvals.approve(&key, &hash('a'));
         assert_eq!(verdict(&approvals, &findings), GateVerdict::Approved);
     }
 
     #[test]
-    fn round_trips_and_reports_orphans() {
+    fn round_trips_and_reports_orphans_by_id() {
         let mut approvals = Approvals::default();
         let github = ApprovalKey::new("personal", "github");
         let linear = ApprovalKey::new("team", "linear");
         let gone = ApprovalKey::new("gone", "x");
-        approvals.approve(&github, URL, &hash('a'));
-        approvals.approve(&github, URL, &hash('b'));
-        approvals.approve(&linear, "https://h/team/defs.git", &hash('c'));
+        approvals.approve(&github, &hash('a'));
+        approvals.approve(&github, &hash('b'));
+        approvals.approve(&linear, &hash('c'));
         approvals.accept_risk(&gone, risk('e'));
         let slack = ApprovalKey::new("personal", "slack");
-        approvals.revoke(&slack, URL);
-        let old = ApprovalKey::new("team", "old");
-        approvals.revoke(&old, "https://h/team/defs.git");
+        approvals.revoke(&slack);
+        let old = ApprovalKey::new("removed", "old");
+        approvals.revoke(&old);
         let text = approvals.render();
-        assert!(text.contains("[[revoked]]\nsource = \"personal\"\nserver = \"slack\"\nurl = "));
+        assert!(text.starts_with("schema_version = 2\n"), "{text}");
+        assert!(text.contains("[[revoked]]\nsource = \"personal\"\nserver = \"slack\"\n"));
+        // The file stores no URL.
+        assert!(!text.contains("url"), "{text}");
         let parsed = Approvals::parse(&text, Path::new("x")).unwrap();
         assert_eq!(parsed, approvals);
         assert_eq!(parsed.render(), text);
-        let orphaned = parsed.orphaned(|source| match source {
-            "personal" => Some(URL),
-            "team" => Some("https://h/team/other.git"),
-            _ => None,
-        });
         let orphan = |key: &ApprovalKey, kind| Orphan {
             key: key.clone(),
             kind,
         };
-        // The marker of `personal` matches its URL; the one of `team` does
-        // not and is reported, as a revoked marker.
+        // An entry is orphaned exactly when its source id is not a
+        // configured source that needs approval.
+        let orphaned = parsed.orphaned(|source| matches!(source, "personal" | "team"));
         assert_eq!(
             orphaned,
             [
                 orphan(&gone, OrphanKind::Approval),
-                orphan(&linear, OrphanKind::Approval),
                 orphan(&old, OrphanKind::Revoked),
             ]
         );
-        // A removed source orphans its marker too.
-        let orphaned =
-            parsed.orphaned(|source| (source == "team").then_some("https://h/team/defs.git"));
+        // A removed source orphans its approvals and its marker too.
+        let orphaned = parsed.orphaned(|source| source == "team");
         assert!(orphaned.contains(&orphan(&slack, OrphanKind::Revoked)));
-        assert!(!orphaned.contains(&orphan(&old, OrphanKind::Revoked)));
-        assert_eq!(Approvals::default().render(), "schema_version = 1\n");
+        assert!(orphaned.contains(&orphan(&github, OrphanKind::Approval)));
+        assert!(!orphaned.contains(&orphan(&linear, OrphanKind::Approval)));
+        assert_eq!(Approvals::default().render(), "schema_version = 2\n");
+    }
+
+    #[test]
+    fn has_entry_covers_approvals_risks_and_revoked_markers() {
+        let mut approvals = Approvals::default();
+        let approved = ApprovalKey::new("p", "approved");
+        let accepted = ApprovalKey::new("p", "accepted");
+        let revoked = ApprovalKey::new("p", "revoked");
+        approvals.approve(&approved, &hash('a'));
+        approvals.accept_risk(&accepted, risk('a'));
+        approvals.revoke(&revoked);
+        for key in [&approved, &accepted, &revoked] {
+            assert!(approvals.has_entry(key), "{key:?}");
+        }
+        assert!(!approvals.has_entry(&ApprovalKey::new("p", "other")));
+        assert!(!approvals.has_entry(&ApprovalKey::new("q", "approved")));
     }
 
     #[test]
     fn strict_parse() {
-        let v = "schema_version = 1\n";
+        let v = "schema_version = 2\n";
         let a = hash('a');
-        let approval = format!(
-            "[[approvals]]\nsource = \"p\"\nserver = \"g\"\nurl = \"{URL}\"\nhashes = [\"{a}\"]\n"
-        );
+        let approval =
+            format!("[[approvals]]\nsource = \"p\"\nserver = \"g\"\nhashes = [\"{a}\"]\n");
         assert!(Approvals::parse(&format!("{v}{approval}"), Path::new("x")).is_ok());
         let risk = format!(
-            "[[accepted_risks]]\nsource = \"p\"\nserver = \"g\"\nurl = \"{URL}\"\n\
+            "[[accepted_risks]]\nsource = \"p\"\nserver = \"g\"\n\
              definition_hash = \"{a}\"\nfindings_hash = \"{a}\"\nreason = \"r\"\naccepted_at = 1\n"
         );
         assert!(Approvals::parse(&format!("{v}{risk}"), Path::new("x")).is_ok());
-        let revoked = format!("[[revoked]]\nsource = \"p\"\nserver = \"g\"\nurl = \"{URL}\"\n");
+        let revoked = "[[revoked]]\nsource = \"p\"\nserver = \"g\"\n".to_owned();
         assert!(Approvals::parse(&format!("{v}{revoked}"), Path::new("x")).is_ok());
+        let with_url = |table: &str| {
+            table.replacen(
+                "server = \"g\"\n",
+                "server = \"g\"\nurl = \"/srv/team\"\n",
+                1,
+            )
+        };
         let cases = [
             (format!("{v}x = 1\n"), ""),
             ("approvals = []\n".to_owned(), "schema_version"),
@@ -1093,16 +1049,16 @@ mod tests {
             (format!("{v}approvals = 1\n"), "approvals"),
             (format!("{v}revoked = [1]\n"), "revoked[0]"),
             (
-                format!("{v}{}", approval.replace("url", "uri")),
+                format!("{v}{}", approval.replace("hashes", "hashez")),
                 "approvals[0]",
             ),
+            // A version-2 file never carries a URL.
+            (format!("{v}{}", with_url(&approval)), "approvals[0]"),
+            (format!("{v}{}", with_url(&revoked)), "revoked[0]"),
+            (format!("{v}{}", with_url(&risk)), "accepted_risks[0]"),
             (
                 format!("{v}{}", approval.replace("\"p\"", "\"P\"")),
                 "approvals[0].source",
-            ),
-            (
-                format!("{v}{}", approval.replace(URL, "https://u:p@h/x")),
-                "approvals[0].url",
             ),
             (
                 format!("{v}{}", approval.replace(&a, "abc")),
@@ -1132,12 +1088,8 @@ mod tests {
             (format!("{v}{revoked}{revoked}"), "revoked[1]"),
             (format!("{v}{revoked}x = 1\n"), "revoked[0]"),
             (
-                format!("{v}[[revoked]]\nsource = \"p\"\nserver = \"g\"\n"),
-                "revoked[0].url",
-            ),
-            (
-                format!("{v}{}", revoked.replace(URL, "ext::sh")),
-                "revoked[0].url",
+                format!("{v}[[revoked]]\nsource = \"p\"\n"),
+                "revoked[0].server",
             ),
             (
                 format!("{v}{}", revoked.replace("\"g\"", "\"Bad Name\"")),
@@ -1172,51 +1124,20 @@ mod tests {
         ];
         // A risk accepted after a revoke keeps the marker.
         assert!(Approvals::parse(&format!("{v}{revoked}{risk}"), Path::new("x")).is_ok());
-        // Stored URLs get the syntax check only: a URL with a secret-like
-        // segment still parses.
-        let secretish = "https://h/ghp_abcdefghijklmnopqrstuvwxyz0123456789/defs.git";
-        assert!(
-            Approvals::parse(
-                &format!("{v}{}", approval.replace(URL, secretish)),
-                Path::new("x")
-            )
-            .is_ok()
-        );
         for (text, field) in cases {
             assert_eq!(field_of(&text), field, "{text}");
         }
+        // The version is checked before any entry: a version-1 file, which
+        // bound entries to a URL, is unsupported, not corrupt.
+        let version_1 = format!("schema_version = 1\n{}", with_url(&approval));
+        assert!(matches!(
+            Approvals::parse(&version_1, Path::new("x")),
+            Err(Error::SchemaUnsupported { found: 1, .. })
+        ));
         assert!(matches!(
             Approvals::parse("schema_version = 3\n", Path::new("x")),
             Err(Error::SchemaUnsupported { found: 3, .. })
         ));
-    }
-
-    #[test]
-    fn approving_under_a_new_url_drops_risks_of_the_old_one() {
-        let key = ApprovalKey::new("personal", "fetch");
-        let mut approvals = Approvals::default();
-        approvals.approve(&key, URL, &hash('a'));
-        approvals.accept_risk(&key, risk('a'));
-        approvals.accept_risk(&key, risk('b'));
-        let other = ApprovalKey::new("personal", "other");
-        approvals.accept_risk(&other, risk('a'));
-        // The same URL keeps them.
-        approvals.approve(&key, URL, &hash('b'));
-        assert!(approvals.accepted_risk(&key, URL, &hash('a')).is_some());
-        // A new URL drops them, so nothing is left to orphan.
-        let new = "https://h/new/defs.git";
-        approvals.approve(&key, new, &hash('a'));
-        assert!(approvals.accepted_risk(&key, URL, &hash('a')).is_none());
-        assert!(approvals.accepted_risk(&key, URL, &hash('b')).is_none());
-        assert!(approvals.accepted_risk(&other, URL, &hash('a')).is_some());
-        let orphaned = approvals.orphaned(|_| Some(new));
-        assert_eq!(
-            orphaned,
-            [Orphan {
-                key: other,
-                kind: OrphanKind::Approval
-            }]
-        );
     }
 
     #[test]
@@ -1225,7 +1146,7 @@ mod tests {
         let paths = StorePaths::new(temp.path().to_path_buf());
         let lock = StoreLock::acquire(&paths).unwrap();
         let mut approvals = Approvals::default();
-        approvals.approve(&ApprovalKey::new("p", "g"), URL, &hash('1'));
+        approvals.approve(&ApprovalKey::new("p", "g"), &hash('1'));
         save(&paths, &lock, &approvals).unwrap();
         let before = std::fs::read(&paths.approvals).unwrap();
         for bad in [
@@ -1233,16 +1154,13 @@ mod tests {
             ApprovalKey::new("Bad Source", "g"),
         ] {
             let mut broken = approvals.clone();
-            broken.revoke(&bad, URL);
+            broken.revoke(&bad);
             assert!(matches!(
                 save(&paths, &lock, &broken),
                 Err(Error::ApprovalsCorrupt { .. })
             ));
             assert_eq!(std::fs::read(&paths.approvals).unwrap(), before);
         }
-        let mut broken = approvals.clone();
-        broken.approve(&ApprovalKey::new("p", "h"), "ext::sh", &hash('2'));
-        assert!(save(&paths, &lock, &broken).is_err());
         let mut broken = approvals.clone();
         broken.accept_risk(
             &ApprovalKey::new("p", "g"),
@@ -1262,9 +1180,12 @@ mod tests {
         assert_eq!(load(&paths).unwrap(), Approvals::default());
         let lock = StoreLock::acquire(&paths).unwrap();
         let mut approvals = Approvals::default();
-        approvals.approve(&ApprovalKey::new("p", "g"), URL, &hash('1'));
+        approvals.approve(&ApprovalKey::new("p", "g"), &hash('1'));
         save(&paths, &lock, &approvals).unwrap();
         assert_eq!(load(&paths).unwrap(), approvals);
+        let written = std::fs::read_to_string(&paths.approvals).unwrap();
+        assert!(written.starts_with("schema_version = 2\n"), "{written}");
+        assert!(!written.contains("url"), "{written}");
         std::fs::write(&paths.approvals, b"\xff").unwrap();
         assert!(matches!(load(&paths), Err(Error::ApprovalsCorrupt { .. })));
         std::fs::remove_file(&paths.approvals).unwrap();

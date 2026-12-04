@@ -272,15 +272,18 @@ fn a_revoked_server_is_removed_after_its_source_is_removed() {
 }
 
 #[test]
-fn revoked_markers_are_bound_to_the_url_for_the_orphan_report() {
+fn revoked_markers_are_bound_to_the_source_id_without_a_stored_url() {
     let (env, team) = setup();
     select_codex(&env, "github");
     let (code, value, _) = env.json(&["revoke", "github", "--source", &team.id]);
     assert_eq!(code, 0, "{value}");
+    // The URL stays display information of the current registration.
+    assert_eq!(value["data"]["url"], team.url.as_str(), "{value}");
     let approvals = fs::read_to_string(store(&env).join("approvals.toml")).unwrap();
-    assert!(!team.url.is_empty());
+    assert!(approvals.starts_with("schema_version = 2\n"), "{approvals}");
+    assert!(!approvals.contains("url"), "{approvals}");
     assert!(
-        approvals.contains(&format!("url = \"{}\"", team.url)),
+        approvals.contains(&format!("source = \"{}\"", team.id)),
         "{approvals}"
     );
     let (_, value, _) = env.json(&["doctor"]);

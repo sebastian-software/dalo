@@ -52,6 +52,10 @@ fn commit(repo: &Path) {
     );
 }
 fn setup() -> tempfile::TempDir {
+    setup_at("repo")
+}
+/// A home whose Dalo team repository lives at `<home>/<repo>`.
+fn setup_at(repo: &str) -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     fs::create_dir(home.path().join("bin")).unwrap();
     let fake = home.path().join("bin/codex");
@@ -62,7 +66,7 @@ fn setup() -> tempfile::TempDir {
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    let repo = home.path().join("repo");
+    let repo = home.path().join(repo);
     fs::create_dir_all(repo.join("team/servers")).unwrap();
     fs::write(
         repo.join("team/servers/demo.toml"),
@@ -479,9 +483,122 @@ fn lost_inherited_identity_can_only_be_revoked() {
         ],
     );
     cli(root).args(["mcp", "revoke", "demo"]).assert().success();
-    ok(root, &["mcp", "revoke", "demo", "--source", &id]);
-    let approvals = fs::read_to_string(root.join(".dalo/mcp/approvals.toml")).unwrap();
+    let approvals_file = root.join(".dalo/mcp/approvals.toml");
+    let approvals = fs::read_to_string(&approvals_file).unwrap();
+    // A source id that is not configured is revoked only when
+    // `approvals.toml` already holds an entry for it, so a mistyped id never
+    // records a permanent marker.
+    let unknown = "dalo-000000000000000000000000000";
+    for (server, source) in [("demo", unknown), ("other", id.as_str())] {
+        let output = cli(root)
+            .args(["mcp", "revoke", server, "--source", source, "--json"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["error"]["code"], "source-not-found", "{value:#}");
+        assert_eq!(fs::read_to_string(&approvals_file).unwrap(), approvals);
+    }
+    let output = ok(root, &["mcp", "revoke", "demo", "--source", &id, "--json"]);
+    let value: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(value["data"]["source"], id);
+    // The URL is display information of the current registration only.
+    assert!(value["data"]["url"].is_null(), "{value:#}");
+    let approvals = fs::read_to_string(&approvals_file).unwrap();
     assert!(approvals.contains(&id), "{approvals}");
+    assert!(!approvals.contains("url"), "{approvals}");
+}
+
+/// Approves, syncs and revokes the team source of a repository at
+/// `<home>/<repo>`; the source id binds the location, so no URL syntax
+/// stands in the way.
+fn approve_sync_and_revoke_at(repo: &str) {
+    let home = setup_at(repo);
+    let root = home.path();
+    let id = inherited(root);
+    let url = source(root, &id)["url"].as_str().unwrap().to_owned();
+    assert!(url.contains(repo), "{url}");
+    ok(root, &["mcp", "select", "demo", "--source", &id]);
+    let preview = ok(
+        root,
+        &[
+            "mcp",
+            "approve",
+            "demo",
+            "--source",
+            &id,
+            "--dry-run",
+            "--json",
+        ],
+    );
+    let value: serde_json::Value = serde_json::from_slice(&preview.get_output().stdout).unwrap();
+    assert_eq!(value["data"]["url"], url.as_str(), "{value:#}");
+    let expected = hash(&value).expect("approval hash");
+    ok(
+        root,
+        &[
+            "mcp", "approve", "demo", "--source", &id, "--expect", &expected,
+        ],
+    );
+    let approvals = fs::read_to_string(root.join(".dalo/mcp/approvals.toml")).unwrap();
+    assert!(approvals.starts_with("schema_version = 2\n"), "{approvals}");
+    assert!(approvals.contains(&id), "{approvals}");
+    assert!(!approvals.contains("url"), "{approvals}");
+    fs::create_dir_all(root.join(".codex")).unwrap();
+    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    let client = root.join(".codex/config.toml");
+    assert!(
+        fs::read_to_string(&client)
+            .unwrap()
+            .contains("[mcp_servers.demo]")
+    );
+    let revoked = ok(root, &["mcp", "revoke", "demo", "--source", &id, "--json"]);
+    let value: serde_json::Value = serde_json::from_slice(&revoked.get_output().stdout).unwrap();
+    assert_eq!(value["data"]["had_approval"], true, "{value:#}");
+    assert_eq!(value["data"]["url"], url.as_str(), "{value:#}");
+    ok(root, &["mcp", "sync", "--harness", "codex"]);
+    assert!(!fs::read_to_string(&client).unwrap().contains("demo"));
+}
+
+#[test]
+fn a_team_source_at_a_path_with_a_space_is_approved_synced_and_revoked() {
+    approve_sync_and_revoke_at("team repo");
+}
+
+#[test]
+fn a_team_source_at_a_path_with_an_at_sign_is_approved_synced_and_revoked() {
+    approve_sync_and_revoke_at("team@repo");
+}
+
+#[test]
+fn a_team_source_without_a_url_is_refused_as_unavailable() {
+    let home = setup();
+    let root = home.path();
+    let config_file = root.join(".dalo/config.toml");
+    let config = fs::read_to_string(&config_file).unwrap();
+    let without_url: String = config
+        .lines()
+        .filter(|line| !line.starts_with("url = "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_ne!(without_url, config, "{config}");
+    fs::write(&config_file, &without_url).unwrap();
+    let output = cli(root)
+        .args(["mcp", "source", "list", "--json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    // The code for an unavailable inherited source.
+    assert_eq!(value["error"]["code"], "git-failed", "{value:#}");
+    assert!(
+        value["error"]["hint"]
+            .as_str()
+            .unwrap()
+            .contains("team source has no URL"),
+        "{value:#}"
+    );
+    assert!(!root.join(".dalo/mcp/approvals.toml").exists());
 }
 
 #[test]

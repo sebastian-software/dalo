@@ -83,14 +83,16 @@ impl Loaded {
         self.snapshots
             .iter()
             .filter(|snapshot| source.is_none_or(|id| snapshot.id == id))
-            .filter(|snapshot| self.approval_url(&snapshot.id).is_some())
+            .filter(|snapshot| self.needs_approval(&snapshot.id))
             .flat_map(offered_names)
             .collect()
     }
 
-    /// The approval URL of a registered Git-backed source.
-    fn approval_url(&self, id: &str) -> Option<&str> {
-        self.config.source(id).and_then(SourceEntry::approval_url)
+    /// Whether `id` is a configured source whose definitions need approval.
+    fn needs_approval(&self, id: &str) -> bool {
+        self.config
+            .source(id)
+            .is_some_and(SourceEntry::needs_approval)
     }
 
     fn snapshot(&self, id: &str) -> Option<&SourceSnapshot> {
@@ -101,7 +103,10 @@ impl Loaded {
 /// The (source, server) an approval command acts on, and its file.
 struct Target<'a> {
     key: ApprovalKey,
-    url: String,
+    /// The URL of the configured source, shown next to its id; `None` when
+    /// the source is no longer configured. Display only: the source id is
+    /// the approval binding.
+    url: Option<String>,
     file: Option<&'a FileEntry>,
 }
 
@@ -143,7 +148,7 @@ fn git_ids(config: &Config) -> impl Iterator<Item = &str> {
     config
         .sources
         .iter()
-        .filter(|source| source.approval_url().is_some())
+        .filter(|source| source.needs_approval())
         .map(|source| source.id.as_str())
 }
 
@@ -176,7 +181,10 @@ fn not_offered(
 /// Finds the target: with `source`, that source's file for `server`;
 /// otherwise the highest-priority available file for `server`, which must
 /// come from a Git source. `require_file` refuses a (source, server) that
-/// the source does not offer.
+/// the source does not offer. Without `require_file` (`revoke`), a source
+/// id that is no longer configured is accepted only when `approvals.toml`
+/// already holds an entry for that (source, server), so a mistyped id never
+/// records a permanent marker.
 fn find_target<'a>(
     loaded: &'a Loaded,
     server: &str,
@@ -223,13 +231,11 @@ fn find_target<'a>(
     let (id, file) = match source {
         Some(id) => {
             if id != LOCAL_SOURCE_ID && loaded.config.source(id).is_none() {
-                if !require_file
-                    && let Some(url) =
-                        crate::mcp::source::inherited::remembered_url(&loaded.paths, id)?
-                {
+                let key = ApprovalKey::new(id, server);
+                if !require_file && loaded.inputs.approvals.has_entry(&key) {
                     return Ok(Target {
-                        key: ApprovalKey::new(id, server),
-                        url,
+                        key,
+                        url: None,
                         file: None,
                     });
                 }
@@ -277,13 +283,13 @@ fn find_target<'a>(
             (snapshot.id.as_str(), Some(file))
         }
     };
-    let Some(url) = loaded.approval_url(id) else {
+    if !loaded.needs_approval(id) {
         return Err(not_needed(
             server,
             what,
             "its definition comes from a directory source",
         ));
-    };
+    }
     if require_file && file.is_none() {
         return Err(not_offered(
             loaded,
@@ -295,7 +301,11 @@ fn find_target<'a>(
     }
     Ok(Target {
         key: ApprovalKey::new(id, server),
-        url: url.to_owned(),
+        url: loaded
+            .config
+            .source(id)
+            .and_then(SourceEntry::url)
+            .map(str::to_owned),
         file,
     })
 }
@@ -410,8 +420,7 @@ fn blocked_reason(target: &Target<'_>, approvals: &Approvals) -> Option<&'static
     let Some(hash) = target.definition_hash() else {
         return Some("invalid-definition");
     };
-    (!approvals.risk_accepted(&target.key, &target.url, &hash, target.findings()))
-        .then_some("risk-not-accepted")
+    (!approvals.risk_accepted(&target.key, &hash, target.findings())).then_some("risk-not-accepted")
 }
 
 /// The policy the rollback guard compares: the valid parts of the
@@ -430,10 +439,9 @@ fn earlier_policies(
     env: &Environment,
     approvals: &Approvals,
     key: &ApprovalKey,
-    url: &str,
     hash: &str,
 ) -> BTreeMap<String, GuardPolicy> {
-    let wanted: BTreeSet<String> = approvals.guarded_hashes(key, url, hash);
+    let wanted: BTreeSet<String> = approvals.guarded_hashes(key, hash);
     history::approved_policies(paths, env, &key.source, &key.server, &wanted)
 }
 
@@ -443,15 +451,14 @@ fn earlier_policies(
 fn new_allows(
     approvals: &Approvals,
     key: &ApprovalKey,
-    url: &str,
     hash: &str,
     approved: &GuardPolicy,
     earlier: &BTreeMap<String, GuardPolicy>,
 ) -> Vec<String> {
-    if approvals.is_approved(key, url, hash) {
+    if approvals.is_approved(key, hash) {
         return Vec::new();
     }
-    let vouching = approvals.approved_hashes(key, url);
+    let vouching = approvals.approved_hashes(key);
     approved.new_allows(
         earlier
             .iter()
@@ -467,14 +474,13 @@ fn preview_drops(
     env: &Environment,
     approvals: &Approvals,
     key: &ApprovalKey,
-    url: &str,
     hash: &str,
     approved: &GuardPolicy,
 ) -> (Vec<DroppedHash>, Vec<String>) {
-    let earlier = earlier_policies(paths, env, approvals, key, url, hash);
+    let earlier = earlier_policies(paths, env, approvals, key, hash);
     (
-        approvals.rollback_drops(key, url, hash, approved, &earlier),
-        new_allows(approvals, key, url, hash, approved, &earlier),
+        approvals.rollback_drops(key, hash, approved, &earlier),
+        new_allows(approvals, key, hash, approved, &earlier),
     )
 }
 
@@ -536,12 +542,9 @@ pub(super) fn approve(
     if blocked.is_none() {
         check_expect(server, expect, hash.as_deref())?;
     }
-    let mut newly = !hash.as_deref().is_some_and(|hash| {
-        loaded
-            .inputs
-            .approvals
-            .is_approved(&target.key, &target.url, hash)
-    });
+    let mut newly = !hash
+        .as_deref()
+        .is_some_and(|hash| loaded.inputs.approvals.is_approved(&target.key, hash));
     let mut dropped = Vec::new();
     let mut allows = Vec::new();
     if let (None, true, Some(hash)) = (blocked, dry_run, hash.as_deref()) {
@@ -550,7 +553,6 @@ pub(super) fn approve(
             env,
             &loaded.inputs.approvals,
             &target.key,
-            &target.url,
             hash,
             &definition_policy(target.definition()),
         );
@@ -561,9 +563,7 @@ pub(super) fn approve(
         let current = find_target(&locked, server, source, "approval", true)?;
         let current_hash = current.definition_hash();
         check_expect(server, expect, current_hash.as_deref())?;
-        if current.key != target.key
-            || current.url != target.url
-            || blocked_reason(&current, &locked.inputs.approvals).is_some()
+        if current.key != target.key || blocked_reason(&current, &locked.inputs.approvals).is_some()
         {
             return Err(Error::ApprovalChanged {
                 server: server.to_owned(),
@@ -572,17 +572,9 @@ pub(super) fn approve(
         let mut approvals = locked.inputs.approvals.clone();
         let hash = current_hash.unwrap_or_default();
         let approved = definition_policy(current.definition());
-        let earlier = earlier_policies(paths, env, &approvals, &current.key, &current.url, &hash);
-        allows = new_allows(
-            &approvals,
-            &current.key,
-            &current.url,
-            &hash,
-            &approved,
-            &earlier,
-        );
-        (newly, dropped) =
-            approvals.approve_guarded(&current.key, &current.url, &hash, &approved, &earlier);
+        let earlier = earlier_policies(paths, env, &approvals, &current.key, &hash);
+        allows = new_allows(&approvals, &current.key, &hash, &approved, &earlier);
+        (newly, dropped) = approvals.approve_guarded(&current.key, &hash, &approved, &earlier);
         // Also when only a revoked marker was cleared.
         if approvals != locked.inputs.approvals {
             save(paths, ui, &lock, &approvals)?;
@@ -685,7 +677,6 @@ pub(super) fn accept_risk(
         let locked = Loaded::read(paths)?;
         let current = find_target(&locked, server, None, "risk acceptance", true)?;
         if current.key != target.key
-            || current.url != target.url
             || current.definition_hash().as_deref() != Some(hash.as_str())
             || current.findings() != target.findings()
         {
@@ -697,7 +688,6 @@ pub(super) fn accept_risk(
         approvals.accept_risk(
             &current.key,
             AcceptedRisk {
-                url: current.url.clone(),
                 definition_hash: hash.clone(),
                 findings_hash: findings_hash(current.findings()),
                 reason: reason.to_owned(),
@@ -706,7 +696,7 @@ pub(super) fn accept_risk(
         );
         save(paths, ui, &lock, &approvals)?;
     }
-    let verdict = approvals.verdict(&target.key, &target.url, &hash, target.findings());
+    let verdict = approvals.verdict(&target.key, &hash, target.findings());
     let mut data = target_json(&target);
     data["approved"] = json!(!dry_run && verdict == GateVerdict::Approved);
     data["dry_run"] = json!(dry_run);
@@ -746,13 +736,13 @@ pub(super) fn revoke(
         let lock = lock(paths, ui)?;
         let locked = Loaded::read(paths)?;
         let current = find_target(&locked, server, source, "approval", false)?;
-        if current.key != target.key || current.url != target.url {
+        if current.key != target.key {
             return Err(Error::ApprovalChanged {
                 server: server.to_owned(),
             });
         }
         let mut approvals = locked.inputs.approvals.clone();
-        had_approval = approvals.revoke(&current.key, &current.url);
+        had_approval = approvals.revoke(&current.key);
         if approvals != locked.inputs.approvals {
             save(paths, ui, &lock, &approvals)?;
         }

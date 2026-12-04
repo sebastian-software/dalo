@@ -159,7 +159,7 @@ pub enum Error {
         rule: Rule,
     },
     /// A persisted file declares an unsupported schema version.
-    #[error("{} has schema_version {found}, which is unsupported; MCP config and state require version 2, approvals and source locks require version 1", path.display())]
+    #[error("{} has schema_version {found}, which is unsupported; MCP config, state and approvals require version 2", path.display())]
     SchemaUnsupported {
         /// The file.
         path: PathBuf,

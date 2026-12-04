@@ -342,10 +342,10 @@ fn security_revocation_preserves_the_complete_entry_and_blocks_reactivation() {
     let definition = setup.definition_text();
     fs::remove_file(setup.paths.local_servers.join("x.toml")).unwrap();
     let mut approvals = crate::mcp::approval::Approvals::default();
-    approvals.revoke(
-        &crate::mcp::approval::ApprovalKey::new("removed-source", "x"),
-        "https://example.com/source.git",
-    );
+    approvals.revoke(&crate::mcp::approval::ApprovalKey::new(
+        "removed-source",
+        "x",
+    ));
     let lock = StoreLock::acquire(&setup.paths).unwrap();
     crate::mcp::approval::save(&setup.paths, &lock, &approvals).unwrap();
     drop(lock);

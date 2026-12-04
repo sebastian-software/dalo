@@ -170,6 +170,12 @@ required.
 other source offers; then `dalo mcp source remove <id> --json`. It removes directory sources only.
 An inherited source goes away when its registration is removed with core Dalo
 (`dalo source remove <id>`). Its approvals stay as orphans (doctor `orphaned-approval`).
+The source id binds the approvals: it is derived from the parent store, the registration, the URL
+and the subpath, so a registration with another URL or subpath gets a new id that needs fresh
+approvals. (ask first) `dalo mcp revoke <server> --source <old-id> --json` still revokes an orphan,
+but only for an id and server that `approvals.toml` already lists; any other unknown id is
+`source-not-found`. The `url` field of `approve`, `accept-risk`, `revoke` and `source list` is
+display information from the current registration and is `null` once the source is gone.
 
 ## A second machine: `not-winning`
 

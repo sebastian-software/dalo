@@ -37,18 +37,16 @@ pub const LOCK_RETRY_DELAYS: [Duration; 7] = [
 /// Store entries that may exist in a (possibly partial) store directory.
 /// `state.toml` is written by `sync`; `.hash-key` by `init` and by any
 /// mutating command that finds it missing (see [`crate::mcp::hashkey`]);
-/// `inherited-sources.json` and `sources/` (the `inherited.json` snapshot of
-/// each inherited source) by `source refresh` and the commands that select
-/// or approve from an inherited source; `approvals.toml` by `approve`, `accept-risk` and
-/// `revoke`.
-pub const KNOWN_ENTRIES: [&str; 8] = [
+/// `sources/` (the `inherited.json` snapshot of each inherited source) by
+/// `source refresh` and `sync`; `approvals.toml` by `approve`, `accept-risk`
+/// and `revoke`.
+pub const KNOWN_ENTRIES: [&str; 7] = [
     "config.toml",
     "local",
     ".lock",
     "state.toml",
     ".hash-key",
     "approvals.toml",
-    "inherited-sources.json",
     "sources",
 ];
 
@@ -342,7 +340,6 @@ impl StorePaths {
     /// Writes `config.toml` atomically. Call only while holding the lock.
     /// Returns a warning when only the final directory fsync failed.
     pub fn save_config(&self, _lock: &StoreLock, config: &Config) -> Result<Option<StoreWarning>> {
-        crate::mcp::source::inherited::remember(self, config)?;
         let mut registry = if self.is_initialized() {
             crate::mcp::target::Registry::load(self)?
         } else {

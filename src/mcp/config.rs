@@ -96,12 +96,19 @@ impl SourceEntry {
         }
     }
 
-    /// The remote identity used to bind approvals for a Git-backed source.
-    pub fn approval_url(&self) -> Option<&str> {
-        match &self.origin {
-            SourceOrigin::Inherited(registration) => Some(&registration.url),
-            SourceOrigin::Directory { .. } => None,
-        }
+    /// Whether the definitions of this source need approval: those of an
+    /// inherited team source do, those of a directory source do not. The
+    /// source id is the approval binding; for an inherited source it
+    /// already hashes the URL.
+    pub fn needs_approval(&self) -> bool {
+        matches!(self.origin, SourceOrigin::Inherited(_))
+    }
+
+    /// The URL of an inherited team source, shown next to its id; `None`
+    /// for a directory source. Display only: approvals never compare it.
+    pub fn url(&self) -> Option<&str> {
+        self.inherited()
+            .map(|registration| registration.url.as_str())
     }
 
     pub(crate) fn inherited(&self) -> Option<&Registration> {

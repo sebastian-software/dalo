@@ -41,7 +41,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use validate::{CommitId, is_object_id, validate_url_syntax};
+pub use validate::{CommitId, is_object_id};
 
 use crate::mcp::error::{Error, Result};
 use crate::mcp::process::{

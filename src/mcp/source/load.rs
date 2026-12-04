@@ -61,32 +61,33 @@ pub fn resolve_snapshots(
     resolution
 }
 
-/// The revoked markers whose source id is not a registered Git-backed source
-/// (removed, or now a directory source). No snapshot carries them, so the
-/// gate cannot; the resolver revokes their servers when no source offers
-/// the name, so `source remove` never brings a revoked entry back.
+/// Whether `id` is a configured source whose definitions need approval.
+fn needs_approval(config: &Config, id: &str) -> bool {
+    config.source(id).is_some_and(SourceEntry::needs_approval)
+}
+
+/// The revoked markers whose source id is not a configured source that
+/// needs approval (removed, or now a directory source). No snapshot carries
+/// them, so the gate cannot; the resolver revokes their servers when no
+/// source offers the name, so `source remove` never brings a revoked entry
+/// back.
 fn detached_revoked(config: &Config, approvals: &Approvals) -> BTreeSet<ApprovalKey> {
     approvals
         .revoked_keys()
-        .filter(|key| {
-            config
-                .source(&key.source)
-                .and_then(SourceEntry::approval_url)
-                .is_none()
-        })
+        .filter(|key| !needs_approval(config, &key.source))
         .cloned()
         .collect()
 }
 
 /// The entries of `approvals` (approvals, accepted risks, revoked markers)
-/// whose source is not a registered Git-backed source with the recorded URL
-/// (removed, re-added with another URL, or now a directory source). An
-/// orphaned approval or risk stays inactive; an orphaned revoked marker
-/// still blocks its server from a re-added Git source of that id, and,
-/// while the id is not a Git source, still revokes the server when no
-/// source offers it. Both are reported as `orphaned-approval`.
+/// whose source id is not a configured source that needs approval (removed,
+/// re-added with another URL and therefore another id, or now a directory
+/// source). An orphaned approval or risk stays inactive; an orphaned revoked
+/// marker still blocks its server should a source with that id come back,
+/// and, while it does not, still revokes the server when no source offers
+/// it. Both are reported as `orphaned-approval`.
 pub fn orphaned_approvals(config: &Config, approvals: &Approvals) -> Vec<Orphan> {
-    approvals.orphaned(|id| config.source(id).and_then(SourceEntry::approval_url))
+    approvals.orphaned(|id| needs_approval(config, id))
 }
 
 /// Validates scanned snapshots against every adapter and applies the
@@ -98,32 +99,30 @@ pub fn prepare_snapshots(snapshots: &mut [SourceSnapshot], config: &Config, inpu
 }
 
 /// The approval and audit gate. Every valid definition is audited; a
-/// definition from a Git-backed source of `config` also gets its verdict from
-/// `approvals`, bound to the source's current URL. A Git source's snapshot
-/// also gets the names it carries a revoked marker for, valid, invalid or
-/// not offered, so the resolver can remove what was revoked. Directory
-/// sources get findings only (warnings).
+/// definition from a source of `config` that needs approval also gets its
+/// verdict from `approvals`, keyed by the source id. Such a source's
+/// snapshot also gets the names it carries a revoked marker for, valid,
+/// invalid or not offered, so the resolver can remove what was revoked.
+/// Directory sources get findings only (warnings).
 fn apply_gate(snapshots: &mut [SourceSnapshot], config: &Config, approvals: &Approvals) {
     for snapshot in snapshots {
-        let url = config
-            .source(&snapshot.id)
-            .and_then(SourceEntry::approval_url);
-        snapshot.revoked = match url {
-            Some(_) => approvals
+        let gated = needs_approval(config, &snapshot.id);
+        snapshot.revoked = if gated {
+            approvals
                 .revoked_servers(&snapshot.id)
                 .map(str::to_owned)
-                .collect(),
-            None => std::collections::BTreeSet::new(),
+                .collect()
+        } else {
+            BTreeSet::new()
         };
         for file in &mut snapshot.files {
             let Ok(definition) = &file.outcome else {
                 continue;
             };
             file.findings = audit(definition);
-            file.gate = url.map(|url| {
+            file.gate = gated.then(|| {
                 approvals.verdict(
                     &ApprovalKey::new(&snapshot.id, &definition.name),
-                    url,
                     &definition.definition_hash(),
                     &file.findings,
                 )

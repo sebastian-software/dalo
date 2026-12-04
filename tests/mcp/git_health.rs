@@ -236,7 +236,7 @@ fn doctor_reports_corrupt_approvals_as_errors() {
     let (env, _team) = setup();
     approve(&env, "github");
     let approvals = store(&env).join("approvals.toml");
-    fs::write(&approvals, "schema_version = 1\nbogus = 1\n").unwrap();
+    fs::write(&approvals, "schema_version = 2\nbogus = 1\n").unwrap();
     let (code, value) = doctor(&env);
     assert_eq!(code, 1, "{value:#}");
     let check_approvals = check(&value, "approvals");
@@ -245,8 +245,39 @@ fn doctor_reports_corrupt_approvals_as_errors() {
     assert!(checks(&value, "drift").is_empty());
     assert_eq!(
         fs::read_to_string(&approvals).unwrap(),
-        "schema_version = 1\nbogus = 1\n"
+        "schema_version = 2\nbogus = 1\n"
     );
+}
+
+#[test]
+fn approvals_of_schema_1_are_unsupported_and_a_url_key_is_corrupt() {
+    let (env, team) = setup();
+    approve(&env, "github");
+    let approvals = store(&env).join("approvals.toml");
+    let written = fs::read_to_string(&approvals).unwrap();
+    assert!(written.starts_with("schema_version = 2\n"), "{written}");
+    assert!(!written.contains("url"), "{written}");
+    let with_url = written.replacen(
+        "server = \"github\"\n",
+        &format!("server = \"github\"\nurl = \"{}\"\n", team.url),
+        1,
+    );
+    // Schema 1 bound entries to a stored URL; it has no reader.
+    for (text, code) in [
+        (
+            with_url.replacen("schema_version = 2", "schema_version = 1", 1),
+            "schema-unsupported",
+        ),
+        (with_url.clone(), "approvals-corrupt"),
+    ] {
+        fs::write(&approvals, &text).unwrap();
+        let (_, value) = doctor(&env);
+        assert_eq!(check(&value, "approvals")["code"], code, "{value:#}");
+        let (exit, value, _) = env.json(&["approve", "github", "--source", &team.id, "--dry-run"]);
+        assert_eq!(exit, 3, "{value:#}");
+        assert_eq!(value["error"]["code"], code, "{value:#}");
+        assert_eq!(fs::read_to_string(&approvals).unwrap(), text);
+    }
 }
 
 #[test]
