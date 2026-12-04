@@ -855,6 +855,11 @@ repository, push the change, then run <code>dalo sync</code>.</p>
 <td>The checkout has local edits to tracked files (untracked files such as <code>.DS_Store</code> no longer count). Commit, stash, discard, or intentionally keep them.</td>
 </tr>
 <tr>
+<td><code>insecure_git_transport</code></td>
+<td>warning</td>
+<td>The source URL uses unencrypted <code>git://</code>, so its content can be altered in transit. Remove the source and add it again with an <code>https://</code> or <code>ssh://</code> URL, then run <code>dalo sync</code>.</td>
+</tr>
+<tr>
 <td><code>source_missing</code></td>
 <td>error</td>
 <td>The enabled source&#39;s checkout is missing from disk or could not be read. Restore/re-clone it (or fix its permissions), or run <code>dalo source remove &lt;id&gt;</code>.</td>

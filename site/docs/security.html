@@ -532,6 +532,13 @@ The same allow-list is passed to Git itself through <code>GIT_ALLOW_PROTOCOL</co
 user-approved. Clone arguments are separated with <code>--</code>, so a URL starting
 with <code>-</code> cannot become an option. Submodules are never requested, so no
 submodule content is fetched or executed.</li>
+<li><strong>Unencrypted <code>git://</code> is allowed, never silent.</strong> The <code>git</code> transport has no
+encryption or authentication, so anyone on the network path can alter what
+Dalo fetches, and a trusted source would activate the altered skills without
+review. Dalo still accepts it for compatibility, but every clone, fetch, or
+pull over <code>git://</code> prints <code>warning: insecure Git transport:</code> on stderr, also
+next to <code>--json</code> output, and <code>doctor</code> reports each such source as
+<code>insecure_git_transport</code>. Use an <code>https://</code> or <code>ssh://</code> URL instead.</li>
 <li><strong>Bounded scanning.</strong> Files above 1 MiB are not content-scanned and the
 reviewer snapshot is capped at 512 KiB — both produce a visible finding or
 marker rather than silence. Evidence snippets in a report are truncated, so

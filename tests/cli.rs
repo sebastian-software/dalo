@@ -7416,6 +7416,41 @@ fn doctor_should_not_warn_when_the_declared_command_is_on_path() {
 }
 
 #[test]
+fn source_add_should_warn_about_git_protocol_urls_even_with_json_output() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    setup_store_with_target(&store, &target);
+
+    // Nothing listens on the discard port, so the clone fails fast; the
+    // warning must already be on stderr before Git reaches the network.
+    let output = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args([
+            "--json",
+            "source",
+            "add",
+            "team",
+            "git://127.0.0.1:9/team.git",
+        ])
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8_lossy(&output);
+
+    assert_eq!(
+        stderr.matches("warning: insecure Git transport:").count(),
+        1,
+        "{stderr}"
+    );
+    assert!(stderr.contains("`git://127.0.0.1:9/team.git` uses unencrypted git://"));
+    assert!(stderr.contains("https:// or ssh://"));
+}
+
+#[test]
 fn doctor_should_ignore_invalid_command_tokens() {
     let temp_dir = tempfile::tempdir().expect("tempdir should be created");
     let store = temp_dir.path().join("store");

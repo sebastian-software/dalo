@@ -13,7 +13,7 @@
 //! All Git classes honor `DALO_GIT_TIMEOUT_SECS` and terminate their process
 //! group on timeout. MCP reads also reject any inherited Git trace settings.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::IsTerminal;
@@ -45,6 +45,11 @@ const GIT_ALLOWED_PROTOCOLS: &str = "https:ssh:git:file";
 
 type SshPreflightCache = Mutex<BTreeMap<(String, PathBuf), Arc<OnceLock<bool>>>>;
 static SSH_PREFLIGHT_CACHE: OnceLock<SshPreflightCache> = OnceLock::new();
+static INSECURE_TRANSPORT_WARNED: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
+
+/// Stable stderr prefix for the insecure `git://` transport warning, so agents
+/// and scripts can find it next to JSON reports on stdout.
+pub const INSECURE_GIT_TRANSPORT_WARNING_PREFIX: &str = "warning: insecure Git transport:";
 
 /// Run `git init` in the provided directory.
 pub fn init_repo(path: &Path) -> DaloResult<()> {
@@ -476,6 +481,27 @@ pub fn validate_remote_url(url: &str) -> DaloResult<()> {
         return Err(DaloError::UnsafeRemoteUrl);
     }
     Ok(())
+}
+
+/// Return whether a Git location uses the unencrypted, unauthenticated
+/// `git://` transport.
+///
+/// Dalo still accepts such locations, but every use is reported because
+/// anyone on the network path can read or alter what Git fetches over it.
+#[must_use]
+pub fn uses_insecure_git_transport(url: &str) -> bool {
+    url.trim_start()
+        .split_once("://")
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("git"))
+}
+
+/// Explain why a `git://` location is unsafe and how to replace it.
+#[must_use]
+pub fn insecure_git_transport_message(url: &str) -> String {
+    format!(
+        "`{}` uses unencrypted git://; anyone on the network path can read or alter what Dalo fetches, and a trusted source would activate altered skills without review. Switch it to an https:// or ssh:// URL.",
+        display_git_value(url)
+    )
 }
 
 /// Return a remote location that is safe to include in human or JSON output.
@@ -911,7 +937,49 @@ fn run_git(path: &Path, args: &[&str]) -> DaloResult<String> {
 }
 
 fn run_git_network(path: &Path, args: &[&str]) -> DaloResult<String> {
+    if let Some(location) = insecure_network_location(path, args) {
+        warn_insecure_git_transport(&location);
+    }
     run_git_program_with_ssh_preflight("git", path, args, git_timeout(GIT_NETWORK_TIMEOUT), true)
+}
+
+/// Find the `git://` location a network command talks to, if any.
+///
+/// A location written into the arguments (clone, push) is checked directly.
+/// For fetch and pull, Git resolves the remote itself, including any
+/// `url.<base>.insteadOf` rewrite, through `ls-remote --get-url`.
+fn insecure_network_location(path: &Path, args: &[&str]) -> Option<String> {
+    if let Some(location) = args.iter().find(|arg| uses_insecure_git_transport(arg)) {
+        return Some((*location).to_owned());
+    }
+    if !matches!(args.first(), Some(&"fetch" | &"pull")) {
+        return None;
+    }
+    let mut get_url = vec!["ls-remote", "--get-url"];
+    if args.contains(&"origin") {
+        get_url.push("origin");
+    }
+    let resolved = run_git(path, &get_url).ok()?;
+    let resolved = resolved.trim();
+    uses_insecure_git_transport(resolved).then(|| resolved.to_owned())
+}
+
+/// Print the insecure transport warning once per location and process.
+///
+/// It always goes to stderr, also when stderr is not a terminal and the
+/// command emits JSON on stdout, so agents relaying Dalo output see it.
+fn warn_insecure_git_transport(location: &str) {
+    let display = display_git_value(location);
+    let first_use = INSECURE_TRANSPORT_WARNED
+        .get_or_init(|| Mutex::new(BTreeSet::new()))
+        .lock()
+        .map_or(true, |mut warned| warned.insert(display));
+    if first_use {
+        eprintln!(
+            "{INSECURE_GIT_TRANSPORT_WARNING_PREFIX} {}",
+            insecure_git_transport_message(location)
+        );
+    }
 }
 
 fn run_git_program(
@@ -1837,6 +1905,95 @@ mod tests {
 
         assert!(message.contains("https://***@example.invalid/repo.git"));
         assert!(!message.contains("token-value"));
+    }
+
+    #[test]
+    fn uses_insecure_git_transport_should_flag_only_git_scheme() {
+        for location in [
+            "git://example.invalid/repo.git",
+            "GIT://example.invalid/repo",
+        ] {
+            assert!(uses_insecure_git_transport(location), "{location}");
+        }
+        for location in [
+            "https://example.invalid/repo.git",
+            "ssh://git@example.invalid/repo.git",
+            "git@example.invalid:owner/repo.git",
+            "file:///tmp/git://repo",
+            "/tmp/repo",
+        ] {
+            assert!(!uses_insecure_git_transport(location), "{location}");
+        }
+    }
+
+    #[test]
+    fn insecure_git_transport_message_should_redact_and_advise() {
+        let message = insecure_git_transport_message("git://example.invalid/repo.git");
+        assert!(message.contains("`git://example.invalid/repo.git` uses unencrypted git://"));
+        assert!(message.contains("https:// or ssh://"));
+    }
+
+    #[test]
+    fn insecure_network_location_should_find_clone_urls_and_configured_remotes() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        assert_eq!(
+            insecure_network_location(
+                temp.path(),
+                &[
+                    "clone",
+                    "--quiet",
+                    "--",
+                    "git://example.invalid/repo.git",
+                    "/tmp/x"
+                ],
+            )
+            .as_deref(),
+            Some("git://example.invalid/repo.git")
+        );
+        assert_eq!(
+            insecure_network_location(
+                temp.path(),
+                &[
+                    "clone",
+                    "--quiet",
+                    "--",
+                    "https://example.invalid/repo.git",
+                    "/tmp/x"
+                ],
+            ),
+            None
+        );
+
+        let repo = temp.path().join("repo");
+        fs::create_dir(&repo).expect("repo dir");
+        init_repo(&repo).expect("init");
+        run_git(
+            &repo,
+            &["remote", "add", "origin", "git://example.invalid/repo.git"],
+        )
+        .expect("remote add");
+        assert_eq!(
+            insecure_network_location(&repo, &["fetch", "--quiet", "origin", "HEAD"]).as_deref(),
+            Some("git://example.invalid/repo.git")
+        );
+        run_git(
+            &repo,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://example.invalid/repo.git",
+            ],
+        )
+        .expect("remote set-url");
+        assert_eq!(
+            insecure_network_location(&repo, &["fetch", "--quiet"]),
+            None
+        );
+        assert_eq!(
+            insecure_network_location(&repo, &["pull", "--ff-only"]),
+            None
+        );
     }
 
     #[test]
