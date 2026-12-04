@@ -801,9 +801,10 @@ mod tests {
         )
         .unwrap();
         let git = |args: &[&str]| git_in(&checkout, &home, args);
-        if git(&["-c", "init.defaultBranch=main", "init", "-q"]).is_none() {
+        if git(&["init", "-q"]).is_none() {
             return;
         }
+        git(&["symbolic-ref", "HEAD", "refs/heads/main"]).unwrap();
         let commit_all = |message: &str| {
             git(&["add", "-A"]).unwrap();
             git(&["commit", "-q", "-m", message]).unwrap();

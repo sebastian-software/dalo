@@ -97,7 +97,7 @@ fn setup_at(repo: &str) -> TestEnv {
         "name = \"demo\"\n[transport]\ntype = \"stdio\"\ncommand = \"example\"\n",
     )
     .unwrap();
-    git(&env, &repo, &["-c", "init.defaultBranch=main", "init"]);
+    git(&env, &repo, &["init"]);
     commit(&env, &repo);
     ok(&env, &["init"]);
     env.dalo()
