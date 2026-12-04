@@ -7,10 +7,9 @@ use crate::mcp::adapter::Hooks;
 use std::ffi::OsString;
 use tempfile::TempDir;
 
-/// A private store root for the destination locks of these tests.
-fn lock_root() -> &'static Path {
-    static ROOT: std::sync::OnceLock<TempDir> = std::sync::OnceLock::new();
-    ROOT.get_or_init(|| tempfile::tempdir().unwrap()).path()
+/// The destination lock of `target`, as [`apply`] takes it.
+fn lock(target: &Target) -> DestinationLock {
+    crate::destination_lock::acquire(&target.path).unwrap()
 }
 
 const A: RuleArray = RuleArray::Allow;
@@ -57,7 +56,7 @@ impl Fixture {
     }
 
     fn apply(&self, edits: &EditSet) -> std::result::Result<WriteOutcome, PermissionsError> {
-        apply(&self.location(), edits, lock_root(), &Hooks::default())
+        apply(&self.location(), edits, &Hooks::default())
     }
 
     /// Writes `before`, applies `edits` and returns the new text.
@@ -480,14 +479,14 @@ fn the_default_location_and_a_missing_config_root_are_created_once() {
     let location = SettingsLocation::resolve(&env).unwrap();
     let file = fixture.root().join("home/.claude/settings.json");
     assert_eq!(location.file(), file);
-    apply(&location, &add(A, "a"), lock_root(), &Hooks::default()).unwrap();
+    apply(&location, &add(A, "a"), &Hooks::default()).unwrap();
     assert_eq!(mode(file.parent().unwrap()), 0o700);
     assert_eq!(mode(&file), 0o600);
     // Only one missing level is created.
     env.claude_config_dir = Some(OsString::from(fixture.root().join("a/b/claude")));
     let deep = SettingsLocation::resolve(&env).unwrap();
     assert_eq!(
-        refusal(apply(&deep, &add(A, "a"), lock_root(), &Hooks::default())),
+        refusal(apply(&deep, &add(A, "a"), &Hooks::default())),
         "config-root-parent-missing"
     );
     assert!(!fixture.root().join("a").exists());
@@ -716,7 +715,7 @@ mod symlinks {
         let mut env = fixture.env.clone();
         env.claude_config_dir = Some(OsString::from(fixture.root().join("linked")));
         let location = SettingsLocation::resolve(&env).unwrap();
-        apply(&location, &add(A, "a"), lock_root(), &Hooks::default()).unwrap();
+        apply(&location, &add(A, "a"), &Hooks::default()).unwrap();
         let real = fixture.root().join("real/settings.json");
         assert!(fs::symlink_metadata(&real).unwrap().is_file());
         assert!(read_presence(&location).unwrap().contains(A, "a"));
@@ -790,12 +789,7 @@ mod symlinks {
             ..Hooks::default()
         };
         assert_eq!(
-            refusal(apply(
-                &fixture.location(),
-                &add(A, "a"),
-                lock_root(),
-                &hooks
-            )),
+            refusal(apply(&fixture.location(), &add(A, "a"), &hooks)),
             "stale"
         );
         assert_eq!(fs::read_to_string(&first).unwrap(), "{}");
@@ -817,12 +811,7 @@ fn a_concurrent_change_is_refused_as_stale() {
         ..Hooks::default()
     };
     assert_eq!(
-        refusal(apply(
-            &fixture.location(),
-            &add(A, "a"),
-            lock_root(),
-            &hooks
-        )),
+        refusal(apply(&fixture.location(), &add(A, "a"), &hooks)),
         "stale"
     );
     assert_eq!(fixture.text(), "{\"a\": 2}");
@@ -833,12 +822,7 @@ fn a_concurrent_change_is_refused_as_stale() {
     // A file that appears while dalo mcp creates one is stale, too.
     fs::remove_file(&path).unwrap();
     assert_eq!(
-        refusal(apply(
-            &fixture.location(),
-            &add(A, "a"),
-            lock_root(),
-            &hooks
-        )),
+        refusal(apply(&fixture.location(), &add(A, "a"), &hooks)),
         "stale"
     );
     assert_eq!(fixture.text(), "{\"a\": 2}");
@@ -849,7 +833,7 @@ fn a_concurrent_change_is_refused_as_stale() {
         ..Hooks::default()
     };
     assert!(matches!(
-        apply(&fixture.location(), &add(A, "a"), lock_root(), &hooks),
+        apply(&fixture.location(), &add(A, "a"), &hooks),
         Err(PermissionsError::Failed(Error::HomeUnset))
     ));
     assert_eq!(fixture.text(), "{\"a\": 2}");
@@ -888,12 +872,7 @@ fn a_config_root_that_is_a_file_fails_and_stays_untouched() {
     env.claude_config_dir = Some(OsString::from(&root));
     let location = SettingsLocation::resolve(&env).unwrap();
     assert_eq!(
-        failure(apply(
-            &location,
-            &add(A, "a"),
-            lock_root(),
-            &Hooks::default()
-        )),
+        failure(apply(&location, &add(A, "a"), &Hooks::default())),
         "io-error"
     );
     assert_eq!(failure(read_presence(&location)), "io-error");
@@ -927,12 +906,7 @@ fn a_file_replaced_by_a_dangling_link_during_the_write_is_stale() {
         ..Hooks::default()
     };
     assert_eq!(
-        refusal(apply(
-            &fixture.location(),
-            &add(A, "a"),
-            lock_root(),
-            &hooks
-        )),
+        refusal(apply(&fixture.location(), &add(A, "a"), &hooks)),
         "stale"
     );
     assert!(!missing.exists(), "the dangling target is never created");
@@ -1005,7 +979,7 @@ fn a_restore_that_fails_is_reported_as_not_restored() {
         force_verify_failure: true,
         ..Hooks::default()
     };
-    let result = apply(&fixture.location(), &add(D, "d"), lock_root(), &hooks);
+    let result = apply(&fixture.location(), &add(D, "d"), &hooks);
     set_mode(&dir, 0o700);
     assert!(
         matches!(
@@ -1031,7 +1005,7 @@ fn a_failed_read_back_restores_the_original() {
     };
     // Nothing else changed the file, so the original is restored.
     assert!(matches!(
-        apply(&fixture.location(), &add(D, "d"), lock_root(), &forced),
+        apply(&fixture.location(), &add(D, "d"), &forced),
         Err(PermissionsError::NotVerified { restored: true })
     ));
     assert_eq!(fixture.text(), original);
@@ -1040,7 +1014,7 @@ fn a_failed_read_back_restores_the_original() {
     let path = fixture.settings();
     fs::remove_file(&path).unwrap();
     assert!(matches!(
-        apply(&fixture.location(), &add(D, "d"), lock_root(), &forced),
+        apply(&fixture.location(), &add(D, "d"), &forced),
         Err(PermissionsError::NotVerified { restored: true })
     ));
     assert!(!path.exists());
@@ -1068,7 +1042,7 @@ fn a_concurrent_change_after_the_persist_survives_the_restore() {
         ..Hooks::default()
     };
     assert!(matches!(
-        apply(&fixture.location(), &add(D, "d"), lock_root(), &hooks),
+        apply(&fixture.location(), &add(D, "d"), &hooks),
         Err(PermissionsError::NotVerified { restored: false })
     ));
     assert_eq!(fixture.text(), foreign);
@@ -1086,7 +1060,7 @@ fn a_concurrent_change_after_the_persist_survives_the_restore() {
         ..Hooks::default()
     };
     assert!(matches!(
-        apply(&fixture.location(), &add(D, "d"), lock_root(), &hooks),
+        apply(&fixture.location(), &add(D, "d"), &hooks),
         Err(PermissionsError::NotVerified { restored: false })
     ));
     assert_eq!(fixture.text(), kept);
@@ -1109,7 +1083,7 @@ fn a_concurrent_change_after_the_persist_survives_the_restore() {
         ..Hooks::default()
     };
     assert!(matches!(
-        apply(&fixture.location(), &add(D, "d"), lock_root(), &hooks),
+        apply(&fixture.location(), &add(D, "d"), &hooks),
         Err(PermissionsError::NotVerified { restored: false })
     ));
     assert!(fs::read_to_string(&first).unwrap().contains("\"d\""));
@@ -1126,7 +1100,7 @@ fn a_concurrent_change_after_the_persist_survives_the_restore() {
         ..Hooks::default()
     };
     assert!(matches!(
-        apply(&fixture.location(), &add(D, "d"), lock_root(), &hooks),
+        apply(&fixture.location(), &add(D, "d"), &hooks),
         Err(PermissionsError::NotVerified { restored: false })
     ));
     assert_eq!(fixture.text(), foreign);
@@ -1148,7 +1122,16 @@ fn a_file_created_after_the_recheck_is_never_replaced() {
         bytes: b"{}\n",
         root: false,
     };
-    assert_eq!(refusal(commit(&location, &target, change, appear)), "stale");
+    assert_eq!(
+        refusal(commit(
+            &location,
+            &target,
+            change,
+            &mut lock(&target),
+            appear
+        )),
+        "stale"
+    );
     assert_eq!(fixture.text(), "{\"a\": 1}");
     assert_eq!(
         fs::read_dir(fixture.root().join("claude")).unwrap().count(),
@@ -1174,7 +1157,13 @@ fn a_config_root_that_appears_before_its_creation_is_stale() {
         root: true,
     };
     assert_eq!(
-        refusal(commit(&location, &target, change, |_| Ok(()))),
+        refusal(commit(
+            &location,
+            &target,
+            change,
+            &mut lock(&target),
+            |_| Ok(())
+        )),
         "stale"
     );
     assert!(!root.join("settings.json").exists());
@@ -1199,7 +1188,7 @@ fn a_config_root_this_write_created_is_removed_again_while_empty() {
         ..Hooks::default()
     };
     assert!(matches!(
-        apply(&location, &add(A, "a"), lock_root(), &hooks),
+        apply(&location, &add(A, "a"), &hooks),
         Err(PermissionsError::Failed(Error::HomeUnset))
     ));
     assert!(!root.exists(), "removed after a failure");
@@ -1209,7 +1198,7 @@ fn a_config_root_this_write_created_is_removed_again_while_empty() {
         ..Hooks::default()
     };
     assert!(matches!(
-        apply(&location, &add(A, "a"), lock_root(), &forced),
+        apply(&location, &add(A, "a"), &forced),
         Err(PermissionsError::NotVerified { restored: true })
     ));
     assert!(!root.exists(), "removed after the restore");
@@ -1222,16 +1211,13 @@ fn a_config_root_this_write_created_is_removed_again_while_empty() {
         before_persist: Some(&appear),
         ..Hooks::default()
     };
-    assert_eq!(
-        refusal(apply(&location, &add(A, "a"), lock_root(), &hooks)),
-        "stale"
-    );
+    assert_eq!(refusal(apply(&location, &add(A, "a"), &hooks)), "stale");
     assert_eq!(fs::read_to_string(&file).unwrap(), "{\"a\": 1}");
     assert!(root.is_dir(), "a non-empty root stays");
     // A successful write keeps the root.
     fs::remove_file(&file).unwrap();
     fs::remove_dir(&root).unwrap();
-    apply(&location, &add(A, "a"), lock_root(), &Hooks::default()).unwrap();
+    apply(&location, &add(A, "a"), &Hooks::default()).unwrap();
     assert!(file.is_file());
 }
 
@@ -1261,7 +1247,7 @@ fn the_presence_query_reads_without_writing() {
 }
 
 #[test]
-fn hook_writer_cannot_interleave_between_permission_cas_and_persist() {
+fn a_hook_write_during_a_permission_write_waits_and_loses_nothing() {
     use crate::hook::{HookProvider, NativeHookProjection};
     use crate::hook_sidecar::{apply_sidecar, plan_sidecar};
     let fixture = Fixture::new();
@@ -1286,35 +1272,156 @@ fn hook_writer_cannot_interleave_between_permission_cas_and_persist() {
         &projection,
     )
     .unwrap();
+    let settings = fixture.settings();
     let interleave = || {
-        let error = apply_sidecar(&paths, &projection, plan.clone(), false).unwrap_err();
-        assert!(error.to_string().contains("locked"), "{error}");
+        // The permission writer holds the destination lock between its
+        // comparison and its persist: the hook writer waits through the
+        // retries, then writes without the lock and warns.
+        assert!(crate::destination_lock::parent_is_locked(&settings));
+        let applied = apply_sidecar(&paths, &projection, plan.clone(), false).unwrap();
+        let warning = applied.lock_warning().unwrap();
+        assert!(warning.contains("still busy"), "{warning}");
         Ok(())
     };
     let hooks = Hooks {
         before_persist: Some(&interleave),
         ..Hooks::default()
     };
-    apply(
-        &fixture.location(),
-        &add(A, "mcp__demo__*"),
-        lock_root(),
-        &hooks,
-    )
-    .unwrap();
-    // The pre-permission plan must fail CAS on retry; replanning preserves
-    // both the freshly written rules and the non-MCP model setting.
-    assert!(apply_sidecar(&paths, &projection, plan, false).is_err());
-    let fresh = plan_sidecar(
-        &paths,
-        HookProvider::Claude,
-        &fixture.settings(),
-        &projection,
-    )
-    .unwrap();
-    apply_sidecar(&paths, &projection, fresh, false).unwrap();
+    // The permission writer's recheck sees the hook write and refuses.
+    assert_eq!(
+        refusal(apply(&fixture.location(), &add(A, "mcp__demo__*"), &hooks)),
+        "stale"
+    );
+    // A fresh permission write keeps the hook entries and the model setting.
+    fixture.apply(&add(A, "mcp__demo__*")).unwrap();
     let actual: serde_json::Value = serde_json::from_str(&fixture.text()).unwrap();
     assert_eq!(actual["model"], "keep");
     assert_eq!(actual["permissions"]["allow"][0], "mcp__demo__*");
     assert!(actual["hooks"]["PreToolUse"].is_array());
+}
+
+/// The destination-lock warnings of a write outcome.
+fn lock_warnings(outcome: &WriteOutcome) -> Vec<String> {
+    outcome
+        .warnings
+        .iter()
+        .filter(|warning| matches!(warning, StoreWarning::DestinationUnlocked(_)))
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[test]
+fn an_unsupported_lock_writes_with_one_warning_and_still_refuses_a_change() {
+    let fixture = Fixture::new();
+    fixture.write("{}");
+    let _forced = crate::destination_lock::force_lock_error(rustix::io::Errno::OPNOTSUPP);
+    let outcome = fixture.apply(&add(A, "a")).unwrap();
+    assert!(outcome.written);
+    let warnings = lock_warnings(&outcome);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let path = fixture.settings().display().to_string();
+    assert!(warnings[0].contains(&path), "{warnings:?}");
+    assert!(warnings[0].contains("does not support"), "{warnings:?}");
+    // A no-op writes nothing and warns about nothing.
+    assert!(lock_warnings(&fixture.apply(&add(A, "a")).unwrap()).is_empty());
+    // A concurrent change is still refused by the recheck.
+    let path = fixture.settings();
+    let change = || -> Result<()> {
+        fs::write(&path, "{\"a\": 2}").unwrap();
+        Ok(())
+    };
+    let hooks = Hooks {
+        before_persist: Some(&change),
+        ..Hooks::default()
+    };
+    assert_eq!(
+        refusal(apply(&fixture.location(), &add(A, "b"), &hooks)),
+        "stale"
+    );
+    assert_eq!(fixture.text(), "{\"a\": 2}");
+}
+
+#[test]
+fn a_lock_busy_after_the_retries_writes_with_one_warning() {
+    let fixture = Fixture::new();
+    fixture.write("{}");
+    let _holder = crate::destination_lock::acquire(&fixture.settings()).unwrap();
+    let outcome = fixture.apply(&add(A, "a")).unwrap();
+    assert!(outcome.written);
+    let warnings = lock_warnings(&outcome);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("still busy"), "{warnings:?}");
+    assert!(fixture.text().contains("\"a\""));
+}
+
+#[test]
+fn a_created_config_root_is_locked_before_its_file_is_written() {
+    let fixture = Fixture::new();
+    let mut env = fixture.env.clone();
+    let root = fixture.root().join("fresh");
+    env.claude_config_dir = Some(OsString::from(&root));
+    let location = SettingsLocation::resolve(&env).unwrap();
+    let file = root.join("settings.json");
+    let locked = || -> Result<()> {
+        assert!(root.is_dir());
+        assert!(crate::destination_lock::parent_is_locked(&file));
+        Ok(())
+    };
+    let hooks = Hooks {
+        before_persist: Some(&locked),
+        ..Hooks::default()
+    };
+    let outcome = apply(&location, &add(A, "a"), &hooks).unwrap();
+    assert!(outcome.created);
+    assert!(lock_warnings(&outcome).is_empty());
+}
+
+#[test]
+fn a_parent_that_appears_after_the_lock_is_locked_before_a_replace() {
+    let fixture = Fixture::new();
+    let mut env = fixture.env.clone();
+    let root = fixture.root().join("fresh");
+    env.claude_config_dir = Some(OsString::from(&root));
+    let location = SettingsLocation::resolve(&env).unwrap();
+    let file = root.join("settings.json");
+    // The lock is taken while the config root is missing: on the ancestor.
+    let mut lock = lock(&resolve_target(&location).unwrap());
+    // Another writer creates the root and the file before the read.
+    fs::create_dir(&root).unwrap();
+    fs::write(&file, "{}").unwrap();
+    assert!(!crate::destination_lock::parent_is_locked(&file));
+    let target = resolve_target(&location).unwrap();
+    let change = Change::Replace {
+        bytes: b"{\"a\": 1}",
+        mode: None,
+    };
+    let locked = |_: &Path| -> Result<()> {
+        assert!(crate::destination_lock::parent_is_locked(&file));
+        Ok(())
+    };
+    commit(&location, &target, change, &mut lock, locked).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "{\"a\": 1}");
+}
+
+#[test]
+fn a_directory_that_cannot_be_opened_fails_naming_the_destination() {
+    let fixture = Fixture::new();
+    let dir = fixture.root().join("claude");
+    set_mode(&dir, 0o300);
+    let readable = fs::File::open(&dir).is_ok();
+    let result = fixture.apply(&add(A, "a"));
+    set_mode(&dir, 0o700);
+    if readable {
+        return; // a privileged user opens the directory anyway
+    }
+    match result {
+        Err(PermissionsError::Failed(Error::Io {
+            operation, path, ..
+        })) => {
+            assert_eq!(operation, "lock native settings");
+            assert_eq!(path, fixture.settings());
+        }
+        other => panic!("not a lock failure: {other:?}"),
+    }
+    assert!(!fixture.settings().exists());
 }

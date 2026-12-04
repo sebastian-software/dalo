@@ -2080,10 +2080,6 @@ and binary paths are created lazily, not by <code>dalo init</code>:</p>
 <td>The first native plugin projection is applied; the state file records projection ownership.</td>
 </tr>
 <tr>
-<td><code>destination-locks/</code></td>
-<td>A native settings write (hook sidecar, or a Claude permission rule from <code>dalo mcp sync</code> in the MCP store) needs a destination lock while neither <code>XDG_RUNTIME_DIR</code> nor <code>XDG_CACHE_HOME</code>/<code>HOME</code> is usable. Normally the locks live in <code>$XDG_RUNTIME_DIR/dalo/destination-locks/</code> when that is a private directory of the current user, otherwise in <code>${XDG_CACHE_HOME:-~/.cache}/dalo/destination-locks/</code>, and every store shares them. The directory must be a real directory owned by the current user with mode 0700; anything else blocks the write.</td>
-</tr>
-<tr>
 <td><code>binaries/&lt;sha256&gt;/&lt;id&gt;</code></td>
 <td>Created by the first <code>dalo approve binary</code> for that digest: the verified asset, read-only, addressed by its pinned SHA-256. Later approvals of the same bytes reuse it. Removed once no approved declaration references the digest (<code>approve revoke binary</code>, <code>source unselect</code>, <code>source remove</code>).</td>
 </tr>
@@ -2099,6 +2095,25 @@ layout itself is internal and is not covered by the stability promise; read it
 through <code>dalo</code> commands rather than directly. See
 <a href="/docs/compatibility.html">Compatibility and stability</a>.</p>
 <p>Dalo rejects unsupported schema versions in persisted TOML files.</p>
+<h3 id="native-settings-writes"><a class="doc-anchor" href="#native-settings-writes">Native settings writes</a></h3>
+<p>Two Dalo writers edit native settings files that other programs edit too:
+hook sync (<code>dalo sync</code>) writes the provider hook files, and <code>dalo mcp sync</code>
+writes the permission rules it owns in the Claude Code user <code>settings.json</code>.
+Each write reads the file, changes it and replaces it. Dalo processes
+serialize these writes with an exclusive lock on the directory that holds the
+file, or on its nearest existing parent directory while that directory does
+not exist yet. The lock follows from the file&#39;s location alone: Dalo creates
+no lock file or lock directory for it, and no environment variable or store
+changes where it is taken.</p>
+<p>A busy lock is retried for about 1.6 seconds. When it is still busy after that,
+or when the file system does not support directory locks (common on NFS and
+SMB home directories), Dalo writes the file without the lock and prints one
+warning that names the file. The write is still refused when the file changed
+since Dalo read it. <code>dalo sync</code> reports that warning in the optional
+<code>warnings[]</code> of the hook target in <code>hook_targets[]</code> of its JSON report and
+below the target&#39;s line in text output; the target state and the exit code
+do not change. <code>dalo mcp sync</code> prints it as a <code>warning:</code> line. A directory that Dalo
+cannot open for reading fails the write with an error that names the file.</p>
 <h3 id="bundled-assistant-receipt"><a class="doc-anchor" href="#bundled-assistant-receipt">Bundled assistant receipt</a></h3>
 <p><code>local/skills/dalo/.dalo-bundle.toml</code> has <code>schema_version = 1</code>, a <code>dalo_version</code>,
 and an <code>entries</code> map keyed by relative path. Each entry records its <code>kind</code>

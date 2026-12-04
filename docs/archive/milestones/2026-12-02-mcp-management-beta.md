@@ -59,7 +59,7 @@ Ship the MCP server management for Codex and Claude Code. Mark the new MCP manag
 ### Edge cases
 
 - Reject unsafe target roots, unknown schema versions, store/client aliases, dirty or unavailable sources and stale expectations through the existing guarded paths. Leave unsupported MCP stores untouched and provide a clear schema diagnostic.
-- Test permissions and collision handling when Claude and Dalo use the same settings file for distinct sections. Preserve unrelated settings byte-for-byte where the existing writer guarantees it. Use a shared destination lock for cooperating Dalo writers where two paths edit the same file, and retain destination identity and drift checks against external edits.
+- Test permissions and collision handling when Claude and Dalo use the same settings file for distinct sections. Preserve unrelated settings byte-for-byte where the existing writer guarantees it. Serialize cooperating Dalo writers that edit the same file with a lock on the file's parent directory (the nearest existing ancestor while it is missing), and retain destination identity and drift checks against external edits; where that lock stays busy or the file system cannot take it, write with a warning and rely on those checks.
 - Preserve per-target results on partial failures, pending-operation recovery, and idempotent retry. Keep MCP purge confined to the verified MCP store. Audit Dalo uninstall and cleanup paths for the reserved subtree. Document that deleting the entire Dalo directory also deletes its nested MCP store. Change any automated purge path that would silently discard active MCP ownership.
 - Keep read-only and dry-run flows free of file creation and client edits. Preserve stdout JSON even when beta notices or diagnostics are displayed.
 

@@ -295,7 +295,6 @@ impl TestEnv {
             .env("XDG_DATA_HOME", self.root().join("xdg/data"))
             .env("XDG_STATE_HOME", self.root().join("xdg/state"))
             .env("XDG_CACHE_HOME", self.root().join("xdg/cache"))
-            .env("XDG_RUNTIME_DIR", self.root().join("xdg"))
             .env_remove("MCP_CLIENT_SECRET")
             .current_dir(self.work());
         if self.claude_config_dir {

@@ -577,6 +577,7 @@ fn sync_harness(
     let rules_wrote = rule_sync.as_ref().is_some_and(|rules| rules.wrote);
     if let Some(rules) = &rule_sync {
         report.notices.extend(rules.harness_notices());
+        warnings.extend(rules.warnings.iter().cloned());
     }
     if let (true, Some(lock)) = (attempted || rules_wrote || *state != before, context.lock) {
         let warning = state::save(context.paths, lock, state)?;

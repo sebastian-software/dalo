@@ -2749,6 +2749,9 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
             "{prefix}hooks {}: state={}{} projected={} ({})",
             target.target, target.state, action, target.projected_hooks, target.diagnostic
         );
+        for line in crate::hook_sync::warning_lines(target) {
+            println!("{prefix}  {line}");
+        }
     }
     for target in &report.plugin_targets {
         println!(

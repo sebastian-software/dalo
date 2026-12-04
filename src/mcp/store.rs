@@ -40,9 +40,8 @@ pub const LOCK_RETRY_DELAYS: [Duration; 7] = [
 /// `inherited-sources.json` and `sources/` (the `inherited.json` snapshot of
 /// each inherited source) by `source refresh` and the commands that select
 /// or approve from an inherited source; `approvals.toml` by `approve`, `accept-risk` and
-/// `revoke`; `destination-locks/` by a Claude settings write without a user
-/// runtime directory (see `crate::destination_lock`).
-pub const KNOWN_ENTRIES: [&str; 9] = [
+/// `revoke`.
+pub const KNOWN_ENTRIES: [&str; 8] = [
     "config.toml",
     "local",
     ".lock",
@@ -51,7 +50,6 @@ pub const KNOWN_ENTRIES: [&str; 9] = [
     "approvals.toml",
     "inherited-sources.json",
     "sources",
-    crate::destination_lock::STORE_DIRECTORY,
 ];
 
 /// A non-fatal store condition, reported as a `warning:` line on stderr.
@@ -80,6 +78,11 @@ pub enum StoreWarning {
         /// The harness file.
         path: PathBuf,
     },
+    /// A native settings file was written without its destination lock,
+    /// because the lock stayed busy or the file system does not support it
+    /// (see `crate::destination_lock`). The write's own check for concurrent
+    /// changes still applied.
+    DestinationUnlocked(crate::destination_lock::LockWarning),
 }
 
 impl std::fmt::Display for StoreWarning {
@@ -103,6 +106,7 @@ impl std::fmt::Display for StoreWarning {
                  and group (extended attributes and ACLs are not kept either)",
                 path.display()
             ),
+            StoreWarning::DestinationUnlocked(warning) => write!(f, "{warning}"),
         }
     }
 }

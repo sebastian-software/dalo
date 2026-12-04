@@ -2273,6 +2273,99 @@ matcher = { tool_names = ["Bash"] }
 }
 
 #[test]
+fn hook_sync_should_not_depend_on_a_usable_cache_or_runtime_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = store::comparable_path(&temp.path().join("store"));
+    let codex_home = temp.path().join("codex-home");
+    let fake_bin = temp.path().join("bin");
+    std::fs::create_dir_all(&fake_bin).unwrap();
+    let codex = fake_bin.join("codex");
+    std::fs::write(&codex, "#!/bin/sh\nprintf '%s\\n' 'codex-cli 0.147.0'\n").unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let run = |args: &[&str]| {
+        dalo_command()
+            .args(["--store"])
+            .arg(&store)
+            .args(args)
+            .assert()
+            .success();
+    };
+    run(&["init"]);
+    let target = temp.path().join("skills");
+    run(&["target", "link", "codex", target.to_str().unwrap()]);
+    let package = store.join("local/plugins/policy");
+    std::fs::create_dir_all(package.join("bin")).unwrap();
+    std::fs::write(
+        package.join("PLUGIN.toml"),
+        r#"schema_version = 1
+[plugin]
+name = "policy"
+description = "Shell policy"
+
+[[tool]]
+schema_version = 1
+id = "check"
+entry = "bin/check"
+runtime = "executable"
+platforms = ["macos", "linux"]
+argv = []
+cwd = "tool_root"
+capabilities = []
+availability = "required"
+
+[[hook]]
+schema_version = 1
+id = "protect-shell"
+tool = "check"
+subject = "tool_call"
+phase = "before"
+effect = "allow_deny"
+requirement = "required"
+timeout_ms = 2000
+failure_policy = "fail_closed"
+retry = "never"
+error_visibility = "model_and_user"
+blocking_scope = "matched_event"
+matcher = { tool_names = ["Bash"] }
+"#,
+    )
+    .unwrap();
+    let entry = package.join("bin/check");
+    std::fs::write(&entry, "#!/bin/sh\nprintf '%s' '{\"kind\":\"allow\"}'\n").unwrap();
+    std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o755)).unwrap();
+    run(&["plugin", "select", "local:policy"]);
+    run(&["approve", "tool", "local:policy#tool:check"]);
+    run(&["approve", "hook", "local:policy#hook:protect-shell"]);
+
+    // The cache directory is missing below a directory nobody may write, and
+    // the runtime directory is unset: the destination lock needs neither.
+    let read_only = temp.path().join("read-only");
+    std::fs::create_dir(&read_only).unwrap();
+    std::fs::set_permissions(&read_only, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let output = dalo_command()
+        .env("PATH", &fake_bin)
+        .env("HOME", temp.path())
+        .env("CODEX_HOME", &codex_home)
+        .env("XDG_CACHE_HOME", read_only.join("cache"))
+        .env_remove("XDG_RUNTIME_DIR")
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "sync"])
+        .output()
+        .unwrap();
+    std::fs::set_permissions(&read_only, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let hooks = &report["hook_targets"][0];
+    assert_eq!(hooks["target"], "codex", "{report}");
+    assert_eq!(hooks["state"], "ready", "{report}");
+    assert_eq!(hooks["action"], "create", "{report}");
+    assert!(hooks.get("warnings").is_none(), "{report}");
+    assert!(codex_home.join("hooks.json").is_file());
+    assert!(!read_only.join("cache").exists());
+}
+
+#[test]
 fn status_and_sync_should_suppress_inert_empty_native_hook_reports() {
     let temp = tempfile::tempdir().unwrap();
     let store = store::comparable_path(&temp.path().join("store"));
@@ -2328,6 +2421,7 @@ fn hook_target_report_keeps_legacy_public_shape() {
         projected_hooks: 0,
         dry_run: false,
         diagnostic: "legacy consumer fixture".to_owned(),
+        warnings: Vec::new(),
     };
 
     fn accepts_legacy_report(_: &dalo::hook_sync::HookTargetReport) {}

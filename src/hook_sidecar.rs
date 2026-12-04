@@ -66,6 +66,18 @@ pub struct HookSidecarPlan {
     created_file: bool,
     #[serde(skip)]
     owned_hooks: BTreeMap<String, Vec<Value>>,
+    #[serde(skip)]
+    lock_warning: Option<String>,
+}
+
+impl HookSidecarPlan {
+    /// The warning of a write that proceeded without the destination lock,
+    /// because the lock was still busy after the retries or the file system
+    /// does not support it. Only an applied create, update or removal has
+    /// one.
+    pub(crate) fn lock_warning(&self) -> Option<&str> {
+        self.lock_warning.as_deref()
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -197,6 +209,7 @@ pub fn plan_sidecar(
         observed_bytes,
         created_file,
         owned_hooks: projection.hooks.clone(),
+        lock_warning: None,
     })
 }
 
@@ -212,7 +225,22 @@ pub fn apply_sidecar(
         return Ok(plan);
     }
     reject_sidecar_symlink(&plan.path)?;
-    let _destination_lock = crate::destination_lock::acquire(&plan.path, &paths.root)?;
+    let mut destination_lock = crate::destination_lock::acquire(&plan.path)?;
+    #[cfg(test)]
+    AFTER_ACQUIRE.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().take() {
+            hook();
+        }
+    });
+    // A write replaces or creates the file, so its parent must exist and be
+    // locked before the comparison below; no-op and removal create nothing.
+    // The lock may sit on a farther ancestor while the parent was missing,
+    // also when another writer created the parent meanwhile.
+    let writes = plan.action != HookSidecarAction::Noop && plan.desired_bytes.is_some();
+    if writes && let Some(parent) = plan.path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    destination_lock.lock_parent()?;
     fs::create_dir_all(&paths.hooks_dir)?;
     let manifest_path = paths
         .hooks_dir
@@ -238,6 +266,9 @@ pub fn apply_sidecar(
         });
     }
     if plan.action != HookSidecarAction::Noop {
+        plan.lock_warning = destination_lock
+            .warning()
+            .map(|warning| warning.to_string());
         reject_sidecar_symlink(&plan.path)?;
         write_or_remove(&plan.path, plan.desired_bytes.as_deref())?;
     }
@@ -272,6 +303,14 @@ pub fn apply_sidecar(
         return Err(error);
     }
     Ok(plan)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once on this thread right after [`apply_sidecar`] took the
+    /// destination lock, so a test can create the parent and a file there.
+    static AFTER_ACQUIRE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 fn read_state(paths: &StorePaths) -> DaloResult<HookSidecarStateFile> {
@@ -740,6 +779,140 @@ mod tests {
 
         assert!(apply_sidecar(&paths, &desired, plan, false).is_err());
         assert_eq!(fs::read(&sidecar).unwrap(), original);
+    }
+
+    fn after_acquire(hook: impl FnOnce() + 'static) {
+        AFTER_ACQUIRE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    #[test]
+    fn a_parent_created_by_a_concurrent_writer_is_compared_before_writing() {
+        let (temp, paths) = fixture();
+        let sidecar = temp.path().join("codex/hooks.json");
+        let desired = projection(HookProvider::Codex, &"11".repeat(32), "one");
+        let plan = plan_sidecar(&paths, HookProvider::Codex, &sidecar, &desired).unwrap();
+        assert_eq!(plan.action, HookSidecarAction::Create);
+        let concurrent = sidecar.clone();
+        after_acquire(move || {
+            // The lock sits on the ancestor; the parent appears now.
+            assert!(crate::destination_lock::parent_is_locked(
+                concurrent.parent().unwrap()
+            ));
+            fs::create_dir(concurrent.parent().unwrap()).unwrap();
+            fs::write(&concurrent, r#"{"concurrent":true}"#).unwrap();
+        });
+        let error = apply_sidecar(&paths, &desired, plan, false).unwrap_err();
+        assert!(error.to_string().contains("concurrent edit"), "{error}");
+        assert_eq!(
+            fs::read_to_string(&sidecar).unwrap(),
+            r#"{"concurrent":true}"#
+        );
+    }
+
+    #[test]
+    fn a_write_creates_the_parent_and_a_noop_creates_nothing() {
+        let (temp, paths) = fixture();
+        let sidecar = temp.path().join("codex/hooks.json");
+        let desired = projection(HookProvider::Codex, &"11".repeat(32), "one");
+        let plan = plan_sidecar(&paths, HookProvider::Codex, &sidecar, &desired).unwrap();
+        let mut broken = paths.clone();
+        // The state write fails after the file was written: the rollback
+        // removes the created file and keeps the created parent.
+        broken.hook_state_file = temp.path().join("state-as-directory");
+        fs::create_dir(&broken.hook_state_file).unwrap();
+        assert!(apply_sidecar(&broken, &desired, plan, false).is_err());
+        assert!(sidecar.parent().unwrap().is_dir());
+        assert!(!sidecar.exists(), "the created file is rolled back");
+
+        // A removal of a missing file creates nothing.
+        let empty = projection(HookProvider::Codex, &"22".repeat(32), "");
+        let missing = temp.path().join("never/hooks.json");
+        let noop = plan_sidecar(&paths, HookProvider::Codex, &missing, &empty).unwrap();
+        assert_eq!(noop.action, HookSidecarAction::Noop);
+        apply_sidecar(&paths, &empty, noop, false).unwrap();
+        assert!(!missing.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn an_unsupported_lock_writes_with_one_warning_and_still_compares() {
+        let (temp, paths) = fixture();
+        let sidecar = temp.path().join("codex/hooks.json");
+        let desired = projection(HookProvider::Codex, &"11".repeat(32), "one");
+        let _forced = crate::destination_lock::force_lock_error(rustix::io::Errno::OPNOTSUPP);
+        let plan = plan_sidecar(&paths, HookProvider::Codex, &sidecar, &desired).unwrap();
+        let applied = apply_sidecar(&paths, &desired, plan, false).unwrap();
+        let warning = applied.lock_warning().unwrap();
+        assert!(
+            warning.contains(&sidecar.display().to_string()),
+            "{warning}"
+        );
+        assert!(warning.contains("does not support"), "{warning}");
+        assert!(sidecar.is_file());
+
+        // A no-op writes nothing and warns about nothing.
+        let noop = plan_sidecar(&paths, HookProvider::Codex, &sidecar, &desired).unwrap();
+        assert_eq!(noop.action, HookSidecarAction::Noop);
+        assert!(
+            apply_sidecar(&paths, &desired, noop, false)
+                .unwrap()
+                .lock_warning()
+                .is_none()
+        );
+
+        // A concurrent change is still refused by the comparison.
+        let updated = projection(HookProvider::Codex, &"22".repeat(32), "two");
+        let plan = plan_sidecar(&paths, HookProvider::Codex, &sidecar, &updated).unwrap();
+        fs::write(&sidecar, r#"{"external":true}"#).unwrap();
+        let error = apply_sidecar(&paths, &updated, plan, false).unwrap_err();
+        assert!(error.to_string().contains("concurrent edit"), "{error}");
+        assert_eq!(
+            fs::read_to_string(&sidecar).unwrap(),
+            r#"{"external":true}"#
+        );
+    }
+
+    #[test]
+    fn a_lock_busy_after_the_retries_writes_with_one_warning() {
+        let (temp, paths) = fixture();
+        let sidecar = temp.path().join("settings.json");
+        fs::write(&sidecar, "{}").unwrap();
+        let desired = projection(HookProvider::Claude, &"11".repeat(32), "one");
+        let plan = plan_sidecar(&paths, HookProvider::Claude, &sidecar, &desired).unwrap();
+        let _holder = crate::destination_lock::acquire(&sidecar).unwrap();
+        let applied = apply_sidecar(&paths, &desired, plan, false).unwrap();
+        let warning = applied.lock_warning().unwrap();
+        assert!(
+            warning.contains(&sidecar.display().to_string()),
+            "{warning}"
+        );
+        assert!(warning.contains("still busy"), "{warning}");
+        assert!(fs::read_to_string(&sidecar).unwrap().contains("PreToolUse"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_error_names_the_destination() {
+        use std::os::unix::fs::PermissionsExt;
+        let (temp, paths) = fixture();
+        let closed = temp.path().join("closed");
+        fs::create_dir(&closed).unwrap();
+        let sidecar = closed.join("hooks.json");
+        let desired = projection(HookProvider::Codex, &"11".repeat(32), "one");
+        let plan = plan_sidecar(&paths, HookProvider::Codex, &sidecar, &desired).unwrap();
+        // Searchable but not readable: the directory cannot be opened to lock.
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o300)).unwrap();
+        let readable = fs::File::open(&closed).is_ok();
+        let result = apply_sidecar(&paths, &desired, plan, false);
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+        if readable {
+            return; // a privileged user opens the directory anyway
+        }
+        let error = result.unwrap_err();
+        assert!(
+            error.to_string().contains(&sidecar.display().to_string()),
+            "{error}"
+        );
+        assert!(!sidecar.exists());
     }
 
     #[test]

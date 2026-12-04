@@ -254,6 +254,9 @@ pub(super) struct RuleSync {
     servers: BTreeMap<String, ServerRules>,
     /// Harness notices: settled journals and released rules.
     pub(super) notices: Vec<String>,
+    /// Non-fatal conditions of the settings writes, such as a write without
+    /// the destination lock, reported as `warning:` lines.
+    pub(super) warnings: Vec<String>,
     /// Whether a rule journal was saved, so the final state save is due.
     pub(super) wrote: bool,
 }
@@ -431,6 +434,7 @@ impl RuleSync {
             project,
             servers: BTreeMap::new(),
             notices,
+            warnings: Vec::new(),
             wrote: false,
         })
     }
@@ -1051,8 +1055,10 @@ impl RuleSync {
             RuleHalf::Loosening => &exec.hooks.loosening,
         };
         let keys: Vec<RuleKey> = edits.iter().map(|(key, _, _)| key.clone()).collect();
-        match apply_rules(location, &set, &exec.paths.root, hooks) {
+        match apply_rules(location, &set, hooks) {
             Ok(outcome) => {
+                self.warnings
+                    .extend(outcome.warnings.iter().map(ToString::to_string));
                 exec.hooks.step(RuleStep::Persisted(half))?;
                 // The flag follows what the write actually did.
                 for array in edits.iter().map(|(key, _, _)| key.array) {

@@ -1,435 +1,610 @@
 //! Serialization for native settings read/modify/write transactions.
 //!
-//! Lock files live in a private, user-owned directory, never in a shared
-//! temporary directory another local user could pre-create:
+//! Dalo writes two native settings files that other programs edit too: the
+//! hook sidecars (`dalo sync`) and the Claude Code user settings file
+//! (`dalo mcp sync`). Each write reads the file, changes it and replaces it.
+//! [`acquire`] serializes these writes between Dalo processes with an
+//! exclusive `flock` on a read-only handle of the destination's parent
+//! directory. The lock location follows from the destination alone: there is
+//! no lock file, no lock directory and no environment variable, so every
+//! process of the user agrees on it whatever store, `HOME` or `XDG_*`
+//! directory it uses. The canonical directory is locked, so aliases of one
+//! destination (a symlinked parent) share the lock. Two destinations in one
+//! directory serialize, which is accepted because the writes are short.
 //!
-//! 1. `$XDG_RUNTIME_DIR/dalo/destination-locks` when `XDG_RUNTIME_DIR` is an
-//!    absolute path to a real directory owned by the current user without
-//!    group or other access. Every store of the user agrees on it, so the Dalo
-//!    hook writer and the Dalo MCP settings writer serialize across stores.
-//! 2. Otherwise `${XDG_CACHE_HOME:-$HOME/.cache}/dalo/destination-locks`, the
-//!    per-user cache Dalo already uses for update notices. It is shared by
-//!    every store of the user too, so writers keep serializing across stores
-//!    on systems without a runtime directory, such as macOS.
-//! 3. Only without a usable `HOME` or `XDG_CACHE_HOME`, `<store>/destination-locks`
-//!    inside the caller's store. Writers of the same store still serialize;
-//!    writers of different stores rely on their compare-and-swap and drift
-//!    checks of the destination.
+//! **Missing parent.** When the parent does not exist yet, the nearest
+//! existing ancestor is locked. After each lock the holder resolves the
+//! nearest existing ancestor again and requires it to be the locked
+//! directory (same device and inode); otherwise the directory was removed or
+//! replaced, or a nearer one appeared while waiting, and it starts over. A
+//! writer that created the parent, or finds it created by someone else,
+//! calls [`DestinationLock::lock_parent`] before its first comparison, write
+//! or removal of the destination. Locks are always taken ancestor first and
+//! every attempt is bounded, so no wait cycle can form.
 //!
-//! The lock directory must be a real directory (not a symlink) owned by the
-//! current user without group or other access, and its `dalo` parent in the
-//! runtime or cache directory must be a real directory owned by the current
-//! user that nobody else can write. Anything else fails closed with an error
-//! naming the directory, so a blocked lock never silently degrades.
-use std::ffi::OsString;
+//! **Contention.** A busy lock, and a restart after a changed directory, is
+//! retried along the delay ladder of the MCP store lock
+//! ([`LOCK_RETRY_DELAYS`]). A lock still busy after the ladder does not fail
+//! the write: the guard holds no lock and carries a [`LockWarning`] naming
+//! the destination. The holder cannot be identified (a directory lock needs
+//! only read access, so another local user can hold it), and both writers
+//! compare the destination with what they read right before they replace
+//! it, which stays the protection.
+//!
+//! **File systems without directory locks.** When the lock call on the
+//! handle fails with an error that means the file system cannot take the
+//! lock (see [`unsupported`]), the guard holds no lock and carries a warning,
+//! too. Every other lock error, and every error from resolving, opening or
+//! checking the directory, fails with an error naming the destination.
+use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
+use rustix::io::Errno;
 
-/// The lock directory below the fallback store root.
-pub(crate) const STORE_DIRECTORY: &str = "destination-locks";
+use crate::mcp::store::LOCK_RETRY_DELAYS;
+use crate::store_io;
 
-fn identity(path: &Path) -> io::Result<PathBuf> {
-    match fs::canonicalize(path) {
-        Ok(path) => Ok(path),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let parent = path.parent().ok_or(error)?;
-            Ok(identity(parent)?.join(
-                path.file_name()
-                    .ok_or_else(|| io::Error::other("missing destination name"))?,
-            ))
-        }
-        Err(error) => Err(error),
+/// Why a guard holds no lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unlocked {
+    /// The lock was still busy after the retry ladder.
+    Busy,
+    /// The file system does not support the lock.
+    Unsupported,
+}
+
+/// The warning of a guard that holds no lock: the destination is written
+/// without the lock, protected only by the writer's check for concurrent
+/// changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LockWarning {
+    /// The destination as the caller named it.
+    destination: PathBuf,
+    reason: Unlocked,
+}
+
+impl fmt::Display for LockWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let reason = match self.reason {
+            Unlocked::Busy => "the lock on its directory was still busy after the retries",
+            Unlocked::Unsupported => "its file system does not support directory locks",
+        };
+        write!(
+            f,
+            "native settings file `{}` was written without its lock: {reason}; \
+             the check for concurrent changes still applied",
+            self.destination.display()
+        )
     }
 }
 
-/// The persistent lock inode is separate from the atomically replaced file.
-/// Both writers keep this handle through verification and recovery. Contention
-/// refuses the operation; callers may retry from a fresh read/plan.
-pub(crate) struct DestinationLock(File);
+/// A locked directory handle. Dropping it releases the lock.
+struct Held {
+    directory: File,
+    /// Whether the locked directory is the destination's parent, not a
+    /// farther ancestor.
+    parent: bool,
+}
 
-impl Drop for DestinationLock {
+impl Drop for Held {
     fn drop(&mut self) {
-        let _ = self.0.unlock();
+        let _ = self.directory.unlock();
     }
 }
 
-fn unsafe_directory(path: &Path, reason: &str) -> io::Error {
+/// The lock of one native settings destination. Both writers keep it
+/// through verification and recovery; it releases on drop.
+pub(crate) struct DestinationLock {
+    /// The destination as the caller named it, for messages.
+    destination: PathBuf,
+    /// The absolute, not canonicalized, parent directory of the destination.
+    parent: PathBuf,
+    /// `None` once the guard holds no lock; then `warning` says why.
+    held: Option<Held>,
+    warning: Option<LockWarning>,
+}
+
+impl DestinationLock {
+    /// Locks the destination's parent when the held lock is on a farther
+    /// ancestor, with the same retry ladder, identity check and error
+    /// classification as [`acquire`]. The ancestor lock is released only
+    /// after the parent's is held. Nothing happens while the parent is still
+    /// missing, when the lock is already on the parent, or when the guard
+    /// holds no lock: an unlocked guard stays unlocked, so it reports one
+    /// warning.
+    pub(crate) fn lock_parent(&mut self) -> io::Result<()> {
+        let Some(held) = &mut self.held else {
+            return Ok(());
+        };
+        if held.parent {
+            return Ok(());
+        }
+        // A parent that resolves to the locked directory (a symlink to the
+        // ancestor) is already locked; a second handle would conflict with it.
+        if let (Ok(parent), Ok(locked)) = (fs::metadata(&self.parent), held.directory.metadata())
+            && same_file(&parent, &locked)
+        {
+            held.parent = true;
+            return Ok(());
+        }
+        match lock_with_retries(&self.destination, &self.parent, true)? {
+            Outcome::Locked(held) => self.held = Some(held),
+            Outcome::NoParent => {}
+            Outcome::Unlocked(reason) => self.unlock(reason),
+        }
+        Ok(())
+    }
+
+    /// The warning of a guard that holds no lock.
+    pub(crate) fn warning(&self) -> Option<&LockWarning> {
+        self.warning.as_ref()
+    }
+
+    fn unlock(&mut self, reason: Unlocked) {
+        self.held = None;
+        self.warning = Some(LockWarning {
+            destination: self.destination.clone(),
+            reason,
+        });
+    }
+
+    /// Whether the guard holds a lock on the parent (`Some(true)`), on a
+    /// farther ancestor (`Some(false)`) or none at all (`None`).
+    #[cfg(test)]
+    fn locked_on_parent(&self) -> Option<bool> {
+        self.held.as_ref().map(|held| held.parent)
+    }
+}
+
+/// Locks the native settings destination `path`: its parent directory, or
+/// the nearest existing ancestor while the parent is missing (see the module
+/// documentation). Errors name the destination.
+pub(crate) fn acquire(path: &Path) -> io::Result<DestinationLock> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|error| failure(path, "resolve the current directory for", &error))?
+            .join(path)
+    };
+    let parent = absolute
+        .parent()
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "cannot lock native settings file `{}`: it has no parent directory",
+                    path.display()
+                ),
+            )
+        })?
+        .to_path_buf();
+    let mut lock = DestinationLock {
+        destination: path.to_path_buf(),
+        parent,
+        held: None,
+        warning: None,
+    };
+    match lock_with_retries(&lock.destination, &lock.parent, false)? {
+        Outcome::Locked(held) => lock.held = Some(held),
+        Outcome::Unlocked(reason) => lock.unlock(reason),
+        Outcome::NoParent => unreachable!("only `lock_parent` asks for the parent alone"),
+    }
+    Ok(lock)
+}
+
+/// The result of the retry ladder.
+enum Outcome {
+    Locked(Held),
+    Unlocked(Unlocked),
+    /// Only for the parent alone: the parent does not exist.
+    NoParent,
+}
+
+/// The result of one attempt.
+enum Attempt {
+    Locked(Held),
+    Busy,
+    /// The locked directory is no longer the nearest existing ancestor.
+    Changed,
+    Unsupported,
+    NoParent,
+}
+
+fn lock_with_retries(destination: &Path, parent: &Path, parent_only: bool) -> io::Result<Outcome> {
+    let outcome = store_io::retry_lock(&LOCK_RETRY_DELAYS, || -> io::Result<_> {
+        Ok(match attempt(destination, parent, parent_only)? {
+            Attempt::Locked(held) => Some(Outcome::Locked(held)),
+            Attempt::Unsupported => Some(Outcome::Unlocked(Unlocked::Unsupported)),
+            Attempt::NoParent => Some(Outcome::NoParent),
+            Attempt::Busy | Attempt::Changed => None,
+        })
+    })?;
+    Ok(outcome.unwrap_or(Outcome::Unlocked(Unlocked::Busy)))
+}
+
+/// Locks the nearest existing ancestor of `parent` (with `parent_only`, the
+/// parent itself) once, then checks that it still is that directory.
+fn attempt(destination: &Path, parent: &Path, parent_only: bool) -> io::Result<Attempt> {
+    let (path, is_parent) = nearest_existing(parent)
+        .map_err(|error| failure(destination, "resolve the parent of", &error))?;
+    if parent_only && !is_parent {
+        return Ok(Attempt::NoParent);
+    }
+    let directory = open_directory(&path)
+        .map_err(|error| failure(destination, "open the directory of", &error))?;
+    match lock_once(&directory) {
+        Ok(true) => {}
+        Ok(false) => return Ok(Attempt::Busy),
+        Err(error) if unsupported(&error) => return Ok(Attempt::Unsupported),
+        Err(error) => return Err(failure(destination, "lock the directory of", &error)),
+    }
+    let held = Held {
+        directory,
+        parent: is_parent,
+    };
+    #[cfg(test)]
+    AFTER_LOCK.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook();
+        }
+    });
+    let check = |error: io::Error| failure(destination, "check the directory of", &error);
+    let (current, current_is_parent) = nearest_existing(parent).map_err(check)?;
+    let current = fs::metadata(&current).map_err(check)?;
+    let locked = held.directory.metadata().map_err(check)?;
+    if current_is_parent == is_parent && same_file(&current, &locked) {
+        Ok(Attempt::Locked(held))
+    } else {
+        Ok(Attempt::Changed)
+    }
+}
+
+/// The canonical nearest existing ancestor of `parent`, `parent` included,
+/// and whether that is `parent` itself. Only a missing directory moves up;
+/// every other error (a file among the components, no permission) fails.
+fn nearest_existing(parent: &Path) -> io::Result<(PathBuf, bool)> {
+    let mut directory = parent;
+    loop {
+        match fs::canonicalize(directory) {
+            Ok(path) => return Ok((path, directory == parent)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                directory = directory.parent().ok_or(error)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Opens `path` read-only as a directory (`O_DIRECTORY`, never a path-only
+/// handle), so a file in its place fails at once.
+fn open_directory(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::DIRECTORY.bits() as i32)
+        .open(path)
+}
+
+fn same_file(left: &fs::Metadata, right: &fs::Metadata) -> bool {
+    left.dev() == right.dev() && left.ino() == right.ino()
+}
+
+/// One non-blocking exclusive lock call: `Ok(false)` when it is busy.
+fn lock_once(directory: &File) -> io::Result<bool> {
+    #[cfg(test)]
+    if let Some(errno) = FORCED_LOCK_ERROR.with(std::cell::Cell::get) {
+        return Err(io::Error::from_raw_os_error(errno.raw_os_error()));
+    }
+    store_io::try_lock(directory)
+}
+
+/// Whether a failed lock call on a directory handle that was just opened
+/// means that the file system cannot take the lock, so the write proceeds
+/// unlocked with a warning. A closed list of error numbers:
+///
+/// - `EBADF`: NFS and SMB clients implement `flock` with byte-range locks,
+///   and an exclusive one needs a handle open for writing, which a directory
+///   handle never is. The handle was just opened, so it cannot mean a
+///   closed descriptor here.
+/// - `ENOLCK`: no lock manager answers (an NFS mount without `lockd`), or
+///   the kernel's lock table is full.
+/// - `EOPNOTSUPP` and `ENOTSUP`: the file system has no `flock` support.
+///
+/// Every other error fails the write.
+fn unsupported(error: &io::Error) -> bool {
+    error
+        .raw_os_error()
+        .map(Errno::from_raw_os_error)
+        .is_some_and(|errno| {
+            [Errno::BADF, Errno::NOLCK, Errno::OPNOTSUPP, Errno::NOTSUP].contains(&errno)
+        })
+}
+
+/// An error that names the destination and keeps the kind of `error`.
+fn failure(destination: &Path, operation: &str, error: &io::Error) -> io::Error {
     io::Error::new(
-        io::ErrorKind::PermissionDenied,
+        error.kind(),
         format!(
-            "unsafe destination lock directory `{}`: {reason}; it must be a real directory owned by the current user with mode 0700",
-            path.display()
+            "cannot {operation} native settings file `{}` to lock it: {error}",
+            destination.display()
         ),
     )
 }
 
-/// Checks that `path` is a real directory owned by the current user without
-/// group or other access.
-fn check_private_directory(path: &Path) -> io::Result<()> {
-    let metadata = fs::symlink_metadata(path)?;
-    if metadata.file_type().is_symlink() {
-        return Err(unsafe_directory(path, "it is a symlink"));
-    }
-    if !metadata.is_dir() {
-        return Err(unsafe_directory(path, "it is not a directory"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if metadata.uid() != rustix::process::geteuid().as_raw() {
-            return Err(unsafe_directory(path, "it is owned by another user"));
-        }
-        if metadata.mode() & 0o077 != 0 {
-            return Err(unsafe_directory(path, "it grants group or other access"));
-        }
-    }
-    Ok(())
+#[cfg(test)]
+thread_local! {
+    /// The error every lock call of this thread fails with, see
+    /// [`force_lock_error`].
+    static FORCED_LOCK_ERROR: std::cell::Cell<Option<Errno>> = const { std::cell::Cell::new(None) };
+    /// Runs on this thread right after a lock is taken, before the identity
+    /// check.
+    static AFTER_LOCK: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// Checks that `path` is a real directory owned by the current user that no
-/// other user can write. Readable parents such as `~/.cache/dalo` qualify.
-fn check_owned_directory(path: &Path) -> io::Result<()> {
-    let metadata = fs::symlink_metadata(path)?;
-    if metadata.file_type().is_symlink() {
-        return Err(unsafe_directory(path, "it is a symlink"));
-    }
-    if !metadata.is_dir() {
-        return Err(unsafe_directory(path, "it is not a directory"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if metadata.uid() != rustix::process::geteuid().as_raw() {
-            return Err(unsafe_directory(path, "it is owned by another user"));
-        }
-        if metadata.mode() & 0o022 != 0 {
-            return Err(unsafe_directory(path, "it is writable by group or other"));
-        }
-    }
-    Ok(())
+/// Makes every lock call of the current thread fail with `errno` until the
+/// returned value is dropped. Test builds only: no runtime switch can skip
+/// the lock in a release binary.
+#[cfg(test)]
+pub(crate) fn force_lock_error(errno: Errno) -> ForcedLockError {
+    ForcedLockError(FORCED_LOCK_ERROR.with(|forced| forced.replace(Some(errno))))
 }
 
-/// Creates the `dalo` parent (one level) unless it exists, then checks it.
-fn ensure_owned_directory(path: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    match builder.create(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
-    }
-    check_owned_directory(path)
-}
+/// Restores the previous forced lock error on drop.
+#[cfg(test)]
+pub(crate) struct ForcedLockError(Option<Errno>);
 
-/// Creates `path` (one level) with mode 0700 unless it exists, then checks it.
-fn ensure_private_directory(path: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
-    match builder.create(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
-    }
-    check_private_directory(path)
-}
-
-/// Where the lock directory may live, from the process environment.
-#[derive(Clone, Debug, Default)]
-struct LockEnvironment {
-    runtime_dir: Option<OsString>,
-    cache_home: Option<OsString>,
-    home: Option<OsString>,
-}
-
-impl LockEnvironment {
-    #[cfg(not(test))]
-    fn from_process() -> Self {
-        Self {
-            runtime_dir: std::env::var_os("XDG_RUNTIME_DIR"),
-            cache_home: std::env::var_os("XDG_CACHE_HOME"),
-            home: std::env::var_os("HOME"),
-        }
-    }
-
-    /// Unit tests never touch the real home: every caller in the test binary
-    /// shares one private cache directory instead, so cross-store
-    /// serialization stays observable.
-    #[cfg(test)]
-    fn from_process() -> Self {
-        static CACHE: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-        let cache = CACHE.get_or_init(|| tempfile::tempdir().unwrap());
-        Self {
-            runtime_dir: None,
-            cache_home: Some(cache.path().as_os_str().to_owned()),
-            home: None,
-        }
-    }
-
-    /// The user's cache directory, when it is stated as an absolute path.
-    fn cache_dir(&self) -> Option<PathBuf> {
-        let absolute = |value: &OsString| {
-            let path = PathBuf::from(value);
-            (!value.is_empty() && path.is_absolute()).then_some(path)
-        };
-        self.cache_home.as_ref().and_then(absolute).or_else(|| {
-            self.home
-                .as_ref()
-                .and_then(absolute)
-                .map(|home| home.join(".cache"))
-        })
+#[cfg(test)]
+impl Drop for ForcedLockError {
+    fn drop(&mut self) {
+        FORCED_LOCK_ERROR.with(|forced| forced.set(self.0));
     }
 }
 
-/// Prepares `<base>/dalo/destination-locks` below a per-user directory.
-fn shared_root(base: &Path) -> io::Result<PathBuf> {
-    let dalo = base.join("dalo");
-    ensure_owned_directory(&dalo)?;
-    let root = dalo.join("destination-locks");
-    ensure_private_directory(&root)?;
-    Ok(root)
+/// Whether another handle holds the lock on the directory of `destination`,
+/// checked with one non-blocking attempt.
+#[cfg(test)]
+pub(crate) fn parent_is_locked(destination: &Path) -> bool {
+    let directory = open_directory(destination.parent().unwrap()).unwrap();
+    !store_io::try_lock(&directory).unwrap()
 }
 
-/// Resolves and prepares the lock directory (see the module documentation).
-fn lock_root(environment: &LockEnvironment, store_root: &Path) -> io::Result<PathBuf> {
-    if let Some(runtime) = environment
-        .runtime_dir
-        .clone()
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        && check_private_directory(&runtime).is_ok()
-    {
-        return shared_root(&runtime);
-    }
-    if let Some(cache) = environment.cache_dir() {
-        fs::create_dir_all(&cache)?;
-        return shared_root(&cache);
-    }
-    let root = store_root.join(STORE_DIRECTORY);
-    ensure_private_directory(&root)?;
-    Ok(root)
-}
-
-/// Locks the native settings destination `path`. `store_root` is the
-/// caller's store, the last-resort lock location.
-pub(crate) fn acquire(path: &Path, store_root: &Path) -> io::Result<DestinationLock> {
-    acquire_in(path, store_root, &LockEnvironment::from_process())
-}
-
-fn acquire_in(
-    path: &Path,
-    store_root: &Path,
-    environment: &LockEnvironment,
-) -> io::Result<DestinationLock> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()?.join(path)
-    };
-    let destination = identity(&absolute)?;
-    let root = lock_root(environment, store_root)?;
-    let hash: String = Sha256::digest(destination.as_os_str().as_encoded_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let lock_path = root.join(hash);
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options
-            .mode(0o600)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
-    }
-    if fs::symlink_metadata(&lock_path).is_ok_and(|m| !m.is_file()) {
-        return Err(io::Error::other("unsafe destination lock file"));
-    }
-    let file = options.open(&lock_path)?;
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other("unsafe destination lock file"));
-    }
-    file.try_lock().map_err(|error| match error {
-        fs::TryLockError::WouldBlock => io::Error::new(
-            io::ErrorKind::WouldBlock,
-            "native settings destination is locked; retry",
-        ),
-        fs::TryLockError::Error(error) => error,
-    })?;
-    Ok(DestinationLock(file))
-}
-
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
 
     use super::*;
 
-    fn none() -> LockEnvironment {
-        LockEnvironment::default()
+    fn after_lock(hook: impl FnMut() + 'static) {
+        AFTER_LOCK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
     }
 
-    fn runtime(path: &Path) -> LockEnvironment {
-        LockEnvironment {
-            runtime_dir: Some(path.as_os_str().to_owned()),
-            ..LockEnvironment::default()
-        }
-    }
-
-    fn private(path: &Path) {
-        fs::create_dir_all(path).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    fn clear_after_lock() {
+        AFTER_LOCK.with(|slot| *slot.borrow_mut() = None);
     }
 
     #[test]
-    fn aliases_of_a_missing_destination_share_the_lock_and_drop_releases_it() {
+    fn two_handles_for_one_destination_exclude_each_other_and_drop_releases() {
         let temp = tempfile::tempdir().unwrap();
-        let store = temp.path().join("store");
-        private(&store);
+        let settings = temp.path().join("settings.json");
+        let guard = acquire(&settings).unwrap();
+        assert_eq!(guard.locked_on_parent(), Some(true));
+        assert!(guard.warning().is_none());
+        assert!(parent_is_locked(&settings));
+        drop(guard);
+        assert!(!parent_is_locked(&settings));
+    }
+
+    #[test]
+    fn aliases_of_a_destination_share_the_lock_through_a_symlinked_parent() {
+        let temp = tempfile::tempdir().unwrap();
         let actual = temp.path().join("actual");
         let alias = temp.path().join("alias");
         fs::create_dir(&actual).unwrap();
         std::os::unix::fs::symlink(&actual, &alias).unwrap();
-        let guard = acquire_in(&actual.join("settings.json"), &store, &none()).unwrap();
-        let error = match acquire_in(&alias.join("settings.json"), &store, &none()) {
-            Ok(_) => panic!("the alias must be locked"),
-            Err(error) => error,
-        };
-        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        let _guard = acquire(&alias.join("settings.json")).unwrap();
+        assert!(parent_is_locked(&actual.join("settings.json")));
+    }
+
+    #[test]
+    fn contention_waits_for_the_release() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = temp.path().join("settings.json");
+        let guard = acquire(&settings).unwrap();
+        let (sender, receiver) = mpsc::channel();
+        let waiter = thread::spawn(move || {
+            sender.send(()).unwrap();
+            let lock = acquire(&settings).unwrap();
+            (lock.locked_on_parent(), lock.warning().cloned())
+        });
+        receiver.recv().unwrap();
+        thread::sleep(Duration::from_millis(60));
         drop(guard);
-        let _retry = acquire_in(&alias.join("settings.json"), &store, &none()).unwrap();
+        let (locked, warning) = waiter.join().unwrap();
+        assert_eq!(locked, Some(true));
+        assert_eq!(warning, None);
     }
 
     #[test]
-    fn without_a_runtime_or_cache_dir_the_lock_lives_in_the_store() {
+    fn a_lock_still_busy_after_the_retries_yields_an_unlocked_guard_with_one_warning() {
         let temp = tempfile::tempdir().unwrap();
-        let store = temp.path().join("store");
-        private(&store);
-        let _guard = acquire_in(&temp.path().join("settings.json"), &store, &none()).unwrap();
-        let root = store.join(STORE_DIRECTORY);
-        let metadata = fs::symlink_metadata(&root).unwrap();
-        assert!(metadata.is_dir());
-        assert_eq!(metadata.permissions().mode() & 0o777, 0o700);
-        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn a_private_runtime_dir_is_shared_by_every_store() {
-        let temp = tempfile::tempdir().unwrap();
-        let runtime_dir = temp.path().join("runtime");
-        private(&runtime_dir);
-        let (one, two) = (temp.path().join("one"), temp.path().join("two"));
-        private(&one);
-        private(&two);
         let settings = temp.path().join("settings.json");
-        let _guard = acquire_in(&settings, &one, &runtime(&runtime_dir)).unwrap();
-        let error = match acquire_in(&settings, &two, &runtime(&runtime_dir)) {
-            Ok(_) => panic!("another store must see the same lock"),
-            Err(error) => error,
-        };
-        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
-        assert!(runtime_dir.join("dalo/destination-locks").is_dir());
-        assert!(!one.join(STORE_DIRECTORY).exists());
-    }
-
-    #[test]
-    fn without_a_runtime_dir_the_user_cache_is_shared_by_every_store() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().join("home");
-        private(&home);
-        let (one, two) = (temp.path().join("one"), temp.path().join("two"));
-        private(&one);
-        private(&two);
-        let settings = temp.path().join("settings.json");
-        let environment = LockEnvironment {
-            home: Some(home.as_os_str().to_owned()),
-            ..LockEnvironment::default()
-        };
-        let _guard = acquire_in(&settings, &one, &environment).unwrap();
-        let error = match acquire_in(&settings, &two, &environment) {
-            Ok(_) => panic!("another store must see the same lock"),
-            Err(error) => error,
-        };
-        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
-        let root = home.join(".cache/dalo/destination-locks");
-        assert_eq!(
-            fs::symlink_metadata(&root).unwrap().permissions().mode() & 0o777,
-            0o700
+        let _holder = acquire(&settings).unwrap();
+        let mut waiter = acquire(&settings).unwrap();
+        assert_eq!(waiter.locked_on_parent(), None);
+        let warning = waiter.warning().unwrap().to_string();
+        assert!(
+            warning.contains(&settings.display().to_string()),
+            "{warning}"
         );
-        assert!(!one.join(STORE_DIRECTORY).exists());
-
-        // An explicit cache home wins over HOME, and a writable `dalo`
-        // parent another user could swap fails closed.
-        let cache = temp.path().join("cache");
-        private(&cache);
-        fs::create_dir(cache.join("dalo")).unwrap();
-        fs::set_permissions(cache.join("dalo"), fs::Permissions::from_mode(0o777)).unwrap();
-        let environment = LockEnvironment {
-            cache_home: Some(cache.as_os_str().to_owned()),
-            home: Some(home.as_os_str().to_owned()),
-            ..LockEnvironment::default()
-        };
-        let error = acquire_in(&temp.path().join("other.json"), &one, &environment)
-            .err()
-            .unwrap();
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        assert!(!cache.join("dalo/destination-locks").exists());
+        assert!(warning.contains("still busy"), "{warning}");
+        // An unlocked guard stays unlocked and keeps its one warning.
+        waiter.lock_parent().unwrap();
+        assert_eq!(waiter.locked_on_parent(), None);
+        assert_eq!(waiter.warning().unwrap().to_string(), warning);
     }
 
     #[test]
-    fn an_unsafe_runtime_dir_falls_back_to_the_store() {
+    fn a_missing_parent_locks_the_ancestor_and_then_the_created_directory() {
         let temp = tempfile::tempdir().unwrap();
-        let runtime = temp.path().join("runtime");
-        fs::create_dir(&runtime).unwrap();
-        fs::set_permissions(&runtime, fs::Permissions::from_mode(0o777)).unwrap();
-        let store = temp.path().join("store");
-        private(&store);
-        let settings = temp.path().join("settings.json");
-        let candidates: [OsString; 3] = [runtime.clone().into(), "relative".into(), "".into()];
-        for candidate in candidates {
-            let environment = LockEnvironment {
-                runtime_dir: Some(candidate),
-                ..LockEnvironment::default()
-            };
-            drop(acquire_in(&settings, &store, &environment).unwrap());
+        let parent = temp.path().join("claude");
+        let settings = parent.join("settings.json");
+        let mut guard = acquire(&settings).unwrap();
+        assert_eq!(guard.locked_on_parent(), Some(false));
+        assert!(parent_is_locked(&parent), "the ancestor is locked");
+        // Nothing to lock while the parent is still missing.
+        guard.lock_parent().unwrap();
+        assert_eq!(guard.locked_on_parent(), Some(false));
+        fs::create_dir(&parent).unwrap();
+        guard.lock_parent().unwrap();
+        assert_eq!(guard.locked_on_parent(), Some(true));
+        assert!(parent_is_locked(&settings), "the parent is locked");
+        assert!(!parent_is_locked(&parent), "the ancestor is released");
+        assert!(guard.warning().is_none());
+    }
+
+    #[test]
+    fn a_holder_whose_parent_appears_after_acquire_locks_it_before_replacing() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().join("claude");
+        let settings = parent.join("settings.json");
+        let mut guard = acquire(&settings).unwrap();
+        assert_eq!(guard.locked_on_parent(), Some(false));
+        // Another writer creates the parent and a file to replace.
+        fs::create_dir(&parent).unwrap();
+        fs::write(&settings, "{}").unwrap();
+        assert!(!parent_is_locked(&settings), "not yet locked");
+        guard.lock_parent().unwrap();
+        assert!(parent_is_locked(&settings));
+        // A second writer of the existing file now waits for the parent.
+        let second = acquire(&settings).unwrap();
+        assert_eq!(second.locked_on_parent(), None);
+        assert!(second.warning().is_some());
+    }
+
+    #[test]
+    fn a_waiter_whose_ancestor_gains_a_nearer_directory_restarts_on_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().join("claude");
+        let settings = parent.join("settings.json");
+        let created = parent.clone();
+        let mut once = true;
+        after_lock(move || {
+            if std::mem::take(&mut once) {
+                fs::create_dir(&created).unwrap();
+            }
+        });
+        let guard = acquire(&settings);
+        clear_after_lock();
+        let guard = guard.unwrap();
+        assert_eq!(guard.locked_on_parent(), Some(true));
+        assert!(parent_is_locked(&settings));
+        assert!(!parent_is_locked(&parent));
+    }
+
+    #[test]
+    fn a_removed_directory_makes_a_waiter_start_over_on_the_ancestor() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().join("claude");
+        fs::create_dir(&parent).unwrap();
+        let settings = parent.join("settings.json");
+        let removed = parent.clone();
+        let mut once = true;
+        after_lock(move || {
+            if std::mem::take(&mut once) {
+                fs::remove_dir(&removed).unwrap();
+            }
+        });
+        let guard = acquire(&settings);
+        clear_after_lock();
+        let guard = guard.unwrap();
+        assert_eq!(guard.locked_on_parent(), Some(false));
+        assert!(parent_is_locked(&parent), "the ancestor is locked");
+    }
+
+    #[test]
+    fn the_error_classification_is_a_closed_list() {
+        for errno in [Errno::BADF, Errno::NOLCK, Errno::OPNOTSUPP, Errno::NOTSUP] {
+            let error = io::Error::from_raw_os_error(errno.raw_os_error());
+            assert!(unsupported(&error), "{errno:?}");
         }
-        assert!(!runtime.join("dalo").exists());
-        assert!(store.join(STORE_DIRECTORY).is_dir());
+        for errno in [
+            Errno::ACCESS,
+            Errno::NOENT,
+            Errno::NOTDIR,
+            Errno::IO,
+            Errno::INTR,
+            Errno::PERM,
+            Errno::INVAL,
+        ] {
+            let error = io::Error::from_raw_os_error(errno.raw_os_error());
+            assert!(!unsupported(&error), "{errno:?}");
+        }
+        assert!(!unsupported(&io::Error::other("no errno")));
     }
 
     #[test]
-    fn a_symlinked_or_shared_lock_directory_fails_closed() {
+    fn an_unsupported_lock_yields_an_unlocked_guard_and_other_errors_fail() {
         let temp = tempfile::tempdir().unwrap();
         let settings = temp.path().join("settings.json");
+        {
+            let _forced = force_lock_error(Errno::OPNOTSUPP);
+            let guard = acquire(&settings).unwrap();
+            assert_eq!(guard.locked_on_parent(), None);
+            let warning = guard.warning().unwrap().to_string();
+            assert!(
+                warning.contains(&settings.display().to_string()),
+                "{warning}"
+            );
+            assert!(warning.contains("does not support"), "{warning}");
+        }
+        {
+            let _forced = force_lock_error(Errno::IO);
+            let error = acquire(&settings).err().unwrap();
+            assert!(
+                error.to_string().contains(&settings.display().to_string()),
+                "{error}"
+            );
+        }
+        // The override ends with its guard.
+        assert_eq!(acquire(&settings).unwrap().locked_on_parent(), Some(true));
+    }
 
-        let linked = temp.path().join("linked");
-        private(&linked);
-        let elsewhere = temp.path().join("elsewhere");
-        private(&elsewhere);
-        std::os::unix::fs::symlink(&elsewhere, linked.join(STORE_DIRECTORY)).unwrap();
-        let error = acquire_in(&settings, &linked, &none()).err().unwrap();
+    #[test]
+    fn an_open_error_names_the_destination() {
+        let temp = tempfile::tempdir().unwrap();
+        // A file in the parent's position fails at once.
+        let file = temp.path().join("plain");
+        fs::write(&file, "CANARY").unwrap();
+        let settings = file.join("settings.json");
+        let error = acquire(&settings).err().unwrap();
+        assert!(
+            error.to_string().contains(&settings.display().to_string()),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), "CANARY");
+
+        // A directory that cannot be opened for reading fails, too.
+        use std::os::unix::fs::PermissionsExt;
+        let closed = temp.path().join("closed");
+        fs::create_dir(&closed).unwrap();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o300)).unwrap();
+        let result = acquire(&closed.join("settings.json"));
+        let readable = File::open(&closed).is_ok();
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+        if readable {
+            return; // a privileged user reads the directory anyway
+        }
+        let error = result.err().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        assert!(error.to_string().contains("symlink"), "{error}");
-        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
-
-        let shared = temp.path().join("shared");
-        private(&shared);
-        let root = shared.join(STORE_DIRECTORY);
-        fs::create_dir(&root).unwrap();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o777)).unwrap();
-        let error = acquire_in(&settings, &shared, &none()).err().unwrap();
-        assert!(error.to_string().contains("group or other"), "{error}");
-        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        assert!(
+            error.to_string().contains("closed/settings.json"),
+            "{error}"
+        );
     }
 }

@@ -46,7 +46,10 @@
 //! missing config root is created with mode `0700`, but only that one level:
 //! a missing parent of the config root is refused. A config root this write
 //! created is removed again, if it is still empty, when the write is refused
-//! or fails or the created file is removed by the restore.
+//! or fails or the created file is removed by the restore. The whole
+//! transaction holds the destination lock (see `crate::destination_lock`):
+//! on the target's directory, or on the nearest existing ancestor until the
+//! config root exists, which is locked before its file is written.
 //!
 //! **Read-only query.** [`read_presence`] resolves and parses the same way
 //! and answers only whether a rule string is in a rule array; a missing file
@@ -61,6 +64,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::settings::user_settings_file;
+use crate::destination_lock::DestinationLock;
 use crate::mcp::adapter::{Hooks, MAX_REPOSITORY_FILE_BYTES};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::store::{CappedReadError, Environment, StoreWarning, read_regular_capped};
@@ -457,23 +461,36 @@ fn root_missing(location: &SettingsLocation) -> bool {
     fs::symlink_metadata(&location.root).is_err()
 }
 
+/// Locks the target's parent directory when `lock` is still on a farther
+/// ancestor (see `crate::destination_lock`).
+fn lock_parent(lock: &mut DestinationLock, target: &Target) -> Result<()> {
+    lock.lock_parent()
+        .map_err(|error| Error::io("lock native settings", &target.path, &error))
+}
+
 /// The only function that writes: it creates the missing config root (one
 /// level), writes the target atomically or removes a file this run created,
-/// and removes a config root it created when that is empty again. `recheck`
-/// runs right before the persist or the removal; its error aborts both.
+/// and removes a config root it created when that is empty again. On every
+/// path it locks the target's parent through `lock` once the parent exists
+/// and before the write or removal. `recheck` runs right before the persist
+/// or the removal; its error aborts both.
 fn commit(
     location: &SettingsLocation,
     target: &Target,
     change: Change<'_>,
+    lock: &mut DestinationLock,
     recheck: impl FnOnce(&Path) -> Result<()>,
 ) -> std::result::Result<Option<StoreWarning>, PermissionsError> {
     match change {
-        Change::Replace { bytes, mode } => Ok(crate::mcp::store::write_atomic_file(
-            &target.path,
-            bytes,
-            mode,
-            recheck,
-        )?),
+        Change::Replace { bytes, mode } => {
+            lock_parent(lock, target)?;
+            Ok(crate::mcp::store::write_atomic_file(
+                &target.path,
+                bytes,
+                mode,
+                recheck,
+            )?)
+        }
         Change::Create { bytes, root } => {
             if root {
                 let parent_exists = location
@@ -494,8 +511,9 @@ fn commit(
                     Err(error) => return Err(error.into()),
                 }
             }
-            let written =
-                crate::mcp::store::write_atomic_new_file(&target.path, bytes, None, recheck);
+            let written = lock_parent(lock, target).and_then(|()| {
+                crate::mcp::store::write_atomic_new_file(&target.path, bytes, None, recheck)
+            });
             if written.is_err() && root {
                 // Only an empty directory is removed; a non-empty one stays.
                 let _ = fs::remove_dir(&location.root);
@@ -510,6 +528,7 @@ fn commit(
             }
         }
         Change::RemoveCreated { root } => {
+            lock_parent(lock, target)?;
             recheck(&target.path)?;
             fs::remove_file(&target.path)
                 .map_err(|error| io_failure("remove", &target.path, &error))?;
@@ -545,19 +564,18 @@ fn still_written(location: &SettingsLocation, target: &Target, written: &[u8]) -
     })
 }
 
-/// Applies `edits` to the user settings file at `location`. `store_root` is
-/// the store whose private lock directory serializes the write when no
-/// user runtime directory is available (see `crate::destination_lock`).
-/// `hooks` are test seams (`before_persist`, `after_persist`,
-/// `force_verify_failure`); production passes the default.
+/// Applies `edits` to the user settings file at `location`, under the lock
+/// of its destination directory (see `crate::destination_lock`); a write
+/// that proceeded without that lock carries its warning in
+/// [`WriteOutcome::warnings`]. `hooks` are test seams (`before_persist`,
+/// `after_persist`, `force_verify_failure`); production passes the default.
 pub(crate) fn apply(
     location: &SettingsLocation,
     edits: &EditSet,
-    store_root: &Path,
     hooks: &Hooks<'_>,
 ) -> std::result::Result<WriteOutcome, PermissionsError> {
     let destination = resolve_target(location)?;
-    let _destination_lock = crate::destination_lock::acquire(&destination.path, store_root)
+    let mut destination_lock = crate::destination_lock::acquire(&destination.path)
         .map_err(|error| io_failure("lock native settings", &destination.path, &error))?;
     let (target, original) = read(location)?;
     if target.path != destination.path {
@@ -609,11 +627,17 @@ pub(crate) fn apply(
             root: created_root,
         },
     };
-    match commit(location, &target, change, recheck) {
+    match commit(location, &target, change, &mut destination_lock, recheck) {
         Ok(warning) => outcome.warnings.extend(warning),
         Err(_) if stale.get() => return Err(Refusal::Stale.into()),
         Err(error) => return Err(error),
     }
+    outcome.warnings.extend(
+        destination_lock
+            .warning()
+            .cloned()
+            .map(StoreWarning::DestinationUnlocked),
+    );
     outcome.written = true;
     outcome.created = original.is_none();
     if let Some(hook) = hooks.after_persist {
@@ -645,7 +669,7 @@ pub(crate) fn apply(
             })
         }
     };
-    let restored = commit(location, &target, restore, recheck).is_ok();
+    let restored = commit(location, &target, restore, &mut destination_lock, recheck).is_ok();
     Err(PermissionsError::NotVerified { restored })
 }
 
