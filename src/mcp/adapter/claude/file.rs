@@ -158,17 +158,21 @@ impl fmt::Debug for Parsed {
 }
 
 /// Visitor methods that read any JSON value other than an object as empty,
-/// skipping its contents.
+/// skipping its contents. With `except bool` the visitor reads booleans
+/// itself.
 macro_rules! non_maps_are_empty {
     ($ty:ty) => {
+        fn visit_bool<E>(self, _: bool) -> std::result::Result<$ty, E> {
+            Ok(<$ty>::default())
+        }
+        non_maps_are_empty!($ty, except bool);
+    };
+    ($ty:ty, except bool) => {
         fn visit_seq<A: serde::de::SeqAccess<'de>>(
             self,
             mut seq: A,
         ) -> std::result::Result<$ty, A::Error> {
             while seq.next_element::<IgnoredAny>()?.is_some() {}
-            Ok(<$ty>::default())
-        }
-        fn visit_bool<E>(self, _: bool) -> std::result::Result<$ty, E> {
             Ok(<$ty>::default())
         }
         fn visit_i64<E>(self, _: i64) -> std::result::Result<$ty, E> {
@@ -241,28 +245,7 @@ impl<'de> Deserialize<'de> for Flag {
                 while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
                 Ok(Flag(false))
             }
-            fn visit_seq<A: serde::de::SeqAccess<'de>>(
-                self,
-                mut seq: A,
-            ) -> std::result::Result<Flag, A::Error> {
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(Flag(false))
-            }
-            fn visit_i64<E>(self, _: i64) -> std::result::Result<Flag, E> {
-                Ok(Flag(false))
-            }
-            fn visit_u64<E>(self, _: u64) -> std::result::Result<Flag, E> {
-                Ok(Flag(false))
-            }
-            fn visit_f64<E>(self, _: f64) -> std::result::Result<Flag, E> {
-                Ok(Flag(false))
-            }
-            fn visit_str<E>(self, _: &str) -> std::result::Result<Flag, E> {
-                Ok(Flag(false))
-            }
-            fn visit_unit<E>(self) -> std::result::Result<Flag, E> {
-                Ok(Flag(false))
-            }
+            non_maps_are_empty!(Flag, except bool);
         }
         deserializer.deserialize_any(FlagVisitor)
     }

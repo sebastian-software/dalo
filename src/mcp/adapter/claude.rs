@@ -37,9 +37,9 @@ use serde_json::{Map, Value, json};
 use std::path::Path;
 
 use super::{
-    ActualEntry, Adapter, AdapterTexts, ApplyContext, ApplyMode, ApplyResult, Gap, GapSeverity,
-    HarnessPlan, HarnessRead, Hooks, ImportGap, Imported, Journal, Location, LoginState,
-    OverrideKey, OverrideType, PrivateRead, RawEntry, Rendered, Scope, ScopeRead,
+    ActualEntry, Adapter, AdapterTexts, ApplyContext, ApplyMode, ApplyResult, Gap, HarnessPlan,
+    HarnessRead, Hooks, ImportGap, Imported, Journal, Location, LoginState, OverrideKey,
+    OverrideType, PrivateRead, RawEntry, Rendered, Scope, ScopeRead,
 };
 use crate::mcp::config::Harness;
 use crate::mcp::definition::{Auth, Definition, EnvValue, Transport};
@@ -157,19 +157,9 @@ pub const TEXTS: AdapterTexts = AdapterTexts {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ClaudeAdapter;
 
-fn gap(field: &str, severity: GapSeverity, reason: String) -> Gap {
-    Gap {
-        field: field.to_owned(),
-        severity,
-        reason,
-        unless_present: None,
-    }
-}
-
 fn credential_gap(var: &str) -> Gap {
-    gap(
+    Gap::important(
         "auth.var",
-        GapSeverity::Important,
         format!(
             "Claude Code reads `{var}` as empty in a remote server's headers (it is one of Claude \
              Code's own credential or proxy variables); use another variable name"
@@ -268,11 +258,9 @@ impl ClaudeAdapter {
                             gaps.push(credential_gap(var));
                         }
                         if *oauth_supported {
-                            gaps.push(gap(
+                            gaps.push(Gap::note(
                                 "auth.oauth_supported",
-                                GapSeverity::Note,
-                                "Claude Code ignores `oauth_supported`; it sends the bearer token"
-                                    .to_owned(),
+                                "Claude Code ignores `oauth_supported`; it sends the bearer token",
                             ));
                         }
                     }
@@ -284,21 +272,18 @@ impl ClaudeAdapter {
                             gaps.push(credential_gap(var));
                         }
                     }
-                    Auth::None => gaps.push(gap(
+                    Auth::None => gaps.push(Gap::note(
                         "auth",
-                        GapSeverity::Note,
                         "Claude Code has no explicit no-auth setting; it falls back to OAuth \
-                         discovery"
-                            .to_owned(),
+                         discovery",
                     )),
                 }
             }
         }
         if port.is_some() && !port_used {
-            gaps.push(gap(
+            gaps.push(Gap::note(
                 "harness.claude.oauth_callback_port",
-                GapSeverity::Note,
-                "ignored: the server does not authenticate through OAuth".to_owned(),
+                "ignored: the server does not authenticate through OAuth",
             ));
         }
         if let Some(timeout) = overrides.and_then(|table| table.get("timeout")) {
@@ -309,12 +294,10 @@ impl ClaudeAdapter {
             .get(Harness::Codex.as_str())
             .is_some_and(|table| table.contains_key("cwd"))
         {
-            gaps.push(gap(
+            gaps.push(Gap::note(
                 "harness.codex.cwd",
-                GapSeverity::Note,
                 "Claude Code has no working-directory setting; the server starts in Claude \
-                 Code's working directory"
-                    .to_owned(),
+                 Code's working directory",
             ));
         }
         gaps.extend(codex_policy_gaps(definition));
@@ -357,7 +340,7 @@ fn codex_policy_gaps(definition: &Definition) -> Vec<Gap> {
         gaps.push(format!("harness.codex.{TOOLS_KEY}"));
     }
     gaps.into_iter()
-        .map(|field| gap(&field, GapSeverity::Note, CODEX_POLICY_GAP.to_owned()))
+        .map(|field| Gap::note(field, CODEX_POLICY_GAP))
         .collect()
 }
 

@@ -40,14 +40,14 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use super::policy::{self, PolicyProblemKind};
-use super::{EXCLUDED_OVERRIDE_KEYS, OVERRIDE_KEYS};
-use crate::mcp::adapter::discovery::{NameKind, carried_name, literal_header};
+use super::{CodexAdapter, EXCLUDED_OVERRIDE_KEYS, OVERRIDE_KEYS};
+use crate::mcp::adapter::discovery::{self, NameKind, carried_name, literal_header};
 use crate::mcp::adapter::{
     ImportGap, ImportGapReason, Imported, Literal, Normalization, NormalizationKind, Replacement,
     ReplacementKind, ScopeRead,
 };
 use crate::mcp::config::Harness;
-use crate::mcp::definition::{Auth, Definition, EnvValue, Transport};
+use crate::mcp::definition::{Auth, EnvValue, Transport};
 use crate::mcp::redact::safe_key;
 
 /// The keys the import maps, besides the override keys.
@@ -65,20 +65,9 @@ const MAPPED_KEYS: &[&str] = &[
     "startup_timeout_ms",
 ];
 
-struct Import<'a> {
-    name: &'a str,
-    object: &'a Map<String, Value>,
-    gaps: Vec<ImportGap>,
-    replacements: Vec<Replacement>,
-    normalizations: Vec<Normalization>,
-    overrides: Map<String, Value>,
-}
+type Import<'a> = discovery::Import<'a, CodexAdapter>;
 
 impl Import<'_> {
-    fn gap(&mut self, field: impl Into<String>, reason: ImportGapReason) {
-        self.gaps.push(ImportGap::new(field, reason));
-    }
-
     /// Whether `name` passes [`carried_name`]; records its gap otherwise.
     fn carried(&mut self, field: &str, name: &str, kind: NameKind) -> bool {
         match carried_name(field, name, kind) {
@@ -509,14 +498,7 @@ pub(super) fn import(read: &ScopeRead, name: &str) -> Result<Imported, Vec<Impor
     let Some(object) = entry.raw.as_ref().and_then(|raw| raw.value().as_object()) else {
         return Err(vec![ImportGap::new("", ImportGapReason::NotAnObject)]);
     };
-    let mut import = Import {
-        name,
-        object,
-        gaps: Vec::new(),
-        replacements: Vec::new(),
-        normalizations: Vec::new(),
-        overrides: Map::new(),
-    };
+    let mut import = Import::new(name, object);
     if !entry.supported_style {
         import.gap("", ImportGapReason::UnsupportedStyle);
     }
@@ -540,27 +522,7 @@ pub(super) fn import(read: &ScopeRead, name: &str) -> Result<Imported, Vec<Impor
     };
     import.overrides();
     import.policy();
-    match transport {
-        Some(transport) if import.gaps.is_empty() => {
-            let mut overrides = BTreeMap::new();
-            if !import.overrides.is_empty() {
-                overrides.insert(Harness::Codex.as_str().to_owned(), import.overrides);
-            }
-            Ok(Imported {
-                definition: Definition {
-                    name: name.to_owned(),
-                    description: None,
-                    transport,
-                    overrides,
-                    // `adopt` never imports a native policy into it.
-                    tool_policy: None,
-                },
-                replacements: import.replacements,
-                normalizations: import.normalizations,
-            })
-        }
-        _ => Err(import.gaps),
-    }
+    import.finish(Harness::Codex, transport)
 }
 
 #[cfg(test)]

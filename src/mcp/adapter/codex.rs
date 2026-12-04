@@ -44,11 +44,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+use super::discovery::file_mode;
 use super::{
     ActualEntry, Adapter, AdapterTexts, ApplyContext, ApplyMode, ApplyResult, EntryResult, Gap,
-    GapSeverity, HarnessPlan, HarnessRead, Hooks, ImportGap, Imported, Intent, Journal, Location,
-    LoginState, OverrideKey, OverrideType, PrivateRead, RawEntry, Rendered, Scope, ScopeRead,
-    WriteKind,
+    HarnessPlan, HarnessRead, Hooks, ImportGap, Imported, Intent, Journal, Location, LoginState,
+    OverrideKey, OverrideType, PrivateRead, RawEntry, Rendered, Scope, ScopeRead, WriteKind,
 };
 use crate::mcp::config::Harness;
 use crate::mcp::definition::{Auth, Definition, EnvValue, Transport};
@@ -173,15 +173,10 @@ fn read_regular(path: &Path) -> std::result::Result<(Vec<u8>, FileMeta), ReadPro
     Ok((
         bytes,
         FileMeta {
-            mode: mode_of(&metadata),
+            mode: file_mode(&metadata),
             owner: owner_of(&metadata),
         },
     ))
-}
-
-fn mode_of(metadata: &fs::Metadata) -> Option<u32> {
-    use std::os::unix::fs::PermissionsExt;
-    Some(metadata.permissions().mode() & 0o7777)
 }
 
 fn owner_of(metadata: &fs::Metadata) -> Option<(u32, u32)> {
@@ -311,15 +306,6 @@ fn neutral_dir(preferred: Option<&Path>) -> Option<(PathBuf, Option<tempfile::Te
     is_neutral(&path).then_some((path, Some(temp)))
 }
 
-fn note(field: &str, reason: String, unless_present: Option<&'static str>) -> Gap {
-    Gap {
-        field: field.to_owned(),
-        severity: GapSeverity::Note,
-        reason,
-        unless_present,
-    }
-}
-
 impl CodexAdapter {
     /// Reads the user configuration: the [`HarnessRead`] for planning and
     /// the parsed entries with their values, from one read of the file.
@@ -416,16 +402,18 @@ impl CodexAdapter {
                             tables.push(("oauth".to_owned(), json!({ "client_id": client_id })));
                         }
                         if client_secret_env.is_some() {
-                            gaps.push(note(
-                                "auth.client_secret_env",
-                                format!(
-                                    "manual step: Codex has no environment form for the client \
-                                     secret; enter it once as `oauth.client_secret` in the \
-                                     `mcp_servers.{}` table",
-                                    definition.name
-                                ),
-                                Some(PRESERVED_CLIENT_SECRET),
-                            ));
+                            gaps.push(Gap {
+                                unless_present: Some(PRESERVED_CLIENT_SECRET),
+                                ..Gap::note(
+                                    "auth.client_secret_env",
+                                    format!(
+                                        "manual step: Codex has no environment form for the \
+                                         client secret; enter it once as `oauth.client_secret` \
+                                         in the `mcp_servers.{}` table",
+                                        definition.name
+                                    ),
+                                )
+                            });
                         }
                     }
                     Auth::BearerEnv {
@@ -434,11 +422,9 @@ impl CodexAdapter {
                     } => {
                         entry.push(("bearer_token_env_var".to_owned(), json!(var)));
                         if *oauth_supported {
-                            gaps.push(note(
+                            gaps.push(Gap::note(
                                 "auth.oauth_supported",
-                                "Codex ignores `oauth_supported`; it sends the bearer token"
-                                    .to_owned(),
-                                None,
+                                "Codex ignores `oauth_supported`; it sends the bearer token",
                             ));
                         }
                     }
@@ -447,11 +433,9 @@ impl CodexAdapter {
                         headers.insert(header.clone(), json!(var));
                         tables.push(("env_http_headers".to_owned(), Value::Object(headers)));
                     }
-                    Auth::None => gaps.push(note(
+                    Auth::None => gaps.push(Gap::note(
                         "auth",
-                        "Codex has no explicit no-auth setting; it falls back to OAuth discovery"
-                            .to_owned(),
-                        None,
+                        "Codex has no explicit no-auth setting; it falls back to OAuth discovery",
                     )),
                 }
             }

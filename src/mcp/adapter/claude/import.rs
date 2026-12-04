@@ -27,14 +27,15 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-use crate::mcp::adapter::discovery::{NameKind, carried_name, literal_header};
+use super::ClaudeAdapter;
+use crate::mcp::adapter::discovery::{self, NameKind, carried_name, literal_header};
 use crate::mcp::adapter::{
     ImportGap, ImportGapReason, Imported, Literal, Normalization, NormalizationKind, Replacement,
     ReplacementKind, ScopeRead,
 };
 use crate::mcp::config::Harness;
 use crate::mcp::credential::contains_variable_syntax;
-use crate::mcp::definition::{Auth, Definition, EnvValue, Transport, is_valid_variable_name};
+use crate::mcp::definition::{Auth, EnvValue, Transport, is_valid_variable_name};
 use crate::mcp::redact::safe_key;
 
 /// What a Claude Code string value is, by its variable syntax.
@@ -87,20 +88,9 @@ const MAPPED_KEYS: &[&str] = &[
     "type", "command", "args", "env", "url", "headers", "oauth", "timeout",
 ];
 
-struct Import<'a> {
-    name: &'a str,
-    object: &'a Map<String, Value>,
-    gaps: Vec<ImportGap>,
-    replacements: Vec<Replacement>,
-    normalizations: Vec<Normalization>,
-    overrides: Map<String, Value>,
-}
+type Import<'a> = discovery::Import<'a, ClaudeAdapter>;
 
 impl Import<'_> {
-    fn gap(&mut self, field: impl Into<String>, reason: ImportGapReason) {
-        self.gaps.push(ImportGap::new(field, reason));
-    }
-
     fn normalize(&mut self, field: impl Into<String>, kind: NormalizationKind) {
         self.normalizations.push(Normalization {
             field: field.into(),
@@ -436,14 +426,7 @@ pub(super) fn import(read: &ScopeRead, name: &str) -> Result<Imported, Vec<Impor
     else {
         return Err(vec![ImportGap::new("", ImportGapReason::NotAnObject)]);
     };
-    let mut import = Import {
-        name,
-        object,
-        gaps: Vec::new(),
-        replacements: Vec::new(),
-        normalizations: Vec::new(),
-        overrides: Map::new(),
-    };
+    let mut import = Import::new(name, object);
     let transport = match object.get("type") {
         None if object.contains_key("command") => {
             import.check_keys(true);
@@ -470,26 +453,7 @@ pub(super) fn import(read: &ScopeRead, name: &str) -> Result<Imported, Vec<Impor
             None
         }
     };
-    match transport {
-        Some(transport) if import.gaps.is_empty() => {
-            let mut overrides = BTreeMap::new();
-            if !import.overrides.is_empty() {
-                overrides.insert(Harness::Claude.as_str().to_owned(), import.overrides);
-            }
-            Ok(Imported {
-                definition: Definition {
-                    name: name.to_owned(),
-                    description: None,
-                    transport,
-                    overrides,
-                    tool_policy: None,
-                },
-                replacements: import.replacements,
-                normalizations: import.normalizations,
-            })
-        }
-        _ => Err(import.gaps),
-    }
+    import.finish(Harness::Claude, transport)
 }
 
 #[cfg(test)]

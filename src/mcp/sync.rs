@@ -629,12 +629,11 @@ fn plan_desired(
         }
     };
     if entry.write == Some(WriteKind::Update) {
-        gaps.extend(dropped.iter().map(|(key, why)| Gap {
-            field: (*key).to_owned(),
-            severity: GapSeverity::Note,
-            reason: format!("{key} removed: {why}"),
-            unless_present: None,
-        }));
+        gaps.extend(
+            dropped
+                .iter()
+                .map(|(key, why)| Gap::note(*key, format!("{key} removed: {why}"))),
+        );
     }
     entry.gaps = gaps;
     entry

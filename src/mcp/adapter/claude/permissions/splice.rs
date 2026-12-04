@@ -347,10 +347,7 @@ impl Document<'_> {
 
     /// The file's first line ending, or `\n`.
     fn eol(&self) -> &'static str {
-        match self.text.find('\n') {
-            Some(index) if index > 0 && self.text.as_bytes()[index - 1] == b'\r' => "\r\n",
-            _ => "\n",
-        }
+        crate::mcp::adapter::discovery::line_ending(self.text)
     }
 
     /// The leading whitespace of the first top-level member when it starts

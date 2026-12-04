@@ -65,6 +65,7 @@ use std::path::{Path, PathBuf};
 
 use super::settings::user_settings_file;
 use crate::destination_lock::DestinationLock;
+use crate::mcp::adapter::discovery::file_mode;
 use crate::mcp::adapter::{Hooks, MAX_REPOSITORY_FILE_BYTES};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::store::{CappedReadError, Environment, StoreWarning, read_regular_capped};
@@ -331,11 +332,6 @@ fn check_destination(
     } else {
         Err(Refusal::ForeignClaudeDirectory.into())
     }
-}
-
-fn file_mode(metadata: &fs::Metadata) -> Option<u32> {
-    use std::os::unix::fs::PermissionsExt;
-    Some(metadata.permissions().mode() & 0o7777)
 }
 
 /// Reads an existing target through the capped, no-follow open.

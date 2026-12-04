@@ -35,8 +35,8 @@ use tempfile::TempDir;
 
 use super::file::{self, Parsed, entry_hash};
 use crate::mcp::adapter::{
-    ApplyContext, ApplyResult, EntryOutcome, EntryResult, Gap, GapSeverity, HarnessPlan,
-    HarnessRead, Hooks, Intent, Journal, LoginState, WriteKind, WriteOp,
+    ApplyContext, ApplyResult, EntryOutcome, EntryResult, Gap, HarnessPlan, HarnessRead, Hooks,
+    Intent, Journal, LoginState, WriteKind, WriteOp,
 };
 use crate::mcp::error::{Error, Result};
 use crate::mcp::process::{Exit, Invocation, ProcessRunner, RunError, find_program};
@@ -249,15 +249,6 @@ pub fn uses_oauth(entry: &Value) -> bool {
     remote && (entry.get("oauth").is_some() || !headers)
 }
 
-fn note(field: &str, reason: String) -> Gap {
-    Gap {
-        field: field.to_owned(),
-        severity: GapSeverity::Note,
-        reason,
-        unless_present: None,
-    }
-}
-
 struct Writer<'a> {
     cli: Cli,
     file: &'a Path,
@@ -280,7 +271,7 @@ impl Writer<'_> {
         };
         let value = (self.ctx.var)(var).filter(|value| !value.is_empty());
         let manual = value.is_none().then(|| {
-            note(
+            Gap::note(
                 "auth.client_secret_env",
                 format!(
                     "manual step: `{var}` was not set, so the entry was added without a client \
@@ -304,7 +295,7 @@ impl Writer<'_> {
                 || "the variable named by `client_secret_env`".to_owned(),
                 |var| format!("`{var}`"),
             );
-        note(
+        Gap::note(
             "auth.client_secret_env",
             format!(
                 "client secret needed; the restored entry has none: the removal cleared Claude \
@@ -446,7 +437,7 @@ impl Writer<'_> {
                 return Ok(EntryResult::other(&op.name, EntryOutcome::Failed(error)));
             }
             if uses_oauth(old) {
-                gaps.push(note(
+                gaps.push(Gap::note(
                     "auth",
                     format!(
                         "re-login needed: replacing the entry cleared Claude Code's stored OAuth \

@@ -2,17 +2,14 @@
 
 use super::{Desired, Operation, PlannedEntry, RecordChange};
 use crate::mcp::adapter::codex::ownership::{self, LocalPolicyWrite, PolicyOwnership};
-use crate::mcp::adapter::{ActualEntry, Gap, GapSeverity, Rendered, WriteKind};
+use crate::mcp::adapter::{ActualEntry, Gap, Rendered, WriteKind};
 use crate::mcp::state::{Record, RecordMeta};
 
 pub(super) fn blocked(name: &str, reason: &str) -> PlannedEntry {
     let mut entry = PlannedEntry::new(name, Operation::Blocked);
-    entry.gaps.push(Gap {
-        field: "harness.codex.approval_policy".to_owned(),
-        severity: GapSeverity::Important,
-        reason: reason.to_owned(),
-        unless_present: None,
-    });
+    entry
+        .gaps
+        .push(Gap::important("harness.codex.approval_policy", reason));
     entry
 }
 
@@ -68,11 +65,11 @@ pub(super) fn invalid(name: &str, actual: Option<&ActualEntry>) -> PlannedEntry 
             crate::mcp::adapter::codex::policy::check_native(object)
                 .problems
                 .iter()
-                .map(|problem| Gap {
-                    field: problem.field(""),
-                    severity: GapSeverity::Important,
-                    reason: format!("local-policy-invalid: {:?}", problem.kind),
-                    unless_present: None,
+                .map(|problem| {
+                    Gap::important(
+                        problem.field(""),
+                        format!("local-policy-invalid: {:?}", problem.kind),
+                    )
                 }),
         );
     }
@@ -158,16 +155,14 @@ pub(super) fn lifecycle(
             entry.record = RecordChange::Set(Box::new(changed));
         }
     }
-    entry.gaps.push(Gap {
-        field: "enabled".to_owned(),
-        severity: GapSeverity::Note,
-        reason: if entry.write.is_some() {
+    entry.gaps.push(Gap::note(
+        "enabled",
+        if entry.write.is_some() {
             "planned security revocation: disable the configured Codex entry (enabled=false) while preserving the complete connection and machine-local approvals; disablement requires a verified write; persist a reactivation block; this does not terminate running processes or sessions"
         } else {
             "security revocation: the configured entry is already disabled or absent; retain the persistent reactivation block and the complete native entry and local approvals; this does not terminate running processes or sessions"
-        }.to_owned(),
-        unless_present: None,
-    });
+        },
+    ));
     Some(entry)
 }
 

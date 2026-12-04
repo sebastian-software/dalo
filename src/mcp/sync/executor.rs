@@ -20,8 +20,8 @@ use super::{
     RecordChange, plan_harness,
 };
 use crate::mcp::adapter::{
-    self, Adapter, ApplyContext, ApplyMode, EntryOutcome, EntryResult, Gap, GapSeverity,
-    HarnessPlan, HarnessRead, Hooks, Intent, Journal, Scope, VarLookup, WriteOp,
+    self, Adapter, ApplyContext, ApplyMode, EntryOutcome, EntryResult, Gap, HarnessPlan,
+    HarnessRead, Hooks, Intent, Journal, Scope, VarLookup, WriteOp,
 };
 use crate::mcp::config::Harness;
 use crate::mcp::definition::Definition;
@@ -184,12 +184,10 @@ fn render_desired(adapter: &dyn Adapter, name: &str, definition: &Definition) ->
         .gaps
         .extend(adapter::foreign_security_gaps(adapter, definition));
     if adapter.reserved_names().contains(&name) {
-        rendered.gaps.push(Gap {
-            field: "name".to_owned(),
-            severity: GapSeverity::Important,
-            reason: format!("the name is reserved by {}", harness.as_str()),
-            unless_present: None,
-        });
+        rendered.gaps.push(Gap::important(
+            "name",
+            format!("the name is reserved by {}", harness.as_str()),
+        ));
     }
     Desired::Render {
         rendered,

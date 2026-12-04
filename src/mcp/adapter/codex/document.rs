@@ -29,6 +29,7 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, Table};
 
 use super::policy;
 use crate::mcp::adapter::RawEntry;
+use crate::mcp::adapter::discovery::line_ending;
 use crate::mcp::canonical::tagged_hash;
 use crate::mcp::spanned::{self, Node, NodeKind};
 
@@ -186,14 +187,6 @@ struct Header {
     prefix_start: usize,
     /// Start of the `[` of the header.
     start: usize,
-}
-
-/// The line ending of a text: CRLF when its first line ends with CRLF.
-pub fn line_ending(text: &str) -> &'static str {
-    match text.find('\n') {
-        Some(index) if index > 0 && text.as_bytes()[index - 1] == b'\r' => "\r\n",
-        _ => "\n",
-    }
 }
 
 /// Parses a Codex config.

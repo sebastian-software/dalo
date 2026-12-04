@@ -105,6 +105,26 @@ pub struct Gap {
     pub unless_present: Option<&'static str>,
 }
 
+impl Gap {
+    /// A `note` gap on `field`.
+    pub fn note(field: impl Into<String>, reason: impl Into<String>) -> Self {
+        Gap {
+            field: field.into(),
+            severity: GapSeverity::Note,
+            reason: reason.into(),
+            unless_present: None,
+        }
+    }
+
+    /// An `important` gap on `field`.
+    pub fn important(field: impl Into<String>, reason: impl Into<String>) -> Self {
+        Gap {
+            severity: GapSeverity::Important,
+            ..Gap::note(field, reason)
+        }
+    }
+}
+
 /// A rendered native entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rendered {
@@ -607,15 +627,15 @@ pub fn foreign_security_gaps(adapter: &dyn Adapter, definition: &Definition) -> 
                 .get(harness.as_str())
                 .is_some_and(|table| table.contains_key(*key))
         })
-        .map(|(harness, key)| Gap {
-            field: format!("harness.{}.{key}", harness.as_str()),
-            severity: GapSeverity::Important,
-            reason: format!(
-                "{} cannot enforce `{key}` from the {} override block",
-                adapter.harness().as_str(),
-                harness.as_str()
-            ),
-            unless_present: None,
+        .map(|(harness, key)| {
+            Gap::important(
+                format!("harness.{}.{key}", harness.as_str()),
+                format!(
+                    "{} cannot enforce `{key}` from the {} override block",
+                    adapter.harness().as_str(),
+                    harness.as_str()
+                ),
+            )
         })
         .collect()
 }
@@ -633,12 +653,7 @@ pub fn tool_policy_gaps(harness: Harness, definition: &Definition) -> Vec<Gap> {
         })
         .unwrap_or_default()
         .into_iter()
-        .map(|note| Gap {
-            field: note.field,
-            severity: GapSeverity::Note,
-            reason: note.reason,
-            unless_present: None,
-        })
+        .map(|note| Gap::note(note.field, note.reason))
         .collect()
 }
 

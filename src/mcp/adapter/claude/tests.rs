@@ -2,6 +2,7 @@
 //! credential-name check and the structural read-only guard.
 
 use super::*;
+use crate::mcp::adapter::GapSeverity;
 use crate::mcp::definition::parse_definition;
 use serde_json::json;
 

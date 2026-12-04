@@ -12,16 +12,21 @@
 //! `Display`; output goes through [`crate::mcp::redact`]. An [`Imported`]
 //! candidate is not validated yet, so it never uses `Definition`'s derived
 //! `Debug` either.
+//!
+//! The import state both adapters fill ([`Import`]) and the small file
+//! helpers they share live here as well.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::HarnessRead;
-use crate::mcp::definition::{Definition, is_valid_variable_name};
+use crate::mcp::config::Harness;
+use crate::mcp::definition::{Definition, Transport, is_valid_variable_name};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::store::{CappedReadError, read_regular_capped};
 
@@ -501,6 +506,66 @@ impl ImportGap {
     }
 }
 
+/// The state of one entry's import. `A` is the adapter whose
+/// `impl Import<'_, A>` block reads its native keys.
+pub(super) struct Import<'a, A> {
+    pub(super) name: &'a str,
+    pub(super) object: &'a Map<String, Value>,
+    pub(super) gaps: Vec<ImportGap>,
+    pub(super) replacements: Vec<Replacement>,
+    pub(super) normalizations: Vec<Normalization>,
+    pub(super) overrides: Map<String, Value>,
+    adapter: PhantomData<A>,
+}
+
+impl<'a, A> Import<'a, A> {
+    pub(super) fn new(name: &'a str, object: &'a Map<String, Value>) -> Self {
+        Self {
+            name,
+            object,
+            gaps: Vec::new(),
+            replacements: Vec::new(),
+            normalizations: Vec::new(),
+            overrides: Map::new(),
+            adapter: PhantomData,
+        }
+    }
+
+    pub(super) fn gap(&mut self, field: impl Into<String>, reason: ImportGapReason) {
+        self.gaps.push(ImportGap::new(field, reason));
+    }
+
+    /// The candidate when the entry has a transport and no gap; the
+    /// collected overrides go to the override block of `harness`. `adopt`
+    /// never imports a native policy into `tool_policy`.
+    pub(super) fn finish(
+        self,
+        harness: Harness,
+        transport: Option<Transport>,
+    ) -> std::result::Result<Imported, Vec<ImportGap>> {
+        match transport {
+            Some(transport) if self.gaps.is_empty() => {
+                let mut overrides = BTreeMap::new();
+                if !self.overrides.is_empty() {
+                    overrides.insert(harness.as_str().to_owned(), self.overrides);
+                }
+                Ok(Imported {
+                    definition: Definition {
+                        name: self.name.to_owned(),
+                        description: None,
+                        transport,
+                        overrides,
+                        tool_policy: None,
+                    },
+                    replacements: self.replacements,
+                    normalizations: self.normalizations,
+                })
+            }
+            _ => Err(self.gaps),
+        }
+    }
+}
+
 /// The variable proposed for a literal header of `server`: `<SERVER>_TOKEN`
 /// for a bearer token, `<SERVER>_<HEADER>` otherwise, in upper case with
 /// `-` (and any other character outside `[A-Za-z0-9_]`) turned into `_`.
@@ -673,6 +738,20 @@ pub fn read_repository_file(path: &Path) -> Result<Option<Vec<u8>>> {
             CappedReadError::TooLarge => invalid("larger than 1 MiB"),
             CappedReadError::Io(error) => Error::io("read", path, &error),
         })
+}
+
+/// The permission bits of a harness file, kept when it is replaced.
+pub(super) fn file_mode(metadata: &std::fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt;
+    Some(metadata.permissions().mode() & 0o7777)
+}
+
+/// The line ending of a text: CRLF when its first line ends with CRLF.
+pub(super) fn line_ending(text: &str) -> &'static str {
+    match text.find('\n') {
+        Some(index) if index > 0 && text.as_bytes()[index - 1] == b'\r' => "\r\n",
+        _ => "\n",
+    }
 }
 
 #[cfg(test)]
