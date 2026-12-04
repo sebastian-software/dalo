@@ -2,7 +2,9 @@
 //! `node -e`, `deno eval`, `cmd /c`, ...): like a shell's `-c` script, the
 //! code is opaque to the audit.
 
-use super::spec::{check_deno_specifier, is_deno_package};
+use std::borrow::Cow;
+
+use super::spec::{check_deno_specifier, is_deno_remote};
 use super::{AuditRule, Finding};
 
 /// An interpreter whose inline-code options make it opaque.
@@ -45,6 +47,9 @@ struct Interpreter {
     runner_modules: &'static [&'static str],
     /// Whether the value of a code option is code.
     is_code: fn(&str) -> bool,
+    /// Whether long option names are compared with `_` read as `-`
+    /// (Node accepts `--experimental_loader` for `--experimental-loader`).
+    underscores: bool,
 }
 
 /// No value is code.
@@ -68,6 +73,7 @@ const fn interpreter_spec() -> Interpreter {
         subcommands: &[],
         runner_modules: &[],
         is_code: never_code,
+        underscores: false,
     }
 }
 
@@ -84,7 +90,7 @@ const PYTHON: Interpreter = Interpreter {
         "--help-all",
         "--version",
     ],
-    runner_modules: &["pipx"],
+    runner_modules: &["pipx", "uv"],
     ..interpreter_spec()
 };
 
@@ -95,14 +101,12 @@ const NODE: Interpreter = Interpreter {
     long_script: &["--eval", "--print"],
     long_values: &[
         "--require",
-        "--loader",
-        "--experimental-loader",
         "--conditions",
         "--input-type",
         "--title",
         "--env-file",
     ],
-    long_code: &["--import"],
+    long_code: &["--import", "--loader", "--experimental-loader"],
     long_flags: &[
         "--check",
         "--interactive",
@@ -118,8 +122,44 @@ const NODE: Interpreter = Interpreter {
         "--inspect-brk",
         "--expose-gc",
         "--preserve-symlinks",
+        "--experimental-strip-types",
+        "--no-experimental-strip-types",
+        "--no-strip-types",
+        "--experimental-transform-types",
+        "--experimental-detect-module",
+        "--no-experimental-detect-module",
+        "--experimental-require-module",
+        "--no-experimental-require-module",
+        "--experimental-wasm-modules",
+        "--experimental-import-meta-resolve",
+        "--experimental-sqlite",
+        "--no-experimental-sqlite",
+        "--experimental-websocket",
+        "--no-experimental-websocket",
+        "--experimental-eventsource",
+        "--experimental-shadow-realm",
+        "--experimental-permission",
+        "--permission",
+        "--no-experimental-fetch",
+        "--pending-deprecation",
+        "--throw-deprecation",
+        "--trace-deprecation",
+        "--trace-uncaught",
+        "--trace-exit",
+        "--trace-sync-io",
+        "--abort-on-uncaught-exception",
+        "--frozen-intrinsics",
+        "--jitless",
+        "--no-addons",
+        "--preserve-symlinks-main",
+        "--zero-fill-buffers",
+        "--insecure-http-parser",
+        "--watch-preserve-output",
+        "--test",
+        "--inspect-wait",
     ],
     is_code: is_data_url,
+    underscores: true,
     ..interpreter_spec()
 };
 
@@ -179,8 +219,9 @@ const DENO: Interpreter = Interpreter {
         "--watch-exclude",
     ],
     long_flag_prefixes: &["--allow-", "--deny-", "--unstable-"],
+    long_script: &["--eval"],
     script_subcommands: &["eval"],
-    subcommands: &["run"],
+    subcommands: &["run", "repl"],
     ..interpreter_spec()
 };
 
@@ -294,7 +335,7 @@ fn is_perl_module(value: &str) -> bool {
 }
 
 /// Whether `program` is a Python launcher: `python`, `python3`,
-/// `python3.12`, `pythonw`, `pypy3`, `py`.
+/// `python3.12`, `python3.13t` (free-threaded), `pythonw`, `pypy3`, `py`.
 fn is_python(program: &str) -> bool {
     if program == "py" {
         return true;
@@ -302,6 +343,7 @@ fn is_python(program: &str) -> bool {
     ["python", "pypy"].iter().any(|prefix| {
         program.strip_prefix(prefix).is_some_and(|version| {
             let version = version.strip_suffix('w').unwrap_or(version);
+            let version = version.strip_suffix('t').unwrap_or(version);
             version
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || byte == b'.')
@@ -361,7 +403,7 @@ pub(super) fn audit(program: &str, args: &[String], findings: &mut Vec<Finding>)
         } => {
             let launcher = format!("{program} {subcommand}");
             if let Some(unknown) = unknown
-                && args[index..].iter().any(|arg| is_deno_package(arg))
+                && args[index..].iter().any(|arg| is_deno_remote(arg))
             {
                 // The unknown option may have taken the operand: the
                 // specifier is unknown (fail closed).
@@ -441,10 +483,8 @@ fn scan<'a>(spec: &Interpreter, args: &'a [String]) -> Scanned<'a> {
             return operand(spec, args, index, unknown, subcommand);
         }
         if arg.starts_with("--") {
-            let (name, value) = match arg.split_once('=') {
-                Some((name, value)) => (name, Some(value)),
-                None => (arg, None),
-            };
+            let (name, value) = long_option(spec, arg);
+            let name = name.as_ref();
             let next = args.get(index + 1);
             if spec.long_script.contains(&name)
                 || (spec.long_code.contains(&name)
@@ -533,6 +573,21 @@ fn scan<'a>(spec: &Interpreter, args: &'a [String]) -> Scanned<'a> {
     Scanned::Nothing
 }
 
+/// A long option's name and its `=value`; with `underscores`, every `_`
+/// in the name reads as `-`.
+fn long_option<'a>(spec: &Interpreter, arg: &'a str) -> (Cow<'a, str>, Option<&'a str>) {
+    let (name, value) = match arg.split_once('=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (arg, None),
+    };
+    let name = if spec.underscores && name.contains('_') {
+        Cow::Owned(name.replace('_', "-"))
+    } else {
+        Cow::Borrowed(name)
+    };
+    (name, value)
+}
+
 /// Whether a long option is known to take no value.
 fn is_long_flag(spec: &Interpreter, name: &str) -> bool {
     spec.long_flags.contains(&name)
@@ -549,10 +604,8 @@ fn runs_code(spec: &Interpreter, args: &[String], index: usize) -> bool {
     let arg = args[index].as_str();
     let next = args.get(index + 1).map(String::as_str);
     if arg.starts_with("--") {
-        let (name, value) = match arg.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (arg, None),
-        };
+        let (name, value) = long_option(spec, arg);
+        let name = name.as_ref();
         return spec.long_script.contains(&name)
             || (spec.long_code.contains(&name) && value.or(next).is_some_and(spec.is_code));
     }

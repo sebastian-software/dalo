@@ -235,10 +235,18 @@ fn image_pinned(image: &str) -> bool {
     })
 }
 
-/// Whether a Deno module specifier names a package: `npm:` or `jsr:`, in
-/// any case.
-pub(super) fn is_deno_package(specifier: &str) -> bool {
-    deno_package(specifier).is_some()
+/// Whether a Deno module specifier is remote: an `npm:` or `jsr:`
+/// package or an `http(s):` URL, in any case.
+pub(super) fn is_deno_remote(specifier: &str) -> bool {
+    deno_package(specifier).is_some() || is_http_url(specifier)
+}
+
+/// Whether a specifier starts with an `http:` or `https:` scheme, in any
+/// case.
+fn is_http_url(specifier: &str) -> bool {
+    specifier.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    })
 }
 
 /// The package after a Deno `npm:` or `jsr:` scheme (case-insensitive).
@@ -252,9 +260,13 @@ fn deno_package(specifier: &str) -> Option<&str> {
 
 /// The rule a `deno run` module specifier breaks: an `npm:` or `jsr:`
 /// package needs an exact SemVer version (`npm:pkg@1.2.3`,
-/// `jsr:@scope/pkg@1.2.3/path`); `None` when it is pinned or not audited
-/// (a local file).
+/// `jsr:@scope/pkg@1.2.3/path`); an `http(s):` URL is never pinned, like a
+/// plain archive URL; `None` when it is pinned or not audited (a local
+/// file).
 pub(super) fn check_deno_specifier(specifier: &str) -> Option<AuditRule> {
+    if is_http_url(specifier) {
+        return Some(AuditRule::UnpinnedVcsSpec);
+    }
     let package = deno_package(specifier)?;
     (!deno_pinned(package)).then_some(AuditRule::UnpinnedNpmPackage)
 }

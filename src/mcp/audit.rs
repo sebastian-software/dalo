@@ -40,15 +40,18 @@
 //!   `fish` and others) with `-c` among its leading options (also in a
 //!   cluster such as `-lc`, after value options such as `-o pipefail`), an
 //!   interpreter running inline code (`python -c`, `node -e`/`--eval`/`-p`,
-//!   `node --import` with a `data:` URL, `bun -e`, `deno eval`, `ruby -e`,
+//!   `node --import`, `--loader` or `--experimental-loader` with a `data:`
+//!   URL (Node reads `_` in an option name as `-`), `bun -e`, `deno eval`,
+//!   `deno repl --eval`, `ruby -e`,
 //!   `perl -e`, a `perl -M`/`-m` value that is not a plain module name,
 //!   `php -r`/`--run`, `lua -e`, `Rscript -e`, `osascript -e`, `cmd /c`,
 //!   PowerShell `-Command` and `-EncodedCommand`), a runner's shell mode
 //!   (`npx -c`), and `env -S`.
 //! - **Interpreters as launchers:** a runner started as a Python module
-//!   (`python -m pipx run ...`) is audited as that runner; a `deno run`
-//!   module specifier with `npm:` or `jsr:` is a package that needs an
-//!   exact SemVer version, like an npm spec.
+//!   (`python -m pipx run ...`, `python -m uv tool run ...`) is audited as
+//!   that runner; a `deno run` module specifier with `npm:` or `jsr:` is a
+//!   package that needs an exact SemVer version, like an npm spec, and an
+//!   `http(s):` module is never pinned.
 //! - **Wrappers:** `env` and the pass-through wrappers `timeout`, `nice`,
 //!   `nohup`, `stdbuf`, `setsid` and `corepack` are unwrapped one level:
 //!   their options (and `env`'s `NAME=value` assignments) are skipped and

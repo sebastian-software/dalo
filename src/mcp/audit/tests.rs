@@ -1338,14 +1338,38 @@ const INTERPRETER_FORMS: &[(&str, &[&str], &[&str])] = &[
     ("perl", &["-0777", "-ne", "x"], &[OPAQUE]),
 ];
 
+/// More interpreter forms: Node loaders, Node's `_` spelling of option
+/// names and its no-value flags, remote Deno modules, `deno repl --eval`,
+/// `python -m uv` and free-threaded Python builds.
+#[rustfmt::skip]
+const INTERPRETER_ADDITIONS: &[(&str, &[&str], &[&str])] = &[
+    ("node", &["--loader", "data:text/javascript,x", "s.js"], &[OPAQUE]),
+    ("node", &["--experimental-loader=data:text/javascript,x", "s.js"], &[OPAQUE]),
+    ("node", &["--experimental_loader", "data:text/javascript,x", "s.js"], &[OPAQUE]),
+    ("node", &["--experimental-loader", "./loader.mjs", "s.js"], &[]),
+    ("node", &["--experimental-strip-types", "server.ts", "-p", "3000"], &[]),
+    ("node", &["--experimental_strip_types", "server.ts", "-p", "3000"], &[]),
+    ("node", &["--input_type", "module", "-e", "x"], &[OPAQUE]),
+    ("deno", &["run", "https://deno.land/x/server@1.0.0/mod.ts"], &[VCS]),
+    ("deno", &["run", "-A", "HTTP://h.test/mod.ts"], &[VCS]),
+    ("deno", &["run", "--frob", "x.ts", "https://h.test/mod.ts"], &[UNPARSED]),
+    ("deno", &["repl", "--eval", "x"], &[OPAQUE]),
+    ("deno", &["repl", "-A", "--eval=x"], &[OPAQUE]),
+    ("python3", &["-m", "uv", "tool", "run", "pkg"], &[PYTHON]),
+    ("python3", &["-m", "uv", "tool", "run", "pkg==1.0"], &[]),
+    ("python3.13t", &["-c", "x"], &[OPAQUE]),
+    ("python3.13t", &["-m", "pipx", "run", "pkg"], &[PYTHON]),
+];
+
 const OPAQUE: &str = "opaque-command";
+const VCS: &str = "unpinned-vcs-spec";
 const NPM: &str = "unpinned-npm-package";
 const PYTHON: &str = "unpinned-python-package";
 const UNPARSED: &str = "unparsed-launcher";
 
 #[test]
 fn interpreter_forms_are_audited() {
-    for (command, list, expected) in INTERPRETER_FORMS {
+    for (command, list, expected) in INTERPRETER_FORMS.iter().chain(INTERPRETER_ADDITIONS) {
         assert_eq!(rules(command, list), *expected, "{command} {list:?}");
     }
     let findings = audit_command("perl", &args(&["-Mstrict;system(1)", "x"]));
