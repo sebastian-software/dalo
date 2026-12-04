@@ -234,3 +234,43 @@ fn image_pinned(image: &str) -> bool {
             && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
     })
 }
+
+/// Whether a Deno module specifier names a package: `npm:` or `jsr:`, in
+/// any case.
+pub(super) fn is_deno_package(specifier: &str) -> bool {
+    deno_package(specifier).is_some()
+}
+
+/// The package after a Deno `npm:` or `jsr:` scheme (case-insensitive).
+fn deno_package(specifier: &str) -> Option<&str> {
+    let (scheme, package) = specifier.split_once(':')?;
+    ["npm", "jsr"]
+        .iter()
+        .any(|known| scheme.eq_ignore_ascii_case(known))
+        .then_some(package)
+}
+
+/// The rule a `deno run` module specifier breaks: an `npm:` or `jsr:`
+/// package needs an exact SemVer version (`npm:pkg@1.2.3`,
+/// `jsr:@scope/pkg@1.2.3/path`); `None` when it is pinned or not audited
+/// (a local file).
+pub(super) fn check_deno_specifier(specifier: &str) -> Option<AuditRule> {
+    let package = deno_package(specifier)?;
+    (!deno_pinned(package)).then_some(AuditRule::UnpinnedNpmPackage)
+}
+
+/// `name@x.y.z` or `@scope/name@x.y.z`, optionally followed by `/path`.
+fn deno_pinned(package: &str) -> bool {
+    let rest = match package.strip_prefix('@') {
+        Some(scoped) => match scoped.split_once('/') {
+            Some((scope, rest)) if !scope.is_empty() => rest,
+            _ => return false,
+        },
+        None => package,
+    };
+    let Some((name, version)) = rest.split_once('@') else {
+        return false;
+    };
+    let version = version.split('/').next().unwrap_or(version);
+    !name.is_empty() && !name.contains('/') && is_semver(version)
+}

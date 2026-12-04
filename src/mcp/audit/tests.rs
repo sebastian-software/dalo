@@ -1299,3 +1299,65 @@ fn interpreter_inline_code_is_opaque() {
     assert_eq!(findings[0].launcher, "cmd /c");
     assert_eq!(findings[0].args, ["/c", "npx", "pkg"]);
 }
+
+/// Code in an option value (`node --import data:`, `perl -M`), `php
+/// --run`, a runner started as a Python module and a `deno run` package
+/// specifier; a plain module is no code, and a fail-closed scan still
+/// finds code after an option the tables do not know.
+#[rustfmt::skip]
+const INTERPRETER_FORMS: &[(&str, &[&str], &[&str])] = &[
+    ("node", &["--import", "data:text/javascript,x", "s.js"], &[OPAQUE]),
+    ("node", &["--import=data:text/javascript,x", "s.js"], &[OPAQUE]),
+    ("node", &["--import", " DATA:text/javascript,x", "s.js"], &[OPAQUE]),
+    ("node", &["--import", "./register.mjs", "server.js"], &[]),
+    ("node", &["--frob", "x", "--import=data:,x"], &[OPAQUE]),
+    ("php", &["--run", "x"], &[OPAQUE]),
+    ("php", &["--run=x"], &[OPAQUE]),
+    ("deno", &["run", "npm:pkg@1.2.3"], &[]),
+    ("deno", &["run", "-A", "npm:@scope/pkg@1.2.3/bin"], &[]),
+    ("deno", &["run", "jsr:@std/http@1.0.0/file-server"], &[]),
+    ("deno", &["run", "npm:pkg"], &[NPM]),
+    ("deno", &["run", "NPM:pkg@^1.2.3"], &[NPM]),
+    ("deno", &["run", "jsr:@std/http/file-server"], &[NPM]),
+    ("deno", &["run", "--allow-net", "--config", "deno.json", "npm:pkg@latest"], &[NPM]),
+    ("deno", &["-q", "run", "-A", "--", "npm:pkg"], &[NPM]),
+    ("deno", &["run", "--frob", "x.ts", "npm:pkg@1.2.3"], &[UNPARSED]),
+    ("deno", &["run", "-A", "server.ts", "npm:pkg"], &[]),
+    ("python3", &["-m", "pipx", "run", "pkg"], &[PYTHON]),
+    ("python", &["-Im", "pipx", "run", "--spec", "pkg==1.0", "bin"], &[]),
+    ("python3", &["-mpipx", "run", "pkg"], &[PYTHON]),
+    ("python3", &["-m", "pip", "install", "pkg"], &[]),
+    ("perl", &["-MSome::Module", "server.pl"], &[]),
+    ("perl", &["-M-warnings", "-MList::Util=sum,max", "-wMstrict", "s.pl"], &[]),
+    ("perl", &["-Mstrict;system(1)", "x"], &[OPAQUE]),
+    ("perl", &["-mFoo;1", "x"], &[OPAQUE]),
+    ("perl", &["-M", "Foo;1", "x"], &[OPAQUE]),
+    ("perl", &["-MFoo=a}", "x"], &[OPAQUE]),
+    ("node", &["--inspect-port", "9230", "-e", "x"], &[OPAQUE]),
+    ("perl", &["-le", "x"], &[OPAQUE]),
+    ("perl", &["-0777", "-ne", "x"], &[OPAQUE]),
+];
+
+const OPAQUE: &str = "opaque-command";
+const NPM: &str = "unpinned-npm-package";
+const PYTHON: &str = "unpinned-python-package";
+const UNPARSED: &str = "unparsed-launcher";
+
+#[test]
+fn interpreter_forms_are_audited() {
+    for (command, list, expected) in INTERPRETER_FORMS {
+        assert_eq!(rules(command, list), *expected, "{command} {list:?}");
+    }
+    let findings = audit_command("perl", &args(&["-Mstrict;system(1)", "x"]));
+    assert_eq!(findings[0].launcher, "perl -M");
+    assert_eq!(findings[0].args, ["-Mstrict;system(1)"]);
+    let findings = audit_command("node", &args(&["--import", "data:,x", "s.js"]));
+    assert_eq!(findings[0].launcher, "node --import");
+    assert_eq!(findings[0].args, ["--import", "data:,x"]);
+    let findings = audit_command("python3", &args(&["-m", "pipx", "run", "pkg"]));
+    assert_eq!(findings[0].launcher, "pipx run");
+    assert_eq!(findings[0].args, ["pkg"]);
+    let findings = audit_command("deno", &args(&["run", "npm:pkg"]));
+    assert_eq!(findings[0].launcher, "deno run");
+    assert_eq!(findings[0].args, ["npm:pkg"]);
+}

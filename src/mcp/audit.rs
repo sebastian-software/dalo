@@ -40,9 +40,15 @@
 //!   `fish` and others) with `-c` among its leading options (also in a
 //!   cluster such as `-lc`, after value options such as `-o pipefail`), an
 //!   interpreter running inline code (`python -c`, `node -e`/`--eval`/`-p`,
-//!   `bun -e`, `deno eval`, `ruby -e`, `perl -e`, `php -r`, `lua -e`,
-//!   `Rscript -e`, `osascript -e`, `cmd /c`, PowerShell `-Command` and
-//!   `-EncodedCommand`), a runner's shell mode (`npx -c`), and `env -S`.
+//!   `node --import` with a `data:` URL, `bun -e`, `deno eval`, `ruby -e`,
+//!   `perl -e`, a `perl -M`/`-m` value that is not a plain module name,
+//!   `php -r`/`--run`, `lua -e`, `Rscript -e`, `osascript -e`, `cmd /c`,
+//!   PowerShell `-Command` and `-EncodedCommand`), a runner's shell mode
+//!   (`npx -c`), and `env -S`.
+//! - **Interpreters as launchers:** a runner started as a Python module
+//!   (`python -m pipx run ...`) is audited as that runner; a `deno run`
+//!   module specifier with `npm:` or `jsr:` is a package that needs an
+//!   exact SemVer version, like an npm spec.
 //! - **Wrappers:** `env` and the pass-through wrappers `timeout`, `nice`,
 //!   `nohup`, `stdbuf`, `setsid` and `corepack` are unwrapped one level:
 //!   their options (and `env`'s `NAME=value` assignments) are skipped and
@@ -292,12 +298,7 @@ fn audit_into(command: &str, args: &[String], wrapped: bool, findings: &mut Vec<
         return;
     }
     // `bun` is both an interpreter (`bun -e`) and a runner (`bun x`).
-    if let Some((option, found)) = interpreter::inline_code(base, args) {
-        findings.push(Finding::new(
-            AuditRule::OpaqueCommand,
-            format!("{base} {option}"),
-            found,
-        ));
+    if interpreter::audit(base, args, findings) {
         return;
     }
     for runner in RUNNERS.iter().filter(|runner| runner.program == base) {
