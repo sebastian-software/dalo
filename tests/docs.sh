@@ -1161,8 +1161,13 @@ git -C "$catalog" init -q
 git -C "$catalog" add .
 git -C "$catalog" -c commit.gpgSign=false -c user.email=test@example.com -c user.name='Test User' commit -qm initial
 
-cargo build --quiet --bin dalo --message-format=json-render-diagnostics > "$test_root/cargo-messages.jsonl"
-dalo="$(node "$root/scripts/cargo-dalo-executable.mjs" "$test_root/cargo-messages.jsonl" "$root")"
+cargo build --quiet
+target_dir="${CARGO_TARGET_DIR-$root/target}"
+case "$target_dir" in
+  /*) ;;
+  *) target_dir="$(pwd)/$target_dir" ;;
+esac
+dalo="$target_dir/debug/dalo"
 
 # Ordinary JSON setup delivers the embedded assistant without an explicit
 # assistant install or a whole-store sync, including in automation.

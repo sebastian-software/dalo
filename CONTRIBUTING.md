@@ -41,8 +41,7 @@ it in [Discussions Ideas](https://github.com/sebastian-software/dalo/discussions
 ## Development Setup
 
 Install the Rust toolchain used by the project and Node.js 24, then run the
-checks that CI runs on every supported OS. The docs check uses Node.js to
-locate the executable reported by Cargo.
+checks that CI runs on every supported OS:
 
 ```sh
 cargo fmt --check
