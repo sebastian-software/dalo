@@ -6,9 +6,9 @@ use super::tables::{Family, Runner};
 use super::{AuditRule, Finding};
 
 /// Where a runner's subcommand ends.
-pub(super) enum Subcommand {
-    /// The position after the subcommand.
-    At(usize),
+pub(super) enum Subcommand<'a> {
+    /// The position after the subcommand and package options before it.
+    At { rest: usize, packages: Vec<&'a str> },
     /// The arguments do not invoke the subcommand.
     NotInvoked,
     /// An unknown global option may have taken the next word as its value,
@@ -17,11 +17,12 @@ pub(super) enum Subcommand {
 }
 
 /// Finds the end of the runner's subcommand, skipping global options.
-pub(super) fn after_subcommand(runner: &Runner, args: &[String]) -> Subcommand {
+pub(super) fn after_subcommand<'a>(runner: &Runner, args: &'a [String]) -> Subcommand<'a> {
     let mut index = 0;
+    let mut packages = Vec::new();
     let mut words = runner.subcommand.iter();
     let Some(mut expected) = words.next() else {
-        return Subcommand::At(0);
+        return Subcommand::At { rest: 0, packages };
     };
     // The last option, when it is not known to take a value but might.
     let mut ambiguous: Option<&str> = None;
@@ -32,12 +33,24 @@ pub(super) fn after_subcommand(runner: &Runner, args: &[String]) -> Subcommand {
             ambiguous = None;
             match words.next() {
                 Some(next) => expected = next,
-                None => return Subcommand::At(index),
+                None => {
+                    return Subcommand::At {
+                        rest: index,
+                        packages,
+                    };
+                }
             }
             continue;
         }
         if arg.starts_with('-') && arg != "-" && arg != "--" {
-            if takes_value(arg, runner.global_values) {
+            // pnpm accepts package options on either side of dlx.
+            if runner.program == "pnpm"
+                && let Some((package, used)) = option_value(args, index, &["--package"])
+            {
+                packages.push(package);
+                index += used;
+                ambiguous = None;
+            } else if takes_value(arg, runner.global_values) {
                 index += 2;
                 ambiguous = None;
             } else {
@@ -152,15 +165,15 @@ pub(super) fn audit_globals(
     }
 }
 
-pub(super) fn audit_runner(
+pub(super) fn audit_runner<'a>(
     family: Family,
     launcher: &str,
-    args: &[String],
+    args: &'a [String],
+    mut specs: Vec<&'a str>,
     findings: &mut Vec<Finding>,
 ) {
     let options = family.options();
-    let mut specs: Vec<&str> = Vec::new();
-    let mut named_spec = false;
+    let mut named_spec = !specs.is_empty();
     let mut shell_mode = false;
     let mut positional = None;
     let mut index = 0;

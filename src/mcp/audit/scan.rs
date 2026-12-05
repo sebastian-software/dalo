@@ -54,6 +54,8 @@ pub(super) struct OptionSpec {
     /// like the leading ones; their first operand is a module specifier
     /// the audit checks (`deno run npm:pkg`).
     pub(super) subcommands: &'static [&'static str],
+    /// Subcommand whose operand rules also apply when no subcommand is given.
+    pub(super) default_subcommand: Option<&'static str>,
     /// Modules that are runners: `python -m pipx run ...` is audited as
     /// `pipx run ...`.
     pub(super) runner_modules: &'static [&'static str],
@@ -92,6 +94,7 @@ pub(super) const fn option_spec() -> OptionSpec {
         long_flag_prefixes: &[],
         script_subcommands: &[],
         subcommands: &[],
+        default_subcommand: None,
         runner_modules: &[],
         check_value: never_code,
         underscores: false,
@@ -189,13 +192,14 @@ impl<'a> Readings<'a, '_> {
 /// The first operand at `index` (or the end of the arguments): after a
 /// subcommand it is a module specifier.
 fn operand<'a>(
+    spec: &OptionSpec,
     args: &'a [String],
     index: usize,
     readings: &mut Readings<'a, '_>,
     subcommand: Option<&'a str>,
 ) -> Scanned<'a> {
     readings.finish();
-    match subcommand {
+    match subcommand.or(spec.default_subcommand) {
         Some(subcommand) if index < args.len() => Scanned::Specifier {
             subcommand,
             index,
@@ -265,10 +269,10 @@ fn scan_from<'a>(
         readings.settle(index, subcommand);
         let arg = args[index].as_str();
         if arg == "--" {
-            return operand(args, index + 1, &mut readings, subcommand);
+            return operand(spec, args, index + 1, &mut readings, subcommand);
         }
         if arg == "-" {
-            return operand(args, index, &mut readings, subcommand);
+            return operand(spec, args, index, &mut readings, subcommand);
         }
         if arg.starts_with("--") {
             let (name, value) = long_option(spec, arg);
@@ -324,7 +328,7 @@ fn scan_from<'a>(
                     continue;
                 }
             }
-            return operand(args, index, &mut readings, subcommand);
+            return operand(spec, args, index, &mut readings, subcommand);
         };
         if spec.shell {
             let values = letters
@@ -409,7 +413,7 @@ fn scan_from<'a>(
         }
         index += used;
     }
-    operand(args, args.len(), &mut readings, subcommand)
+    operand(spec, args, args.len(), &mut readings, subcommand)
 }
 
 /// Whether the rest of a cluster after a letter with an optional value is

@@ -162,6 +162,7 @@ const DENO: OptionSpec = OptionSpec {
     long_script: &["--eval"],
     script_subcommands: &["eval"],
     subcommands: &["run", "serve", "repl", "x"],
+    default_subcommand: Some("run"),
     check_value: check_deno_modules,
     ..option_spec()
 };
@@ -295,6 +296,16 @@ fn is_python(program: &str) -> bool {
     })
 }
 
+/// Matches the base name or a numeric version suffix such as php8.3.
+fn versioned(program: &str, name: &str) -> bool {
+    program.strip_prefix(name).is_some_and(|version| {
+        version.is_empty()
+            || version
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    })
+}
+
 fn interpreter(program: &str) -> Option<&'static OptionSpec> {
     if is_python(program) {
         return Some(&PYTHON);
@@ -303,9 +314,10 @@ fn interpreter(program: &str) -> Option<&'static OptionSpec> {
         "node" | "nodejs" => &NODE,
         "bun" => &BUN,
         "deno" => &DENO,
-        "ruby" | "jruby" | "truffleruby" => &RUBY,
-        "perl" => &PERL,
-        "php" => &PHP,
+        "jruby" | "truffleruby" => &RUBY,
+        _ if versioned(program, "ruby") => &RUBY,
+        _ if versioned(program, "perl") => &PERL,
+        _ if versioned(program, "php") => &PHP,
         "lua" | "luajit" => &LUA,
         "rscript" => &RSCRIPT,
         "osascript" => &OSASCRIPT,

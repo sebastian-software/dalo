@@ -313,9 +313,15 @@ fn audit_into(command: &str, args: &[String], wrapped: bool, findings: &mut Vec<
                 .join(" ")
         };
         match runner::after_subcommand(runner, args) {
-            runner::Subcommand::At(rest) => {
+            runner::Subcommand::At { rest, packages } => {
                 runner::audit_globals(runner.family, &launcher(), &args[..rest], findings);
-                runner::audit_runner(runner.family, &launcher(), &args[rest..], findings);
+                runner::audit_runner(
+                    runner.family,
+                    &launcher(),
+                    &args[rest..],
+                    packages,
+                    findings,
+                );
                 return;
             }
             runner::Subcommand::Unparsed(option) => {
