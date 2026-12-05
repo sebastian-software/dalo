@@ -101,7 +101,7 @@ fn classes(data: &Value) -> Vec<(String, String, String, String, String)> {
 }
 
 #[test]
-fn every_fixture_entry_is_classified() {
+fn every_fixture_entry_should_be_classified() {
     let (env, setup) = synced();
     let data = inventory(&env, &setup);
     assert_eq!(data["repository"], setup.repo.to_str().unwrap());
@@ -274,7 +274,7 @@ fn every_fixture_entry_is_classified() {
 }
 
 #[test]
-fn the_text_form_lists_scopes_and_redacts_content() {
+fn the_text_form_should_list_scopes_and_redacts_content() {
     let (env, setup) = synced();
     let (code, stdout, stderr) = env.text_in(&setup.cwd, &["inventory"]);
     assert_eq!(code, 0, "{stderr}");
@@ -307,7 +307,7 @@ fn the_text_form_lists_scopes_and_redacts_content() {
 }
 
 #[test]
-fn drift_vanish_and_location_changes_are_classes() {
+fn drift_vanish_and_location_changes_should_be_classes() {
     let (env, setup) = synced();
     // Codex: the managed entry is edited by hand.
     let config = fs::read_to_string(env.codex_config()).unwrap();
@@ -355,7 +355,7 @@ fn drift_vanish_and_location_changes_are_classes() {
 }
 
 #[test]
-fn an_interrupted_write_is_pending() {
+fn an_interrupted_should_write_is_pending() {
     let (env, setup) = synced();
     // Seed an interrupted v2 update through the persisted CLI contract.
     let file = env.default_store().join("state.toml");
@@ -384,7 +384,7 @@ fn an_interrupted_write_is_pending() {
 }
 
 #[test]
-fn inventory_is_read_only_and_never_creates_the_key() {
+fn inventory_should_be_read_only_and_never_create_the_key() {
     let (env, setup) = synced();
     fs::remove_file(env.default_store().join(".hash-key")).unwrap();
     let _ = fs::remove_file(env.root().join("fake-claude.log"));
@@ -428,7 +428,7 @@ fn inventory_is_read_only_and_never_creates_the_key() {
 }
 
 #[test]
-fn display_hashes_are_stable_and_keyed_per_store() {
+fn display_hashes_should_be_stable_and_keyed_per_store() {
     let (env, setup) = synced();
     let first = inventory(&env, &setup);
     let again = inventory(&env, &setup);
@@ -443,7 +443,7 @@ fn display_hashes_are_stable_and_keyed_per_store() {
 }
 
 #[test]
-fn an_unparsable_file_does_not_abort_the_inventory() {
+fn an_unparsable_file_should_not_abort_the_inventory() {
     let env = TestEnv::new();
     let setup = env.install_real_setup();
     fs::write(
@@ -471,7 +471,7 @@ fn an_unparsable_file_does_not_abort_the_inventory() {
 }
 
 #[test]
-fn an_uninitialized_store_lists_everything_as_unmanaged() {
+fn an_uninitialized_store_should_list_everything_as_unmanaged() {
     let env = TestEnv::new();
     let setup = env.install_real_setup();
     fs::remove_dir_all(env.default_store()).unwrap();
@@ -493,7 +493,7 @@ fn an_uninitialized_store_lists_everything_as_unmanaged() {
 }
 
 #[test]
-fn an_untrusted_codex_project_does_not_shadow() {
+fn an_untrusted_codex_project_should_not_shadow() {
     let env = TestEnv::new();
     let setup = env.install_real_setup();
     let config = fs::read_to_string(env.codex_config()).unwrap();
@@ -510,7 +510,7 @@ fn an_untrusted_codex_project_does_not_shadow() {
 }
 
 #[test]
-fn no_read_only_command_creates_the_key() {
+fn no_read_only_command_should_create_the_key() {
     let (env, setup) = synced();
     let key = env.default_store().join(".hash-key");
     fs::remove_file(&key).unwrap();
@@ -545,7 +545,7 @@ fn no_read_only_command_creates_the_key() {
 /// of the text form: control characters are escaped there, while the JSON
 /// document keeps the name as it is.
 #[test]
-fn untrusted_names_cannot_inject_text_lines() {
+fn untrusted_should_name_cannot_inject_text_lines() {
     let env = TestEnv::new();
     let setup = env.install_real_setup();
     let forged = "evil\n  forged\tmanaged\thash=0\u{1b}[2J";
@@ -570,7 +570,7 @@ fn untrusted_names_cannot_inject_text_lines() {
 /// text form, a decomposed name stays readable, and the JSON document keeps
 /// every name as it is.
 #[test]
-fn invisible_characters_in_names_are_escaped() {
+fn invisible_characters_in_should_name_are_escaped() {
     let env = TestEnv::new();
     let setup = env.install_real_setup();
     let cases = [

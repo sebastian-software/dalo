@@ -136,7 +136,7 @@ fn inherited(env: &TestEnv) -> String {
     find(&value).expect("inherited source")
 }
 #[test]
-fn discovery_selection_snapshot_and_source_loss() {
+fn inherited_source_should_support_selection_and_freeze_on_source_loss() {
     let env = setup();
     let root = &env.home();
     let id = inherited(&env);
@@ -238,7 +238,7 @@ fn discovery_selection_snapshot_and_source_loss() {
     assert!(provenance()["stale_snapshot"].is_null());
 }
 #[test]
-fn explicit_collision_and_parent_lock_contention() {
+fn inherited_source_should_report_collisions_and_parent_lock_contention() {
     let env = setup();
     let root = &env.home();
     let id = inherited(&env);
@@ -346,7 +346,7 @@ fn hash(value: &serde_json::Value) -> Option<String> {
     }
 }
 #[test]
-fn approval_survives_skills_commit_and_never_crosses_identity() {
+fn approval_should_survive_skills_commit_and_never_crosses_identity() {
     let env = setup();
     let root = &env.home();
     let id = inherited(&env);
@@ -431,7 +431,7 @@ fn inherited_source_refresh_should_honor_the_git_timeout_override() {
 }
 
 #[test]
-fn parent_source_writers_cannot_interleave_with_dependent_selection() {
+fn parent_source_writers_should_not_interleave_with_dependent_selection() {
     use std::io::{BufRead, Write};
     use std::os::unix::fs::PermissionsExt;
     let env = setup();
@@ -493,7 +493,7 @@ fn parent_source_writers_cannot_interleave_with_dependent_selection() {
 }
 
 #[test]
-fn identities_include_parent_store_and_normalized_subpath() {
+fn mcp_inherited_should_cover_identities_include_parent_store_and_normalized_subpath() {
     let env = setup();
     let second = setup();
     assert_ne!(inherited(&env), inherited(&second));
@@ -524,7 +524,7 @@ fn identities_include_parent_store_and_normalized_subpath() {
 }
 
 #[test]
-fn native_affiliation_survives_a_later_inherited_offer() {
+fn native_affiliation_should_survive_a_later_inherited_offer() {
     let env = setup();
     let root = &env.home();
     let definition = "name = \"native\"\n[transport]\ntype = \"stdio\"\ncommand = \"native\"\n";
@@ -546,7 +546,7 @@ fn native_affiliation_survives_a_later_inherited_offer() {
 }
 
 #[test]
-fn native_selection_is_preserved_when_duplicate_appears_before_first_sync() {
+fn native_selection_should_be_preserved_when_duplicate_appears_before_first_sync() {
     let env = setup();
     let root = &env.home();
     let definition = "name = \"native\"\n[transport]\ntype = \"stdio\"\ncommand = \"native\"\n";
@@ -563,7 +563,7 @@ fn native_selection_is_preserved_when_duplicate_appears_before_first_sync() {
 }
 
 #[test]
-fn lost_inherited_identity_can_only_be_revoked() {
+fn lost_inherited_identity_should_be_able_to_only_be_revoked() {
     let env = setup();
     let root = &env.home();
     let id = inherited(&env);
@@ -659,17 +659,17 @@ fn approve_sync_and_revoke_at(repo: &str) {
 }
 
 #[test]
-fn a_team_source_at_a_path_with_a_space_is_approved_synced_and_revoked() {
+fn a_team_source_at_a_path_with_a_space_should_be_approved_synced_and_revoked() {
     approve_sync_and_revoke_at("team repo");
 }
 
 #[test]
-fn a_team_source_at_a_path_with_an_at_sign_is_approved_synced_and_revoked() {
+fn a_team_source_at_a_path_with_an_at_sign_should_be_approved_synced_and_revoked() {
     approve_sync_and_revoke_at("team@repo");
 }
 
 #[test]
-fn a_team_source_without_a_url_is_refused_as_unavailable() {
+fn a_team_source_without_a_url_should_be_refused_as_unavailable() {
     let env = setup();
     let root = &env.home();
     let config_file = root.join(".dalo/config.toml");
@@ -754,7 +754,7 @@ fn a_team_source_without_a_url_is_refused_as_unavailable() {
 }
 
 #[test]
-fn approval_commands_follow_inherited_selection_instead_of_native_priority() {
+fn approval_commands_should_follow_inherited_selection_instead_of_native_priority() {
     let env = setup();
     let root = &env.home();
     let id = inherited(&env);
@@ -834,7 +834,7 @@ args = ["example-mcp"]
 }
 
 #[test]
-fn approval_commands_and_reselection_use_the_latest_native_owner_after_a_collision() {
+fn approval_commands_and_reselection_should_use_the_latest_native_owner_after_a_collision() {
     let env = setup();
     let root = &env.home();
     let definition =
@@ -885,7 +885,7 @@ fn source(env: &TestEnv, id: &str) -> serde_json::Value {
 }
 
 #[test]
-fn a_checkout_moved_off_the_last_seen_commit_waits_for_an_explicit_refresh() {
+fn a_checkout_moved_off_the_last_seen_commit_should_wait_for_an_explicit_refresh() {
     let env = setup();
     let root = &env.home();
     let id = inherited(&env);
@@ -939,7 +939,7 @@ fn held_home() -> (TestEnv, String) {
 }
 
 #[test]
-fn a_held_source_names_source_held_and_its_release_command() {
+fn a_held_source_should_name_source_held_and_its_release_command() {
     let (env, id) = held_home();
     let release = format!("`dalo mcp source refresh {id}`");
 
@@ -1054,7 +1054,7 @@ fn a_held_source_names_source_held_and_its_release_command() {
 }
 
 #[test]
-fn a_held_source_without_a_selection_is_named_and_its_approval_can_be_revoked() {
+fn a_held_source_without_a_selection_should_be_named_and_its_approval_can_be_revoked() {
     let env = setup();
     let root = &env.home();
     let id = inherited(&env);
@@ -1109,7 +1109,7 @@ fn a_held_source_without_a_selection_is_named_and_its_approval_can_be_revoked() 
 }
 
 #[test]
-fn a_corrupt_record_holds_the_source_until_a_refresh_rewrites_it() {
+fn a_corrupt_record_should_hold_the_source_until_a_refresh_rewrites_it() {
     let env = setup();
     let root = &env.home();
     let id = inherited(&env);
@@ -1171,7 +1171,7 @@ fn a_corrupt_record_holds_the_source_until_a_refresh_rewrites_it() {
 }
 
 #[test]
-fn a_first_publish_with_an_invalid_definition_still_anchors_the_hold() {
+fn a_first_publish_with_an_invalid_definition_still_should_anchor_the_hold() {
     let env = setup();
     let root = &env.home();
     let id = inherited(&env);

@@ -159,7 +159,7 @@ fn check_success(value: &Value, name: &str) {
 }
 
 #[test]
-fn every_command_matches_the_contract() {
+fn every_command_should_match_the_contract() {
     let env = TestEnv::new();
     success(&env, &["--dry-run", "init"], "init");
     success(&env, &["init"], "init");
@@ -254,7 +254,7 @@ fn every_command_matches_the_contract() {
 }
 
 #[test]
-fn failures_use_the_error_envelope() {
+fn failures_should_use_the_error_envelope() {
     let env = TestEnv::new();
     // `env.json` checks that stdout is empty and stderr holds exactly the
     // error document.
@@ -273,7 +273,7 @@ fn failures_use_the_error_envelope() {
 }
 
 #[test]
-fn dry_run_documents_match_the_contract() {
+fn dry_should_run_documents_match_the_contract() {
     let env = TestEnv::new();
     let team = env.source_dir("team");
     env.write_local("github", &stdio("github", "npx"));
@@ -313,7 +313,7 @@ fn dry_run_documents_match_the_contract() {
 }
 
 #[test]
-fn source_unavailable_problem_and_hold_match_the_contract() {
+fn source_unavailable_problem_and_hold_should_match_the_contract() {
     let env = TestEnv::new();
     env.init();
     let team = env.source_dir("team");
@@ -340,7 +340,7 @@ fn source_unavailable_problem_and_hold_match_the_contract() {
 }
 
 #[test]
-fn every_exit_class_uses_the_documented_error_envelope() {
+fn every_exit_class_should_use_the_documented_error_envelope() {
     let env = TestEnv::new();
     env.init();
     let config = env.default_store().join("config.toml");
@@ -404,7 +404,7 @@ fn assert_rule_fields_null(value: &Value) {
 }
 
 #[test]
-fn sync_and_unmanage_documents_match_the_contract() {
+fn sync_and_unmanage_should_document_match_the_contract() {
     let env = TestEnv::new().without_codex();
     env.init();
     // Codex not present. `github` carries a Codex approval policy, so the
@@ -487,7 +487,7 @@ fn sync_and_unmanage_documents_match_the_contract() {
 }
 
 #[test]
-fn claude_sync_and_unmanage_documents_match_the_contract() {
+fn claude_sync_and_unmanage_should_document_match_the_contract() {
     let env = TestEnv::new();
     let bin = env.fake_claude_dir();
     let env = env.with_path(&[bin]);
@@ -573,7 +573,7 @@ fn claude_sync_and_unmanage_documents_match_the_contract() {
 /// by the entry (`claude-settings-refused`, operation and outcome
 /// `blocked`, exit 3).
 #[test]
-fn claude_tool_policy_sync_matches_the_contract() {
+fn claude_tool_policy_sync_should_match_the_contract() {
     let env = TestEnv::new();
     let bin = env.fake_claude_dir();
     let env = env.with_path(&[bin]);
@@ -692,7 +692,7 @@ fn claude_tool_policy_sync_matches_the_contract() {
 /// `lost_deny`), `new_allows` and `permission_rule_conflicts`, against the
 /// documented shapes and value lists.
 #[test]
-fn tool_policy_approval_documents_match_the_contract() {
+fn tool_policy_approval_should_document_match_the_contract() {
     let env = TestEnv::new().with_git();
     let team = env.team("personal");
     let web = |policy: &str| {
@@ -784,7 +784,7 @@ fn tool_policy_approval_documents_match_the_contract() {
 /// The inventory of the fixture after a sync, a take-over and a hand edit,
 /// so managed, drifted, unmanaged and local entries are all checked.
 #[test]
-fn inventory_matches_the_contract() {
+fn inventory_should_match_the_contract() {
     let env = TestEnv::new();
     let bin = env.fake_claude_dir();
     let env = env.with_path(&[bin]);
@@ -890,7 +890,7 @@ fn assert_in_or_null(allowed: &[&str], value: &Value, what: &str) {
 }
 
 #[test]
-fn adopt_matches_the_contract() {
+fn adopt_should_match_the_contract() {
     let env = TestEnv::new();
     let (claude, codex) = (env.fake_claude_dir(), env.fake_codex_dir());
     let env = env.with_path(&[claude, codex]);
@@ -952,7 +952,7 @@ fn adopt_matches_the_contract() {
 }
 
 #[test]
-fn adoption_retry_has_the_documented_populated_and_null_shapes() {
+fn adoption_retry_should_have_the_documented_populated_and_null_shapes() {
     let env = TestEnv::new();
     env.init();
     fs::write(
@@ -985,7 +985,7 @@ fn adoption_retry_has_the_documented_populated_and_null_shapes() {
 }
 
 #[test]
-fn status_matches_the_contract() {
+fn status_should_match_the_contract() {
     let env = TestEnv::new();
     let setup = env.install_real_setup();
     for args in [
@@ -1031,7 +1031,7 @@ fn status_matches_the_contract() {
 /// `doctor`, from owned rule records whose `deny` is missing from the user
 /// settings file.
 #[test]
-fn permission_rules_match_the_contract() {
+fn permission_rules_should_match_the_contract() {
     let env = TestEnv::new();
     env.init();
     env.write_local("one", &stdio("one", "x"));
@@ -1122,7 +1122,7 @@ fn permission_rules_match_the_contract() {
 }
 
 #[test]
-fn doctor_matches_the_contract() {
+fn doctor_should_match_the_contract() {
     let checks = allowed("doctor.check");
     let severities = allowed("doctor.severity");
     let check_all = |value: &Value| {
@@ -1147,7 +1147,7 @@ fn doctor_matches_the_contract() {
 }
 
 #[test]
-fn next_matches_the_contract() {
+fn next_should_match_the_contract() {
     let name = "next";
     let actions = allowed("next.action");
     assert_eq!(actions.len(), 15, "{actions:?}");
@@ -1180,7 +1180,7 @@ fn next_matches_the_contract() {
 }
 
 #[test]
-fn uninstall_matches_the_contract() {
+fn uninstall_should_match_the_contract() {
     let env = TestEnv::new();
     env.init();
     fs::write(env.codex_config(), "").unwrap();
@@ -1228,7 +1228,7 @@ fn uninstall_matches_the_contract() {
 /// An inherited Dalo team source in `source list` and `source refresh`, and
 /// the directory form of `source refresh`.
 #[test]
-fn inherited_source_documents_match_the_contract() {
+fn inherited_source_should_document_match_the_contract() {
     let env = TestEnv::new().with_git();
     let team = env.team("personal");
     team.write("servers/github.toml", stdio("github", "npx"));
@@ -1321,7 +1321,7 @@ fn check_with_error(value: &Value, name: &str, code: &str) {
 }
 
 #[test]
-fn approval_documents_match_the_contract() {
+fn approval_should_document_match_the_contract() {
     let env = TestEnv::new().with_git();
     let team = env.team("personal");
     team.write(
@@ -1444,7 +1444,7 @@ fn approval_documents_match_the_contract() {
 /// The approval documents with a Codex tool approval policy: the policy in
 /// the approval view, and hashes dropped by the rollback guard.
 #[test]
-fn approval_policy_documents_match_the_contract() {
+fn approval_policy_should_document_match_the_contract() {
     let env = TestEnv::new().with_git();
     let team = env.team("personal");
     let web = |tools: &str| {

@@ -122,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn widening_needs_an_empty_pair_and_the_hash_applied_elsewhere() {
+    fn widening_should_require_an_empty_pair_and_the_hash_applied_elsewhere() {
         let mut state = State::default();
         state
             .records

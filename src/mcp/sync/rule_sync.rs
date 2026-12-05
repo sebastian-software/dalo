@@ -1359,7 +1359,7 @@ mod tests {
     }
 
     #[test]
-    fn both_halves_without_the_lock_report_one_warning_for_the_settings_file() {
+    fn both_halves_without_the_lock_should_report_one_warning_for_the_settings_file() {
         let root = tempfile::tempdir().unwrap();
         let claude = root.path().join("claude");
         std::fs::create_dir(&claude).unwrap();
@@ -1446,7 +1446,7 @@ mod tests {
     }
 
     #[test]
-    fn a_recorded_location_resolves_only_an_absolute_settings_json() {
+    fn a_recorded_location_should_resolve_only_an_absolute_settings_json() {
         let recorded = Path::new("/old/claude/settings.json");
         let location = recorded_location(&env(), recorded).unwrap().unwrap();
         assert_eq!(location.file(), recorded);

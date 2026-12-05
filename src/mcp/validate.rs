@@ -239,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn allow_list_and_types() {
+    fn definition_should_enforce_the_allow_list_and_types() {
         assert!(check("cwd = \"/srv\"\nenabled = true\nrequired = false\n").is_ok());
         assert!(check("startup_timeout_sec = 10\ntool_timeout_sec = 2.5\n").is_ok());
         assert!(check("enabled_tools = [\"a\"]\ndisabled_tools = []\n").is_ok());
@@ -274,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn cwd_is_stdio_only() {
+    fn cwd_should_be_stdio_only() {
         assert!(check_http("enabled = false\nstartup_timeout_sec = 5\n").is_ok());
         let cwd = check_http("cwd = \"/srv\"\n").unwrap_err();
         assert_eq!(cwd.rule, Rule::OverrideTransport);
@@ -294,7 +294,7 @@ mod tests {
     }
 
     #[test]
-    fn claude_overrides_have_an_allow_list() {
+    fn claude_overrides_should_have_an_allow_list() {
         assert!(check_claude("timeout = 1000\noauth_callback_port = 1024\n").is_ok());
         assert!(check_claude("timeout = 31536000000\noauth_callback_port = 65535\n").is_ok());
         let unknown = check_claude("anything = 1\n").unwrap_err();
@@ -326,7 +326,7 @@ mod tests {
         }
     }
     #[test]
-    fn approval_policies_are_validated() {
+    fn approval_policies_should_be_validated() {
         for mode in ["auto", "prompt", "writes", "approve"] {
             let text = format!(
                 "default_tools_approval_mode = \"{mode}\"\n\

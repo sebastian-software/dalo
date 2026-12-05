@@ -878,7 +878,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn join_redacts_suspicious_keys() {
+    fn walk_should_cover_join_redacts_suspicious_keys() {
         assert_eq!(join("", "name"), "name");
         assert_eq!(join("env", "LOG_LEVEL"), "env.LOG_LEVEL");
         assert_eq!(
@@ -890,7 +890,7 @@ mod tests {
     }
 
     #[test]
-    fn env_reference_keys() {
+    fn definition_walk_should_recognize_env_reference_keys() {
         assert!(is_env_reference(
             false,
             None,
@@ -956,7 +956,7 @@ mod tests {
     }
 
     #[test]
-    fn env_table_exemption_is_lost_at_any_depth() {
+    fn env_table_exemption_should_be_lost_at_any_depth() {
         let base = "name = \"x\"\n[transport]\ntype = \"stdio\"\ncommand = \"server\"\n";
         for overrides in [
             "[[harness.codex.env]]\npassword_var = \"hunter2\"\n",
@@ -980,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn loopback_hosts() {
+    fn http_transport_should_recognize_loopback_hosts() {
         for host in ["localhost", "LOCALHOST", "127.0.0.1", "127.255.0.9", "::1"] {
             assert!(is_loopback(host), "{host}");
         }
@@ -989,7 +989,7 @@ mod tests {
         }
     }
     #[test]
-    fn walker_errors_under_tools_redact_dotted_tool_names() {
+    fn walker_errors_under_tools_should_redact_dotted_tool_names() {
         let base = "name = \"x\"\n[transport]\ntype = \"stdio\"\ncommand = \"server\"\n";
         let error = walk(
             &format!(

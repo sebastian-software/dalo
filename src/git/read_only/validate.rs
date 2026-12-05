@@ -34,7 +34,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn commits() {
+    fn commit_id_should_validate_object_ids() {
         let sha1 = "a".repeat(40);
         let sha256 = "0123456789abcdef".repeat(4);
         assert_eq!(CommitId::parse(&sha1).unwrap().to_string(), sha1);

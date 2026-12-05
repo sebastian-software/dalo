@@ -156,7 +156,7 @@ mod tests {
     const CODEX: &[&str] = &["codex-cli 0.165.0"];
 
     #[test]
-    fn only_version_shaped_lines_are_recognized() {
+    fn only_version_shaped_lines_should_be_recognized() {
         assert_eq!(
             recognize("2.1.312 (Claude Code)", CLAUDE).as_deref(),
             Some("2.1.312 (Claude Code)")
@@ -189,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_newer_strict_patch_on_the_newest_line_is_lenient() {
+    fn only_a_newer_strict_patch_on_the_newest_line_should_be_lenient() {
         let claude = crate::mcp::adapter::claude::VERIFIED_VERSIONS;
         let codex = crate::mcp::adapter::codex::VERIFIED_VERSIONS;
         let newest = |line: &str, verified: &[&str]| newer_patch(line, verified);
@@ -237,7 +237,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_program_is_not_found() {
+    fn a_missing_program_should_be_not_found() {
         let env = Environment::default();
         assert_eq!(
             probe(

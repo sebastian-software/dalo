@@ -107,7 +107,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn connection_projection_removes_only_validated_approval_fields() {
+    fn connection_projection_should_remove_only_validated_approval_fields() {
         let native = json!({
             "command": "server",
             "oauth": {"client_secret": "secret"},
@@ -133,7 +133,7 @@ mod tests {
     }
 
     #[test]
-    fn connection_hash_ignores_policy_but_observation_hash_keeps_absent_and_empty_tables_distinct()
+    fn connection_hash_should_ignore_policy_but_observation_hash_keeps_absent_and_empty_tables_distinct()
     {
         let absent = json!({"command": "server"});
         let prompt = json!({

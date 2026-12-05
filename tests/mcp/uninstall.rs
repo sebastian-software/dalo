@@ -63,7 +63,7 @@ fn everything(env: &TestEnv) -> Vec<(std::path::PathBuf, Option<Vec<u8>>)> {
 }
 
 #[test]
-fn owned_entries_are_removed_after_a_read_only_preview() {
+fn owned_entries_should_be_removed_after_a_read_only_preview() {
     let env = setup();
     env.write_local("github", &stdio("github", "npx"));
     env.write_local("tools", &stdio("tools", "x"));
@@ -118,7 +118,7 @@ fn owned_entries_are_removed_after_a_read_only_preview() {
 }
 
 #[test]
-fn adopted_and_taken_over_entries_stay_in_the_harness_unowned() {
+fn adopted_and_taken_over_entries_should_stay_in_the_harness_unowned() {
     let env = setup();
     fs::write(
         env.claude_config(),
@@ -187,7 +187,7 @@ fn adopted_and_taken_over_entries_stay_in_the_harness_unowned() {
 }
 
 #[test]
-fn drifted_entries_are_left_with_exit_1_and_keep_their_records() {
+fn drifted_entries_should_be_left_with_exit_1_and_keep_their_records() {
     let env = setup();
     env.write_local("wiki", &stdio("wiki", "w"));
     env.write_local("github", &stdio("github", "npx"));

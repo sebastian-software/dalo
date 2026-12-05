@@ -435,7 +435,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arguments_parse_strictly() {
+    fn arguments_should_parse_strictly() {
         let entry: EntryRef = "codex:user:git:hub".parse().unwrap();
         assert_eq!(entry.place.harness, Harness::Codex);
         assert_eq!(entry.place.scope, ScopeKind::User);

@@ -6,7 +6,7 @@ use std::fs;
 use support::*;
 
 #[test]
-fn adoption_keeps_all_modes_exact_names_empty_tables_and_both_transports_local() {
+fn adoption_should_keep_all_modes_exact_names_empty_tables_and_both_transports_local() {
     for transport in [
         "command = \"pol-mcp\"\n",
         "url = \"https://example.test/mcp\"\n",
@@ -95,7 +95,7 @@ fn assert_observation(observation: &Value, default: &str, inherited: bool) {
 }
 
 #[test]
-fn policy_add_change_and_removal_survive_connection_updates_and_second_sync() {
+fn policy_add_change_and_removal_should_survive_connection_updates_and_second_sync() {
     let policies = [
         "default_tools_approval_mode = \"writes\"\n\n[mcp_servers.pol.tools.\"a.b\"]\napproval_mode = \"prompt\"\n\n[mcp_servers.pol.tools.added]\napproval_mode = \"approve\"\n\n[mcp_servers.pol.tools.inherited]\n",
         "default_tools_approval_mode = \"prompt\"\n\n[mcp_servers.pol.tools.\"a.b\"]\n\n[mcp_servers.pol.tools.inherited]\n",
@@ -148,7 +148,7 @@ fn policy_add_change_and_removal_survive_connection_updates_and_second_sync() {
 }
 
 #[test]
-fn http_connection_updates_preserve_native_policy_and_empty_inheriting_tools() {
+fn http_connection_should_update_preserve_native_policy_and_empty_inheriting_tools() {
     let env = setup();
     fs::write(env.codex_config(), "[mcp_servers.pol]\nurl = \"https://example.test/v1/mcp\"\ndefault_tools_approval_mode = \"prompt\"\n\n[mcp_servers.pol.tools.\"a.b\"]\napproval_mode = \"approve\"\n\n[mcp_servers.pol.tools.inherited]\n").unwrap();
     adopt(&env, "pol", true);
@@ -171,7 +171,7 @@ fn http_connection_updates_preserve_native_policy_and_empty_inheriting_tools() {
 }
 
 #[test]
-fn mixed_connection_and_policy_drift_requires_takeover_without_policy_loss() {
+fn mixed_connection_and_policy_drift_should_require_takeover_without_policy_loss() {
     let env = setup();
     adopt(&env, "pol", true);
     update_connection(&env, "pol");
@@ -205,7 +205,7 @@ fn mixed_connection_and_policy_drift_requires_takeover_without_policy_loss() {
 }
 
 #[test]
-fn adoption_preview_binds_policy_values_absence_and_empty_tool_tables() {
+fn adoption_preview_should_bind_policy_values_absence_and_empty_tool_tables() {
     for changed in [
         NATIVE.replace("\"approve\"", "\"auto\""),
         NATIVE.replace("default_tools_approval_mode = \"prompt\"\n", ""),
@@ -239,7 +239,7 @@ fn adoption_preview_binds_policy_values_absence_and_empty_tool_tables() {
 }
 
 #[test]
-fn adoption_dry_run_and_retry_preserve_the_local_option() {
+fn adoption_dry_should_run_and_retry_preserve_the_local_option() {
     let env = setup();
     let before = snapshot(env.root());
     let preview = ok(
@@ -284,7 +284,7 @@ fn adoption_dry_run_and_retry_preserve_the_local_option() {
 }
 
 #[test]
-fn local_project_adoption_refuses_restrictive_and_permissive_policy_without_promotion() {
+fn local_project_adoption_should_refuse_restrictive_and_permissive_policy_without_promotion() {
     for mode in ["prompt", "approve"] {
         for promote in [false, true] {
             let env = setup();
@@ -327,7 +327,7 @@ fn local_project_adoption_refuses_restrictive_and_permissive_policy_without_prom
 }
 
 #[test]
-fn invalid_nested_policy_is_refused_redacted_and_never_excluded_from_sync_drift() {
+fn invalid_nested_policy_should_be_refused_redacted_and_never_excluded_from_sync_drift() {
     for policy in [
         "default_tools_approval_mode = \"ghp_CANARY012345678901234567890123456789\"\n",
         "tools = \"CANARY\"\n",
@@ -379,7 +379,7 @@ fn invalid_nested_policy_is_refused_redacted_and_never_excluded_from_sync_drift(
 }
 
 #[test]
-fn inventory_status_and_sync_observe_user_layer_inheritance_without_global_claims() {
+fn inventory_status_and_sync_should_observe_user_layer_inheritance_without_global_claims() {
     let env = setup();
     adopt(&env, "pol", true);
     for command in ["inventory", "status", "sync"] {

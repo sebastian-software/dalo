@@ -54,7 +54,7 @@ fn operations(env: &TestEnv) -> Vec<(String, String)> {
 /// A policy for a tool that is disabled (or not enabled) is kept: the
 /// policy and the tool filters are independent keys.
 #[test]
-fn a_policy_for_a_disabled_tool_is_kept_independently_of_the_tool_filters() {
+fn a_policy_for_a_disabled_tool_should_be_kept_independently_of_the_tool_filters() {
     let env = setup();
     fs::write(
         env.codex_config(),
@@ -134,7 +134,7 @@ fn a_policy_for_a_disabled_tool_is_kept_independently_of_the_tool_filters() {
 /// survives adopt -> sync -> readback, differs from an absent default in the
 /// preview, and removing it is an update that shows `auto -> unset`.
 #[test]
-fn explicit_auto_differs_from_an_absent_default_through_a_full_round_trip() {
+fn explicit_auto_should_differ_from_an_absent_default_through_a_full_round_trip() {
     let env = setup();
     fs::write(
         env.codex_config(),
@@ -212,7 +212,7 @@ fn explicit_auto_differs_from_an_absent_default_through_a_full_round_trip() {
 /// Invalid policies in a hand-written definition are refused before any
 /// write and never echoed, whichever command reports them.
 #[test]
-fn invalid_definition_policies_are_refused_without_an_echo() {
+fn invalid_definition_policies_should_be_refused_without_an_echo() {
     for (label, policy) in [
         (
             "secret-shaped mode",
@@ -289,7 +289,7 @@ fn invalid_definition_policies_are_refused_without_an_echo() {
 /// `http_headers_helper` and `experimental_environment` stay refused, with
 /// or without a policy next to them, and adoption writes nothing for them.
 #[test]
-fn helper_and_environment_stay_refused_next_to_a_policy() {
+fn helper_and_environment_should_stay_refused_next_to_a_policy() {
     let env = setup();
     let config = "[mcp_servers.helper]\nurl = \"https://helper.example.test/mcp\"\n\
                   http_headers_helper = \"/usr/local/bin/CANARY_HELPER\"\n\

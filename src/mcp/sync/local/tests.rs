@@ -138,7 +138,7 @@ fn crash() -> crate::mcp::error::Result<()> {
 }
 
 #[test]
-fn local_adoption_and_connection_updates_keep_modes_and_empty_tables() {
+fn local_adoption_and_connection_should_update_keep_modes_and_empty_tables() {
     for connection in ["command = 'first'", "url = 'https://example.com/mcp'"] {
         for mode in ["auto", "prompt", "writes", "approve"] {
             let native = format!(
@@ -196,7 +196,7 @@ fn local_adoption_and_connection_updates_keep_modes_and_empty_tables() {
 }
 
 #[test]
-fn ownership_changes_in_both_directions_never_promote_a_takeover() {
+fn ownership_changes_in_both_directions_should_never_promote_a_takeover() {
     for local in [false, true] {
         let setup = Setup::new("[mcp_servers.x]\ncommand = 'first'\n");
         setup.adopt(local);
@@ -226,7 +226,7 @@ fn ownership_changes_in_both_directions_never_promote_a_takeover() {
 }
 
 #[test]
-fn policy_edits_after_an_interrupted_write_settle_in_the_connection_domain() {
+fn policy_edits_after_an_interrupted_should_write_settle_in_the_connection_domain() {
     let setup = Setup::new(
         "[mcp_servers.x]\ncommand = 'first'\n[mcp_servers.x.tools.\"exact.name\"]\napproval_mode = 'prompt'\n",
     );
@@ -260,7 +260,7 @@ fn policy_edits_after_an_interrupted_write_settle_in_the_connection_domain() {
 }
 
 #[test]
-fn local_connection_drift_and_whole_file_races_still_block_writes() {
+fn local_connection_drift_and_whole_file_races_still_should_block_writes() {
     let setup =
         Setup::new("[mcp_servers.x]\ncommand = 'first'\ndefault_tools_approval_mode = 'prompt'\n");
     setup.adopt(true);
@@ -301,7 +301,7 @@ fn local_connection_drift_and_whole_file_races_still_block_writes() {
 }
 
 #[test]
-fn deselection_refuses_policy_loss_and_unmanage_discloses_the_retained_server() {
+fn deselection_should_refuse_policy_loss_and_unmanage_discloses_the_retained_server() {
     let setup =
         Setup::new("[mcp_servers.x]\ncommand = 'first'\ndefault_tools_approval_mode = 'prompt'\n");
     setup.adopt(true);
@@ -334,7 +334,7 @@ fn deselection_refuses_policy_loss_and_unmanage_discloses_the_retained_server() 
 }
 
 #[test]
-fn security_revocation_preserves_the_complete_entry_and_blocks_reactivation() {
+fn security_revocation_should_preserve_the_complete_entry_and_block_reactivation() {
     let setup = Setup::new(
         "[mcp_servers.x]\ncommand = 'first'\ndefault_tools_approval_mode = 'prompt'\n[mcp_servers.x.tools.inherit]\n",
     );
@@ -412,7 +412,7 @@ fn security_revocation_preserves_the_complete_entry_and_blocks_reactivation() {
 }
 
 #[test]
-fn unsupported_local_policy_is_validated_before_excluding_it_from_drift() {
+fn unsupported_local_policy_should_be_validated_before_excluding_it_from_drift() {
     for policy in [
         "tools = { fetch = { output_token_limit = 10 } }",
         "tools = { fetch = { unknown = 'CANARY_HIDDEN_VALUE' } }",
@@ -443,7 +443,7 @@ fn unsupported_local_policy_is_validated_before_excluding_it_from_drift() {
 }
 
 #[test]
-fn invalid_local_policy_in_the_splice_cannot_create_an_invalid_journal() {
+fn invalid_local_policy_in_the_splice_should_not_create_an_invalid_journal() {
     let native = "[mcp_servers.x]\ncommand = 'first'\ndefault_tools_approval_mode = 'prompt'\n";
     let setup = Setup::new(native);
     setup.adopt(true);
@@ -468,7 +468,7 @@ fn invalid_local_policy_in_the_splice_cannot_create_an_invalid_journal() {
 }
 
 #[test]
-fn project_local_adoption_refuses_scope_promotion_before_writes() {
+fn project_local_adoption_should_refuse_scope_promotion_before_writes() {
     let setup = Setup::new("[mcp_servers.x]\ncommand = 'first'\n");
     for mode in ["prompt", "approve"] {
         let project = setup.env.cwd.as_ref().unwrap();
@@ -500,7 +500,7 @@ fn project_local_adoption_refuses_scope_promotion_before_writes() {
 }
 
 #[test]
-fn local_uninstall_releases_the_complete_entry_and_is_repeatable() {
+fn local_uninstall_should_release_the_complete_entry_and_be_repeatable() {
     let native = "[mcp_servers.x]\ncommand = 'first'\ndefault_tools_approval_mode = 'prompt'\n";
     let setup = Setup::new(native);
     setup.adopt(true);
@@ -541,7 +541,7 @@ fn verify_failure(error: Option<Error>) -> Option<bool> {
 }
 
 #[test]
-fn a_failed_codex_verification_restores_only_the_bytes_dalo_wrote() {
+fn a_failed_codex_verification_should_restore_only_the_bytes_dalo_wrote() {
     let original = "# keep\n[mcp_servers.x]\ncommand = 'first'\n[other]\nk = 1\n";
     let setup = Setup::new(original);
     setup.adopt(false);
@@ -594,7 +594,7 @@ fn install_codex_binary(setup: &Setup) {
 }
 
 #[test]
-fn a_failed_codex_verification_removes_a_config_dalo_created() {
+fn a_failed_codex_verification_should_remove_a_config_dalo_created() {
     let setup = Setup::new("[mcp_servers.x]\ncommand = 'first'\n");
     setup.adopt(false);
     install_codex_binary(&setup);
@@ -620,7 +620,7 @@ fn a_failed_codex_verification_removes_a_config_dalo_created() {
 }
 
 #[test]
-fn a_codex_config_that_appears_during_creation_is_never_replaced() {
+fn a_codex_config_that_appears_during_creation_should_be_never_replaced() {
     let setup = Setup::new("[mcp_servers.x]\ncommand = 'first'\n");
     setup.adopt(false);
     install_codex_binary(&setup);

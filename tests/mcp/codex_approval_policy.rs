@@ -147,7 +147,7 @@ fn sync_operations(env: &TestEnv) -> Vec<(String, String, String)> {
 }
 
 #[test]
-fn inventory_accepts_valid_policies_and_refuses_the_rest_without_echo() {
+fn inventory_should_accept_valid_policies_and_refuse_the_rest_without_echo() {
     let env = setup();
     let (code, value, stderr) = env.json(&["inventory"]);
     assert_eq!(code, 0, "{value:#}");
@@ -184,7 +184,7 @@ fn inventory_accepts_valid_policies_and_refuses_the_rest_without_echo() {
 }
 
 #[test]
-fn adopted_policies_round_trip_and_removing_an_override_restores_inheritance() {
+fn adopted_policies_should_round_trip_and_removing_an_override_restores_inheritance() {
     let env = setup();
     // Invalid policies are refused, never echoed, and write nothing.
     let before = fs::read_to_string(env.codex_config()).unwrap();
@@ -302,7 +302,7 @@ fn adopted_policies_round_trip_and_removing_an_override_restores_inheritance() {
 }
 
 #[test]
-fn a_same_name_claude_entry_keeps_the_codex_policy_and_gets_a_note_gap() {
+fn a_same_name_claude_entry_should_keep_the_codex_policy_and_get_a_note_gap() {
     let env = setup();
     let claude_before = fs::read_to_string(env.claude_config()).unwrap();
     let (code, preview) = adopt(&env, &["claude:user:dup", "codex:user:dup"]);
@@ -391,7 +391,7 @@ fn refusals(value: &Value) -> Vec<String> {
 const APPROVE_WARNING: &str = "`approve`: Codex calls these tools without asking for approval.";
 
 #[test]
-fn previews_show_the_complete_policy_and_never_echo_invalid_parts() {
+fn previews_should_show_the_complete_policy_and_never_echo_invalid_parts() {
     let env = setup();
     let (code, value, stderr) = env.json(&["inventory"]);
     assert_eq!(code, 0, "{value:#}");
@@ -500,7 +500,7 @@ fn previews_show_the_complete_policy_and_never_echo_invalid_parts() {
 }
 
 #[test]
-fn the_adopt_preview_shows_the_policy_and_is_bound_to_it() {
+fn the_adopt_preview_should_show_the_policy_and_be_bound_to_it() {
     let env = setup();
     let before = common::snapshot(env.root());
     let (code, preview) = adopt(&env, &["codex:user:pol"]);
@@ -578,7 +578,7 @@ fn conflict_setup() -> TestEnv {
 }
 
 #[test]
-fn a_conflict_carries_the_policy_only_from_the_codex_origin() {
+fn a_conflict_should_carry_the_policy_only_from_the_codex_origin() {
     let env = conflict_setup();
     let origins = ["claude:user:conf", "codex:user:conf"];
     let (code, value) = adopt(&env, &origins);
@@ -635,7 +635,7 @@ fn project_setup(policy: &str, user: &str) -> TestEnv {
 }
 
 #[test]
-fn widening_a_project_approve_policy_to_the_user_scope_is_refused() {
+fn widening_a_project_approve_policy_to_the_user_scope_should_be_refused() {
     let args = ["codex:project:proj", "--to-user-scope"];
     for (policy, field) in [
         (
@@ -674,7 +674,7 @@ fn widening_a_project_approve_policy_to_the_user_scope_is_refused() {
 }
 
 #[test]
-fn adopting_a_policy_entry_keeps_unmanaged_entries_and_the_selection() {
+fn adopting_a_policy_entry_should_keep_unmanaged_entries_and_the_selection() {
     // A project entry never overwrites the unmanaged user entry of its name.
     let user = "\n[mcp_servers.proj]\ncommand = \"user-proj\"\n";
     let env = project_setup(

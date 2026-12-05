@@ -760,7 +760,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn debug_forms_hide_values() {
+    fn debug_forms_should_hide_values() {
         let raw = RawEntry::new(json!({"command": "CANARY_COMMAND", "env": {"T": "CANARY"}}));
         let text = format!("{raw:?}");
         assert!(!text.contains("CANARY"), "{text}");
@@ -791,7 +791,7 @@ mod tests {
     }
 
     #[test]
-    fn same_core_compares_replaced_literals_too() {
+    fn same_core_should_compare_replaced_literals_too() {
         let definition = crate::mcp::definition::parse_definition(
             "name = \"a\"\n[transport]\ntype = \"stdio\"\ncommand = \"x\"\n[env]\nT = { forward = true }\n",
             "a",
@@ -812,7 +812,7 @@ mod tests {
     }
 
     #[test]
-    fn literal_headers_get_proposed_variables() {
+    fn literal_headers_should_get_proposed_variables() {
         use crate::mcp::definition::Auth;
         assert_eq!(proposed_variable("my-api", None), "MY_API_TOKEN");
         assert_eq!(proposed_variable("x", Some("X-Api-Key")), "X_API_KEY");
@@ -887,7 +887,7 @@ mod tests {
     }
 
     #[test]
-    fn repository_root_is_the_nearest_git_ancestor() {
+    fn repository_root_should_be_the_nearest_git_ancestor() {
         let temp = tempfile::tempdir().unwrap();
         let repo = temp.path().join("repo");
         let deep = repo.join("a/b");
@@ -901,7 +901,7 @@ mod tests {
     }
 
     #[test]
-    fn repository_files_are_capped_and_never_followed() {
+    fn repository_files_should_be_capped_and_never_followed() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join(".mcp.json");
         assert_eq!(read_repository_file(&path).unwrap(), None);

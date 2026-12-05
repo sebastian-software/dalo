@@ -399,7 +399,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn changed_fields_name_keys_and_sub_keys() {
+    fn origin_should_cover_changed_fields_name_keys_and_sub_keys() {
         let before = json!({"command": "x", "env": {"A": "1", "B": "2"}, "args": ["a"]});
         let after = json!({"command": "x", "env": {"A": "${A:-}", "B": "2"}, "type": "stdio"});
         assert_eq!(changed_fields(&before, &after), ["args", "env.A", "type"]);
@@ -409,7 +409,7 @@ mod tests {
     }
 
     #[test]
-    fn changed_tool_modes_use_the_tool_path_helper() {
+    fn changed_tool_modes_should_use_the_tool_path_helper() {
         let before = json!({"command": "x", "default_tools_approval_mode": "prompt", "tools": {
             "a.b": {"approval_mode": "approve"},
             "keep": {"approval_mode": "writes"},

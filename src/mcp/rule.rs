@@ -144,7 +144,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codes_round_trip_and_are_unique() {
+    fn codes_should_round_trip_and_are_unique() {
         let mut seen = std::collections::BTreeSet::new();
         for rule in Rule::ALL {
             assert_eq!(Rule::from_code(rule.code()), Some(*rule));

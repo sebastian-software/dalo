@@ -145,7 +145,7 @@ mod tests {
     ));
 
     #[test]
-    fn canonical_json_of_the_normative_example() {
+    fn definition_hash_should_use_canonical_json_for_the_example() {
         let definition = parse_definition(GITHUB, "github").unwrap();
         assert_eq!(
             canonical_json(&definition, true),
@@ -174,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn hashes_of_definitions_without_a_policy_are_pinned() {
+    fn hashes_of_definitions_without_a_policy_should_be_pinned() {
         let definition = parse_definition(GITHUB, "github").unwrap();
         // Pin both Dalo hash domains so existing approvals stay valid when
         // the canonical model gains fields that are omitted by default.
@@ -189,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_policy_enters_the_definition_hash_only() {
+    fn tool_policy_enters_the_definition_should_hash_only() {
         let base = "name = \"github\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\n";
         let plain = parse_definition(base, "github").unwrap();
         let with_policy = |section: &str| {
@@ -226,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn integers_and_floats_stay_distinct() {
+    fn integers_and_floats_should_stay_distinct() {
         let base =
             "name = \"a\"\n[transport]\ntype = \"stdio\"\ncommand = \"x\"\n[harness.claude]\n";
         let int = parse_definition(&format!("{base}n = 1\n"), "a").unwrap();

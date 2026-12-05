@@ -721,7 +721,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn approval_views_show_command_args_path_and_cwd_only() {
+    fn approval_views_should_show_command_args_path_and_cwd_only() {
         let stdio = crate::mcp::definition::parse_definition(
             "name = \"a\"\ndescription = \"CANARY\"\n[transport]\ntype = \"stdio\"\n\
              command = \"npx\"\nargs = [\"-y\", \"pkg@1.2.3\"]\n[env]\nFWD = { forward = true }\n\
@@ -764,7 +764,7 @@ mod tests {
     }
 
     #[test]
-    fn definitions_show_names_only() {
+    fn definitions_should_show_names_only() {
         let stdio = crate::mcp::definition::parse_definition(
             "name = \"a\"\ndescription = \"CANARY\"\n[transport]\ntype = \"stdio\"\n\
              command = \"/opt/CANARY/bin\"\nargs = [\"CANARY\"]\n[env]\nFWD = { forward = true }\n\
@@ -834,7 +834,7 @@ mod tests {
     }
 
     #[test]
-    fn names_that_do_not_look_like_names_are_redacted() {
+    fn names_that_should_not_look_like_names_are_redacted() {
         assert_eq!(safe_key("GITHUB_TOKEN"), "GITHUB_TOKEN");
         assert_eq!(safe_key("X-Api-Key"), "X-Api-Key");
         assert_eq!(safe_key(""), REDACTED_KEY);
@@ -848,7 +848,7 @@ mod tests {
     }
 
     #[test]
-    fn urls_show_scheme_host_and_port_only() {
+    fn urls_should_show_scheme_host_and_port_only() {
         let view =
             url_view("https://user:CANARY@Mcp.Example.test:8443/CANARY/p?t=CANARY#CANARY").unwrap();
         assert_eq!(view.origin(), "https://mcp.example.test:8443");
@@ -873,7 +873,7 @@ mod tests {
     }
 
     #[test]
-    fn claude_entries_show_names_only() {
+    fn claude_entries_should_show_names_only() {
         let raw = RawEntry::new(json!({
             "command": "/opt/CANARY/bin",
             "args": ["--token", "CANARY"],
@@ -921,7 +921,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_entries_show_names_only() {
+    fn codex_entries_should_show_names_only() {
         let raw = RawEntry::new(json!({
             "command": "CANARY", "args": ["CANARY"], "cwd": "/srv/CANARY",
             "env": {"LIT": "CANARY"}, "env_vars": ["FWD", {"name": "TABLE", "source": "local"}],

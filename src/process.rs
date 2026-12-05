@@ -469,7 +469,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn drain_caps_and_flags_truncation() {
+    fn process_output_should_cap_output_and_flag_truncation() {
         let (kept, truncated) = drain(&b"abcdef"[..], 4);
         assert_eq!(kept, b"abcd");
         assert!(truncated);
@@ -479,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn errors_name_program_and_reason_only() {
+    fn process_should_cover_errors_name_program_and_reason_only() {
         let program = PathBuf::from("/bin/codex");
         assert_eq!(
             RunError::NotFound {
@@ -513,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_programs_are_not_found() {
+    fn missing_programs_should_be_not_found() {
         let runner = ProcessRunner::default();
         let error = runner
             .run(
@@ -537,7 +537,7 @@ mod tests {
     }
 
     #[test]
-    fn runs_without_a_shell_and_reports_exit() {
+    fn runs_without_a_shell_and_should_report_exit() {
         let runner = ProcessRunner::default();
         let path = std::env::var_os("PATH");
         let output = runner
@@ -561,7 +561,7 @@ mod tests {
     }
 
     #[test]
-    fn sets_path_cwd_and_removes_variables() {
+    fn sets_path_cwd_and_should_remove_variables() {
         let runner = ProcessRunner::default();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().canonicalize().unwrap();
@@ -592,7 +592,7 @@ mod tests {
     }
 
     #[test]
-    fn git_timeout_terminates_a_helper_that_keeps_stderr_open() {
+    fn git_timeout_should_terminate_a_helper_that_keeps_stderr_open() {
         let temp = tempfile::tempdir().unwrap();
         let invocation = Invocation::new("/bin/sh").current_dir(temp.path()).args([
             "-c",
@@ -611,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn a_run_ends_at_the_runner_timeout() {
+    fn a_should_run_ends_at_the_runner_timeout() {
         let runner = ProcessRunner {
             timeout: Duration::from_millis(100),
             ..ProcessRunner::default()

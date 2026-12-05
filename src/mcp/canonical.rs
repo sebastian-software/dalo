@@ -68,7 +68,7 @@ mod tests {
     use serde_json::{Map, json};
 
     #[test]
-    fn canonical_writer_sorts_keys_regardless_of_insertion_order() {
+    fn canonical_writer_should_sort_keys_regardless_of_insertion_order() {
         // Build objects whose insertion order is reversed; with
         // `preserve_order` a plain `to_string` would keep that order.
         let mut inner = Map::new();
@@ -84,7 +84,7 @@ mod tests {
     }
 
     #[test]
-    fn tagged_hashes_depend_on_tag_and_body() {
+    fn tagged_hashes_should_depend_on_tag_and_body() {
         let value = json!({"a": 1});
         let one = tagged_hash("t1", &value);
         assert!(is_digest(&one));

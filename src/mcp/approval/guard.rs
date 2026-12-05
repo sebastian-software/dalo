@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_native_deny_drops_an_older_policy_without_it() {
+    fn a_new_native_deny_should_drop_an_older_policy_without_it() {
         let old = neutral("x = \"ask\"\n");
         let new = native("default_tools_approval_mode = \"approve\"\ndisabled_tools = [\"x\"]\n");
         assert!(new.uses_denies);
@@ -311,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn enabled_tools_deny_every_tool_they_do_not_list() {
+    fn enabled_tools_deny_every_tool_they_should_not_list() {
         let new = native("enabled_tools = [\"a\"]\n");
         assert!(new.uses_denies);
         // `b` is allowed by the older policy: broader, and its deny is lost.
@@ -332,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn neutral_policies_compare_per_client() {
+    fn neutral_policies_should_compare_per_client() {
         let base = neutral("a = \"allow\"\nb = \"ask\"\n");
         // Equal policies are kept.
         assert_eq!(base.drop_reason(&base.clone()), None);
@@ -367,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn without_denies_the_guard_is_the_mode_comparison() {
+    fn without_should_deny_the_guard_is_the_mode_comparison() {
         let new = native("default_tools_approval_mode = \"prompt\"\n");
         assert!(!new.uses_denies);
         // An older `enabled_tools` still counts its default `approve` as
@@ -386,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_parts_leave_an_earlier_policy_unresolved() {
+    fn invalid_parts_should_leave_an_earlier_policy_unresolved() {
         let text = "[harness.codex]\ndefault_tools_approval_mode = \"approve\"\n";
         assert!(GuardPolicy::resolved(&definition(text)).is_some());
         let mut broken = definition(text);
@@ -407,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn new_allows_compare_per_client() {
+    fn new_should_allow_compare_per_client() {
         let new = neutral("a = \"allow\"\nb = \"allow\"\nc = \"ask\"\n");
         assert!(!new.neutral_allows.is_empty());
         assert_eq!(new.new_allows([]), ["a", "b"]);

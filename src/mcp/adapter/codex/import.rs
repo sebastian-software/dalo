@@ -568,7 +568,7 @@ mod tests {
     }
 
     #[test]
-    fn stdio_entries_import_with_literals_as_forwards() {
+    fn stdio_entries_should_import_with_literals_as_forwards() {
         let read = read_of(
             "[mcp_servers.gh]\ncommand = \"npx\"\nargs = [\"-y\", \"gh\"]\n\
              env_vars = [\"FWD\", { name = \"TBL\", source = \"local\" }]\n\
@@ -594,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn a_literal_free_entry_round_trips_through_render() {
+    fn a_literal_free_entry_should_round_trip_through_render() {
         let text = "[mcp_servers.a]\ncommand = \"x\"\nargs = [\"y\"]\nenv_vars = [\"T\"]\n\
                     tool_timeout_sec = 30\n\
                     [mcp_servers.b]\nurl = \"https://x.test/mcp\"\nscopes = [\"r\"]\n\
@@ -615,7 +615,7 @@ mod tests {
     }
 
     #[test]
-    fn literal_headers_become_references() {
+    fn literal_headers_should_become_references() {
         let read = read_of(
             "[mcp_servers.api]\nurl = \"https://x.test\"\n\
              [mcp_servers.api.http_headers]\nAuthorization = \"Bearer CANARY_HEADER\"\n\
@@ -633,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn inexpressible_entries_are_gaps() {
+    fn inexpressible_entries_should_be_gaps() {
         let read = read_of(
             "[mcp_servers.multi]\nurl = \"https://x.test\"\nbearer_token_env_var = \"T\"\n\
              [mcp_servers.multi.env_http_headers]\nX-A = \"A\"\n\
@@ -703,7 +703,7 @@ mod tests {
     }
 
     #[test]
-    fn normalized_entries_hash_like_their_rendering() {
+    fn normalized_entries_should_hash_like_their_rendering() {
         let read = read_of(
             "[mcp_servers.env]\ncommand = \"x\"\nenv_vars = [\"B\", \"A\", \"A\"]\n\
              [mcp_servers.env.env]\nT = \"lit\"\n\
@@ -736,7 +736,7 @@ mod tests {
     }
 
     #[test]
-    fn unsorted_scopes_are_a_declared_normalization() {
+    fn unsorted_should_scope_are_a_declared_normalization() {
         let read = read_of("[mcp_servers.s]\nurl = \"https://x.test\"\nscopes = [\"b\", \"a\"]\n");
         let imported = CodexAdapter.import(&read, "s").unwrap();
         assert_eq!(
@@ -748,7 +748,7 @@ mod tests {
         );
     }
     #[test]
-    fn approval_policies_import_exactly() {
+    fn approval_policies_should_import_exactly() {
         let long = format!("search_{}", "documentation_".repeat(9));
         let long = &long[..128];
         let read = read_of(&format!(
@@ -776,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_tool_tables_are_a_declared_normalization() {
+    fn empty_tool_tables_should_be_a_declared_normalization() {
         let read = read_of(
             "[mcp_servers.e]\ncommand = \"x\"\n[mcp_servers.e.tools.\"a.b\"]\n\
              [mcp_servers.e.tools.web]\napproval_mode = \"prompt\"\n\
@@ -820,7 +820,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_policies_are_gaps_that_never_echo() {
+    fn invalid_policies_should_be_gaps_that_never_echo() {
         let read = read_of(
             "[mcp_servers.mode]\ncommand = \"x\"\ndefault_tools_approval_mode = \"CANARY_MODE\"\n\
              [mcp_servers.shape]\ncommand = \"x\"\ntools = [\"a\"]\n\

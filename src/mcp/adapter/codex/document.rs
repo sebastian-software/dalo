@@ -677,7 +677,7 @@ mod tests {
                           [mcp_servers.b]\nurl = \"https://x.test/mcp\"\n\n[profiles.p]\nm = 1\n";
 
     #[test]
-    fn trust_levels_are_read_by_project_root() {
+    fn trust_levels_should_be_read_by_project_root() {
         let text = "[projects.\"/r\"]\ntrust_level = \"trusted\"\n\
                     [projects.\"/u\"]\ntrust_level = \"untrusted\"\n\
                     [projects.\"/n\"]\ntrust_level = 1\n";
@@ -697,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn entries_keep_their_value_without_preserved_keys() {
+    fn entries_should_keep_their_value_without_preserved_keys() {
         let parsed = parse(
             "[mcp_servers.x]\nurl = \"u\"\n[mcp_servers.x.oauth]\nclient_id = \"c\"\n\
              client_secret = \"CANARY_SECRET\"\n",
@@ -709,7 +709,7 @@ mod tests {
     }
 
     #[test]
-    fn regions_start_at_the_header_and_end_before_the_next_prefix() {
+    fn regions_should_start_at_the_header_and_end_before_the_next_prefix() {
         let parsed = parse(SAMPLE).unwrap();
         assert!(parsed.root_supported);
         assert_eq!(parsed.eol, "\n");
@@ -724,7 +724,7 @@ mod tests {
     }
 
     #[test]
-    fn remove_keeps_comments_above_the_header() {
+    fn remove_should_keep_comments_above_the_header() {
         let parsed = parse(SAMPLE).unwrap();
         let out = apply_edits(SAMPLE, &parsed, &[("a".to_owned(), Edit::Remove)]);
         assert_eq!(
@@ -734,7 +734,7 @@ mod tests {
     }
 
     #[test]
-    fn styles_and_roots() {
+    fn codex_document_should_recognize_entry_and_root_styles() {
         let inline = parse("[mcp_servers]\na = { command = \"x\" }\n").unwrap();
         assert!(inline.root_supported);
         assert_eq!(inline.entries["a"].region, None);
@@ -767,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn canonicalization() {
+    fn codex_document_should_canonicalize_entries() {
         let a = json!({"command": "x", "env_vars": ["A", {"name": "B", "source": "local"}],
                        "startup_timeout_ms": 30000, "tool_timeout_sec": 30,
                        "oauth": {"client_secret": "s"}});
@@ -793,7 +793,7 @@ mod tests {
     }
 
     #[test]
-    fn default_valued_keys_hash_like_absent_ones() {
+    fn default_valued_keys_should_hash_like_absent_ones() {
         let with_defaults = json!({"command": "x", "args": [], "env_vars": [], "env": {},
                                    "enabled": true, "required": false, "disabled_tools": [],
                                    "scopes": [], "env_http_headers": {}});
@@ -823,7 +823,7 @@ mod tests {
     }
 
     #[test]
-    fn preserved_keys_never_enter_the_json() {
+    fn preserved_keys_should_never_enter_the_json() {
         let parsed = parse(
             "[mcp_servers.x]\nurl = \"u\"\n[mcp_servers.x.oauth]\nclient_id = \"c\"\n\
              client_secret = \"CANARY_SECRET\"\ncallback_url = \"http://127.0.0.1/cb\"\n",
@@ -853,7 +853,7 @@ mod tests {
     }
 
     #[test]
-    fn trailing_comments_after_the_last_table_stay_on_update_and_remove() {
+    fn trailing_comments_after_the_last_table_should_stay_on_update_and_remove() {
         for eol in ["\n", "\r\n"] {
             let text = "model = \"o3\"\n\n[mcp_servers.a]\ncommand = \"x\"\n\n\
                         [mcp_servers.a.env]\nX = \"1\" # same line\n\n# trailing 1\n\n# trailing 2\n\n"
@@ -885,7 +885,7 @@ mod tests {
     }
 
     #[test]
-    fn entry_text_renders_standard_tables_and_keeps_the_secret() {
+    fn entry_text_should_render_standard_tables_and_keep_the_secret() {
         let entry = vec![
             ("url".to_owned(), json!("https://x.test/mcp")),
             ("scopes".to_owned(), json!(["read"])),
@@ -924,7 +924,7 @@ mod tests {
     }
 
     #[test]
-    fn preserved_keys_fit_only_a_compatible_rendering() {
+    fn preserved_keys_should_fit_only_a_compatible_rendering() {
         let callback = ["oauth.callback_url", "oauth.callback_port"];
         let oauth_with_id = [
             ("url".to_owned(), json!("https://x.test/mcp")),
@@ -965,7 +965,7 @@ mod tests {
     }
 
     #[test]
-    fn client_secret_is_dropped_when_the_server_changes() {
+    fn client_secret_should_be_dropped_when_the_server_changes() {
         let entry = |url: &str, id: &str| {
             vec![
                 ("url".to_owned(), json!(url)),
@@ -1009,7 +1009,7 @@ mod tests {
     }
 
     #[test]
-    fn adds_use_the_file_line_ending_and_separate_with_a_blank_line() {
+    fn adds_should_use_the_file_line_ending_and_separate_with_a_blank_line() {
         let crlf = "# c\r\n[other]\r\nk = 1";
         let parsed = parse(crlf).unwrap();
         assert_eq!(parsed.eol, "\r\n");
@@ -1034,7 +1034,7 @@ mod tests {
         assert_eq!(line_ending("\nfoo\r\n"), "\n");
     }
     #[test]
-    fn tool_policies_hash_alike_in_every_form() {
+    fn document_should_cover_tool_policies_hash_alike_in_every_form() {
         let header = parse(
             "[mcp_servers.x]\ncommand = \"npx\"\ndefault_tools_approval_mode = \"prompt\"\n\
              [mcp_servers.x.tools.\"a.b\"]\napproval_mode = \"approve\"\n\
@@ -1099,7 +1099,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_always_allow_writes_keep_the_entry_contiguous() {
+    fn codex_always_should_allow_writes_keep_the_entry_contiguous() {
         // Codex 0.166.0 turns an inline `tools` into a `[... .tools ]` header
         // (with a space) when it persists an "always allow" answer.
         let text = "[mcp_servers.g]\nurl = \"https://g.test/mcp\"\n\n\
@@ -1118,7 +1118,7 @@ mod tests {
     }
 
     #[test]
-    fn tools_render_as_sorted_header_tables() {
+    fn tools_should_render_as_sorted_header_tables() {
         let entry = vec![
             ("command".to_owned(), json!("npx")),
             ("default_tools_approval_mode".to_owned(), json!("auto")),
@@ -1149,7 +1149,7 @@ mod tests {
     /// writes keep every entry contiguous as well; only the entries it
     /// changed hash differently.
     #[test]
-    fn real_codex_policy_rewrites_keep_hashes_and_regions() {
+    fn real_codex_policy_should_rewrite_keep_hashes_and_regions() {
         const FORMS: &str = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/mcp/fixtures/codex-rewrite/approval-policies/forms/"

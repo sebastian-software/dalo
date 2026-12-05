@@ -553,7 +553,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn non_ascii_before_scheme_separator_does_not_panic() {
+    fn non_ascii_before_scheme_separator_should_not_panic() {
         for value in [
             "é://x",
             "aé://x",
@@ -570,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn name_heuristic_matches_segments_case_insensitively() {
+    fn name_heuristic_should_match_segments_case_insensitively() {
         for name in [
             "GITHUB_TOKEN",
             "token",
@@ -594,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn value_heuristic_rules() {
+    fn credential_detection_should_recognize_sensitive_values() {
         assert_eq!(
             secret_value_heuristic("ghp_abcdef"),
             Some(SecretFinding::Prefix)
@@ -621,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn digest_contexts_are_exempt() {
+    fn digest_contexts_should_be_exempt() {
         let sha = "0123456789abcdef".repeat(4);
         assert_eq!(sha.len(), 64);
         assert_eq!(
@@ -646,7 +646,7 @@ mod tests {
     }
 
     #[test]
-    fn paths_and_urls_are_exempt_only_as_a_whole() {
+    fn paths_and_urls_should_be_exempt_only_as_a_whole() {
         assert_eq!(
             secret_value_heuristic("@modelcontextprotocol/server-github@1.2.3"),
             None
@@ -686,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    fn userinfo_is_found_anywhere_in_a_token() {
+    fn userinfo_should_be_found_anywhere_in_a_token() {
         for value in [
             "DATABASE_URL=postgres://user:hunter2@db/app",
             "-dsn=postgres://user:hunter2@db/app",
@@ -721,7 +721,7 @@ mod tests {
     }
 
     #[test]
-    fn base64_tokens_with_slashes_are_checked_whole() {
+    fn base64_tokens_with_slashes_should_be_checked_whole() {
         assert_eq!(
             secret_value_heuristic("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEYxxAB"),
             Some(SecretFinding::Entropy)
@@ -744,7 +744,7 @@ mod tests {
     }
 
     #[test]
-    fn compound_tokens_are_split_at_equals_semicolon_and_comma() {
+    fn compound_tokens_should_be_split_at_equals_semicolon_and_comma() {
         // A plain-word value leaves a bare name unchecked; the prefix rule
         // still catches the value.
         assert_eq!(
@@ -791,7 +791,7 @@ mod tests {
     }
 
     #[test]
-    fn bare_name_equals_value_checks_the_name_only_for_secret_candidates() {
+    fn bare_name_equals_value_should_check_the_name_only_for_secret_candidates() {
         for value in ["AUTH_MODE=oauth", "TOKEN_TYPE=bearer", "pass_through=1"] {
             assert_eq!(secret_value_heuristic(value), None, "{value}");
         }
@@ -828,7 +828,7 @@ mod tests {
     }
 
     #[test]
-    fn ports_and_query_colons_are_not_userinfo() {
+    fn ports_and_query_colons_should_be_not_userinfo() {
         for value in [
             "https://mastodon.example.com:443/@me/mcp",
             "--registry=https://npm.example.com:4873/@scope/pkg",
@@ -857,14 +857,14 @@ mod tests {
     }
 
     #[test]
-    fn go_dsn_requires_no_slash_before_at() {
+    fn go_dsn_should_require_no_slash_before_at() {
         assert!(contains_userinfo("user:hunter2@tcp(db:3306)/app"));
         assert!(!contains_userinfo("/srv/a:b@tcp(x)"));
         assert!(!contains_userinfo("dir/user:pw@unix(sock)"));
     }
 
     #[test]
-    fn slashed_tokens_are_whole_only_when_base64_with_digit_or_plus() {
+    fn slashed_tokens_should_be_whole_only_when_base64_with_digit_or_plus() {
         for value in [
             "GoogleCloudPlatform/kubernetes-engine-samples",
             "Azure-Samples/azure-openai-mcp-server-quickstart",
@@ -905,7 +905,7 @@ mod tests {
     }
 
     #[test]
-    fn embedded_urls_get_the_url_checks() {
+    fn embedded_urls_should_get_the_url_checks() {
         for value in [
             "jdbc:postgresql://db/app?user=u&password=hunter2",
             "--url=jdbc:postgresql://db/app?password=hunter2",
@@ -930,7 +930,7 @@ mod tests {
     }
 
     #[test]
-    fn url_shape_rejects_malformed_authorities() {
+    fn url_shape_should_reject_malformed_authorities() {
         for value in [
             "https://mcp.example.com/a b",
             "https://mcp.example.com/a\u{7}b",
@@ -954,7 +954,7 @@ mod tests {
     }
 
     #[test]
-    fn variable_syntax_forms() {
+    fn credential_detection_should_recognize_variable_references() {
         for value in ["$VAR", "a${VAR}b", "${env:VAR}", "{env:VAR}", "$_x"] {
             assert!(contains_variable_syntax(value), "{value}");
         }
@@ -964,7 +964,7 @@ mod tests {
     }
 
     #[test]
-    fn url_shape_parsing() {
+    fn credential_detection_should_parse_url_shapes() {
         let url = parse_url_shape("https://u:p@[::1]:8080/a/b?x=1#f").unwrap();
         assert_eq!(url.scheme, "https");
         assert_eq!(url.userinfo, Some("u:p"));
@@ -981,7 +981,7 @@ mod tests {
         assert_eq!(parse_url_shape("://x"), None);
     }
     #[test]
-    fn shape_heuristic_skips_the_entropy_rule() {
+    fn shape_heuristic_should_skip_the_entropy_rule() {
         assert_eq!(
             secret_shape_heuristic("search_documentation_by_keyword_v2"),
             None

@@ -24,7 +24,7 @@ fn http(auth: &str) -> String {
 }
 
 #[test]
-fn declarations() {
+fn tests_should_declare_its_adapter_capabilities() {
     let adapter = ClaudeAdapter;
     assert_eq!(adapter.harness(), Harness::Claude);
     assert_eq!(adapter.apply_mode(), ApplyMode::HarnessCli);
@@ -61,7 +61,7 @@ fn declarations() {
 }
 
 #[test]
-fn stdio_rendering_forwards_with_an_empty_default() {
+fn stdio_rendering_should_forward_with_an_empty_default() {
     let rendered = render(
         "name = \"s\"\n[transport]\ntype = \"stdio\"\ncommand = \"/bin/s\"\nargs = [\"-v\"]\n\
          [env]\nTOKEN = { forward = true }\nMODE = { value = \"fast\" }\n\
@@ -85,7 +85,7 @@ fn stdio_rendering_forwards_with_an_empty_default() {
 }
 
 #[test]
-fn http_rendering_covers_every_auth_form() {
+fn http_rendering_should_cover_every_auth_form() {
     let oauth = render(&http(
         "[auth]\ntype = \"oauth\"\nclient_id = \"cid\"\nscopes = [\"write\", \"read\"]\n\
          client_secret_env = \"LINEAR_SECRET\"\n[harness.claude]\noauth_callback_port = 8123\n",
@@ -133,7 +133,7 @@ fn http_rendering_covers_every_auth_form() {
 }
 
 #[test]
-fn credential_names_block_remote_headers_only() {
+fn credential_should_name_block_remote_headers_only() {
     for name in [
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
@@ -168,7 +168,7 @@ fn credential_names_block_remote_headers_only() {
 }
 
 #[test]
-fn reading_hashes_every_key_and_reports_shadows() {
+fn reading_hashes_every_key_and_should_report_shadows() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(".claude.json");
     std::fs::write(
@@ -194,7 +194,7 @@ fn reading_hashes_every_key_and_reports_shadows() {
 }
 
 #[test]
-fn locate_follows_the_environment() {
+fn locate_should_follow_the_environment() {
     let temp = tempfile::tempdir().unwrap();
     let env = Environment {
         home: Some(temp.path().as_os_str().to_owned()),
@@ -319,7 +319,7 @@ fn source_files() -> BTreeSet<String> {
 /// API; the only other file access is [`ReadOnlyFile`], which opens with
 /// read access only.
 #[test]
-fn the_adapter_never_writes_its_configuration_file() {
+fn the_adapter_should_never_write_its_configuration_file() {
     let classified: BTreeSet<String> = READ_ONLY
         .iter()
         .map(|(name, _)| (*name).to_owned())
@@ -352,7 +352,7 @@ fn the_adapter_never_writes_its_configuration_file() {
 /// environments reach `resolve` is pinned by
 /// [`settings_locations_come_only_from_the_target_or_a_recorded_path`].
 #[test]
-fn the_permissions_writer_targets_only_the_resolved_settings_file() {
+fn the_permissions_writer_should_target_only_the_resolved_settings_file() {
     let source = production(include_str!("permissions.rs"));
     let commit = body(source, "\nfn commit(");
     let signature = &commit[..commit.find('{').unwrap()];
@@ -447,7 +447,7 @@ fn the_permissions_writer_targets_only_the_resolved_settings_file() {
 /// path named `settings.json`, and kept only when it resolves to exactly
 /// that path. No other location reaches the reader or the writer.
 #[test]
-fn settings_locations_come_only_from_the_target_or_a_recorded_path() {
+fn settings_locations_should_come_only_from_the_target_or_a_recorded_path() {
     fn walk(dir: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -517,7 +517,7 @@ fn settings_locations_come_only_from_the_target_or_a_recorded_path() {
 }
 
 #[test]
-fn a_codex_approval_policy_is_a_note_gap_and_never_rendered() {
+fn a_codex_approval_policy_should_be_a_note_gap_and_never_rendered() {
     let base = "name = \"p\"\n[transport]\ntype = \"http\"\nurl = \"https://p.test/mcp\"\n";
     let plain = render(base);
     let with_policy = render(&format!(
@@ -574,7 +574,7 @@ fn a_codex_approval_policy_is_a_note_gap_and_never_rendered() {
 /// only a `note`, and the entry is still written. A neutral policy that
 /// reaches Claude Code gets a `note` for a dotted `deny` / `ask` only.
 #[test]
-fn a_native_disabled_tools_blocks_but_an_excluded_neutral_deny_is_a_note() {
+fn a_native_disabled_tools_should_block_but_an_excluded_neutral_deny_is_a_note() {
     let base = "name = \"gh\"\n[transport]\ntype = \"stdio\"\ncommand = \"gh-mcp\"\n";
     let native = parse_definition(
         &format!("{base}[harness.codex]\ndisabled_tools = [\"zap\"]\n"),

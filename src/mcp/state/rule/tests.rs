@@ -104,7 +104,7 @@ fn corrupt_field(text: &str) -> String {
 }
 
 #[test]
-fn rule_records_round_trip_after_the_entry_records_in_canonical_order() {
+fn rule_records_should_round_trip_after_the_entry_records_in_canonical_order() {
     let state = mixed();
     let text = state.render();
     let (header, blocks) = blocks(&text);
@@ -169,7 +169,7 @@ fn rule_record_kind_should_read_the_legacy_kebab_spelling_and_write_snake_case()
 }
 
 #[test]
-fn a_store_without_rule_records_renders_as_before() {
+fn a_store_without_rule_records_should_render_as_before() {
     let mut state = State::default();
     state.records.extend([entry(Harness::Codex, "gh")]);
     let digest = "a".repeat(64);
@@ -197,7 +197,7 @@ fn a_store_without_rule_records_renders_as_before() {
 }
 
 #[test]
-fn every_deviation_of_a_rule_record_is_corrupt() {
+fn every_deviation_of_a_rule_record_should_be_corrupt() {
     let text = mixed().render();
     let (header, parts) = blocks(&text);
     // The edits apply to the owned `allow` rule (block 2) or the pending
@@ -324,7 +324,7 @@ fn every_deviation_of_a_rule_record_is_corrupt() {
 }
 
 #[test]
-fn settling_rule_records_by_occurrence_count() {
+fn state_should_settle_rule_records_by_occurrence_count() {
     let owned = record(RuleState::Owned, true);
     let settle = |op: RuleOp, prior_count: u64, count: usize| {
         settle_rule(&record(pending(op, prior_count), true), count)
@@ -377,7 +377,7 @@ fn settling_rule_records_by_occurrence_count() {
 }
 
 #[test]
-fn saving_rule_records() {
+fn state_should_save_rule_records() {
     let temp = tempfile::tempdir().unwrap();
     let paths = StorePaths::new(temp.path().to_path_buf());
     crate::mcp::store::init(&paths, false).unwrap();
@@ -418,7 +418,7 @@ fn disagreeing() -> State {
 }
 
 #[test]
-fn saving_a_state_that_load_would_reject_is_refused_without_a_write() {
+fn saving_a_state_that_should_load_would_reject_is_refused_without_a_write() {
     let temp = tempfile::tempdir().unwrap();
     let paths = StorePaths::new(temp.path().to_path_buf());
     crate::mcp::store::init(&paths, false).unwrap();
@@ -432,7 +432,7 @@ fn saving_a_state_that_load_would_reject_is_refused_without_a_write() {
 }
 
 #[test]
-fn only_owned_deny_and_ask_records_are_verified_by_server() {
+fn only_owned_deny_and_should_ask_records_are_verified_by_server() {
     let owned = record(RuleState::Owned, false);
     let rules: std::collections::BTreeMap<RuleKey, RuleRecord> = [
         (key("/s.json", RuleArray::Allow, "mcp__a__x"), owned.clone()),

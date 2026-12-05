@@ -897,7 +897,7 @@ mod tests {
     }
 
     #[test]
-    fn remembered_native_winner_only_scopes_inherited_collisions() {
+    fn remembered_native_winner_only_should_scope_inherited_collisions() {
         let local = source("local", 0, vec![valid("github", "local")]);
         let native = source("native", 10, vec![valid("github", "native")]);
         let mut selection = select("github");
@@ -912,7 +912,7 @@ mod tests {
     }
 
     #[test]
-    fn resolved_with_shadowing() {
+    fn resolver_should_report_the_shadowed_source() {
         let sources = [
             source("local", 0, vec![valid("github", "low")]),
             source("team", 10, vec![valid("github", "high")]),
@@ -941,7 +941,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_policy_claude_rules_name_the_mapping_in_the_message_only() {
+    fn tool_policy_claude_rules_should_name_the_mapping_in_the_message_only() {
         let dotted = rejected("gh", "[tool_policy.tools]\n\"get.user\" = \"allow\"\n");
         let resolution = resolve(&[source("local", 0, vec![dotted])], &[select("gh")]);
         let definition = &resolution.problems[0];
@@ -998,7 +998,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_winner_is_held_even_with_a_valid_lower_copy() {
+    fn invalid_winner_should_be_held_even_with_a_valid_lower_copy() {
         let sources = [
             source("local", 0, vec![valid("github", "low")]),
             source("team", 10, vec![invalid("github")]),
@@ -1020,7 +1020,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_stem_shadows_nothing() {
+    fn invalid_stem_should_shadow_nothing() {
         let bad_stem = FileEntry {
             file: "servers/GitHub.toml".to_owned(),
             key: None,
@@ -1041,7 +1041,7 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_higher_source_holds() {
+    fn resolver_should_cover_unavailable_higher_source_holds() {
         let sources = [
             source("local", 0, vec![valid("github", "low")]),
             unavailable("team", 10),
@@ -1064,7 +1064,7 @@ mod tests {
     }
 
     #[test]
-    fn a_held_inherited_source_holds_its_affiliated_selection_as_source_held() {
+    fn a_held_inherited_source_should_hold_its_affiliated_selection_as_source_held() {
         let record = std::path::PathBuf::from("/s/sources/dalo-team/inherited.json");
         for (held, named) in [
             (None, "no longer descends"),
@@ -1113,7 +1113,7 @@ mod tests {
     }
 
     #[test]
-    fn unavailable_lower_source_does_not_hold_a_winner() {
+    fn unavailable_lower_source_should_not_hold_a_winner() {
         let sources = [
             unavailable("old", 1),
             source("team", 10, vec![valid("github", "x")]),
@@ -1129,7 +1129,7 @@ mod tests {
     }
 
     #[test]
-    fn not_offered() {
+    fn resolve_should_report_an_unoffered_server() {
         let resolution = resolve(&[source("local", 0, Vec::new())], &[select("github")]);
         assert_eq!(resolution.servers[0].status, Status::NotOffered);
         assert_eq!(resolution.servers[0].source, None);
@@ -1137,7 +1137,7 @@ mod tests {
     }
 
     #[test]
-    fn notices_are_reported() {
+    fn notices_should_be_reported() {
         let mut local = source("local", 0, Vec::new());
         local.notices = vec![
             Notice {
@@ -1162,7 +1162,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_selections_resolve_independently_of_input_order() {
+    fn duplicate_selections_should_resolve_independently_of_input_order() {
         use crate::mcp::config::Harness;
         let sources = [source("local", 0, vec![valid("github", "x")])];
         let codex = Selection {
@@ -1193,7 +1193,7 @@ mod tests {
     }
 
     #[test]
-    fn the_gate_holds_or_revokes_without_fall_through() {
+    fn the_gate_should_hold_or_revoke_without_fall_through() {
         for (gate, status, reason, code) in [
             (
                 GateVerdict::PendingApproval,
@@ -1242,7 +1242,7 @@ mod tests {
     /// now invalid, gone upstream or its source is unavailable; a revoked
     /// marker on a source below a valid winner changes nothing.
     #[test]
-    fn a_revoked_marker_wins_over_every_hold() {
+    fn a_revoked_marker_should_win_over_every_hold() {
         let revoked = |sources: &[SourceSnapshot]| {
             let resolution = resolve(sources, &[select("github")]);
             let server = resolution.servers[0].clone();
@@ -1310,7 +1310,7 @@ mod tests {
     /// A detached marker (its source was removed) revokes a server no source
     /// offers, also over an unavailable source; an offered name resolves.
     #[test]
-    fn a_detached_revoked_marker_revokes_only_what_nothing_offers() {
+    fn a_detached_revoked_marker_should_revoke_only_what_nothing_offers() {
         let detached = BTreeSet::from([
             ApprovalKey::new("gone", "github"),
             ApprovalKey::new("old", "github"),
@@ -1338,7 +1338,7 @@ mod tests {
     }
 
     #[test]
-    fn approved_and_directory_winners_resolve_with_audit_warnings() {
+    fn approved_and_directory_winners_should_resolve_with_audit_warnings() {
         let sources = [source(
             "personal",
             10,
@@ -1372,7 +1372,7 @@ mod tests {
     }
 
     #[test]
-    fn problems_serialize_with_every_key() {
+    fn problems_should_serialize_with_every_key() {
         let resolution = resolve(&[source("local", 0, Vec::new())], &[select("a")]);
         let json = serde_json::to_value(&resolution.problems[0]).unwrap();
         let keys: Vec<&String> = json.as_object().unwrap().keys().collect();

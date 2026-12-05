@@ -891,7 +891,7 @@ mod tests {
     }
 
     #[test]
-    fn a_splice_must_keep_everything_outside_the_plan() {
+    fn a_splice_should_keep_everything_outside_the_plan() {
         let original =
             document::parse("[mcp_servers.a]\ncommand = \"a\"\n[mcp_servers.b]\ncommand = \"b\"\n")
                 .unwrap();
@@ -928,7 +928,7 @@ mod tests {
     }
 
     #[test]
-    fn an_owner_change_is_detected_against_the_temp_file() {
+    fn an_owner_change_should_be_detected_against_the_temp_file() {
         let temp = tempfile::NamedTempFile::new().unwrap();
         let own = owner_of(&fs::metadata(temp.path()).unwrap()).unwrap();
         assert!(!owner_changes(Some(own), temp.path()));
@@ -956,7 +956,7 @@ mod tests {
     }
 
     #[test]
-    fn rendering_omits_values_codex_drops() {
+    fn rendering_should_omit_values_codex_drops() {
         let definition = crate::mcp::definition::parse_definition(
             "name = \"a\"\n[transport]\ntype = \"stdio\"\ncommand = \"x\"\nargs = []\n\
              [harness.codex]\nenabled = true\nrequired = false\ndisabled_tools = []\n\
@@ -983,7 +983,7 @@ mod tests {
     }
 
     #[test]
-    fn neutral_directories_have_no_project_layer() {
+    fn neutral_directories_should_have_no_project_layer() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let store = root.join("home/.dalo-mcp");
@@ -1006,7 +1006,7 @@ mod tests {
     }
 
     #[test]
-    fn listing_maps_auth_status() {
+    fn listing_should_map_auth_status() {
         let listing = parse_listing(
             br#"[{"name":"a","auth_status":"o_auth"},{"name":"b","auth_status":"not_logged_in"},
                 {"name":"c","auth_status":"unsupported"},{"name":"d","auth_status":"bearer_token"},
@@ -1025,7 +1025,7 @@ mod tests {
     }
 
     #[test]
-    fn declarations() {
+    fn codex_should_declare_its_adapter_capabilities() {
         let adapter = CodexAdapter;
         assert_eq!(adapter.harness(), Harness::Codex);
         assert_eq!(adapter.apply_mode(), ApplyMode::DirectEdit);
@@ -1062,7 +1062,7 @@ mod tests {
     }
 
     #[test]
-    fn a_neutral_policy_renders_byte_identically_to_the_native_override() {
+    fn a_neutral_policy_should_render_byte_identically_to_the_native_override() {
         let base = "name = \"gh\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\n\
                     [env]\nLOG = { value = \"info\" }\n[harness.codex]\ntool_timeout_sec = 30\n";
         let neutral = crate::mcp::definition::parse_definition(
@@ -1109,7 +1109,7 @@ mod tests {
     }
 
     #[test]
-    fn a_policy_limited_to_claude_renders_no_codex_approval_rules() {
+    fn a_policy_limited_to_claude_should_render_no_codex_approval_rules() {
         let base = "name = \"gh\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\n";
         let plain = crate::mcp::definition::parse_definition(base, "gh").unwrap();
         let claude_only = crate::mcp::definition::parse_definition(

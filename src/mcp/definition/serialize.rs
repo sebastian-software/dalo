@@ -221,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn every_shape_parses_back_unchanged() {
+    fn every_shape_should_parse_back_unchanged() {
         let mut env = BTreeMap::new();
         env.insert("A_TOKEN".to_owned(), EnvValue::Forward);
         env.insert(
@@ -307,7 +307,7 @@ mod tests {
         assert!(nested.is_inline_table());
     }
     #[test]
-    fn codex_tool_policies_are_header_tables() {
+    fn codex_tool_policies_should_be_header_tables() {
         let mut codex = serde_json::Map::new();
         codex.insert(
             "default_tools_approval_mode".to_owned(),
@@ -360,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_policies_are_written_last_and_parse_back() {
+    fn tool_policies_should_be_written_last_and_parse_back() {
         use crate::mcp::config::Harness;
         use crate::mcp::definition::Permission;
         let mut definition = Definition {

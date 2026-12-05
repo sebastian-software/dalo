@@ -60,7 +60,7 @@ fn installed() -> (TestEnv, Team) {
 }
 
 #[test]
-fn invalid_names_are_refused_before_anything_is_written() {
+fn invalid_should_name_are_refused_before_anything_is_written() {
     let (env, _remote) = setup();
     let before = snapshot(&store(&env));
     let commands: [&[&str]; 7] = [
@@ -104,7 +104,7 @@ fn invalid_names_are_refused_before_anything_is_written() {
 }
 
 #[test]
-fn unknown_names_are_refused() {
+fn unknown_should_name_are_refused() {
     let (env, team) = setup();
     // Without `--source` nothing offers it: refused, nothing written.
     let before = snapshot(&store(&env));
@@ -147,7 +147,7 @@ fn unknown_names_are_refused() {
 }
 
 #[test]
-fn a_revoked_server_is_removed_when_its_definition_turns_invalid() {
+fn a_revoked_server_should_be_removed_when_its_definition_turns_invalid() {
     let (env, team) = installed();
     let (code, value, _) = env.json(&["revoke", "github"]);
     assert_eq!(code, 0, "{value}");
@@ -164,7 +164,7 @@ fn a_revoked_server_is_removed_when_its_definition_turns_invalid() {
 }
 
 #[test]
-fn a_revoked_server_is_removed_when_it_is_deleted_upstream() {
+fn a_revoked_server_should_be_removed_when_it_is_deleted_upstream() {
     let (env, team) = installed();
     let (code, value, _) = env.json(&["revoke", "github"]);
     assert_eq!(code, 0, "{value}");
@@ -179,7 +179,7 @@ fn a_revoked_server_is_removed_when_it_is_deleted_upstream() {
 }
 
 #[test]
-fn a_revoked_server_is_removed_when_its_source_is_unavailable() {
+fn a_revoked_server_should_be_removed_when_its_source_is_unavailable() {
     let (env, team) = installed();
     let (code, value, _) = env.json(&["revoke", "github"]);
     assert_eq!(code, 0, "{value}");
@@ -193,7 +193,7 @@ fn a_revoked_server_is_removed_when_its_source_is_unavailable() {
 }
 
 #[test]
-fn a_revoked_server_is_removed_after_its_source_is_removed() {
+fn a_revoked_server_should_be_removed_after_its_source_is_removed() {
     let (env, team) = installed();
     let (code, value, _) = env.json(&["revoke", "github"]);
     assert_eq!(code, 0, "{value}");
@@ -218,7 +218,7 @@ fn a_revoked_server_is_removed_after_its_source_is_removed() {
 }
 
 #[test]
-fn revoked_markers_are_bound_to_the_source_id_without_a_stored_url() {
+fn revoked_markers_should_be_bound_to_the_source_id_without_a_stored_url() {
     let (env, team) = setup();
     select_codex(&env, "github");
     let (code, value, _) = env.json(&["revoke", "github", "--source", &team.id]);
@@ -250,7 +250,7 @@ fn revoked_markers_are_bound_to_the_source_id_without_a_stored_url() {
 }
 
 #[test]
-fn the_approve_dry_run_prints_the_source_to_apply_with() {
+fn the_approve_dry_should_run_prints_the_source_to_apply_with() {
     let (env, team) = setup();
     select_codex(&env, "github");
     let hash = hash_of(&env, "github");
@@ -268,7 +268,7 @@ fn the_approve_dry_run_prints_the_source_to_apply_with() {
 }
 
 #[test]
-fn execution_env_and_unparsed_launchers_block_until_accepted() {
+fn execution_env_and_unparsed_launchers_should_block_until_accepted() {
     let (env, team) = setup();
     let canary = "CANARY-require-hook";
     team.write(

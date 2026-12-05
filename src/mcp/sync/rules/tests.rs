@@ -79,7 +79,7 @@ fn expect(rules: &[PlannedRule], expected: &[Row]) {
 const PLANNED: RuleOutcome = RuleOutcome::Planned;
 
 #[test]
-fn the_mode_follows_the_entry_operation() {
+fn the_mode_should_follow_the_entry_operation() {
     for operation in [
         Operation::Add,
         Operation::Update,
@@ -108,7 +108,7 @@ fn the_mode_follows_the_entry_operation() {
 }
 
 #[test]
-fn new_rules_are_added_in_their_phase_and_kept_once_present() {
+fn new_rules_should_be_added_in_their_phase_and_kept_once_present() {
     let want = desired(&[(READ, Allow), (WRITE, Ask), (DELETE, Deny)]);
     let rules = plan(Some(&want), &owned(&[]), &[], RuleMode::Write, false);
     expect(
@@ -135,7 +135,7 @@ fn new_rules_are_added_in_their_phase_and_kept_once_present() {
 }
 
 #[test]
-fn owned_rules_no_longer_wanted_are_removed_and_a_move_is_remove_plus_add() {
+fn owned_rules_no_longer_wanted_should_be_removed_and_a_move_is_remove_plus_add() {
     // `read` moves from allow to deny, `write` leaves the policy.
     let want = desired(&[(READ, Deny)]);
     let own = owned(&[(Allow, READ), (Ask, WRITE)]);
@@ -175,7 +175,7 @@ fn owned_rules_no_longer_wanted_are_removed_and_a_move_is_remove_plus_add() {
 }
 
 #[test]
-fn the_managed_rule_table() {
+fn sync_rules_should_cover_the_managed_rule_table() {
     let want = desired(&[(READ, Allow), (WRITE, Ask), (DELETE, Deny)]);
     let all = owned(&[(Allow, READ), (Ask, WRITE), (Deny, DELETE)]);
     // Every owned rule is gone: deny and ask are re-added, allow is drift.
@@ -239,7 +239,7 @@ fn the_managed_rule_table() {
 }
 
 #[test]
-fn frozen_and_waiting_keep_owned_rules_and_re_add_only_a_lost_deny_or_ask() {
+fn frozen_and_waiting_should_keep_owned_rules_and_re_add_only_a_lost_deny_or_ask() {
     let want = desired(&[
         (READ, Allow),
         (WRITE, Ask),
@@ -293,7 +293,7 @@ fn frozen_and_waiting_keep_owned_rules_and_re_add_only_a_lost_deny_or_ask() {
 }
 
 #[test]
-fn frozen_and_waiting_remove_an_owned_allow_that_is_no_longer_wanted() {
+fn frozen_and_waiting_remove_an_owned_should_allow_that_is_no_longer_wanted() {
     // A revoked or deselected server whose entry was hand-edited (drift) or
     // waits on a collision: nothing is wanted any more.
     let none = desired(&[]);
@@ -328,7 +328,7 @@ fn frozen_and_waiting_remove_an_owned_allow_that_is_no_longer_wanted() {
 }
 
 #[test]
-fn a_lost_entry_removes_its_owned_allow_and_skips_new_allows() {
+fn a_lost_entry_should_remove_its_owned_allow_and_skip_new_allows() {
     let want = desired(&[(READ, Allow), ("mcp__gh__list", Allow), (DELETE, Deny)]);
     let own = owned(&[(Allow, READ), (Deny, DELETE)]);
     let mut rules = plan(
@@ -357,7 +357,7 @@ fn a_lost_entry_removes_its_owned_allow_and_skips_new_allows() {
 }
 
 #[test]
-fn notice_parts_follow_the_documented_order() {
+fn notice_parts_should_follow_the_documented_order() {
     let rule = |array, rule: &str, change, outcome| PlannedRule {
         array,
         rule: rule.to_owned(),

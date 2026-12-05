@@ -629,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_home_resolution() {
+    fn environment_should_resolve_the_codex_home() {
         let mut e = env(Some("/home/u"));
         assert_eq!(e.codex_home().unwrap(), PathBuf::from("/home/u/.codex"));
         e.codex_home = Some(OsString::new());
@@ -642,7 +642,7 @@ mod tests {
     }
 
     #[test]
-    fn claude_config_file_resolution() {
+    fn environment_should_resolve_the_claude_config_file() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("home");
         let dir = temp.path().join("claude");
@@ -682,7 +682,7 @@ mod tests {
     }
 
     #[test]
-    fn write_atomic_file_keeps_a_given_mode_and_maps_seam_errors() {
+    fn write_atomic_file_should_keep_a_given_mode_and_map_seam_errors() {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let target = temp.path().join("config.toml");
@@ -702,7 +702,7 @@ mod tests {
     }
 
     #[test]
-    fn write_atomic_new_file_never_replaces_an_existing_file() {
+    fn write_atomic_new_file_should_never_replace_an_existing_file() {
         let temp = tempfile::tempdir().unwrap();
         let target = temp.path().join("settings.json");
         write_atomic_new_file(&target, b"new", None, |_| Ok(())).unwrap();
@@ -729,7 +729,7 @@ mod tests {
     }
 
     #[test]
-    fn store_root_precedence() {
+    fn environment_should_apply_store_root_precedence() {
         let all = env(Some("/home/u"));
         assert_eq!(
             all.store_root(Some(Path::new("/flag"))).unwrap(),
@@ -752,7 +752,7 @@ mod tests {
     }
 
     #[test]
-    fn tilde_and_relative_paths() {
+    fn environment_should_expand_tilde_and_resolve_relative_paths() {
         let e = env(Some("/home/u"));
         assert_eq!(
             e.store_root(Some(Path::new("~/stores/d"))).unwrap(),
@@ -786,7 +786,7 @@ mod tests {
     }
 
     #[test]
-    fn init_creates_layout_with_modes_and_is_idempotent() {
+    fn init_should_create_layout_with_modes_and_be_idempotent() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().join("a").join("store"));
         let report = init(&paths, false).unwrap();
@@ -823,7 +823,7 @@ mod tests {
     }
 
     #[test]
-    fn init_completes_a_partial_store() {
+    fn init_should_complete_a_partial_store() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().to_path_buf());
         fs::create_dir(&paths.local_root).unwrap();
@@ -845,7 +845,7 @@ mod tests {
     }
 
     #[test]
-    fn init_refuses_foreign_and_invalid_paths() {
+    fn init_should_refuse_foreign_and_invalid_paths() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("notes.txt"), "x").unwrap();
         let paths = StorePaths::new(temp.path().to_path_buf());
@@ -873,7 +873,7 @@ mod tests {
     }
 
     #[test]
-    fn init_never_rewrites_a_corrupt_config() {
+    fn init_should_never_rewrite_a_corrupt_config() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().to_path_buf());
         fs::write(&paths.config, "schema_version = 7\n").unwrap();
@@ -890,7 +890,7 @@ mod tests {
     }
 
     #[test]
-    fn load_config_reports_missing_and_unreadable() {
+    fn load_config_should_report_missing_and_unreadable() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().to_path_buf());
         assert!(matches!(
@@ -904,7 +904,7 @@ mod tests {
     }
 
     #[test]
-    fn lock_with_zero_delays_reports_store_locked() {
+    fn lock_with_zero_delays_should_report_store_locked() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().to_path_buf());
         let held = paths.acquire_lock_with_delays(&[Duration::ZERO]).unwrap();
@@ -924,7 +924,7 @@ mod tests {
     }
 
     #[test]
-    fn lock_retries_with_a_delay() {
+    fn lock_should_retry_with_a_delay() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().to_path_buf());
         let _held = paths.acquire_lock_with_delays(&[Duration::ZERO]).unwrap();
@@ -933,7 +933,7 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_atomic_write_keeps_the_old_file() {
+    fn interrupted_atomic_should_write_keeps_the_old_file() {
         let temp = tempfile::tempdir().unwrap();
         let target = temp.path().join("config.toml");
         fs::write(&target, "old").unwrap();
@@ -955,7 +955,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_parent_sync_after_rename_is_a_warning() {
+    fn failed_parent_sync_after_rename_should_be_a_warning() {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("store");
@@ -991,7 +991,7 @@ mod tests {
     }
 
     #[test]
-    fn init_follows_a_symlinked_root_and_warns_about_loose_permissions() {
+    fn init_should_follow_a_symlinked_root_and_warn_about_loose_permissions() {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let real = temp.path().join("dotfiles-store");
@@ -1032,7 +1032,7 @@ mod tests {
     }
 
     #[test]
-    fn a_symlinked_lock_file_is_refused() {
+    fn a_symlinked_lock_file_should_be_refused() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().join("store"));
         fs::create_dir(&paths.root).unwrap();

@@ -173,7 +173,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn mcp_json_must_hold_an_object_of_servers() {
+    fn mcp_json_should_hold_an_object_of_servers() {
         let path = Path::new("/r/.mcp.json");
         assert_eq!(
             parse_mcp_json(path, br#"{"mcpServers":{"a":{"command":"x"}}}"#)
@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn every_scope_is_discovered_on_its_own() {
+    fn every_scope_should_be_discovered_on_its_own() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let repo = root.join("repo");
@@ -261,7 +261,7 @@ mod tests {
     /// searched makes its files unknown, so the settings make the approval
     /// `unknown` and an `.mcp.json` the project scope's error.
     #[test]
-    fn an_unreadable_directory_is_not_absence() {
+    fn an_unreadable_directory_should_be_not_absence() {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();

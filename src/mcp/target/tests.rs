@@ -88,7 +88,7 @@ fn link(target: &Path, link: &Path) {
 }
 
 #[test]
-fn v2_rule_records_load_view_update_and_render_by_target() {
+fn v2_rule_records_should_load_view_update_and_render_by_target() {
     let fixture = Fixture::new();
     let settings = fixture.path("work/settings.json");
     fixture.rules(&[("work", &settings)]);
@@ -139,7 +139,7 @@ fn v2_rule_records_load_view_update_and_render_by_target() {
 }
 
 #[test]
-fn unscoped_updates_route_rule_records_to_the_claude_compatibility_target() {
+fn unscoped_should_update_route_rule_records_to_the_claude_compatibility_target() {
     let mut full = TargetState {
         releases: Vec::new(),
         states: BTreeMap::new(),
@@ -166,7 +166,7 @@ fn unscoped_updates_route_rule_records_to_the_claude_compatibility_target() {
 }
 
 #[test]
-fn legacy_state_is_refused_without_conversion() {
+fn legacy_state_should_be_refused_without_conversion() {
     let fixture = Fixture::new();
     let text = "schema_version = 1\n";
     fs::write(&fixture.paths.state, text).unwrap();
@@ -175,7 +175,7 @@ fn legacy_state_is_refused_without_conversion() {
 }
 
 #[test]
-fn saving_rule_records_into_a_codex_target_is_refused() {
+fn saving_rule_records_into_a_codex_target_should_be_refused() {
     let fixture = Fixture::new();
     let mut paths = StorePaths::new(fixture.paths.root.clone());
     let registry = Registry::load(&paths).unwrap();
@@ -202,7 +202,7 @@ fn saving_rule_records_into_a_codex_target_is_refused() {
 }
 
 #[test]
-fn saving_a_v2_state_that_load_would_reject_is_refused_without_a_write() {
+fn saving_a_v2_state_that_should_load_would_reject_is_refused_without_a_write() {
     let fixture = Fixture::new();
     let settings = fixture.path("work/settings.json");
     fixture.rules(&[("work", &settings)]);
@@ -235,7 +235,7 @@ fn saving_a_v2_state_that_load_would_reject_is_refused_without_a_write() {
 }
 
 #[test]
-fn targets_without_rule_records_gain_no_settings_destination() {
+fn targets_without_rule_records_should_gain_no_settings_destination() {
     let fixture = Fixture::new();
     // Settings files that would overlap the store or another target are
     // nobody's destination while no rule record refers to them.
@@ -250,7 +250,7 @@ fn targets_without_rule_records_gain_no_settings_destination() {
 }
 
 #[test]
-fn a_recorded_settings_path_stays_reserved_for_its_target() {
+fn a_recorded_settings_path_should_stay_reserved_for_its_target() {
     let fixture = Fixture::new();
     // `work` moved away from `old` but still holds rules for its settings.
     let old = fixture.path("old/settings.json");
@@ -278,7 +278,7 @@ fn a_recorded_settings_path_stays_reserved_for_its_target() {
 }
 
 #[test]
-fn recorded_settings_are_checked_after_the_one_hop_symlink() {
+fn recorded_settings_should_be_checked_after_the_one_hop_symlink() {
     let fixture = Fixture::new();
     let work = fixture.path("work/settings.json");
     let play = fixture.path("play/settings.json");
@@ -315,7 +315,7 @@ fn recorded_settings_are_checked_after_the_one_hop_symlink() {
 }
 
 #[test]
-fn an_existing_regular_settings_file_is_a_destination_as_it_is() {
+fn an_existing_regular_settings_file_should_be_a_destination_as_it_is() {
     let fixture = Fixture::new();
     let work = fixture.path("work/settings.json");
     fs::write(&work, "{}").unwrap();
@@ -331,7 +331,7 @@ fn an_existing_regular_settings_file_is_a_destination_as_it_is() {
 }
 
 #[test]
-fn a_recorded_settings_path_below_a_regular_file_is_unresolved() {
+fn a_recorded_settings_path_below_a_regular_file_should_be_unresolved() {
     let fixture = Fixture::new();
     let plain = fixture.path("work/plain");
     fs::write(&plain, "{}").unwrap();
@@ -340,7 +340,7 @@ fn a_recorded_settings_path_below_a_regular_file_is_unresolved() {
 }
 
 #[test]
-fn destinations_protect_the_parent_store_and_managed_aliases() {
+fn destinations_should_protect_the_parent_store_and_managed_aliases() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("dalo");
     crate::store::init_store(root.clone(), false).unwrap();
@@ -398,7 +398,7 @@ fn destinations_protect_the_parent_store_and_managed_aliases() {
 }
 
 #[test]
-fn target_record_errors_keep_original_spans_and_record_indices() {
+fn target_record_errors_should_keep_original_spans_and_record_indices() {
     let fixture = Fixture::new();
     let registry = Registry::load(&fixture.paths).unwrap();
     let settings = fixture.path("work/settings.json");
@@ -431,7 +431,7 @@ fn target_record_errors_keep_original_spans_and_record_indices() {
 }
 
 #[test]
-fn target_record_order_and_uniqueness_are_scoped_and_bytes_stay_canonical() {
+fn target_record_order_and_uniqueness_should_be_scoped_and_bytes_stay_canonical() {
     let fixture = Fixture::new();
     let registry = Registry::load(&fixture.paths).unwrap();
     let settings = fixture.path("work/settings.json");
@@ -471,7 +471,7 @@ fn target_record_order_and_uniqueness_are_scoped_and_bytes_stay_canonical() {
 }
 
 #[test]
-fn target_state_keeps_array_of_tables_shape_restriction() {
+fn target_state_should_keep_array_of_tables_shape_restriction() {
     let fixture = Fixture::new();
     let registry = Registry::load(&fixture.paths).unwrap();
     for records in ["[]", "[{}]", "{}", "1"] {

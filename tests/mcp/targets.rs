@@ -4,7 +4,7 @@ use crate::common::targets::{add, setup};
 use crate::common::{ok as json_ok, snapshot};
 
 #[test]
-fn registry_previews_and_invalid_selectors_are_non_mutating() {
+fn registry_previews_and_invalid_selectors_should_be_non_mutating() {
     let env = setup();
     let before = snapshot(env.root());
     env.cmd()

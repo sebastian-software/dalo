@@ -89,7 +89,7 @@ fn orphaned(env: &TestEnv) -> Vec<String> {
 }
 
 #[test]
-fn doctor_reports_git_approvals_and_pending_approval() {
+fn doctor_should_report_git_approvals_and_pending_approval() {
     let (env, team) = setup();
     let (code, value) = doctor(&env);
     assert_eq!(code, 0, "{value:#}");
@@ -159,7 +159,7 @@ fn doctor_reports_git_approvals_and_pending_approval() {
 }
 
 #[test]
-fn doctor_warns_when_git_is_missing_and_never_runs_it() {
+fn doctor_should_warn_when_git_is_missing_and_never_run_it() {
     let (env, _team) = setup();
     let before = snapshot(&store(&env));
     let output = env
@@ -197,7 +197,7 @@ fn doctor_warns_when_git_is_missing_and_never_runs_it() {
 }
 
 #[test]
-fn doctor_reports_corrupt_approvals_as_errors() {
+fn doctor_should_report_corrupt_approvals_as_errors() {
     let (env, _team) = setup();
     approve(&env, "github");
     let approvals = store(&env).join("approvals.toml");
@@ -215,7 +215,7 @@ fn doctor_reports_corrupt_approvals_as_errors() {
 }
 
 #[test]
-fn approvals_of_schema_1_are_unsupported_and_a_url_key_is_corrupt() {
+fn approvals_of_schema_1_should_be_unsupported_and_a_url_key_is_corrupt() {
     let (env, team) = setup();
     approve(&env, "github");
     let approvals = store(&env).join("approvals.toml");
@@ -246,7 +246,7 @@ fn approvals_of_schema_1_are_unsupported_and_a_url_key_is_corrupt() {
 }
 
 #[test]
-fn orphaned_approvals_are_reported_when_the_source_is_removed() {
+fn orphaned_approvals_should_be_reported_when_the_source_is_removed() {
     let (env, team) = setup();
     approve(&env, "github");
     accept_and_approve_fetch(&env);
@@ -291,7 +291,7 @@ fn orphaned_approvals_are_reported_when_the_source_is_removed() {
 }
 
 #[test]
-fn status_and_inventory_show_held_and_revoked_servers_in_text() {
+fn status_and_inventory_should_show_held_and_revoked_servers_in_text() {
     let (env, team) = setup();
     approve(&env, "github");
     accept_and_approve_fetch(&env);

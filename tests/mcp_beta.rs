@@ -12,7 +12,7 @@ fn command(home: &std::path::Path) -> assert_cmd::Command {
 }
 
 #[test]
-fn fresh_default_store_is_v2_and_opt_in() {
+fn fresh_default_store_should_be_v2_and_opt_in() {
     let home = tempfile::tempdir().unwrap();
     command(home.path()).arg("init").assert().success();
     assert!(!home.path().join(".dalo/mcp").exists());
@@ -31,7 +31,7 @@ fn fresh_default_store_is_v2_and_opt_in() {
 }
 
 #[test]
-fn unsupported_and_mixed_pairs_are_untouched() {
+fn unsupported_and_mixed_pairs_should_be_untouched() {
     for (config, state) in [(1, 1), (1, 2), (2, 1), (99, 2), (2, 99)] {
         let home = tempfile::tempdir().unwrap();
         let store = home.path().join(".dalo/mcp");
@@ -66,7 +66,7 @@ fn unsupported_and_mixed_pairs_are_untouched() {
 }
 
 #[test]
-fn dry_run_and_help_do_not_create_stores() {
+fn dry_should_run_and_help_do_not_create_stores() {
     let home = tempfile::tempdir().unwrap();
     command(home.path())
         .args(["mcp", "init", "--dry-run", "--json"])
@@ -82,7 +82,7 @@ fn dry_run_and_help_do_not_create_stores() {
 }
 
 #[test]
-fn explicit_parent_store_works_on_both_sides_of_namespace() {
+fn explicit_parent_store_should_work_on_both_sides_of_namespace() {
     for before in [true, false] {
         let home = tempfile::tempdir().unwrap();
         let store = home.path().join("custom");
@@ -99,7 +99,7 @@ fn explicit_parent_store_works_on_both_sides_of_namespace() {
 }
 
 #[test]
-fn unsupported_orphan_state_is_untouched() {
+fn unsupported_orphan_state_should_be_untouched() {
     let home = tempfile::tempdir().unwrap();
     let store = home.path().join(".dalo/mcp");
     fs::create_dir_all(&store).unwrap();
@@ -127,7 +127,7 @@ fn assistant(home: &std::path::Path, command: &str) -> (bool, serde_json::Value)
 }
 
 #[test]
-fn bundled_skill_lives_in_the_local_source_and_preserves_edited_content() {
+fn bundled_skill_lives_in_the_local_source_and_should_preserve_edited_content() {
     let home = tempfile::tempdir().unwrap();
     let (ok, report) = assistant(home.path(), "install");
     assert!(!ok);
@@ -174,7 +174,7 @@ fn bundled_skill_lives_in_the_local_source_and_preserves_edited_content() {
 }
 
 #[test]
-fn an_interrupted_skill_removal_is_reported_then_finished_by_install() {
+fn an_interrupted_skill_removal_should_be_reported_then_finished_by_install() {
     let home = tempfile::tempdir().unwrap();
     command(home.path()).arg("init").assert().success();
     assert!(assistant(home.path(), "install").0);
@@ -204,7 +204,7 @@ fn an_interrupted_skill_removal_is_reported_then_finished_by_install() {
 }
 
 #[test]
-fn nested_store_alias_cannot_escape_its_reserved_subtree() {
+fn nested_store_alias_should_not_escape_its_reserved_subtree() {
     for alias_parent in [true, false] {
         let home = tempfile::tempdir().unwrap();
         let parent = home.path().join(".dalo");
@@ -226,7 +226,7 @@ fn nested_store_alias_cannot_escape_its_reserved_subtree() {
 }
 
 #[test]
-fn mcp_inside_a_project_uses_the_global_store() {
+fn mcp_inside_a_project_should_use_the_global_store() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("project");
     let nested = project.join("nested");
@@ -242,7 +242,7 @@ fn mcp_inside_a_project_uses_the_global_store() {
 }
 
 #[test]
-fn explicit_project_is_rejected_for_mcp() {
+fn explicit_project_should_be_rejected_for_mcp() {
     let home = tempfile::tempdir().unwrap();
     let project = home.path().join("project");
     fs::create_dir_all(&project).unwrap();
@@ -267,7 +267,7 @@ fn explicit_project_is_rejected_for_mcp() {
 }
 
 #[test]
-fn all_from_conflicts_with_a_server_name() {
+fn all_from_should_conflict_with_a_server_name() {
     let home = tempfile::tempdir().unwrap();
     let output = command(home.path())
         .args(["mcp", "select", "server", "--all-from", "personal"])
@@ -280,7 +280,7 @@ fn all_from_conflicts_with_a_server_name() {
 }
 
 #[test]
-fn doctor_names_the_current_schema_of_a_valid_store() {
+fn doctor_should_name_the_current_schema_of_a_valid_store() {
     let home = tempfile::tempdir().unwrap();
     command(home.path())
         .args(["mcp", "init"])
@@ -309,7 +309,7 @@ fn doctor_names_the_current_schema_of_a_valid_store() {
 }
 
 #[test]
-fn doctor_reports_a_corrupt_config_or_state_with_its_file() {
+fn doctor_should_report_a_corrupt_config_or_state_with_its_file() {
     for (file, check) in [("config.toml", "store"), ("state.toml", "state")] {
         let home = tempfile::tempdir().unwrap();
         command(home.path())

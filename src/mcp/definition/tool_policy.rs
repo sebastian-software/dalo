@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[test]
-    fn permissions_round_trip() {
+    fn permissions_should_round_trip() {
         for permission in Permission::ALL {
             assert_eq!(
                 Permission::from_code(permission.as_str()),
@@ -226,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn reach_follows_limit_to_only() {
+    fn reach_should_follow_limit_to_only() {
         let tools = BTreeMap::from([("read".to_owned(), Permission::Allow)]);
         let all = ToolPolicy {
             limit_to: None,
@@ -244,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn claude_normalization_rewrites_dots_only_for_accepted_names() {
+    fn claude_normalization_should_rewrite_dots_only_for_accepted_names() {
         assert_eq!(claude_tool_name("get.user"), "get_user");
         assert_eq!(claude_tool_name("Get-User_2"), "Get-User_2");
         assert_eq!(claude_tool_name("a b/c"), "a_b_c");
@@ -282,7 +282,7 @@ mod tests {
                            write_file = \"ask\"\ndelete_repo = \"deny\"\n";
 
     #[test]
-    fn the_example_validates() {
+    fn tool_policy_should_accept_the_example() {
         let policy = accepted("gh", EXAMPLE);
         assert_eq!(
             policy.limit_to,
@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn shape_rules() {
+    fn tool_policy_should_enforce_shape_rules() {
         let cases: &[(&str, Rule, &str)] = &[
             ("[tool_policy]\n", Rule::ToolPolicyEmpty, "tool_policy"),
             (
@@ -397,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn rejected_names_are_never_shown() {
+    fn rejected_should_name_are_never_shown() {
         for name in [
             "CANARY tool",
             "CANARY/tool",
@@ -418,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn length_boundaries() {
+    fn tool_policy_should_enforce_length_boundaries() {
         let codex = |tool: &str| {
             format!(
                 "[tool_policy]\nlimit_to = [\"codex\"]\n[tool_policy.tools]\n{tool} = \"allow\"\n"
@@ -462,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn dotted_names_and_claude_code_normalization() {
+    fn dotted_should_name_and_claude_code_normalization() {
         // Reach is decided by `limit_to`, never by the selection: without it,
         // a dotted `allow` is rejected even for a server synced only to Codex.
         assert_rule(
@@ -516,7 +516,7 @@ mod tests {
     }
 
     #[test]
-    fn notes_cover_excluded_clients_and_dotted_deny_or_ask_only() {
+    fn notes_should_cover_excluded_clients_and_dotted_deny_or_ask_only() {
         let both = accepted(
             "gh",
             "[tool_policy.tools]\n\"get.user\" = \"deny\"\n\"set.user\" = \"ask\"\nread = \"allow\"\nget_x = \"deny\"\n",
@@ -563,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn claude_rule_details_name_accepted_names_and_their_rules() {
+    fn claude_rule_details_name_accepted_should_name_and_their_rules() {
         let detail = |server: &str, rest: &str| rejected(server, rest).detail;
         assert_eq!(
             detail("gh", "[tool_policy.tools]\n\"get.user\" = \"allow\"\n").as_deref(),
@@ -611,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn native_codex_policy_keys_are_excluded() {
+    fn native_codex_policy_keys_should_be_excluded() {
         let policy = "[tool_policy.tools]\nread = \"allow\"\n";
         for (codex, field) in [
             (
@@ -668,7 +668,7 @@ mod tests {
     }
 
     #[test]
-    fn checks_run_in_order_and_the_gate_last() {
+    fn checks_should_run_in_order_and_the_gate_last() {
         let conflict = "[harness.codex]\ndisabled_tools = [\"x\"]\n";
         // Shape before names.
         assert_rule(
@@ -709,7 +709,7 @@ mod tests {
     }
 
     #[test]
-    fn ambiguity_depends_on_reach_and_values_are_never_echoed() {
+    fn ambiguity_depends_on_reach_and_values_should_be_never_echoed() {
         let pair = "\"a.b\" = \"ask\"\na_b = \"deny\"\n";
         // Reaching Claude Code, with or without `limit_to`: ambiguous.
         for limit in [
@@ -748,7 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn adjacent_checks_report_the_earlier_rule() {
+    fn adjacent_should_check_report_the_earlier_rule() {
         let long = "t".repeat(129);
         let full = "t".repeat(121);
         let cases: &[(String, Rule)] = &[

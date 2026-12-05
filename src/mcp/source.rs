@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_root_or_servers_is_unavailable() {
+    fn missing_root_or_servers_should_be_unavailable() {
         let temp = tempfile::tempdir().unwrap();
         let missing = spec(&temp.path().join("missing"));
         assert!(!scan(&missing).available);
@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn scan_classifies_entries() {
+    fn scan_should_classify_entries() {
         let temp = tempfile::tempdir().unwrap();
         let servers = temp.path().join("servers");
         fs::create_dir(&servers).unwrap();
@@ -370,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn fifo_is_not_a_regular_file() {
+    fn fifo_should_be_not_a_regular_file() {
         let temp = tempfile::tempdir().unwrap();
         let servers = temp.path().join("servers");
         fs::create_dir(&servers).unwrap();
@@ -387,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn swapped_symlink_or_fifo_is_neither_followed_nor_waited_on() {
+    fn swapped_symlink_or_fifo_should_be_neither_followed_nor_waited_on() {
         let temp = tempfile::tempdir().unwrap();
         let regular = temp.path().join("github.toml");
         fs::write(&regular, VALID).unwrap();
@@ -424,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn specs_start_with_the_builtin_local_source() {
+    fn specs_should_start_with_the_builtin_local_source() {
         let paths = StorePaths::new(PathBuf::from("/store"));
         let config = Config {
             sources: vec![crate::mcp::config::SourceEntry {

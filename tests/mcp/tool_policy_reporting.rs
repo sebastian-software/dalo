@@ -78,7 +78,7 @@ fn trust(env: &TestEnv, trusted: bool) {
 }
 
 #[test]
-fn conflicts_in_user_and_project_settings_are_reported_and_never_block() {
+fn conflicts_in_user_and_project_settings_should_be_reported_and_never_block() {
     let env = setup();
     env.write_local("gh", &tools("gh", TOOLS));
     ok(&env, &["select", "gh", "--harness", "claude"]);
@@ -190,7 +190,7 @@ fn conflicts_in_user_and_project_settings_are_reported_and_never_block() {
 }
 
 #[test]
-fn shadowing_is_a_notice_and_the_opted_in_entry_is_still_written() {
+fn shadowing_should_be_a_notice_and_the_opted_in_entry_is_still_written() {
     let env = setup();
     env.write_local("gh", &tools("gh", TOOLS));
     ok(&env, &["select", "gh", "--harness", "claude"]);
@@ -214,7 +214,7 @@ fn shadowing_is_a_notice_and_the_opted_in_entry_is_still_written() {
 }
 
 #[test]
-fn a_client_excluded_by_limit_to_gets_note_gaps_and_its_entry_is_written() {
+fn a_client_excluded_by_limit_to_should_get_note_gaps_and_its_entry_is_written() {
     let env = setup();
     let policy = |limit: &str| {
         definition(
@@ -280,7 +280,7 @@ fn a_client_excluded_by_limit_to_gets_note_gaps_and_its_entry_is_written() {
 }
 
 #[test]
-fn a_dotted_deny_or_ask_is_a_note_gap_in_sync_and_dry_run() {
+fn a_dotted_deny_or_should_ask_is_a_note_gap_in_sync_and_dry_run() {
     let env = setup();
     env.write_local(
         "gh",
@@ -318,7 +318,7 @@ fn a_dotted_deny_or_ask_is_a_note_gap_in_sync_and_dry_run() {
 /// The policy reaches a harness for the first time through `select`, with
 /// the hash unchanged: widening, in the dry run and the sync, once.
 #[test]
-fn select_adding_a_harness_with_an_unchanged_hash_is_widening() {
+fn select_adding_a_harness_with_an_unchanged_hash_should_be_widening() {
     let env = setup();
     env.write_local("gh", &tools("gh", TOOLS));
     ok(&env, &["select", "gh", "--harness", "codex"]);
@@ -353,7 +353,7 @@ fn select_adding_a_harness_with_an_unchanged_hash_is_widening() {
 /// After a hash change the first application is not widening, even where
 /// the policy reaches a harness for the first time.
 #[test]
-fn the_first_sync_after_a_hash_change_is_not_widening() {
+fn the_first_sync_after_a_hash_change_should_be_not_widening() {
     let env = setup();
     env.write_local("gh", &tools("gh", TOOLS));
     ok(&env, &["select", "gh", "--harness", "codex"]);
@@ -379,7 +379,7 @@ fn add_target(env: &TestEnv, id: &str, root: &Path) {
 /// A new Claude Code target receives the policy without a hash change:
 /// widening on that target.
 #[test]
-fn a_new_claude_target_is_widening() {
+fn a_new_claude_target_should_be_widening() {
     let env = setup();
     env.write_local("gh", &tools("gh", TOOLS));
     ok(&env, &["select", "gh", "--harness", "claude"]);
@@ -409,7 +409,7 @@ fn a_new_claude_target_is_widening() {
 /// one file: a target that receives rule records is refused before any
 /// write; a target without a policy is not affected.
 #[test]
-fn a_settings_file_shared_by_two_claude_targets_is_refused() {
+fn a_settings_file_shared_by_two_claude_targets_should_be_refused() {
     let env = setup();
     env.write_local("gh", &tools("gh", TOOLS));
     env.write_local("plain", &stdio("plain", "/usr/local/bin/plain"));
@@ -452,7 +452,7 @@ fn a_settings_file_shared_by_two_claude_targets_is_refused() {
 /// (`disabled_tools` included) and the Claude Code rules, and writes
 /// nothing.
 #[test]
-fn a_dry_run_previews_both_harnesses_without_writing() {
+fn a_dry_should_run_previews_both_harnesses_without_writing() {
     let env = setup();
     env.write_local(
         "github",
@@ -548,7 +548,7 @@ fn a_dry_run_previews_both_harnesses_without_writing() {
 /// `adopt` never turns native Claude Code rules or a Codex approval policy
 /// into `tool_policy`.
 #[test]
-fn adopt_never_imports_native_rules_or_a_codex_policy_into_tool_policy() {
+fn adopt_should_never_import_native_rules_or_a_codex_policy_into_tool_policy() {
     let env = setup();
     write_json(
         &env.claude_config(),
@@ -603,7 +603,7 @@ fn adopt_never_imports_native_rules_or_a_codex_policy_into_tool_policy() {
 /// conflicting manual rules; a definition without `tool_policy` shows none
 /// of it.
 #[test]
-fn the_approval_preview_shows_the_policy_its_notes_and_conflicts() {
+fn the_approval_preview_should_show_the_policy_its_notes_and_conflict() {
     let env = TestEnv::new().with_git();
     env.init();
     let team = env.team("team");

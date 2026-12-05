@@ -915,7 +915,7 @@ mod tests {
     /// that need the store only still run, and `--auth` says why nothing
     /// was queried.
     #[test]
-    fn a_failed_discovery_is_an_error_check() {
+    fn a_failed_discovery_should_be_an_error_check() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().join("store"));
         crate::mcp::store::init(&paths, false).unwrap();
@@ -966,7 +966,7 @@ mod tests {
     /// check with a hint that names that file and `dalo doctor`, not the MCP
     /// `config.toml`.
     #[test]
-    fn an_unreadable_parent_dalo_config_names_that_file() {
+    fn an_unreadable_parent_dalo_config_should_name_that_file() {
         let temp = tempfile::tempdir().unwrap();
         let parent = temp.path().join(".dalo");
         let paths = StorePaths::new(parent.join("mcp"));

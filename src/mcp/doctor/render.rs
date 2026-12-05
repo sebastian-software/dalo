@@ -68,7 +68,7 @@ mod tests {
     use crate::mcp::doctor::CheckId;
 
     #[test]
-    fn messages_and_hints_cannot_forge_lines() {
+    fn messages_and_hints_should_not_forge_lines() {
         let mut check = Check::warn(
             CheckId::Store,
             "entry `a\u{202e}b\u{2028}c\u{202f}d\ne\u{e0041}f\u{200c}g` mu\u{308}st",

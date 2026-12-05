@@ -59,7 +59,7 @@ fn warnings_survive_sync(env: &TestEnv) {
 }
 
 #[test]
-fn directory_cleartext_warning_is_nonfatal_and_opt_out_holds_owned_entry() {
+fn directory_cleartext_warning_should_be_nonfatal_and_opt_out_holds_owned_entry() {
     for replacement in ["", "allow_insecure_http = false\n"] {
         let env = ready();
         env.write_local("clear", CLEAR);
@@ -86,7 +86,7 @@ fn directory_cleartext_warning_is_nonfatal_and_opt_out_holds_owned_entry() {
 }
 
 #[test]
-fn approved_git_cleartext_warning_remains_after_risk_acceptance_and_sync() {
+fn approved_git_cleartext_warning_should_remain_after_risk_acceptance_and_sync() {
     let env = TestEnv::new().with_git();
     let claude = env.fake_claude_dir();
     let codex = env.fake_codex_dir();
@@ -123,7 +123,7 @@ fn approved_git_cleartext_warning_remains_after_risk_acceptance_and_sync() {
 }
 
 #[test]
-fn adopt_opt_in_is_explicit_and_present_in_preview_and_apply_reports() {
+fn adopt_opt_in_should_be_explicit_and_present_in_preview_and_apply_reports() {
     let env = ready();
     fs::write(
         env.codex_config(),
@@ -194,7 +194,7 @@ fn adopt_opt_in_is_explicit_and_present_in_preview_and_apply_reports() {
 }
 
 #[test]
-fn insecure_http_adoption_refusal_preserves_unmanaged_entries_and_store() {
+fn insecure_http_adoption_refusal_should_preserve_unmanaged_entries_and_store() {
     let env = ready();
     fs::write(
         env.codex_config(),
@@ -218,7 +218,7 @@ fn insecure_http_adoption_refusal_preserves_unmanaged_entries_and_store() {
 }
 
 #[test]
-fn approved_git_cleartext_change_needs_new_approval_then_revoke_removes_entry() {
+fn approved_git_cleartext_change_should_require_new_approval_then_revoke_removes_entry() {
     let env = TestEnv::new().with_git();
     let claude = env.fake_claude_dir();
     let codex = env.fake_codex_dir();
@@ -271,7 +271,7 @@ fn approved_git_cleartext_change_needs_new_approval_then_revoke_removes_entry() 
 }
 
 #[test]
-fn text_apply_reports_cleartext_and_does_not_opt_in_unrelated_candidates() {
+fn text_should_apply_reports_cleartext_and_does_not_opt_in_unrelated_candidates() {
     let env = ready();
     fs::write(env.codex_config(), "[mcp_servers.clear]\nurl = \"http://homeassistant/private-path\"\n[mcp_servers.secure]\nurl = \"https://example.test/private-path\"\n").unwrap();
     let preview = ok(

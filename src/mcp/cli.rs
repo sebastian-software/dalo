@@ -1192,7 +1192,7 @@ mod tests {
     const GITHUB: &str = "name = \"github\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\n";
 
     #[test]
-    fn full_flow_in_process() {
+    fn mcp_cli_should_run_the_full_flow_in_process() {
         let f = Fixture::new();
         let (code, out, _) = f.run(&["init"]);
         assert_eq!(code, 0, "{out}");
@@ -1257,7 +1257,7 @@ mod tests {
     }
 
     #[test]
-    fn dry_runs_write_nothing() {
+    fn dry_runs_should_write_nothing() {
         let f = Fixture::new();
         let (code, value) = f.json(&["--dry-run", "init"]);
         assert_eq!(code, 0);
@@ -1288,7 +1288,7 @@ mod tests {
     }
 
     #[test]
-    fn read_only_dry_run_warns() {
+    fn read_only_dry_should_run_warns() {
         let f = Fixture::new();
         f.run(&["init"]);
         let (code, out, err) = f.run(&["--json", "--dry-run", "source", "list"]);
@@ -1309,7 +1309,7 @@ mod tests {
     }
 
     #[test]
-    fn rejections() {
+    fn config_should_reject_invalid_values() {
         let f = Fixture::new();
         let (code, value) = f.json(&["resolve"]);
         assert_eq!(code, 1);

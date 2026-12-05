@@ -363,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn full_config_round_trips_sorted() {
+    fn full_config_should_round_trip_sorted() {
         let mut config = Config {
             sources: vec![
                 SourceEntry {
@@ -418,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_sources() {
+    fn config_should_reject_corrupt_sources() {
         let v = "schema_version = 2\n";
         let source = |body: &str| format!("{v}[[sources]]\n{body}\n");
         let ok = "id = \"team\"\nkind = \"directory\"\npath = \"/srv/team\"\npriority = 1";
@@ -484,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn names_and_serialization() {
+    fn config_should_name_and_serialization() {
         assert_eq!(HarnessSet::All.names(), ["all"]);
         assert_eq!(
             serde_json::to_string(&HarnessSet::Only([Harness::Codex].into())).unwrap(),

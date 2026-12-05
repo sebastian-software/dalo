@@ -921,7 +921,7 @@ mod tests {
     }
 
     #[test]
-    fn round_trip() {
+    fn state_should_round_trip() {
         let state = sample();
         let text = state.render();
         assert!(text.starts_with("schema_version = 2\n\n[[records]]\nharness = \"codex\""));
@@ -934,7 +934,7 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_and_unsupported() {
+    fn state_should_reject_corrupt_and_unsupported_files() {
         let path = Path::new("/s/state.toml");
         let good = sample().render();
         let cases = [
@@ -1009,7 +1009,7 @@ mod tests {
     }
 
     #[test]
-    fn settling_pending_records() {
+    fn state_should_settle_pending_records() {
         let state = sample();
         let add = &state.records[&key("b")];
         let update = &state.records[&key("c")];
@@ -1038,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn promoted_vanish_re_adds_are_counted_and_kept() {
+    fn promoted_vanish_re_should_add_are_counted_and_kept() {
         let mut readd = Record {
             file: PathBuf::from("/c/config.toml"),
             time: 7,
@@ -1095,7 +1095,7 @@ mod tests {
     }
 
     #[test]
-    fn local_ownership_round_trips_and_survives_pending_settlement() {
+    fn local_ownership_should_round_trip_and_survives_pending_settlement() {
         let local_meta = RecordMeta {
             policy_ownership: PolicyOwnership::Local,
             ..RecordMeta::default()
@@ -1134,7 +1134,7 @@ mod tests {
     }
 
     #[test]
-    fn local_metadata_requires_the_codex_connection_domain() {
+    fn local_metadata_should_require_the_codex_connection_domain() {
         let meta = RecordMeta {
             policy_ownership: PolicyOwnership::Local,
             ..RecordMeta::default()
@@ -1153,7 +1153,7 @@ mod tests {
     }
 
     #[test]
-    fn load_and_save() {
+    fn state_should_load_and_save() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().to_path_buf());
         crate::mcp::store::init(&paths, false).unwrap();

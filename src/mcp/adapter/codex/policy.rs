@@ -557,7 +557,7 @@ mod tests {
     }
 
     #[test]
-    fn approve_beyond_compares_effective_modes() {
+    fn approve_beyond_should_compare_effective_modes() {
         use ApprovalMode::{Approve, Auto, Prompt, Writes};
         let none = ApprovalPolicy::default();
         let web = policy(None, &[("web", Approve)]);
@@ -592,7 +592,7 @@ mod tests {
     }
 
     #[test]
-    fn modes_round_trip() {
+    fn policy_should_cover_modes_round_trip() {
         for mode in ApprovalMode::ALL {
             assert_eq!(ApprovalMode::from_code(mode.as_str()), Some(*mode));
             assert_eq!(serde_json::to_value(mode).unwrap(), json!(mode.as_str()));
@@ -602,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_names_follow_decision_five() {
+    fn tool_should_name_follow_decision_five() {
         assert_eq!(LONG.len(), 128);
         for name in [
             "web_fetch",
@@ -630,7 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_paths_quote_dotted_names_and_hide_rejected_ones() {
+    fn tool_paths_quote_dotted_should_name_and_hide_rejected_ones() {
         assert_eq!(
             tool_field("harness.codex.", "a.b", Some(MODE_KEY)),
             "harness.codex.tools.\"a.b\".approval_mode"
@@ -641,7 +641,7 @@ mod tests {
     }
 
     #[test]
-    fn valid_policies_inherit_and_override() {
+    fn valid_policies_should_inherit_and_override() {
         let check = check_definition(Some(&object(json!({
             "default_tools_approval_mode": "prompt",
             "tools": {"a.b": {"approval_mode": "approve"}, "web": {"approval_mode": "auto"}},
@@ -667,7 +667,7 @@ mod tests {
     }
 
     #[test]
-    fn problems_come_in_the_fixed_order_and_never_echo() {
+    fn problems_should_come_in_the_fixed_order_and_never_echo() {
         let check = check_definition(Some(&object(json!({
             "default_tools_approval_mode": "never",
             "tools": {
@@ -735,7 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn native_empty_tables_are_dropped() {
+    fn native_empty_tables_should_be_dropped() {
         let check = check_native(&object(json!({
             "command": "x",
             "tools": {"a.b": {}, "web": {"approval_mode": "approve"}},
@@ -754,7 +754,7 @@ mod tests {
     }
 
     #[test]
-    fn carrying_a_mode() {
+    fn codex_policy_should_preserve_a_mode() {
         assert!(carries_mode(&object(
             json!({"default_tools_approval_mode": "auto"})
         )));

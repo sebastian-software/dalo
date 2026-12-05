@@ -248,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn untrusted_values_cannot_forge_lines() {
+    fn untrusted_values_should_not_forge_lines() {
         let status = Status {
             store: PathBuf::from("/s"),
             initialized: true,

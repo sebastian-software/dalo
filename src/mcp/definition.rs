@@ -353,7 +353,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn name_rule() {
+    fn definition_should_enforce_the_server_name_rule() {
         for name in [
             "github",
             "a",
@@ -381,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn variable_and_header_names() {
+    fn definition_should_validate_variable_and_header_names() {
         assert!(is_valid_variable_name("GITHUB_TOKEN"));
         assert!(is_valid_variable_name("_x1"));
         assert!(!is_valid_variable_name("1X"));
@@ -395,7 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn error_display_never_contains_values() {
+    fn error_display_should_never_contain_values() {
         let error = DefinitionError {
             rule: Rule::SecretPrefix,
             field: "transport.args[0]".to_owned(),
@@ -418,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn override_sites_keep_kind_and_position() {
+    fn override_sites_should_keep_kind_and_position() {
         let (definition, sites) = parse_definition_with_sites(
             "name = \"a\"\n[transport]\ntype = \"stdio\"\ncommand = \"x\"\n\
              [harness.codex]\ncwd = 1979-05-27T07:32:00Z\nn = 1\nf = 1.5\nb = true\n\
@@ -452,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn accessors() {
+    fn definition_should_expose_routing_and_transport_fields() {
         let stdio = parse_definition(
             "name = \"a\"\n[transport]\ntype = \"stdio\"\ncommand = \"x\"\n\
              [env]\nB = { forward = true }\nA = { forward = true }\nC = { value = \"1\" }\n",

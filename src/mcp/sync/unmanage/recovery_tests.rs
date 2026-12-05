@@ -48,7 +48,7 @@ fn fail(_: ReleaseBoundary) -> Result<()> {
 }
 
 #[test]
-fn each_save_boundary_recovers_without_native_writes() {
+fn each_save_boundary_should_recover_without_native_writes() {
     for stop in [
         ReleaseBoundary::State,
         ReleaseBoundary::Config,
@@ -137,7 +137,7 @@ fn each_save_boundary_recovers_without_native_writes() {
 }
 
 #[test]
-fn different_request_keeps_intent() {
+fn different_request_should_keep_intent() {
     let (_root, paths) = setup();
     let hook = |at| {
         if at == ReleaseBoundary::Config {
@@ -179,7 +179,7 @@ fn different_request_keeps_intent() {
 }
 
 #[test]
-fn partially_changed_affected_selection_keeps_intent() {
+fn partially_changed_affected_selection_should_keep_intent() {
     let (_root, paths) = setup();
     let hook = |at| {
         if at == ReleaseBoundary::Config {
@@ -220,7 +220,7 @@ fn partially_changed_affected_selection_keeps_intent() {
 }
 
 #[test]
-fn multi_target_retry_skips_completed_targets_and_survives_peer_saves() {
+fn multi_target_retry_should_skip_completed_targets_and_survive_peer_saves() {
     let (root, paths) = setup();
     let lock = paths.acquire_lock().unwrap();
     let mut registry = crate::mcp::target::Registry::load(&paths).unwrap();
@@ -347,7 +347,7 @@ fn multi_target_retry_skips_completed_targets_and_survives_peer_saves() {
 }
 
 #[test]
-fn retry_keeps_local_policy_and_permission_rule_disclosures() {
+fn retry_should_keep_local_policy_and_permission_rule_disclosures() {
     use crate::mcp::adapter::claude::RuleArray;
     use crate::mcp::state::rule::{RuleKey, RuleRecord, RuleState};
     let (_root, paths) = setup();
@@ -408,7 +408,7 @@ fn retry_keeps_local_policy_and_permission_rule_disclosures() {
 }
 
 #[test]
-fn sync_takeover_is_blocked_before_native_work_and_clean_after_recovery() {
+fn sync_takeover_should_be_blocked_before_native_work_and_clean_after_recovery() {
     use crate::mcp::store::Environment;
     use crate::mcp::sync::{SyncOptions, sync};
     let (root, paths) = setup();
@@ -471,7 +471,7 @@ fn sync_takeover_is_blocked_before_native_work_and_clean_after_recovery() {
 }
 
 #[test]
-fn no_selection_change_needs_only_the_ownership_save() {
+fn no_selection_change_should_require_only_the_ownership_save() {
     let (_root, paths) = setup();
     let lock = paths.acquire_lock().unwrap();
     let mut config = paths.load_config().unwrap();
@@ -499,7 +499,7 @@ fn no_selection_change_needs_only_the_ownership_save() {
 }
 
 #[test]
-fn legacy_pending_release_survives_target_migration() {
+fn legacy_pending_release_should_survive_target_migration() {
     let (root, paths) = setup();
     let hook = |at| {
         if at == ReleaseBoundary::Config {

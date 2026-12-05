@@ -140,7 +140,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn distance_counts_each_kind_of_edit_once() {
+    fn distance_should_count_each_kind_of_edit_once() {
         assert_eq!(distance("github", "github"), 0);
         assert_eq!(distance("githb", "github"), 1, "insertion");
         assert_eq!(distance("githubb", "github"), 1, "deletion");
@@ -158,13 +158,13 @@ mod tests {
     }
 
     #[test]
-    fn comparison_is_case_insensitive() {
+    fn comparison_should_be_case_insensitive() {
         assert_eq!(suggest("GitHub", ["github"]), ["github"]);
         assert!(qualifies("GITHB", "github"));
     }
 
     #[test]
-    fn prefixes_need_three_characters() {
+    fn prefixes_should_require_three_characters() {
         assert_eq!(suggest("lin", ["linear", "notion"]), ["linear"]);
         assert_eq!(suggest("linear", ["lin"]), ["lin"]);
         // `gh` is within one edit of `gh1` only; the prefix rule does not
@@ -175,7 +175,7 @@ mod tests {
     }
 
     #[test]
-    fn short_values_allow_one_edit() {
+    fn short_values_should_allow_one_edit() {
         assert!(qualifies("a", "b"));
         assert!(!qualifies("ab", "cd"));
         // Six characters allow two edits, five only one.
@@ -184,14 +184,14 @@ mod tests {
     }
 
     #[test]
-    fn nothing_similar_gives_no_suggestion() {
+    fn nothing_similar_should_give_no_suggestion() {
         assert!(suggest("zzz", ["github", "linear"]).is_empty());
         assert!(suggest("github", Vec::<String>::new()).is_empty());
         assert!(suggest("github", ["github"]).is_empty(), "an exact match");
     }
 
     #[test]
-    fn ties_sort_by_name_and_at_most_three_are_returned() {
+    fn ties_should_sort_by_name_and_at_most_three_are_returned() {
         assert_eq!(
             suggest("tool", ["toolc", "toola", "toold", "toolb", "tool"]),
             ["toola", "toolb", "toolc"]
@@ -205,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn only_an_edit_that_does_not_extend_a_name_is_a_likely_typo() {
+    fn only_an_edit_that_should_not_extend_a_name_is_a_likely_typo() {
         for (typed, candidate) in [
             ("githb", "github"),
             ("gihtub", "github"),

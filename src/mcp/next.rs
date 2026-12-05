@@ -983,7 +983,7 @@ mod tests {
     }
 
     #[test]
-    fn rules_apply_in_order() {
+    fn rules_should_apply_in_order() {
         // Remove the first matching fact each time; the next rule takes over.
         let mut summary = everything();
         let steps: [fn(&mut Summary); 13] = [
@@ -1032,7 +1032,7 @@ mod tests {
     }
 
     #[test]
-    fn an_uninitialized_store_comes_first() {
+    fn an_uninitialized_store_should_come_first() {
         let mut summary = everything();
         summary.initialized = false;
         let advice = run(&summary);
@@ -1042,7 +1042,7 @@ mod tests {
     }
 
     #[test]
-    fn every_location_state_and_drift_lead_to_doctor() {
+    fn every_location_state_and_drift_should_lead_to_doctor() {
         for (state, code, text) in [
             (
                 LocationState::Failed,
@@ -1090,7 +1090,7 @@ mod tests {
     }
 
     #[test]
-    fn inspect_sync_names_the_server_and_operation() {
+    fn inspect_sync_should_name_the_server_and_operation() {
         for operation in [
             Operation::Collision,
             Operation::IdenticalCollision,
@@ -1110,7 +1110,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_names_the_hold() {
+    fn resolve_should_name_the_hold() {
         for (reason, source, text) in [
             (HoldReason::InvalidWinner, Some("team"), "invalid_winner"),
             (
@@ -1132,7 +1132,7 @@ mod tests {
     }
 
     #[test]
-    fn a_held_source_is_refreshed_instead_of_resolved() {
+    fn a_held_source_should_be_refreshed_instead_of_resolved() {
         let hint = "the checkout of inherited Dalo source `dalo-team` no longer descends from the commit dalo mcp last saw; the source is held until you review the checkout and accept its current HEAD with `dalo mcp source refresh dalo-team`";
         let mut item = held("demo", HoldReason::SourceHeld, Some("dalo-team"));
         item.detail = Some(hint.to_owned());
@@ -1153,7 +1153,7 @@ mod tests {
     }
 
     #[test]
-    fn a_typo_selection_ranks_early_and_a_deliberate_one_late() {
+    fn a_typo_selection_should_rank_early_and_a_deliberate_one_late() {
         let typo = Summary {
             not_offered: vec![unoffered("githb", &["github"])],
             sync: vec![operated("linear", Harness::Codex, Operation::Add)],
@@ -1187,7 +1187,7 @@ mod tests {
     }
 
     #[test]
-    fn approval_and_risk_acceptance() {
+    fn resolve_should_require_definition_and_risk_approval() {
         let summary = Summary {
             pending_approval: vec![held(
                 "pinned",
@@ -1227,7 +1227,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_names_each_operation() {
+    fn sync_should_name_each_operation() {
         for (operation, text) in [
             (Operation::Add, "would add `s` in codex"),
             (Operation::Update, "would update"),
@@ -1247,7 +1247,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_variables_name_names_and_the_shell_caveat() {
+    fn missing_variables_name_should_name_and_the_shell_caveat() {
         let summary = Summary {
             missing: vec![Missing {
                 server: "github".to_owned(),
@@ -1263,7 +1263,7 @@ mod tests {
     }
 
     #[test]
-    fn onboarding_rules() {
+    fn next_should_select_an_onboarding_action() {
         let empty = Summary {
             initialized: true,
             ..Summary::default()
@@ -1323,7 +1323,7 @@ mod tests {
     }
 
     #[test]
-    fn several_servers_in_one_rule_pick_the_first_by_name() {
+    fn several_servers_in_one_rule_should_pick_the_first_by_name() {
         let summary = Summary {
             pending: vec![
                 located("b", Harness::Codex),
@@ -1346,7 +1346,7 @@ mod tests {
     }
 
     #[test]
-    fn commands_carry_only_valid_names_and_the_store() {
+    fn commands_carry_only_valid_should_name_and_the_store() {
         let quoted = invocation(Some(Path::new("my team's $(store)")));
         let summary = Summary {
             sync: vec![operated("s", Harness::Codex, Operation::Add)],
@@ -1389,7 +1389,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unprintable_store_path_drops_every_command_and_template() {
+    fn an_unprintable_store_path_should_drop_every_command_and_template() {
         let invocation = {
             use std::ffi::OsStr;
             use std::os::unix::ffi::OsStrExt;
@@ -1508,7 +1508,7 @@ mod tests {
     }
 
     #[test]
-    fn summarize_maps_status_and_resolution_to_the_rules() {
+    fn summarize_should_map_status_and_resolution_to_the_rules() {
         let read = |entries| status_of(LocationState::Read, entries);
         let operation =
             |name: &str, operation| read(vec![entry(name, RecordedState::Owned, Some(operation))]);
@@ -1618,7 +1618,7 @@ mod tests {
     }
 
     #[test]
-    fn absent_targeted_harnesses_lead_to_doctor() {
+    fn absent_targeted_harnesses_should_lead_to_doctor() {
         let summary = Summary {
             absent: vec![Harness::Claude, Harness::Codex],
             ..base()
@@ -1659,7 +1659,7 @@ mod tests {
     }
 
     #[test]
-    fn summarize_finds_targeted_harnesses_that_are_not_present() {
+    fn summarize_should_find_targeted_harnesses_that_are_not_present() {
         use LocationState::{NotPresent, Read};
         let only = |harness| HarnessSet::Only([harness].into());
         let cases = [
@@ -1736,7 +1736,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_likely_typo_ranks_early() {
+    fn only_a_likely_typo_should_rank_early() {
         let offered: BTreeMap<String, Vec<String>> = [(
             "team".to_owned(),
             vec!["github".to_owned(), "linear".to_owned()],

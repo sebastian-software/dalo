@@ -497,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn references_are_classified_by_their_whole_value() {
+    fn references_should_be_classified_by_their_whole_value() {
         assert_eq!(reference("plain"), Reference::Literal);
         assert_eq!(
             reference("${A}"),
@@ -520,7 +520,7 @@ mod tests {
     }
 
     #[test]
-    fn rendered_entries_import_back_to_the_same_hash() {
+    fn rendered_entries_should_import_back_to_the_same_hash() {
         let read = read_of(json!({
             "stdio": {"command": "npx", "args": ["-y", "x"], "env": {"T": "${T:-}"}, "timeout": 30000},
             "bearer": {"type": "http", "url": "https://x.test/mcp", "headers": {"Authorization": "Bearer ${TOKEN}"}},
@@ -539,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn literals_become_references_and_forms_are_declared() {
+    fn literals_should_become_references_and_forms_are_declared() {
         let read = read_of(json!({
             "env": {"command": "x", "env": {"TOKEN": "CANARY_ENV", "FWD": "${FWD}"}},
             "bearer": {"type": "http", "url": "https://x.test", "headers": {"Authorization": "Bearer CANARY"}},
@@ -581,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn normalized_entries_hash_like_their_rendering() {
+    fn normalized_entries_should_hash_like_their_rendering() {
         let read = read_of(json!({
             "env": {"command": "x", "env": {"T": "lit", "F": "${F}"}},
             "bearer": {"type": "http", "url": "https://x.test", "headers": {"Authorization": "Bearer lit"}},
@@ -608,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn inexpressible_entries_are_gaps() {
+    fn inexpressible_entries_should_be_gaps() {
         let read = read_of(json!({
             "sse": {"type": "sse", "url": "https://x.test"},
             "renamed": {"command": "x", "env": {"A": "${B}", "C": "${C:-d}", "E": "x${E}", "F": 1}},

@@ -161,7 +161,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn trust_follows_the_user_configuration() {
+    fn trust_should_follow_the_user_configuration() {
         let root = Path::new("/r");
         let text = "[projects.\"/r\"]\ntrust_level = \"trusted\"\n";
         assert_eq!(trust_of(Some(text), root), Trust::Trusted);
@@ -181,7 +181,7 @@ mod tests {
     }
 
     #[test]
-    fn layers_run_from_the_root_to_the_working_directory() {
+    fn layers_should_run_from_the_root_to_the_working_directory() {
         let root = Path::new("/r");
         assert_eq!(
             layers(root, Some(Path::new("/r/a/b"))),
@@ -196,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn every_layer_is_its_own_scope_and_errors_stay_local() {
+    fn every_layer_should_be_its_own_scope_and_errors_stay_local() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let repo = root.join("repo");

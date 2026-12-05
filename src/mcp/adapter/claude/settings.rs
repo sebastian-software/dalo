@@ -299,7 +299,7 @@ mod tests {
     }
 
     #[test]
-    fn project_settings_count_only_in_a_trusted_workspace() {
+    fn project_settings_should_count_only_in_a_trusted_workspace() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         fs::create_dir_all(root.join("claude")).unwrap();
@@ -338,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_sources_make_the_approval_unknown() {
+    fn unreadable_sources_should_make_the_approval_unknown() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         fs::create_dir_all(root.join("claude")).unwrap();
@@ -406,7 +406,7 @@ mod symlink_tests {
     }
 
     #[test]
-    fn a_symlinked_user_settings_file_is_followed_like_the_writer() {
+    fn a_symlinked_user_settings_file_should_be_followed_like_the_writer() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         for dir in ["claude", "dotfiles", "proj/.claude"] {
@@ -475,7 +475,7 @@ mod symlink_tests {
     }
 
     #[test]
-    fn project_rules_are_read_only_in_a_trusted_workspace_and_only_tallied() {
+    fn project_rules_should_be_read_only_in_a_trusted_workspace_and_only_tallied() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         for dir in ["claude", "proj/.claude", "dotfiles"] {

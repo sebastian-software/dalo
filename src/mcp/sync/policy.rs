@@ -320,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn kinds_follow_the_operation() {
+    fn kinds_should_follow_the_operation() {
         let actual =
             RawEntry::new(json!({"command": "x", "tools": {"web": {"approval_mode": "approve"}}}));
         let rendered = rendering(json!({"command": "x", "default_tools_approval_mode": "prompt"}));
@@ -368,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn policy_only_drift_ignores_the_policy_keys_only() {
+    fn policy_only_drift_should_ignore_the_policy_keys_only() {
         let adapter = &crate::mcp::adapter::codex::CodexAdapter;
         let rendered = rendering(json!({"command": "x", "tool_timeout_sec": 30}));
         let policy = RawEntry::new(json!({"command": "x", "tool_timeout_sec": 30.0,
@@ -383,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn disabled_tools_are_policy_only_under_a_neutral_policy() {
+    fn disabled_tools_should_be_policy_only_under_a_neutral_policy() {
         let adapter = &crate::mcp::adapter::codex::CodexAdapter;
         let rendered = rendering(json!({"command": "x", "disabled_tools": ["a", "zap"]}));
         // A hand-removed deny: entry drift without a neutral policy,
@@ -462,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_missing_neutral_deny_is_re_rendered() {
+    fn only_a_missing_neutral_deny_should_be_re_rendered() {
         let adapter = &crate::mcp::adapter::codex::CodexAdapter;
         let mut rendered = rendering(json!({"command": "x", "tool_timeout_sec": 30,
             "tools": {"r": {"approval_mode": "approve"}}, "disabled_tools": ["a", "zap"]}));
@@ -502,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn an_update_that_drops_a_tools_last_rule_falls_back() {
+    fn an_update_that_should_drop_a_tools_last_rule_falls_back() {
         let update = |before: Value, after: Value| {
             policy_changes_in(
                 Operation::Update,

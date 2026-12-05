@@ -5,7 +5,7 @@
 use super::*;
 
 #[test]
-fn ls_tree_output_is_parsed_strictly() {
+fn ls_tree_output_should_be_parsed_strictly() {
     let oid = "a".repeat(40);
     let text = format!(
         "100644 blob {oid}     120\tgithub.toml\0120000 blob {oid}      11\tlink.toml\0160000 commit {oid}       -\tsub\0040000 tree {oid}       -\tdir\0"
@@ -31,7 +31,7 @@ fn ls_tree_output_is_parsed_strictly() {
 }
 
 #[test]
-fn failures_map_to_a_stable_code() {
+fn failures_should_map_to_a_stable_code() {
     let output = || Output {
         exit: Exit::Code(128),
         stdout: Vec::new(),
@@ -57,7 +57,7 @@ fn failures_map_to_a_stable_code() {
 }
 
 #[test]
-fn locate_needs_git_on_the_given_path() {
+fn locate_should_require_git_on_the_given_path() {
     let env = Environment {
         path: Some(OsString::from("/nonexistent-dalo-mcp-bin")),
         ..Environment::default()
@@ -145,7 +145,7 @@ fn origin(git: &Git, temp: &Path) -> (PathBuf, CommitId, CommitId) {
 }
 
 #[test]
-fn guarded_operations_on_a_local_repository() {
+fn read_only_git_should_inspect_a_local_repository() {
     let temp = tempfile::tempdir().unwrap();
     let temp = temp.path().canonicalize().unwrap();
     let Some(git) = isolated_git(&temp) else {
@@ -193,7 +193,7 @@ fn guarded_operations_on_a_local_repository() {
 }
 
 #[test]
-fn raw_log_output_lists_regular_blobs_newest_first() {
+fn raw_log_output_should_list_regular_blobs_newest_first() {
     let (a, b, c) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
     let null = "0".repeat(40);
     let text = format!(
@@ -210,14 +210,14 @@ fn raw_log_output_lists_regular_blobs_newest_first() {
 }
 
 #[test]
-fn file_versions_cover_every_ref_and_merge() {
+fn file_versions_should_cover_every_ref_and_merge() {
     file_versions_with_config("");
 }
 
 /// A user `log.diffMerges` that shows merges in combined form (`::` lines)
 /// must not hide a version that only a merge holds.
 #[test]
-fn file_versions_ignore_a_combined_diff_merges_config() {
+fn file_versions_ignore_a_combined_diff_should_merge_config() {
     for format in ["combined", "dense-combined", "first-parent"] {
         file_versions_with_config(&format!("[log]\n\tdiffMerges = {format}\n"));
     }

@@ -116,7 +116,7 @@ mod tests {
     }
 
     #[test]
-    fn checks_present_missing_and_refused_files() {
+    fn verify_should_check_present_missing_and_refused_files() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         fs::create_dir_all(root.join("claude")).unwrap();
@@ -164,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn an_io_failure_cannot_be_verified_and_names_only_its_code() {
+    fn an_io_failure_should_not_be_verified_and_name_only_its_code() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         // The config root is a file, so the settings path cannot be read.

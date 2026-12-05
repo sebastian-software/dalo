@@ -42,7 +42,7 @@ fn sync_entry(value: &Value) -> &Value {
 }
 
 #[test]
-fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
+fn a_policy_change_should_hold_the_server_until_the_new_hash_is_approved() {
     let (env, team) = setup(&neutral("read = \"ask\"\ndelete = \"deny\"\n"));
     // The first approval: no `allow`, so nothing new.
     let (code, preview, _) = env.json(&["--dry-run", "approve", "web"]);
@@ -113,7 +113,7 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
 }
 
 #[test]
-fn native_denies_drop_an_earlier_policy_without_them() {
+fn native_should_deny_drop_an_earlier_policy_without_them() {
     // (a) A native `disabled_tools` next to `approve` for every tool.
     let (env, team) = setup(&neutral("x = \"ask\"\n"));
     let first = hash_of(&env, "web");
@@ -149,7 +149,7 @@ fn native_denies_drop_an_earlier_policy_without_them() {
 }
 
 #[test]
-fn approving_every_codex_tool_drops_an_earlier_claude_code_allow() {
+fn approving_every_codex_tool_should_drop_an_earlier_claude_code_allow() {
     // The first hash allows `x` on both clients.
     let (env, team) = setup(&neutral("x = \"allow\"\n"));
     let first = hash_of(&env, "web");
@@ -179,7 +179,7 @@ fn approving_every_codex_tool_drops_an_earlier_claude_code_allow() {
 }
 
 #[test]
-fn approve_shows_new_allows_and_permission_rule_conflicts() {
+fn approve_should_show_new_allows_and_permission_rule_conflicts() {
     let (env, _team) = setup(&neutral("read = \"allow\"\nwipe = \"deny\"\n"));
     // A manual `deny` contradicts the policy's `allow` in the user settings.
     fs::create_dir_all(env.claude_dir()).unwrap();

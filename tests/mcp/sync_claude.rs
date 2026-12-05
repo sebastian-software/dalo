@@ -81,7 +81,7 @@ fn canonical(path: impl AsRef<Path>) -> PathBuf {
 }
 
 #[test]
-fn add_then_unchanged_keeps_every_other_key() {
+fn add_then_unchanged_should_keep_every_other_key() {
     let env = setup();
     install(&env, &fixture("account.json"));
     let before = config(&env);
@@ -149,7 +149,7 @@ fn add_then_unchanged_keeps_every_other_key() {
 }
 
 #[test]
-fn nothing_to_do_and_dry_runs_leave_the_file_byte_identical() {
+fn nothing_to_should_do_and_dry_runs_leave_the_file_byte_identical() {
     let env = setup();
     let text = fixture("account.json");
     install(&env, &text);
@@ -168,7 +168,7 @@ fn nothing_to_do_and_dry_runs_leave_the_file_byte_identical() {
 }
 
 #[test]
-fn a_failed_re_add_of_an_own_entry_is_rolled_back() {
+fn a_failed_re_add_of_an_own_entry_should_be_rolled_back() {
     let env = setup();
     env.write_local("github", GITHUB);
     select(&env, "github");
@@ -219,7 +219,7 @@ fn strip_times(state: &str) -> String {
 }
 
 #[test]
-fn a_double_failure_is_lost_and_re_added_as_vanished() {
+fn a_double_failure_should_be_lost_and_re_added_as_vanished() {
     let env = setup();
     env.write_local("github", GITHUB);
     select(&env, "github");
@@ -255,7 +255,7 @@ fn a_double_failure_is_lost_and_re_added_as_vanished() {
 // of these tests takes about 30 s.
 
 #[test]
-fn an_add_that_times_out_before_writing_fails_with_the_timeout() {
+fn an_add_that_times_out_before_writing_should_fail_with_the_timeout() {
     let env = setup();
     install(&env, "{}");
     env.write_local("github", GITHUB);
@@ -274,7 +274,7 @@ fn an_add_that_times_out_before_writing_fails_with_the_timeout() {
 }
 
 #[test]
-fn an_add_that_times_out_after_writing_is_applied() {
+fn an_add_that_times_out_after_writing_should_be_applied() {
     let env = setup();
     install(&env, "{}");
     env.write_local("github", GITHUB);
@@ -300,7 +300,7 @@ fn an_add_that_times_out_after_writing_is_applied() {
 }
 
 #[test]
-fn an_update_whose_re_add_times_out_after_writing_is_applied() {
+fn an_update_whose_re_add_times_out_after_writing_should_be_applied() {
     let env = setup();
     env.write_local("github", GITHUB);
     select(&env, "github");
@@ -318,7 +318,7 @@ fn an_update_whose_re_add_times_out_after_writing_is_applied() {
 }
 
 #[test]
-fn an_update_whose_re_add_times_out_before_writing_is_lost_without_a_rollback() {
+fn an_update_whose_re_add_times_out_before_writing_should_be_lost_without_a_rollback() {
     let env = setup();
     env.write_local("github", GITHUB);
     select(&env, "github");
@@ -356,7 +356,7 @@ fn an_update_whose_re_add_times_out_before_writing_is_lost_without_a_rollback() 
 }
 
 #[test]
-fn a_failed_re_add_after_a_take_over_is_never_rolled_back() {
+fn a_failed_re_add_after_a_take_over_should_be_never_rolled_back() {
     let env = setup();
     install(
         &env,
@@ -390,7 +390,7 @@ fn a_failed_re_add_after_a_take_over_is_never_rolled_back() {
 }
 
 #[test]
-fn removals_verify_absence() {
+fn removals_should_verify_absence() {
     let env = setup();
     env.write_local("github", GITHUB);
     env.write_local("tools", &stdio("tools", "/usr/bin/tools"));
@@ -440,7 +440,7 @@ fn removals_verify_absence() {
 }
 
 #[test]
-fn drift_is_reported_also_when_it_happens_between_plan_and_remove() {
+fn drift_should_be_reported_also_when_it_happens_between_plan_and_remove() {
     let env = setup();
     env.write_local("beta", &stdio("beta", "/usr/bin/beta"));
     select(&env, "beta");
@@ -481,7 +481,7 @@ fn drift_is_reported_also_when_it_happens_between_plan_and_remove() {
 }
 
 #[test]
-fn collisions_and_identical_collisions() {
+fn claude_sync_should_distinguish_collisions_and_identical_collisions() {
     let env = setup();
     install(
         &env,
@@ -506,7 +506,7 @@ fn collisions_and_identical_collisions() {
 }
 
 #[test]
-fn vanished_entries_are_re_added() {
+fn vanished_entries_should_be_re_added() {
     let env = setup();
     env.write_local("github", GITHUB);
     select(&env, "github");
@@ -533,7 +533,7 @@ fn vanished_entries_are_re_added() {
 }
 
 #[test]
-fn a_missing_cli_fails_only_with_operations() {
+fn a_missing_cli_should_fail_only_with_operations() {
     let env = TestEnv::new();
     env.init();
     install(&env, &fixture("account.json"));
@@ -569,7 +569,7 @@ fn a_missing_cli_fails_only_with_operations() {
 }
 
 #[test]
-fn neither_file_nor_binary_is_not_present() {
+fn neither_file_nor_binary_should_be_not_present() {
     let env = TestEnv::new();
     env.init();
     env.write_local("github", GITHUB);
@@ -583,7 +583,7 @@ fn neither_file_nor_binary_is_not_present() {
 }
 
 #[test]
-fn a_missing_file_is_created_by_the_first_add() {
+fn a_missing_file_should_be_created_by_the_first_add() {
     let env = setup();
     env.write_local("github", GITHUB);
     select(&env, "github");
@@ -595,7 +595,7 @@ fn a_missing_file_is_created_by_the_first_add() {
 }
 
 #[test]
-fn rendering_secrets_and_gaps() {
+fn claude_sync_should_redact_secrets_and_report_capability_gaps() {
     let env = setup();
     fs::create_dir_all(env.codex_home()).unwrap();
     fs::write(env.codex_config(), "").unwrap();
@@ -736,7 +736,7 @@ fn rendering_secrets_and_gaps() {
 }
 
 #[test]
-fn credential_and_reserved_names_are_blocked_for_claude_only() {
+fn credential_and_reserved_should_name_are_blocked_for_claude_only() {
     let env = setup();
     fs::create_dir_all(env.codex_home()).unwrap();
     fs::write(env.codex_config(), "").unwrap();
@@ -798,7 +798,7 @@ fn credential_and_reserved_names_are_blocked_for_claude_only() {
 }
 
 #[test]
-fn an_unknown_claude_override_holds_the_server_for_every_harness() {
+fn an_unknown_claude_should_override_holds_the_server_for_every_harness() {
     let env = setup();
     fs::create_dir_all(env.codex_home()).unwrap();
     fs::write(env.codex_config(), "").unwrap();
@@ -824,7 +824,7 @@ fn an_unknown_claude_override_holds_the_server_for_every_harness() {
 }
 
 #[test]
-fn every_call_runs_in_a_controlled_child_environment() {
+fn every_call_should_run_in_a_controlled_child_environment() {
     for with_dir in [true, false] {
         let env = if with_dir {
             TestEnv::new()
@@ -873,7 +873,7 @@ fn every_call_runs_in_a_controlled_child_environment() {
 }
 
 #[test]
-fn the_fake_refuses_to_run_outside_a_test_root() {
+fn the_fake_should_refuse_to_run_outside_a_test_root() {
     let env = TestEnv::new();
     let bin = env.fake_claude_dir();
     let unmarked = tempfile::tempdir().unwrap();
@@ -900,7 +900,7 @@ fn the_fake_refuses_to_run_outside_a_test_root() {
 }
 
 #[test]
-fn invalid_and_unsupported_files_never_echo_content() {
+fn invalid_and_unsupported_files_should_never_echo_content() {
     let env = setup();
     env.write_local("github", GITHUB);
     select(&env, "github");
@@ -932,7 +932,7 @@ fn invalid_and_unsupported_files_never_echo_content() {
 }
 
 #[test]
-fn a_write_that_changes_nothing_fails_verification_and_leaves_the_file_byte_identical() {
+fn a_should_write_that_changes_nothing_fails_verification_and_leaves_the_file_byte_identical() {
     let env = setup();
     let text = fixture("account.json");
     install(&env, &text);
@@ -960,7 +960,7 @@ fn a_write_that_changes_nothing_fails_verification_and_leaves_the_file_byte_iden
 }
 
 #[test]
-fn a_write_that_reads_back_differently_fails_verification() {
+fn a_should_write_that_reads_back_differently_fails_verification() {
     let env = setup();
     env.write_local("github", GITHUB);
     select(&env, "github");
@@ -975,7 +975,7 @@ fn a_write_that_reads_back_differently_fails_verification() {
 }
 
 #[test]
-fn a_missing_cli_leaves_managed_entries_unchanged_without_operations() {
+fn a_missing_cli_should_leave_managed_entries_unchanged_without_operations() {
     let env = setup();
     env.write_local("github", GITHUB);
     select(&env, "github");
@@ -996,7 +996,7 @@ fn a_missing_cli_leaves_managed_entries_unchanged_without_operations() {
 }
 
 #[test]
-fn ancestor_projects_allow_user_writes_and_preserve_foreign_state() {
+fn ancestor_projects_should_allow_user_writes_and_preserve_foreign_state() {
     for root_project in [true, false] {
         let env = setup();
         let project = if root_project {
@@ -1064,7 +1064,7 @@ fn ancestor_projects_allow_user_writes_and_preserve_foreign_state() {
 }
 
 #[test]
-fn exact_cwd_projects_andalo_mcp_markers_use_a_fresh_directory() {
+fn exact_cwd_projects_andalo_mcp_markers_should_use_a_fresh_directory() {
     for project_marker in [true, false] {
         let env = setup();
         let store = canonical(env.default_store());
@@ -1105,7 +1105,7 @@ fn exact_cwd_projects_andalo_mcp_markers_use_a_fresh_directory() {
 }
 
 #[test]
-fn no_neutral_working_directory_fails_before_any_call() {
+fn no_neutral_working_directory_should_fail_before_any_call() {
     // A filesystem marker above both the store and TMPDIR still prevents
     // any invocation, even though ancestor project entries are permitted.
     let env = setup();
@@ -1176,7 +1176,7 @@ fn gap_reasons(value: &Value, name: &str) -> Vec<String> {
 }
 
 #[test]
-fn a_rolled_back_oauth_entry_reports_the_missing_client_secret_only() {
+fn a_rolled_back_oauth_entry_should_report_the_missing_client_secret_only() {
     // Without the variable: the add reports the manual step; the rollback
     // does not (the new entry is not in place), but the restored entry went
     // without a secret.
@@ -1249,7 +1249,7 @@ fn a_rolled_back_oauth_entry_reports_the_missing_client_secret_only() {
 }
 
 #[test]
-fn an_empty_claude_config_dir_skips_the_legacy_file() {
+fn an_empty_claude_config_dir_should_skip_the_legacy_file() {
     let env = setup();
     let legacy = env.home().join(".claude/.config.json");
     fs::create_dir_all(legacy.parent().unwrap()).unwrap();
@@ -1282,7 +1282,7 @@ fn an_empty_claude_config_dir_skips_the_legacy_file() {
 }
 
 #[test]
-fn an_empty_claude_config_dir_never_runs_claude_from_the_store() {
+fn an_empty_claude_config_dir_should_never_run_claude_from_the_store() {
     // With an empty `CLAUDE_CONFIG_DIR`, Claude Code 2.1.310 treats its
     // working directory as its configuration home: it writes backups of the
     // whole file into `<cwd>/backups/` and prefers a `<cwd>/.config.json`.
@@ -1337,7 +1337,7 @@ fn an_empty_claude_config_dir_never_runs_claude_from_the_store() {
 }
 
 #[test]
-fn the_fake_claude_lookup_ignores_stale_builds() {
+fn the_fake_claude_lookup_should_ignore_stale_builds() {
     let built = common::fake_claude_binary();
     let name = built.file_name().unwrap().to_str().unwrap().to_owned();
     assert!(name.starts_with("fake_claude-"), "{name}");

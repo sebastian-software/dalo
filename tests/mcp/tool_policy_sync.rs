@@ -87,7 +87,7 @@ fn assert_converged(env: &TestEnv) {
 }
 
 #[test]
-fn add_writes_every_rule_and_owns_it_and_a_repeated_sync_is_a_no_op() {
+fn add_writes_every_rule_and_owns_it_and_a_repeated_sync_should_be_a_no_op() {
     let env = opted_in();
     let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
@@ -151,7 +151,7 @@ fn add_writes_every_rule_and_owns_it_and_a_repeated_sync_is_a_no_op() {
 }
 
 #[test]
-fn a_setup_without_a_policy_reads_and_writes_no_settings() {
+fn a_setup_without_a_policy_reads_and_should_write_no_settings() {
     let env = setup();
     env.write_local("plain", &stdio("plain", "/usr/local/bin/plain"));
     select(&env, "plain");
@@ -170,7 +170,7 @@ fn a_setup_without_a_policy_reads_and_writes_no_settings() {
 }
 
 #[test]
-fn foreign_bytes_stay_byte_identical() {
+fn foreign_bytes_should_stay_byte_identical() {
     let env = opted_in();
     let original = "{\n  \"CANARY_KEY\" :   \"CANARY_VALUE\",\n  \"permissions\": {\n    \"allow\": [ \"CANARY_ALLOW\" ],\n    \"defaultMode\": \"CANARY_MODE\"\n  },\n  \"tail\": [1,2,  3]\n}\n";
     fs::write(settings(&env), original).unwrap();
@@ -204,7 +204,7 @@ fn foreign_bytes_stay_byte_identical() {
 }
 
 #[test]
-fn update_moves_adds_and_removes_rules_with_an_inherited_notice() {
+fn update_should_move_adds_and_remove_rules_with_an_inherited_notice() {
     let env = opted_in();
     sync_json(&env, &[]);
     // `read` moves to deny, `write` leaves the policy, `list` is new; the
@@ -238,7 +238,7 @@ fn update_moves_adds_and_removes_rules_with_an_inherited_notice() {
 }
 
 #[test]
-fn dropping_the_policy_removes_owned_rules_and_inserted_arrays() {
+fn dropping_the_policy_should_remove_owned_rules_and_inserted_arrays() {
     let env = opted_in();
     sync_json(&env, &[]);
     env.write_local("gh", &stdio("gh", "/usr/local/bin/gh-mcp"));
@@ -262,7 +262,7 @@ fn dropping_the_policy_removes_owned_rules_and_inserted_arrays() {
 }
 
 #[test]
-fn vanished_entry_is_re_added_and_its_rules_kept() {
+fn vanished_entry_should_be_re_added_and_its_rules_kept() {
     let env = opted_in_synced();
     let mut config: Value =
         serde_json::from_str(&fs::read_to_string(env.claude_config()).unwrap()).unwrap();
@@ -287,7 +287,7 @@ fn opted_in_synced() -> TestEnv {
 }
 
 #[test]
-fn remove_takes_the_allow_first_and_the_deny_after_the_entry() {
+fn remove_should_take_the_allow_first_and_the_deny_after_the_entry() {
     let env = opted_in_synced();
     unselect(&env, "gh");
     let (code, value) = sync_json(&env, &[]);
@@ -307,7 +307,7 @@ fn remove_takes_the_allow_first_and_the_deny_after_the_entry() {
 }
 
 #[test]
-fn orphaned_rules_are_removed_without_a_cli_call() {
+fn orphaned_rules_should_be_removed_without_a_cli_call() {
     let env = opted_in_synced();
     unselect(&env, "gh");
     let mut config: Value =
@@ -332,7 +332,7 @@ fn orphaned_rules_are_removed_without_a_cli_call() {
 }
 
 #[test]
-fn a_lost_update_removes_the_allow_and_recovers_as_vanished() {
+fn a_lost_update_should_remove_the_allow_and_recover_as_vanished() {
     let env = opted_in_synced();
     env.write_local("gh", &definition("gh", TOOLS).replace("gh-mcp", "gh-mcp2"));
     env.claude_mode(&["fail add-json gh"]);
@@ -360,7 +360,7 @@ fn a_lost_update_removes_the_allow_and_recovers_as_vanished() {
 }
 
 #[test]
-fn collisions_wait_for_take_over() {
+fn collisions_should_wait_for_take_over() {
     let env = opted_in();
     // A manual entry with the same name and other content.
     fs::write(
@@ -389,7 +389,7 @@ fn collisions_wait_for_take_over() {
 }
 
 #[test]
-fn identical_collisions_wait_for_take_over() {
+fn identical_collisions_should_wait_for_take_over() {
     let env = opted_in();
     // What dalo-mcp would write, written by hand.
     fs::write(
@@ -441,7 +441,7 @@ fn assert_frozen(value: &Value, env: &TestEnv, outcome: &str) {
 }
 
 #[test]
-fn drift_freezes_the_rules_but_re_adds_a_lost_deny() {
+fn drift_should_freeze_the_rules_but_re_adds_a_lost_deny() {
     let env = opted_in_synced();
     let mut config: Value =
         serde_json::from_str(&fs::read_to_string(env.claude_config()).unwrap()).unwrap();
@@ -456,7 +456,7 @@ fn drift_freezes_the_rules_but_re_adds_a_lost_deny() {
 }
 
 #[test]
-fn held_freezes_the_rules_but_re_adds_a_lost_deny() {
+fn held_should_freeze_the_rules_but_re_adds_a_lost_deny() {
     let env = setup();
     let team = env.source_dir("team");
     fs::write(team.join("servers/gh.toml"), definition("gh", TOOLS)).unwrap();
@@ -493,7 +493,7 @@ fn held_freezes_the_rules_but_re_adds_a_lost_deny() {
 }
 
 #[test]
-fn blocked_owned_entries_drop_unwanted_allows_and_re_add_a_lost_deny() {
+fn blocked_owned_entries_drop_unwanted_should_allow_and_re_add_a_lost_deny() {
     let env = opted_in_synced();
     // The policy is dropped, and a Codex tool filter blocks the entry.
     env.write_local(
@@ -522,7 +522,7 @@ fn blocked_owned_entries_drop_unwanted_allows_and_re_add_a_lost_deny() {
 }
 
 #[test]
-fn doctor_promises_the_re_add_that_sync_delivers() {
+fn doctor_should_promise_the_re_add_that_sync_delivers() {
     let env = opted_in_synced();
     remove_by_hand(&env, "deny", DELETE);
     let checks = |env: &TestEnv| -> Vec<Value> {
@@ -558,7 +558,7 @@ fn doctor_promises_the_re_add_that_sync_delivers() {
 }
 
 #[test]
-fn a_removed_or_moved_deny_or_ask_is_re_added_with_an_unmanage_hint() {
+fn a_removed_or_moved_deny_or_should_ask_is_re_added_with_an_unmanage_hint() {
     let env = opted_in_synced();
     remove_by_hand(&env, "ask", WRITE);
     // The deny is moved to allow by hand: it counts as removed.
@@ -588,7 +588,7 @@ fn a_removed_or_moved_deny_or_ask_is_re_added_with_an_unmanage_hint() {
 }
 
 #[test]
-fn a_removed_allow_is_per_rule_drift_restored_only_by_take_over() {
+fn a_removed_should_allow_is_per_rule_drift_restored_only_by_take_over() {
     let env = opted_in_synced();
     remove_by_hand(&env, "allow", READ);
     let (code, value) = sync_json(&env, &[]);
@@ -617,7 +617,7 @@ fn a_removed_allow_is_per_rule_drift_restored_only_by_take_over() {
 }
 
 #[test]
-fn a_hand_made_duplicate_is_no_drift() {
+fn a_hand_made_duplicate_should_be_no_drift() {
     let env = opted_in_synced();
     let mut value = settings_json(&env);
     value["permissions"]["deny"] = json!([DELETE, DELETE]);
@@ -638,7 +638,7 @@ fn a_hand_made_duplicate_is_no_drift() {
 }
 
 #[test]
-fn an_identical_manual_rule_is_a_collision_adopted_by_take_over() {
+fn an_identical_manual_rule_should_be_a_collision_adopted_by_take_over() {
     let env = opted_in();
     write_settings(
         &env,
@@ -686,7 +686,7 @@ fn an_identical_manual_rule_is_a_collision_adopted_by_take_over() {
 }
 
 #[test]
-fn a_running_session_that_drops_rules_gets_its_deny_back_and_drift_for_its_allow() {
+fn a_running_session_that_should_drop_rules_gets_its_deny_back_and_drift_for_its_allow() {
     let env = opted_in_synced();
     // A running Claude Code session rewrites settings.json from its stale
     // copy: the owned allow and deny of `gh` are gone.
@@ -715,7 +715,7 @@ fn a_running_session_that_drops_rules_gets_its_deny_back_and_drift_for_its_allow
 }
 
 #[test]
-fn dry_run_plans_rule_changes_and_writes_nothing() {
+fn dry_should_run_plans_rule_changes_and_writes_nothing() {
     let env = opted_in();
     let before = state(&env);
     let (code, value) = sync_json(&env, &["--dry-run"]);
@@ -744,7 +744,7 @@ fn dry_run_plans_rule_changes_and_writes_nothing() {
 }
 
 #[test]
-fn a_refused_settings_file_blocks_only_opted_in_entries() {
+fn a_refused_settings_file_should_block_only_opted_in_entries() {
     let env = opted_in();
     env.write_local("plain", &stdio("plain", "/usr/local/bin/plain"));
     select(&env, "plain");
@@ -771,7 +771,7 @@ fn a_refused_settings_file_blocks_only_opted_in_entries() {
 }
 
 #[test]
-fn a_refused_file_keeps_the_entry_of_a_removed_opted_in_server() {
+fn a_refused_file_should_keep_the_entry_of_a_removed_opted_in_server() {
     let env = opted_in_synced();
     unselect(&env, "gh");
     fs::write(settings(&env), "[\"CANARY\"]").unwrap();
@@ -789,7 +789,7 @@ fn a_refused_file_keeps_the_entry_of_a_removed_opted_in_server() {
 }
 
 #[test]
-fn a_failed_cli_add_keeps_the_deny_and_skips_the_allow() {
+fn a_failed_cli_add_should_keep_the_deny_and_skip_the_allow() {
     let env = opted_in();
     env.claude_mode(&["fail add-json gh"]);
     let (code, value) = sync_json(&env, &[]);
@@ -810,7 +810,7 @@ fn a_failed_cli_add_keeps_the_deny_and_skips_the_allow() {
 }
 
 #[test]
-fn a_failed_cli_remove_keeps_the_entry_its_deny_and_retries() {
+fn a_failed_cli_remove_should_keep_the_entry_its_deny_and_retry() {
     let env = opted_in_synced();
     unselect(&env, "gh");
     env.claude_mode(&["fail remove gh"]);
@@ -836,7 +836,7 @@ fn a_failed_cli_remove_keeps_the_entry_its_deny_and_retries() {
 }
 
 #[test]
-fn a_refused_file_keeps_the_entry_after_source_remove() {
+fn a_refused_file_should_keep_the_entry_after_source_remove() {
     let env = setup();
     let team = env.source_dir("team");
     fs::write(team.join("servers/gh.toml"), definition("gh", TOOLS)).unwrap();
@@ -885,7 +885,7 @@ fn definition_hash(env: &TestEnv, name: &str) -> String {
 }
 
 #[test]
-fn hold_pending_approval_keeps_the_rules_as_last_approved() {
+fn hold_pending_approval_should_keep_the_rules_as_last_approved() {
     let env = TestEnv::new().with_git();
     let claude_bin = env.fake_claude_dir();
     let git_bin = env.git_bin();

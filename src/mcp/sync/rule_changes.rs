@@ -393,7 +393,7 @@ mod tests {
     }
 
     #[test]
-    fn the_phase_follows_the_array_and_the_change() {
+    fn the_phase_should_follow_the_array_and_the_change() {
         let phase = |array, change| {
             RuleChange::new(array, String::new(), change, RuleOutcome::Planned).phase
         };
@@ -410,7 +410,7 @@ mod tests {
     }
 
     #[test]
-    fn only_applied_or_planned_tightening_needs_a_restart() {
+    fn only_applied_or_planned_tightening_should_require_a_restart() {
         let changes = sample();
         assert!(changes.tightens());
         let mut quiet = sample();
@@ -427,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn the_json_shape_matches_the_contract() {
+    fn the_json_shape_should_match_the_contract() {
         let value = serde_json::to_value(sample()).unwrap();
         assert_eq!(
             value,
@@ -479,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn text_lines_skip_kept_rules_and_name_conflicts_and_counts() {
+    fn text_lines_should_skip_kept_rules_and_name_conflicts_and_counts() {
         assert_eq!(
             sample().text(),
             [
@@ -519,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn hints_name_the_server_and_the_command() {
+    fn hints_should_name_the_server_and_the_command() {
         assert!(re_add_hint("gh").contains("`dalo mcp unmanage gh --harness claude`"));
         assert!(drift_hint("gh").contains("`dalo mcp sync --harness claude --take-over gh`"));
         assert!(collision_hint("gh").contains("`dalo mcp sync --harness claude --take-over gh`"));

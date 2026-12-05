@@ -140,7 +140,7 @@ fn observe(env: &TestEnv) -> (Value, Value, String) {
 }
 
 #[test]
-fn a_missing_owned_deny_is_reported_also_through_a_symlink() {
+fn a_missing_owned_deny_should_be_reported_also_through_a_symlink() {
     for symlinked in [false, true] {
         let env = TestEnv::new();
         let settings = store(&env, None, RECORDS);
@@ -200,7 +200,7 @@ fn a_missing_owned_deny_is_reported_also_through_a_symlink() {
 }
 
 #[test]
-fn present_rules_are_ok_and_a_missing_file_misses_them() {
+fn present_rules_should_be_ok_and_a_missing_file_misses_them() {
     let env = TestEnv::new();
     let settings = store(&env, None, RECORDS);
     fs::write(&settings, ALL_PRESENT).unwrap();
@@ -239,7 +239,7 @@ fn present_rules_are_ok_and_a_missing_file_misses_them() {
 }
 
 #[test]
-fn a_refused_settings_file_cannot_be_verified_and_is_never_missing() {
+fn a_refused_settings_file_should_not_be_verified_and_be_never_missing() {
     let cases: &[(&str, Option<&str>)] = &[
         (
             "invalid_json",
@@ -292,7 +292,7 @@ fn a_refused_settings_file_cannot_be_verified_and_is_never_missing() {
 }
 
 #[test]
-fn rules_recorded_for_another_settings_file_cannot_be_verified() {
+fn rules_recorded_for_another_settings_file_should_not_be_verified() {
     let env = TestEnv::new();
     let elsewhere = env.root().join("elsewhere").join("settings.json");
     let settings = store(&env, Some(&elsewhere), RECORDS);
@@ -310,7 +310,7 @@ fn rules_recorded_for_another_settings_file_cannot_be_verified() {
 }
 
 #[test]
-fn without_owned_deny_or_ask_records_nothing_is_reported() {
+fn without_owned_deny_or_should_ask_records_nothing_is_reported() {
     // No rule record at all, and only an owned `allow` and a pending `deny`.
     let without = &[];
     let ignored = &[

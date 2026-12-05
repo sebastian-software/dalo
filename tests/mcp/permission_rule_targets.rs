@@ -22,7 +22,7 @@ fn refused(env: &TestEnv, args: &[&str], expected: &str) {
 }
 
 #[test]
-fn a_target_holding_only_rule_records_is_not_empty() {
+fn a_target_holding_only_rule_records_should_be_not_empty() {
     let env = TestEnv::new();
     env.init();
     let root = env.root().join("work-root");
@@ -70,7 +70,7 @@ fn a_target_holding_only_rule_records_is_not_empty() {
 }
 
 #[test]
-fn rule_records_in_a_default_target_block_the_purge_of_a_v2_store() {
+fn rule_records_in_a_default_target_should_block_the_purge_of_a_v2_store() {
     let env = TestEnv::new();
     env.init();
     // A fresh Dalo MCP store already uses target-aware v2 persistence.
@@ -117,7 +117,7 @@ fn rule_records_in_a_default_target_block_the_purge_of_a_v2_store() {
 }
 
 #[test]
-fn the_purge_guard_runs_under_the_store_lock() {
+fn the_purge_guard_should_run_under_the_store_lock() {
     let env = TestEnv::new();
     env.init();
     let state = env.default_store().join("state.toml");

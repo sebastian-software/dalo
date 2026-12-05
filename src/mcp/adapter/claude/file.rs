@@ -567,7 +567,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn parse_keeps_only_servers_and_local_names() {
+    fn parse_should_keep_only_servers_and_local_names() {
         let parsed = parse(
             br#"{"oauthAccount":{"emailAddress":"CANARY"},"mcpServers":{"a":{"command":"x","env":{"T":"CANARY"}},"b":1},
                 "projects":{"/p":{"history":["CANARY"],"mcpServers":{"a":{"env":{"T":"CANARY"}},"c":{}}},
@@ -606,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_keeps_trust_and_legacy_approvals_as_names_and_flags() {
+    fn parse_should_keep_trust_and_legacy_approvals_as_names_and_flags() {
         let parsed = parse(
             br#"{"projects":{"/p":{"hasTrustDialogAccepted":true,"enabledMcpjsonServers":["a",1,-1,1.5,true,null,[["CANARY"]],{"CANARY":[2]},"b"],
                 "disabledMcpjsonServers":"CANARY","enableAllProjectMcpServers":"yes","history":["CANARY"]},
@@ -638,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn canonical_form_absorbs_claude_normalization() {
+    fn canonical_form_should_absorb_claude_normalization() {
         let rendered = json!({"command": "/bin/x", "env": {"A": "${A:-}"}, "timeout": 30000.0});
         let written = json!({"type": "stdio", "timeout": 30000, "args": [], "command": "/bin/x", "env": {"A": "${A:-}"}});
         assert_eq!(entry_hash(&rendered), entry_hash(&written));
@@ -668,7 +668,7 @@ mod tests {
     }
 
     #[test]
-    fn reading_retries_and_reports_positions_only() {
+    fn reading_should_retry_and_report_positions_only() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join(".claude.json");
         assert_eq!(
@@ -700,7 +700,7 @@ mod tests {
     }
 
     #[test]
-    fn the_read_only_file_cannot_write() {
+    fn the_read_only_file_should_not_write() {
         use std::io::Write;
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join(".claude.json");

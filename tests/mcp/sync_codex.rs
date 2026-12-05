@@ -75,7 +75,7 @@ fn with_separator(original: &str) -> String {
 }
 
 #[test]
-fn every_fixture_keeps_all_bytes_outside_the_managed_subtree() {
+fn every_fixture_should_keep_all_bytes_outside_the_managed_subtree() {
     for name in [
         "comments.toml",
         "crlf.toml",
@@ -122,7 +122,7 @@ fn every_fixture_keeps_all_bytes_outside_the_managed_subtree() {
 }
 
 #[test]
-fn an_update_in_the_middle_keeps_comments_and_neighbours() {
+fn an_update_in_the_middle_should_keep_comments_and_neighbours() {
     let env = setup();
     let original = fixture("comments.toml");
     write_config(&env, &original);
@@ -174,7 +174,7 @@ fn an_update_in_the_middle_keeps_comments_and_neighbours() {
 }
 
 #[test]
-fn drift_is_reported_and_never_modified_until_taken_over() {
+fn drift_should_be_reported_and_never_modified_until_taken_over() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
@@ -208,7 +208,7 @@ fn drift_is_reported_and_never_modified_until_taken_over() {
 }
 
 #[test]
-fn an_identical_collision_is_taken_over_without_a_write() {
+fn an_identical_collision_should_be_taken_over_without_a_write() {
     let env = setup();
     let text = "[mcp_servers.github]\ncommand = \"npx\"\n\n[mcp_servers.github.env]\nLOG_LEVEL = \"info\"\n";
     // The same content in another style is identical too.
@@ -234,7 +234,7 @@ fn an_identical_collision_is_taken_over_without_a_write() {
 }
 
 #[test]
-fn update_changes_the_sent_hash_and_a_definition_only_change_refreshes() {
+fn sync_codex_should_cover_update_changes_the_sent_hash_and_a_definition_only_change_refreshes() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
@@ -266,7 +266,7 @@ fn update_changes_the_sent_hash_and_a_definition_only_change_refreshes() {
 }
 
 #[test]
-fn vanished_entries_are_re_added_with_a_notice() {
+fn vanished_entries_should_be_re_added_with_a_notice() {
     let env = setup();
     write_config(&env, "model = \"o3\"\n");
     env.write_local("github", GITHUB);
@@ -291,7 +291,7 @@ fn vanished_entries_are_re_added_with_a_notice() {
 }
 
 #[test]
-fn held_servers_keep_their_entries_and_resolve_agrees() {
+fn held_servers_should_keep_their_entries_and_resolve_agrees() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
@@ -341,7 +341,7 @@ fn held_servers_keep_their_entries_and_resolve_agrees() {
 }
 
 #[test]
-fn orphaned_records_are_dropped() {
+fn orphaned_records_should_be_dropped() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
@@ -358,7 +358,7 @@ fn orphaned_records_are_dropped() {
 }
 
 #[test]
-fn a_changed_codex_home_is_a_location_change_until_relocate() {
+fn a_changed_codex_home_should_be_a_location_change_until_relocate() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
@@ -406,7 +406,7 @@ fn a_changed_codex_home_is_a_location_change_until_relocate() {
 }
 
 #[test]
-fn unsupported_styles_and_roots_are_left_untouched() {
+fn unsupported_styles_and_roots_should_be_left_untouched() {
     for root in ["inline-root.toml", "dotted-root.toml"] {
         let env = setup();
         let original = fixture(root);
@@ -436,7 +436,7 @@ fn unsupported_styles_and_roots_are_left_untouched() {
 }
 
 #[test]
-fn invalid_configs_abort_with_exit_3_and_never_echo_the_line() {
+fn invalid_configs_should_abort_with_exit_3_and_never_echo_the_line() {
     let env = setup();
     let original = fixture("invalid.toml");
     write_config(&env, &original);
@@ -483,7 +483,7 @@ fn invalid_configs_abort_with_exit_3_and_never_echo_the_line() {
 }
 
 #[test]
-fn rendering_covers_every_auth_form_and_never_writes_secret_values() {
+fn rendering_should_cover_every_auth_form_and_never_write_secret_values() {
     let env = setup();
     write_config(&env, "");
     let definitions = [
@@ -609,7 +609,7 @@ fn assert_codex_accepts_oauth(text: &str) {
 }
 
 #[test]
-fn an_update_removes_preserved_keys_that_no_longer_fit() {
+fn an_update_should_remove_preserved_keys_that_no_longer_fit() {
     const SECRET: &str = "CANARY_STALE_CLIENT_SECRET";
     const OAUTH: &str = "name = \"x\"\n[transport]\ntype = \"http\"\nurl = \"https://x.example/mcp\"\n\
                          [auth]\ntype = \"oauth\"\nclient_id = \"cid\"\n";
@@ -739,7 +739,7 @@ fn gaps_of(value: &Value, name: &str) -> Vec<Value> {
 }
 
 #[test]
-fn codex_absent_creates_nothing() {
+fn codex_absent_should_create_nothing() {
     for env in [
         TestEnv::new().without_codex(),
         TestEnv::new().without_codex().without_codex_home(),
@@ -767,7 +767,7 @@ fn mode(path: &Path) -> u32 {
 }
 
 #[test]
-fn a_present_binary_without_a_file_creates_it_with_safe_modes() {
+fn a_present_binary_without_a_file_should_create_it_with_safe_modes() {
     let env = TestEnv::new();
     let bin = env.fake_codex_dir();
     let env = env.with_path(&[bin]);
@@ -789,7 +789,7 @@ fn a_present_binary_without_a_file_creates_it_with_safe_modes() {
 }
 
 #[test]
-fn symlinks_and_modes_are_preserved() {
+fn symlinks_and_modes_should_be_preserved() {
     use std::os::unix::fs::PermissionsExt;
     let env = setup();
     let dotfiles = env.root().join("dotfiles");
@@ -828,7 +828,7 @@ fn symlinks_and_modes_are_preserved() {
 }
 
 #[test]
-fn dry_runs_leave_every_file_byte_identical() {
+fn dry_runs_should_leave_every_file_byte_identical() {
     let env = setup();
     write_config(&env, &fixture("comments.toml"));
     env.write_local("github", GITHUB);
@@ -859,7 +859,7 @@ fn dry_runs_leave_every_file_byte_identical() {
 }
 
 #[test]
-fn unmanage_drops_records_and_harnesses() {
+fn unmanage_should_drop_records_and_harnesses() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
@@ -921,7 +921,7 @@ fn unmanage_drops_records_and_harnesses() {
 }
 
 #[test]
-fn sync_never_calls_codex_and_never_prints_its_output() {
+fn sync_should_never_calls_codex_and_never_print_its_output() {
     let env = TestEnv::new();
     let bin = env.fake_codex_dir();
     let env = env.with_path(&[bin]);
@@ -937,7 +937,7 @@ fn sync_never_calls_codex_and_never_prints_its_output() {
 }
 
 #[test]
-fn the_fake_codex_refuses_to_run_outside_a_test_root() {
+fn the_fake_codex_should_refuse_to_run_outside_a_test_root() {
     let env = TestEnv::new();
     let fake = env.fake_codex_dir().join("codex");
     let unmarked = tempfile::tempdir().unwrap();
@@ -1002,7 +1002,7 @@ fn the_fake_codex_refuses_to_run_outside_a_test_root() {
 }
 
 #[test]
-fn update_and_remove_in_the_middle_keep_every_other_byte_on_every_fixture() {
+fn update_and_remove_in_the_middle_should_keep_every_other_byte_on_every_fixture() {
     for name in [
         "crlf.toml",
         "no-trailing-newline.toml",
@@ -1064,7 +1064,7 @@ fn update_and_remove_in_the_middle_keep_every_other_byte_on_every_fixture() {
 }
 
 #[test]
-fn dry_runs_create_no_lock_file_and_an_unknown_harness_exits_2() {
+fn codex_sync_should_skip_lock_on_dry_runs_and_reject_unknown_harnesses() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
@@ -1094,7 +1094,7 @@ fn dry_runs_create_no_lock_file_and_an_unknown_harness_exits_2() {
 }
 
 #[test]
-fn trailing_comments_after_the_last_managed_table_survive_update_and_remove() {
+fn trailing_comments_after_the_last_managed_table_should_survive_update_and_remove() {
     for name in ["trailing-comments.toml", "trailing-comments-crlf.toml"] {
         let env = setup();
         let original = fixture(name);
@@ -1142,7 +1142,7 @@ fn trailing_comments_after_the_last_managed_table_survive_update_and_remove() {
 }
 
 #[test]
-fn drift_of_an_unselected_entry_points_to_take_over_and_unmanage() {
+fn drift_of_an_unselected_entry_should_point_to_take_over_and_unmanage() {
     let env = setup();
     write_config(&env, "");
     env.write_local("github", GITHUB);
@@ -1176,7 +1176,7 @@ fn drift_of_an_unselected_entry_points_to_take_over_and_unmanage() {
 /// path Codex itself writes), all captured in a temporary `HOME` and
 /// `CODEX_HOME`. The re-save is no drift; an "always allow" is.
 #[test]
-fn real_codex_rewrites_of_approval_policies() {
+fn real_codex_should_rewrite_of_approval_policies() {
     let dir = Path::new(FIXTURES).join("codex-rewrite/approval-policies");
     let names = ["pol-default", "pol-http", "pol-oauth", "pol-stdio"];
     let env = setup();
@@ -1233,7 +1233,7 @@ fn real_codex_rewrites_of_approval_policies() {
 /// in a temporary `CODEX_HOME`; Codex 0.166.0 produced the same bytes). Codex reorders keys, rewrites `30` as
 /// `30.0` and drops default values; none of that may count as drift.
 #[test]
-fn a_real_codex_rewrite_plans_unchanged() {
+fn sync_codex_should_cover_a_real_codex_rewrite_plans_unchanged() {
     let dir = Path::new(FIXTURES).join("codex-rewrite");
     let names = ["demo-header", "demo-oauth", "demo-stdio"];
     let env = setup();
@@ -1312,7 +1312,7 @@ fn policy_setup() -> (TestEnv, std::path::PathBuf) {
 }
 
 #[test]
-fn sync_reports_approval_policy_changes_for_add_update_and_remove() {
+fn sync_should_report_approval_policy_changes_for_add_update_and_remove() {
     let (env, dir) = policy_setup();
     let (code, value, _) = sync_json(&env, &["--dry-run"]);
     assert_eq!(code, 0, "{value:#}");
@@ -1426,7 +1426,7 @@ fn sync_reports_approval_policy_changes_for_add_update_and_remove() {
 /// carries only parts the view does not show (an unsafe tool name, a mode
 /// outside the enum): `unmanage` keeps them, and Codex reads them.
 #[test]
-fn the_unselected_drift_notice_names_a_policy_of_hidden_parts_only() {
+fn the_unselected_drift_notice_should_name_a_policy_of_hidden_parts_only() {
     for (part, hidden) in [
         (
             "\n[mcp_servers.plain.tools.\"bad name\"]\napproval_mode = \"approve\"\n",
@@ -1485,7 +1485,7 @@ fn the_unselected_drift_notice_names_a_policy_of_hidden_parts_only() {
 }
 
 #[test]
-fn policy_drift_is_reported_with_its_notices_and_never_overwritten() {
+fn policy_drift_should_be_reported_with_its_notices_and_never_overwritten() {
     let (env, dir) = policy_setup();
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
@@ -1592,7 +1592,7 @@ fn policy_drift_is_reported_with_its_notices_and_never_overwritten() {
 }
 
 #[test]
-fn sync_rejections() {
+fn codex_sync_should_report_rejected_updates() {
     let env = TestEnv::new().without_codex();
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 1);

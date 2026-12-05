@@ -390,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn native_views_show_valid_parts_and_name_the_rest() {
+    fn native_views_should_show_valid_parts_and_name_the_rest() {
         let view = native_policy_view(&object(json!({
             "command": "CANARY",
             "default_tools_approval_mode": "prompt",
@@ -455,7 +455,7 @@ mod tests {
     }
 
     #[test]
-    fn diffs_name_additions_changes_removals_and_inheritance() {
+    fn policy_should_cover_diffs_name_additions_changes_removals_and_inheritance() {
         let before = ApprovalPolicy {
             default_mode: Some(ApprovalMode::Prompt),
             tools: [
@@ -499,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn disabled_tools_are_policy_under_a_neutral_policy_only() {
+    fn disabled_tools_should_be_policy_under_a_neutral_policy_only() {
         let entry = object(json!({
             "command": "x",
             "disabled_tools": ["zap", "a.drop", "ghp_CANARYabcdefghijklmnopqrstuvwxyz0123", 1, "zap"],
@@ -539,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn definition_views_show_the_codex_rendering_of_a_neutral_policy() {
+    fn definition_views_should_show_the_codex_rendering_of_a_neutral_policy() {
         let base = "name = \"gh\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\n";
         let neutral = crate::mcp::definition::parse_definition(
             &format!(
@@ -581,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn deny_diffs_name_added_and_removed_tools() {
+    fn policy_should_cover_deny_diffs_name_added_and_removed_tools() {
         let before = vec!["a".to_owned(), "keep".to_owned()];
         let after = vec!["b".to_owned(), "keep".to_owned()];
         let texts: Vec<String> = deny_diff(&before, &after)

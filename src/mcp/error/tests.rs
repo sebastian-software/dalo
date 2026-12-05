@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn every_variant_matches_the_error_contract() {
+fn every_variant_should_match_the_error_contract() {
     let contract: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/mcp/fixtures/json-contract.json"
@@ -24,7 +24,7 @@ fn every_variant_matches_the_error_contract() {
 }
 
 #[test]
-fn exit_codes_are_in_the_documented_range() {
+fn exit_codes_should_be_in_the_documented_range() {
     for sample in samples() {
         assert!(matches!(
             sample.exit_code(),
@@ -34,7 +34,7 @@ fn exit_codes_are_in_the_documented_range() {
 }
 
 #[test]
-fn io_errors_keep_only_the_kind() {
+fn io_errors_should_keep_only_the_kind() {
     let error = Error::io(
         "read",
         "/store/config.toml",
@@ -46,7 +46,7 @@ fn io_errors_keep_only_the_kind() {
 }
 
 #[test]
-fn harness_hints_name_positions_only() {
+fn error_should_cover_harness_hints_name_positions_only() {
     let invalid = Error::HarnessConfigInvalid {
         path: PathBuf::from("/c/config.toml"),
         reason: "not valid TOML",
@@ -107,7 +107,7 @@ fn harness_hints_name_positions_only() {
 }
 
 #[test]
-fn suggestions_extend_the_hint_on_one_line() {
+fn error_should_cover_suggestions_extend_the_hint_on_one_line() {
     let with = |suggestions: &[&str]| -> Vec<Error> {
         let suggestions: Vec<String> = suggestions.iter().map(|s| (*s).to_owned()).collect();
         vec![
@@ -154,7 +154,7 @@ fn suggestions_extend_the_hint_on_one_line() {
 }
 
 #[test]
-fn corrupt_config_hint_names_position_and_rule() {
+fn corrupt_config_hint_should_name_position_and_rule() {
     let error = Error::ConfigCorrupt {
         path: PathBuf::from("/s/config.toml"),
         line: 3,
@@ -169,7 +169,7 @@ fn corrupt_config_hint_names_position_and_rule() {
 }
 
 #[test]
-fn inherited_source_hints_name_the_source_and_the_release_command() {
+fn inherited_source_hints_should_name_the_source_and_the_release_command() {
     let moved = Error::SourceHeld {
         id: "dalo-team".into(),
         record: None,

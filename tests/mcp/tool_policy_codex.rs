@@ -82,7 +82,7 @@ fn synced() -> TestEnv {
 }
 
 #[test]
-fn an_add_reports_the_denies_as_a_deny_change() {
+fn an_add_should_report_the_denies_as_a_deny_change() {
     let env = setup(TOOLS);
     let (code, value) = sync(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
@@ -108,7 +108,7 @@ fn an_add_reports_the_denies_as_a_deny_change() {
 }
 
 #[test]
-fn a_hand_removed_deny_is_re_rendered_as_an_update() {
+fn a_hand_removed_deny_should_be_re_rendered_as_an_update() {
     let env = synced();
     let written = config(&env);
     edit(&env, DENIES, "disabled_tools = [\"delete\"]");
@@ -164,7 +164,7 @@ fn a_hand_removed_deny_is_re_rendered_as_an_update() {
 
 /// Each hand edit stays entry drift: nothing is written until a take-over.
 #[test]
-fn every_other_difference_stays_drift() {
+fn every_other_difference_should_stay_drift() {
     for (from, to, policy_only) in [
         // An added element.
         (
@@ -211,7 +211,7 @@ fn every_other_difference_stays_drift() {
 }
 
 #[test]
-fn removed_denies_report_the_change_and_the_inherited_behavior() {
+fn removed_should_deny_report_the_change_and_the_inherited_behavior() {
     let env = synced();
     // `wipe` leaves the policy, `delete` becomes `ask`.
     env.write_local("gh", &definition("read = \"allow\"\ndelete = \"ask\"\n"));

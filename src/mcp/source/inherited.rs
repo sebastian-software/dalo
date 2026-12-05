@@ -713,7 +713,7 @@ mod tests {
     use crate::mcp::source::{SpecOrigin, source_specs};
 
     #[test]
-    fn registration_serializes_as_the_record_identity() {
+    fn registration_should_serialize_as_the_record_identity() {
         let registration = Registration {
             parent: PathBuf::from("/dalo"),
             registration: "team".to_owned(),
@@ -746,7 +746,7 @@ mod tests {
     }
 
     #[test]
-    fn the_id_binds_every_part_of_the_identity() {
+    fn the_id_should_bind_every_part_of_the_identity() {
         let parent = Path::new("/dalo");
         let url = Some("/srv/team repo");
         let id = stable_id(parent, "team", url, "team").unwrap();
@@ -791,7 +791,7 @@ mod tests {
     }
 
     #[test]
-    fn publish_for_sync_refuses_a_commit_outside_the_anchor_history() {
+    fn publish_for_sync_should_refuse_a_commit_outside_the_anchor_history() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("home");
         let checkout = temp.path().join("checkout");
@@ -861,7 +861,7 @@ mod tests {
     }
 
     #[test]
-    fn definition_stems_strip_exactly_one_suffix() {
+    fn definition_stems_should_strip_exactly_one_suffix() {
         assert_eq!(definition_stem("github.toml"), Some("github"));
         assert_eq!(definition_stem("github.toml.toml"), Some("github.toml"));
         assert!(!is_valid_name("github.toml"));

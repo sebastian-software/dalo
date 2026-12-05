@@ -216,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_hold_the_exclusive_core_lock_of_the_dalo_store() {
+    fn assistant_should_write_hold_the_exclusive_core_lock_of_the_dalo_store() {
         let temp = tempfile::tempdir().unwrap();
         let paths = dalo_store(temp.path());
         let mcp = paths.root.join("mcp");
@@ -235,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn a_busy_core_lock_fails_with_store_locked() {
+    fn a_busy_core_lock_should_fail_with_store_locked() {
         let temp = tempfile::tempdir().unwrap();
         let paths = dalo_store(temp.path());
         let mcp = paths.root.join("mcp");
@@ -252,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_and_their_dry_runs_refuse_an_mcp_store_with_another_name() {
+    fn writes_and_their_dry_runs_should_refuse_an_mcp_store_with_another_name() {
         let temp = tempfile::tempdir().unwrap();
         let paths = dalo_store(temp.path());
         let custom = paths.root.join("custom");

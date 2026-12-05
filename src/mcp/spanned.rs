@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn line_column_counts_from_one() {
+    fn line_column_should_count_from_one() {
         let text = "a = 1\nbé = 2\n";
         assert_eq!(line_column(text, 0), (1, 1));
         assert_eq!(line_column(text, 6), (2, 1));
@@ -300,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn zero_offsets_are_normalized_but_negative_zero_stays_distinct() {
+    fn zero_offsets_should_be_normalized_but_negative_zero_stays_distinct() {
         let datetime = |raw: &str| {
             let entries = parse_document(&format!("d = {raw}\n")).unwrap();
             match &entries[0].value.kind {
@@ -327,13 +327,13 @@ mod tests {
     }
 
     #[test]
-    fn syntax_error_reports_only_an_offset() {
+    fn syntax_error_should_report_only_an_offset() {
         let error = parse_document("a = \"ghp_secret\nb = 2").unwrap_err();
         assert!(error.is_some());
     }
 
     #[test]
-    fn converts_every_kind() {
+    fn spanned_should_cover_converts_every_kind() {
         let entries = parse_document(
             "s = \"x\"\ni = 1\nf = 1.5\nb = true\nd = 1979-05-27T07:32:00Z\n\
              a = [1, 2]\nt = { k = 1 }\n[[aot]]\nk = 1\n[table]\nk = 2\n",

@@ -34,7 +34,7 @@ fn exhaustively_match(command: Command) {
 }
 
 #[test]
-fn existing_public_cli_structs_and_exhaustive_enum_remain_compatible() {
+fn core_cli_should_preserve_public_structs_and_the_exhaustive_enum() {
     let options = GlobalOptions {
         store: "/store".into(),
         json: false,

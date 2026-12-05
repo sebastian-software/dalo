@@ -704,7 +704,7 @@ mod tests {
     use std::ffi::OsString;
 
     #[test]
-    fn set_but_empty_variables_are_missing() {
+    fn set_but_empty_variables_should_be_missing() {
         let definition = parse_definition(
             "name = \"a\"\n[transport]\ntype = \"stdio\"\ncommand = \"x\"\n\
              [env]\nA = { forward = true }\nB = { forward = true }\nC = { forward = true }\n",

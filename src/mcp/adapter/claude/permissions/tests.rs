@@ -99,7 +99,7 @@ fn mode(path: &Path) -> u32 {
 }
 
 #[test]
-fn a_missing_permissions_object_is_inserted_after_the_last_member() {
+fn a_missing_permissions_object_should_be_inserted_after_the_last_member() {
     let fixture = Fixture::new();
     let before = "{\n  \"model\": \"x\",\n  \"env\": {\"T\": \"CANARY\"}\n}\n";
     let edits = edits(|edits| {
@@ -125,7 +125,7 @@ fn a_missing_permissions_object_is_inserted_after_the_last_member() {
 }
 
 #[test]
-fn the_outcome_reports_the_inserted_arrays() {
+fn the_outcome_should_report_the_inserted_arrays() {
     let fixture = Fixture::new();
     fixture.write("{\"permissions\": {\"ask\": []}}");
     let outcome = fixture
@@ -161,7 +161,7 @@ fn the_outcome_reports_the_inserted_arrays() {
 }
 
 #[test]
-fn an_empty_object_grows_to_one_member() {
+fn an_empty_object_should_grow_to_one_member() {
     let fixture = Fixture::new();
     assert_eq!(
         fixture.splice("{}\n", &add(A, "a")),
@@ -175,7 +175,7 @@ fn an_empty_object_grows_to_one_member() {
 }
 
 #[test]
-fn an_empty_permissions_object_grows_one_indent_deeper() {
+fn an_empty_permissions_object_should_grow_one_indent_deeper() {
     let fixture = Fixture::new();
     assert_eq!(
         fixture.splice("{\n\t\"permissions\": {}\n}", &add(Q, "q")),
@@ -184,7 +184,7 @@ fn an_empty_permissions_object_grows_one_indent_deeper() {
 }
 
 #[test]
-fn missing_arrays_are_appended_in_fixed_order() {
+fn missing_arrays_should_be_appended_in_fixed_order() {
     let fixture = Fixture::new();
     let before = "{\n  \"permissions\": {\n    \"defaultMode\": \"default\"\n  }\n}";
     let after = fixture.splice(
@@ -201,7 +201,7 @@ fn missing_arrays_are_appended_in_fixed_order() {
 }
 
 #[test]
-fn a_single_line_array_grows_inline_and_an_empty_one_grows_multi_line() {
+fn a_single_line_array_should_grow_inline_and_an_empty_one_grows_multi_line() {
     let fixture = Fixture::new();
     assert_eq!(
         fixture.splice(
@@ -217,7 +217,7 @@ fn a_single_line_array_grows_inline_and_an_empty_one_grows_multi_line() {
 }
 
 #[test]
-fn a_multi_line_array_gets_one_element_per_line() {
+fn a_multi_line_array_should_get_one_element_per_line() {
     let fixture = Fixture::new();
     let before = "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(ls)\"\n    ]\n  },\n  \
                   \"theme\": \"dark\"\n}\n";
@@ -235,7 +235,7 @@ fn a_multi_line_array_gets_one_element_per_line() {
 }
 
 #[test]
-fn a_removal_takes_the_element_and_its_separator() {
+fn a_removal_should_take_the_element_and_its_separator() {
     let fixture = Fixture::new();
     let multi = "{\"permissions\": {\"deny\": [\n  \"a\",\n  \"b\",\n  \"c\"\n]}}";
     for (rule, expected) in [
@@ -264,7 +264,7 @@ fn a_removal_takes_the_element_and_its_separator() {
 }
 
 #[test]
-fn a_hand_made_duplicate_survives_a_removal() {
+fn a_hand_made_duplicate_should_survive_a_removal() {
     let fixture = Fixture::new();
     let after = fixture.splice(
         "{\"permissions\": {\"ask\": [\"x\", \"f\", \"x\"]}}",
@@ -277,7 +277,7 @@ fn a_hand_made_duplicate_survives_a_removal() {
 }
 
 #[test]
-fn foreign_elements_keep_their_text_and_order() {
+fn foreign_elements_should_keep_their_text_and_order() {
     let fixture = Fixture::new();
     let before = "{\"permissions\": {\"allow\": [\n    \"\\u0042ash(ls)\" ,  42,\n    \
                   {\"k\": [1,2]},\n    \"mine\",\n    null\n  ]}}";
@@ -295,7 +295,7 @@ fn foreign_elements_keep_their_text_and_order() {
 }
 
 #[test]
-fn elements_compare_by_their_decoded_value() {
+fn elements_should_compare_by_their_decoded_value() {
     let fixture = Fixture::new();
     let before = "{\"permissions\": {\"deny\": [\"mcp__s\\u005f_t\", \"other\"]}}";
     fixture.write(before);
@@ -309,7 +309,7 @@ fn elements_compare_by_their_decoded_value() {
 }
 
 #[test]
-fn an_escaped_permissions_key_is_the_permissions_key() {
+fn an_escaped_permissions_key_should_be_the_permissions_key() {
     let fixture = Fixture::new();
     assert_eq!(
         fixture.splice("{\"\\u0070ermissions\": {\"allow\": []}}", &add(A, "a")),
@@ -318,7 +318,7 @@ fn an_escaped_permissions_key_is_the_permissions_key() {
 }
 
 #[test]
-fn duplicate_keys_on_the_permissions_path_are_refused() {
+fn duplicate_keys_on_the_permissions_path_should_be_refused() {
     let fixture = Fixture::new();
     for text in [
         "{\"permissions\": {}, \"permissions\": {}}",
@@ -346,7 +346,7 @@ fn duplicate_keys_on_the_permissions_path_are_refused() {
 }
 
 #[test]
-fn every_refused_shape_leaves_the_file_unchanged() {
+fn every_refused_shape_should_leave_the_file_unchanged() {
     let fixture = Fixture::new();
     let cases: &[(&[u8], &str)] = &[
         (b"", "invalid_json"),
@@ -400,7 +400,7 @@ fn every_refused_shape_leaves_the_file_unchanged() {
 }
 
 #[test]
-fn a_refusal_names_no_foreign_data() {
+fn a_refusal_should_name_no_foreign_data() {
     let fixture = Fixture::new();
     fixture.write("{\"env\": {\"TOKEN\": \"CANARY\"}, \"permissions\": [\"CANARY\"]}");
     let error = fixture.apply(&add(A, "a")).unwrap_err();
@@ -422,7 +422,7 @@ fn a_refusal_names_no_foreign_data() {
 }
 
 #[test]
-fn a_file_over_the_cap_is_refused() {
+fn a_file_over_the_cap_should_be_refused() {
     let fixture = Fixture::new();
     let filler = "x".repeat(usize::try_from(MAX_REPOSITORY_FILE_BYTES).unwrap());
     let text = format!("{{\"a\": \"{filler}\"}}");
@@ -433,14 +433,14 @@ fn a_file_over_the_cap_is_refused() {
 }
 
 #[test]
-fn a_directory_in_place_of_the_file_is_refused() {
+fn a_directory_in_place_of_the_file_should_be_refused() {
     let fixture = Fixture::new();
     fs::create_dir(fixture.settings()).unwrap();
     assert_eq!(refusal(fixture.apply(&add(A, "a"))), "not_a_regular_file");
 }
 
 #[test]
-fn an_unknown_location_is_refused() {
+fn an_unknown_location_should_be_refused() {
     let mut empty = Fixture::new().env;
     empty.claude_config_dir = Some(OsString::new());
     assert_eq!(
@@ -456,7 +456,7 @@ fn an_unknown_location_is_refused() {
 }
 
 #[test]
-fn a_missing_file_is_created_with_only_the_owned_arrays() {
+fn a_missing_file_should_be_created_with_only_the_owned_arrays() {
     let fixture = Fixture::new();
     let edits = edits(|edits| {
         edits.add(D, "mcp__s__d").remove(A, "mcp__s__gone");
@@ -472,7 +472,7 @@ fn a_missing_file_is_created_with_only_the_owned_arrays() {
 }
 
 #[test]
-fn the_default_location_and_a_missing_config_root_are_created_once() {
+fn the_default_location_and_a_missing_config_root_should_be_created_once() {
     let fixture = Fixture::new();
     let mut env = fixture.env.clone();
     env.claude_config_dir = None;
@@ -493,7 +493,7 @@ fn the_default_location_and_a_missing_config_root_are_created_once() {
 }
 
 #[test]
-fn a_noop_edit_set_writes_nothing() {
+fn a_noop_edit_set_should_write_nothing() {
     let fixture = Fixture::new();
     let outcome = fixture.apply(&remove(D, "d")).unwrap();
     assert!(!outcome.written);
@@ -527,7 +527,7 @@ fn a_noop_edit_set_writes_nothing() {
 }
 
 #[test]
-fn the_file_mode_is_kept() {
+fn the_file_mode_should_be_kept() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new();
     fixture.write("{}");
@@ -537,7 +537,7 @@ fn the_file_mode_is_kept() {
 }
 
 #[test]
-fn crlf_line_endings_are_kept() {
+fn crlf_line_endings_should_be_kept() {
     let fixture = Fixture::new();
     assert_eq!(
         fixture.splice("{\r\n    \"a\": 1\r\n}\r\n", &add(A, "x")),
@@ -547,7 +547,7 @@ fn crlf_line_endings_are_kept() {
 }
 
 #[test]
-fn bytes_outside_the_changed_regions_are_identical() {
+fn bytes_outside_the_changed_regions_should_be_identical() {
     let fixture = Fixture::new();
     let head = "\n{\n  \"env\" :{ \"T\":\"CANARY\" } ,\n  \"permissions\":{\n    \"defaultMode\": \
                 \"acceptEdits\" ,\n    \"allow\":[\"Read\"],\n    \"deny\" : [\n      ";
@@ -566,7 +566,7 @@ fn bytes_outside_the_changed_regions_are_identical() {
 }
 
 #[test]
-fn an_emptied_inserted_array_is_removed_and_a_pre_existing_one_stays() {
+fn an_emptied_inserted_array_should_be_removed_and_a_pre_existing_one_stays() {
     let fixture = Fixture::new();
     let before = "{\n  \"permissions\": {\n    \"defaultMode\": \"x\",\n    \"allow\": [\n      \
                   \"a\"\n    ],\n    \"deny\": [\n      \"d\"\n    ]\n  }\n}\n";
@@ -611,7 +611,7 @@ fn an_emptied_inserted_array_is_removed_and_a_pre_existing_one_stays() {
 /// matches the list model: a removal takes the last equal element, an
 /// addition appends a rule that is not there.
 #[test]
-fn splices_match_the_list_model() {
+fn splices_should_match_the_list_model() {
     let fixture = Fixture::new();
     let pool = ["a", "x", "y"];
     let mut arrays: Vec<Vec<&str>> = vec![Vec::new()];
@@ -685,7 +685,7 @@ mod symlinks {
     use std::os::unix::fs::symlink;
 
     #[test]
-    fn a_symlinked_file_is_followed_one_hop_and_the_link_is_kept() {
+    fn a_symlinked_file_should_be_followed_one_hop_and_the_link_is_kept() {
         let fixture = Fixture::new();
         fs::create_dir(fixture.root().join("dotfiles")).unwrap();
         let target = fixture.root().join("dotfiles/settings.json");
@@ -715,7 +715,7 @@ mod symlinks {
     }
 
     #[test]
-    fn a_directory_symlink_among_the_parents_is_transparent() {
+    fn a_directory_symlink_among_the_parents_should_be_transparent() {
         let fixture = Fixture::new();
         fs::create_dir(fixture.root().join("real")).unwrap();
         symlink(fixture.root().join("real"), fixture.root().join("linked")).unwrap();
@@ -729,7 +729,7 @@ mod symlinks {
     }
 
     #[test]
-    fn unsafe_symlinks_are_refused_without_a_write() {
+    fn unsafe_symlinks_should_be_refused_without_a_write() {
         let fixture = Fixture::new();
         let root = fixture.root();
         fs::create_dir_all(root.join("proj/.claude")).unwrap();
@@ -777,7 +777,7 @@ mod symlinks {
     }
 
     #[test]
-    fn a_retargeted_symlink_is_stale() {
+    fn a_retargeted_symlink_should_be_stale() {
         let fixture = Fixture::new();
         fs::create_dir(fixture.root().join("dotfiles")).unwrap();
         let first = fixture.root().join("dotfiles/a.json");
@@ -805,7 +805,7 @@ mod symlinks {
 }
 
 #[test]
-fn a_concurrent_change_is_refused_as_stale() {
+fn a_concurrent_change_should_be_refused_as_stale() {
     let fixture = Fixture::new();
     fixture.write("{\"a\": 1}");
     let path = fixture.settings();
@@ -871,7 +871,7 @@ fn set_mode(path: &Path, mode: u32) {
 }
 
 #[test]
-fn a_config_root_that_is_a_file_fails_and_stays_untouched() {
+fn a_config_root_that_should_be_a_file_fails_and_stay_untouched() {
     let fixture = Fixture::new();
     let root = fixture.root().join("claude-is-a-file");
     fs::write(&root, "CANARY").unwrap();
@@ -887,7 +887,7 @@ fn a_config_root_that_is_a_file_fails_and_stays_untouched() {
 }
 
 #[test]
-fn a_symlink_below_a_regular_file_fails_without_a_write() {
+fn a_symlink_below_a_regular_file_should_fail_without_a_write() {
     let fixture = Fixture::new();
     let plain = fixture.root().join("plain");
     fs::write(&plain, "CANARY").unwrap();
@@ -898,7 +898,7 @@ fn a_symlink_below_a_regular_file_fails_without_a_write() {
 }
 
 #[test]
-fn a_file_replaced_by_a_dangling_link_during_the_write_is_stale() {
+fn a_file_replaced_by_a_dangling_link_during_the_should_write_is_stale() {
     let fixture = Fixture::new();
     fixture.write("{}");
     let path = fixture.settings();
@@ -920,7 +920,7 @@ fn a_file_replaced_by_a_dangling_link_during_the_write_is_stale() {
 }
 
 #[test]
-fn an_unreadable_settings_file_cannot_be_read_or_verified() {
+fn an_unreadable_settings_file_should_not_be_read_or_verified() {
     let fixture = Fixture::new();
     let original = "{\"permissions\": {\"deny\": [\"d\"]}}";
     fixture.write(original);
@@ -936,7 +936,7 @@ fn an_unreadable_settings_file_cannot_be_read_or_verified() {
 }
 
 #[test]
-fn a_failed_write_keeps_the_file_and_leaves_no_temp_file() {
+fn a_failed_should_write_keeps_the_file_and_leaves_no_temp_file() {
     let fixture = Fixture::new();
     let original = "{\"permissions\": {\"deny\": [\"d\"]}}";
     fixture.write(original);
@@ -967,7 +967,7 @@ fn a_failed_write_keeps_the_file_and_leaves_no_temp_file() {
 }
 
 #[test]
-fn a_restore_that_fails_is_reported_as_not_restored() {
+fn a_restore_that_should_fail_is_reported_as_not_restored() {
     let fixture = Fixture::new();
     fixture.write("{}");
     let dir = fixture.root().join("claude");
@@ -1000,7 +1000,7 @@ fn a_restore_that_fails_is_reported_as_not_restored() {
 }
 
 #[test]
-fn a_failed_read_back_restores_the_original() {
+fn a_failed_read_back_should_restore_the_original() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new();
     let original = "{\"permissions\": {\"deny\": [\"x\"]}}";
@@ -1032,7 +1032,7 @@ fn a_failed_read_back_restores_the_original() {
 }
 
 #[test]
-fn a_concurrent_change_after_the_persist_survives_the_restore() {
+fn a_concurrent_change_after_the_persist_should_survive_the_restore() {
     let fixture = Fixture::new();
     let original = "{\"permissions\": {\"deny\": [\"x\"]}}";
     let foreign = "{\"permissions\": {\"deny\": [\"x\"]}, \"z\": 1}";
@@ -1114,7 +1114,7 @@ fn a_concurrent_change_after_the_persist_survives_the_restore() {
 }
 
 #[test]
-fn a_file_created_after_the_recheck_is_never_replaced() {
+fn a_file_created_after_the_recheck_should_be_never_replaced() {
     let fixture = Fixture::new();
     let location = fixture.location();
     let target = resolve_target(&location).unwrap();
@@ -1148,7 +1148,7 @@ fn a_file_created_after_the_recheck_is_never_replaced() {
 }
 
 #[test]
-fn a_config_root_that_appears_before_its_creation_is_stale() {
+fn a_config_root_that_appears_before_its_creation_should_be_stale() {
     let fixture = Fixture::new();
     let mut env = fixture.env.clone();
     let root = fixture.root().join("fresh");
@@ -1181,7 +1181,7 @@ fn a_config_root_that_appears_before_its_creation_is_stale() {
 }
 
 #[test]
-fn a_config_root_this_write_created_is_removed_again_while_empty() {
+fn a_config_root_this_should_write_created_is_removed_again_while_empty() {
     let fixture = Fixture::new();
     let mut env = fixture.env.clone();
     let root = fixture.root().join("fresh");
@@ -1229,7 +1229,7 @@ fn a_config_root_this_write_created_is_removed_again_while_empty() {
 }
 
 #[test]
-fn the_presence_query_reads_without_writing() {
+fn the_presence_query_should_read_without_writing() {
     let fixture = Fixture::new();
     let presence = read_presence(&fixture.location()).unwrap();
     assert!(!presence.contains(D, "d"), "a missing file has no rules");
@@ -1254,7 +1254,7 @@ fn the_presence_query_reads_without_writing() {
 }
 
 #[test]
-fn a_hook_write_during_a_permission_write_waits_and_loses_nothing() {
+fn a_hook_should_write_during_a_permission_write_waits_and_loses_nothing() {
     use crate::hook::{HookProvider, NativeHookProjection};
     use crate::hook_sidecar::{apply_sidecar, plan_sidecar};
     let fixture = Fixture::new();
@@ -1318,7 +1318,7 @@ fn lock_warnings(outcome: &WriteOutcome) -> Vec<String> {
 }
 
 #[test]
-fn an_unsupported_lock_writes_with_one_warning_and_still_refuses_a_change() {
+fn an_unsupported_lock_writes_with_one_warning_and_still_should_refuse_a_change() {
     let fixture = Fixture::new();
     fixture.write("{}");
     let _forced = crate::destination_lock::force_lock_error(rustix::io::Errno::OPNOTSUPP);
@@ -1349,7 +1349,7 @@ fn an_unsupported_lock_writes_with_one_warning_and_still_refuses_a_change() {
 }
 
 #[test]
-fn a_lock_busy_after_the_retries_writes_with_one_warning() {
+fn a_lock_busy_after_the_should_retry_writes_with_one_warning() {
     let fixture = Fixture::new();
     fixture.write("{}");
     let _holder = crate::destination_lock::acquire(&fixture.settings()).unwrap();
@@ -1362,7 +1362,7 @@ fn a_lock_busy_after_the_retries_writes_with_one_warning() {
 }
 
 #[test]
-fn a_created_config_root_is_locked_before_its_file_is_written() {
+fn a_created_config_root_should_be_locked_before_its_file_is_written() {
     let fixture = Fixture::new();
     let mut env = fixture.env.clone();
     let root = fixture.root().join("fresh");
@@ -1384,7 +1384,7 @@ fn a_created_config_root_is_locked_before_its_file_is_written() {
 }
 
 #[test]
-fn a_parent_that_appears_after_the_lock_is_locked_before_a_replace() {
+fn a_parent_that_appears_after_the_lock_should_be_locked_before_a_replace() {
     let fixture = Fixture::new();
     let mut env = fixture.env.clone();
     let root = fixture.root().join("fresh");
@@ -1411,7 +1411,7 @@ fn a_parent_that_appears_after_the_lock_is_locked_before_a_replace() {
 }
 
 #[test]
-fn a_directory_that_cannot_be_opened_fails_naming_the_destination() {
+fn a_directory_that_should_not_be_opened_fails_naming_the_destination() {
     let fixture = Fixture::new();
     let dir = fixture.root().join("claude");
     set_mode(&dir, 0o300);

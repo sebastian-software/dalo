@@ -148,7 +148,7 @@ const RUNNER_CASES: &[(&str, &[&str], &[&str])] = &[
 ];
 
 #[test]
-fn runner_table() {
+fn audit_should_classify_package_runners() {
     for (command, list, expected) in RUNNER_CASES {
         let mut expected = expected.to_vec();
         expected.sort_unstable();
@@ -159,7 +159,7 @@ fn runner_table() {
 }
 
 #[test]
-fn findings_name_the_launcher_and_the_matched_arguments() {
+fn findings_should_name_the_launcher_and_the_matched_arguments() {
     let findings = audit_command("npx", &args(&["-y", "pkg@latest", "--flag"]));
     assert_eq!(
         findings,
@@ -185,7 +185,7 @@ fn findings_name_the_launcher_and_the_matched_arguments() {
 }
 
 #[test]
-fn findings_hash_covers_rules_and_arguments_only() {
+fn findings_hash_should_cover_rules_and_arguments_only() {
     let a = audit_command("npx", &args(&["pkg"]));
     let b = audit_command("npx", &args(&["-y", "pkg", "--other"]));
     let c = audit_command("npx", &args(&["pkg@latest"]));
@@ -208,7 +208,7 @@ fn findings_hash_covers_rules_and_arguments_only() {
 }
 
 #[test]
-fn https_definitions_have_no_transport_finding() {
+fn https_definitions_should_have_no_transport_finding() {
     let http = parse_definition(
         "name = \"h\"\n[transport]\ntype = \"http\"\nurl = \"https://mcp.example.test/mcp\"\n",
         "h",
@@ -477,7 +477,7 @@ fn launcher_fixtures() -> Vec<(&'static str, Definition)> {
 /// Every pinned fixture passes; every unpinned fixture has a finding of
 /// exactly its rule; every rule has fixtures.
 #[test]
-fn launcher_fixtures_match_their_rule() {
+fn launcher_fixtures_should_match_their_rule() {
     let fixtures = launcher_fixtures();
     assert!(fixtures.iter().filter(|(rule, _)| rule.is_empty()).count() >= 15);
     let mut seen = Vec::new();
@@ -502,7 +502,7 @@ fn launcher_fixtures_match_their_rule() {
 
 /// Every runner of the table has a pinned and an unpinned fixture.
 #[test]
-fn every_runner_has_fixtures() {
+fn every_runner_should_have_fixtures() {
     let label = |runner: &tables::Runner| {
         std::iter::once(runner.program)
             .chain(runner.subcommand.iter().copied())
@@ -543,7 +543,7 @@ fn every_runner_has_fixtures() {
 /// Guard: only the neutral definition is audited, so no adapter override
 /// allow-list may gain a key that runs a command or changes what runs.
 #[test]
-fn override_allow_lists_hold_no_command_running_key() {
+fn override_should_allow_lists_hold_no_command_running_key() {
     const FORBIDDEN: &[&str] = &[
         "command",
         "args",
@@ -615,7 +615,7 @@ const UNPARSED_CASES: &[(&str, &[&str], &[&str])] = &[
 /// Options the tables do not know, and short clusters with a value
 /// letter, leave the spec unknown: `unparsed_launcher`, never a guess.
 #[test]
-fn unknown_options_and_value_clusters_are_unparsed() {
+fn unknown_options_and_value_clusters_should_be_unparsed() {
     for (command, list, expected) in UNPARSED_CASES {
         assert_eq!(rules(command, list), *expected, "{command} {list:?}");
     }
@@ -630,7 +630,7 @@ fn unknown_options_and_value_clusters_are_unparsed() {
 /// Only a Git transport's commit in ref position pins; a hex run anywhere
 /// else (a tarball fragment, a path segment, the host) does not.
 #[test]
-fn commits_pin_only_git_transports_in_ref_position() {
+fn audit_should_cover_commits_pin_only_git_transports_in_ref_position() {
     let vcs = "unpinned_vcs_spec";
     let pinned = |spec: &str| (spec.to_owned(), Vec::<&str>::new());
     let unpinned = |spec: &str| (spec.to_owned(), vec![vcs]);
@@ -754,7 +754,7 @@ const WRAPPER_CASES: &[(&str, &[&str], &[&str])] = &[
 /// are covered; `env` clusters take values; pass-through wrappers are
 /// unwrapped one level.
 #[test]
-fn wrappers_and_shells_are_seen_through() {
+fn wrappers_and_shells_should_be_seen_through() {
     for (command, list, expected) in WRAPPER_CASES {
         assert_eq!(rules(command, list), *expected, "{command} {list:?}");
     }
@@ -781,7 +781,7 @@ fn stdio_with_env(env: &str) -> Definition {
 /// finding names the variable, never the value; forwarded values are the
 /// user's own and not a finding.
 #[test]
-fn execution_env_names_the_variable_only() {
+fn execution_env_should_name_the_variable_only() {
     let canary = "CANARY-hook-value";
     for name in [
         "NODE_OPTIONS",
@@ -845,7 +845,7 @@ fn execution_env_names_the_variable_only() {
 }
 
 #[test]
-fn audit_rules_and_env_deny_list_match_the_contract() {
+fn audit_rules_and_env_deny_list_should_match_the_contract() {
     let contract: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/mcp/fixtures/json-contract.json"
@@ -875,7 +875,7 @@ const CASE_INSENSITIVE_CASES: &[(&str, &[&str], &[&str])] = &[
 /// `bash`: the rules match the command basename case-insensitively and
 /// without a Windows executable suffix.
 #[test]
-fn command_names_match_case_insensitively() {
+fn command_should_name_match_case_insensitively() {
     for (command, list, expected) in CASE_INSENSITIVE_CASES {
         assert_eq!(rules(command, list), *expected, "{command} {list:?}");
     }
@@ -918,7 +918,7 @@ const REDIRECT_CASES: &[(&str, &[&str], &[&str])] = &[
 /// container daemon is `execution_env`, like the variable it mirrors, in
 /// both spellings; the finding names the option, never its value.
 #[test]
-fn redirect_options_are_execution_env() {
+fn redirect_options_should_be_execution_env() {
     for (command, list, expected) in REDIRECT_CASES {
         let mut expected = expected.to_vec();
         expected.sort_unstable();
@@ -1006,7 +1006,7 @@ const INLINE_CODE_CASES: &[(&str, &[&str], &[&str])] = &[
 /// An interpreter running inline code is opaque like `sh -c`; a script
 /// file is not audited.
 #[test]
-fn interpreter_inline_code_is_opaque() {
+fn interpreter_inline_code_should_be_opaque() {
     for (command, list, expected) in INLINE_CODE_CASES {
         assert_eq!(rules(command, list), *expected, "{command} {list:?}");
     }
@@ -1165,7 +1165,7 @@ const OTHER_READING_CASES: &[(&str, &[&str], &[&str])] = &[
 /// so many unknown options take linear work, and a finding in a nested
 /// other reading is still the outermost unknown option.
 #[test]
-fn other_readings_of_unknown_options_are_scanned() {
+fn other_readings_of_unknown_options_should_be_scanned() {
     for (command, list, expected) in OTHER_READING_CASES {
         assert_eq!(rules(command, list), *expected, "{command} {list:?}");
     }
@@ -1188,7 +1188,7 @@ fn other_readings_of_unknown_options_are_scanned() {
 }
 
 #[test]
-fn interpreter_forms_are_audited() {
+fn interpreter_forms_should_be_audited() {
     for (command, list, expected) in INTERPRETER_FORMS
         .iter()
         .chain(INTERPRETER_ADDITIONS)

@@ -247,7 +247,7 @@ impl Case {
 }
 
 #[test]
-fn add_update_remove_unchanged() {
+fn sync_plan_should_classify_add_update_remove_and_unchanged() {
     let add = Case::new().desire("a", render("1")).one();
     assert_eq!(add.operation, Operation::Add);
     assert_eq!(add.write, Some(WriteKind::Add));
@@ -279,7 +279,7 @@ fn add_update_remove_unchanged() {
 }
 
 #[test]
-fn a_new_definition_hash_with_the_same_rendering_refreshes_the_record() {
+fn a_new_definition_hash_with_the_same_rendering_should_refresh_the_record() {
     let mut case = Case::new()
         .record("a", owned("1", "r"))
         .actual("a", actual("r"));
@@ -307,7 +307,7 @@ fn a_new_definition_hash_with_the_same_rendering_refreshes_the_record() {
 }
 
 #[test]
-fn drift_collision_and_identical_collision() {
+fn sync_should_distinguish_drift_collision_and_identical_collision() {
     let drift = Case::new()
         .desire("a", render("1"))
         .record("a", owned("1", "r"))
@@ -339,7 +339,7 @@ fn drift_collision_and_identical_collision() {
 }
 
 #[test]
-fn take_over_accepts_the_actual_entry_then_plans_normally() {
+fn take_over_should_accept_the_actual_entry_then_plans_normally() {
     let mut drift = Case::new()
         .desire("a", render("1"))
         .record("a", owned("1", "r"))
@@ -403,7 +403,7 @@ fn take_over_accepts_the_actual_entry_then_plans_normally() {
 }
 
 #[test]
-fn vanished_held_orphaned() {
+fn sync_should_distinguish_vanished_held_and_orphaned_entries() {
     let vanished = Case::new()
         .desire("a", render("1"))
         .record("a", owned("1", "r"))
@@ -439,7 +439,7 @@ fn vanished_held_orphaned() {
 }
 
 #[test]
-fn location_change_and_relocate() {
+fn sync_plan_should_detect_and_resolve_location_changes() {
     let mut moved = Case::new()
         .desire("a", render("1"))
         .record("a", owned("1", "r"))
@@ -477,7 +477,7 @@ fn location_change_and_relocate() {
 }
 
 #[test]
-fn unsupported_root_and_entry_style() {
+fn sync_should_report_unsupported_root_and_entry_styles() {
     let mut root = Case::new().desire("a", render("1"));
     root.root_supported = false;
     let planned = root.plan();
@@ -502,7 +502,7 @@ fn unsupported_root_and_entry_style() {
 }
 
 #[test]
-fn an_important_gap_blocks_the_entry() {
+fn an_important_gap_should_block_the_entry() {
     let adapter = TestAdapter { comparable: false };
     let definition = parse_definition(
         "name = \"a\"\n[transport]\ntype = \"stdio\"\ncommand = \"x\"\n\
@@ -548,7 +548,7 @@ fn an_important_gap_blocks_the_entry() {
 }
 
 #[test]
-fn a_note_gap_is_dropped_once_its_preserved_key_is_present() {
+fn a_note_gap_should_be_dropped_once_its_preserved_key_is_present() {
     let gap = Gap {
         field: "auth.client_secret_env".to_owned(),
         severity: GapSeverity::Note,
@@ -583,7 +583,7 @@ fn a_note_gap_is_dropped_once_its_preserved_key_is_present() {
 }
 
 #[test]
-fn an_update_reports_preserved_keys_that_no_longer_fit() {
+fn an_update_should_report_preserved_keys_that_no_longer_fit() {
     let codex = crate::mcp::adapter::codex::CodexAdapter;
     let rendered = |entry: Vec<(String, serde_json::Value)>, gaps: Vec<Gap>| Desired::Render {
         rendered: Rendered {
@@ -715,7 +715,7 @@ fn an_update_reports_preserved_keys_that_no_longer_fit() {
 }
 
 #[test]
-fn operation_names_are_stable() {
+fn operation_should_name_are_stable() {
     let all = [
         (Operation::Add, "add"),
         (Operation::Update, "update"),

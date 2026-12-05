@@ -97,7 +97,7 @@ fn assert_only_owned_removed(env: &TestEnv) {
 }
 
 #[test]
-fn a_rule_removed_from_the_definition_keeps_the_manual_rules() {
+fn a_rule_removed_from_the_definition_should_keep_the_manual_rules() {
     let env = opted_in();
     seed_and_sync(&env);
     env.write_local(
@@ -122,7 +122,7 @@ fn a_rule_removed_from_the_definition_keeps_the_manual_rules() {
 }
 
 #[test]
-fn a_dropped_policy_keeps_the_manual_rules() {
+fn a_dropped_policy_should_keep_the_manual_rules() {
     let env = opted_in();
     seed_and_sync(&env);
     env.write_local("gh", &stdio("gh", "/usr/local/bin/gh-mcp"));
@@ -135,7 +135,7 @@ fn a_dropped_policy_keeps_the_manual_rules() {
 }
 
 #[test]
-fn unselect_keeps_the_manual_rules() {
+fn unselect_should_keep_the_manual_rules() {
     let env = opted_in();
     seed_and_sync(&env);
     env.cmd().args(["unselect", "gh"]).assert().success();
@@ -148,7 +148,7 @@ fn unselect_keeps_the_manual_rules() {
 }
 
 #[test]
-fn source_remove_falls_back_to_a_definition_without_a_policy() {
+fn source_remove_should_fall_back_to_a_definition_without_a_policy() {
     let env = setup();
     // The local definition has no policy; the team source wins over it.
     env.write_local("gh", &stdio("gh", "/usr/local/bin/gh-mcp"));
@@ -175,7 +175,7 @@ fn source_remove_falls_back_to_a_definition_without_a_policy() {
 }
 
 #[test]
-fn revoke_removes_the_entry_and_only_its_owned_rules() {
+fn revoke_should_remove_the_entry_and_only_its_owned_rules() {
     let env = TestEnv::new().with_git();
     let claude_bin = env.fake_claude_dir();
     let git_bin = env.git_bin();
@@ -228,7 +228,7 @@ fn uninstall_notices(value: &Value) -> Vec<String> {
 }
 
 #[test]
-fn uninstall_removes_only_owned_rules_and_then_the_purge_runs() {
+fn uninstall_should_remove_only_owned_rules_and_then_the_purge_runs() {
     let env = opted_in();
     seed_and_sync(&env);
     let before = settings_text(&env);
@@ -266,7 +266,7 @@ fn uninstall_removes_only_owned_rules_and_then_the_purge_runs() {
 }
 
 #[test]
-fn rules_recorded_at_another_settings_path_are_kept_and_said_so() {
+fn rules_recorded_at_another_settings_path_should_be_kept_and_said_so() {
     let env = opted_in();
     let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
@@ -323,7 +323,7 @@ fn rules_recorded_at_another_settings_path_are_kept_and_said_so() {
 }
 
 #[test]
-fn a_refused_settings_file_keeps_the_entry_and_its_records_and_blocks_the_purge() {
+fn a_refused_settings_file_should_keep_the_entry_and_its_records_and_block_the_purge() {
     let env = opted_in();
     seed_and_sync(&env);
     fs::write(settings(&env), "[\"CANARY\"]").unwrap();
@@ -359,7 +359,7 @@ fn a_refused_settings_file_keeps_the_entry_and_its_records_and_blocks_the_purge(
 }
 
 #[test]
-fn uninstall_removes_the_rules_of_a_released_entry_and_unmanage_names_them_first() {
+fn uninstall_should_remove_the_rules_of_a_released_entry_and_unmanage_names_them_first() {
     let env = setup();
     env.write_local("gh", &definition("gh", TOOLS));
     select(&env, "gh");
@@ -450,7 +450,7 @@ fn both_harnesses() -> TestEnv {
 }
 
 #[test]
-fn unmanage_for_codex_leaves_the_claude_rules_alone() {
+fn unmanage_for_codex_should_leave_the_claude_rules_alone() {
     let env = both_harnesses();
     let written = settings_text(&env);
     let (code, value) = run(&env, &["unmanage", "gh", "--harness", "codex"]);
@@ -470,7 +470,7 @@ fn unmanage_for_codex_leaves_the_claude_rules_alone() {
 }
 
 #[test]
-fn unmanage_for_claude_names_every_rule_left_behind_and_writes_nothing() {
+fn unmanage_for_claude_should_name_every_rule_left_behind_and_write_nothing() {
     let env = both_harnesses();
     let written = settings_text(&env);
     let file = settings(&env).display().to_string();
@@ -508,7 +508,7 @@ fn unmanage_for_claude_names_every_rule_left_behind_and_writes_nothing() {
 }
 
 #[test]
-fn unmanage_releases_rule_records_without_an_entry_record() {
+fn unmanage_should_release_rule_records_without_an_entry_record() {
     let env = opted_in();
     let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");

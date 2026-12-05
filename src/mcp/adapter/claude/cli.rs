@@ -647,7 +647,7 @@ mod tests {
     ));
 
     #[test]
-    fn recorded_get_outputs_map_to_login_states() {
+    fn recorded_should_get_outputs_map_to_login_states() {
         assert_eq!(login_state_of(CONNECTED), LoginState::LoggedIn);
         assert_eq!(login_state_of(NEEDS), LoginState::NeedsLogin);
         assert_eq!(login_state_of(FAILED), LoginState::Unknown);
@@ -658,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    fn oauth_capable_entries() {
+    fn claude_login_should_identify_oauth_capable_entries() {
         assert!(uses_oauth(&json!({"type": "http", "url": "u"})));
         assert!(uses_oauth(
             &json!({"type": "http", "url": "u", "headers": {}})
@@ -675,7 +675,7 @@ mod tests {
     }
 
     #[test]
-    fn neutral_directories() {
+    fn claude_invocation_should_use_a_neutral_directory() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let store = root.join("store");
@@ -703,7 +703,7 @@ mod tests {
     }
 
     #[test]
-    fn neutral_directories_resolve_symlinked_candidates() {
+    fn neutral_directories_should_resolve_symlinked_candidates() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let physical = root.join("physical/store");
@@ -732,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_config_dir_never_runs_from_the_preferred_dir() {
+    fn an_empty_config_dir_should_never_run_from_the_preferred_dir() {
         use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();

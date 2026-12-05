@@ -664,7 +664,7 @@ mod tests {
     }
 
     #[test]
-    fn approve_revoke_and_accept() {
+    fn approvals_should_record_approval_revocation_and_risk_acceptance() {
         let key = ApprovalKey::new("personal", "github");
         let mut approvals = Approvals::default();
         assert!(!approvals.is_approved(&key, &hash('a')));
@@ -695,7 +695,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rollback_guard_drops_earlier_hashes_with_a_broader_approve() {
+    fn the_rollback_guard_should_drop_earlier_hashes_with_a_broader_approve() {
         use crate::mcp::adapter::codex::policy::ApprovalMode::{self, Approve, Auto, Prompt};
         // A definition with native Codex approval modes only.
         let policy = |default: Option<ApprovalMode>, tools: &[(&str, ApprovalMode)]| {
@@ -807,7 +807,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_deny_compares_the_codex_grants_of_earlier_hashes() {
+    fn a_new_deny_should_compare_the_codex_grants_of_earlier_hashes() {
         let definition = |codex: &str| {
             crate::mcp::definition::parse_definition(
                 &format!(
@@ -881,7 +881,7 @@ mod tests {
     }
 
     #[test]
-    fn approving_every_codex_tool_still_drops_a_claude_code_allow() {
+    fn approving_every_codex_tool_still_should_drop_a_claude_code_allow() {
         // `a` allows `x` on both clients; `b` has no `tool_policy` and
         // approves every Codex tool. A rollback to `a` would bring back a
         // Claude Code `allow` that `b` does not grant.
@@ -922,7 +922,7 @@ mod tests {
     }
 
     #[test]
-    fn verdicts() {
+    fn approvals_should_classify_trust_verdicts() {
         use crate::mcp::audit::audit_command;
         let key = ApprovalKey::new("personal", "fetch");
         let findings = audit_command("uvx", &["fetch".to_owned()]);
@@ -969,7 +969,7 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_and_reports_orphans_by_id() {
+    fn approval_file_should_round_trip_and_report_orphans_by_id() {
         let mut approvals = Approvals::default();
         let github = ApprovalKey::new("personal", "github");
         let linear = ApprovalKey::new("team", "linear");
@@ -1013,7 +1013,7 @@ mod tests {
     }
 
     #[test]
-    fn has_entry_covers_approvals_risks_and_revoked_markers() {
+    fn has_entry_should_cover_approvals_risks_and_revoked_markers() {
         let mut approvals = Approvals::default();
         let approved = ApprovalKey::new("p", "approved");
         let accepted = ApprovalKey::new("p", "accepted");
@@ -1029,7 +1029,7 @@ mod tests {
     }
 
     #[test]
-    fn strict_parse() {
+    fn approvals_should_parse_strictly() {
         let v = "schema_version = 2\n";
         let a = hash('a');
         let approval =
@@ -1149,7 +1149,7 @@ mod tests {
     }
 
     #[test]
-    fn save_refuses_what_parse_would_reject() {
+    fn save_should_refuse_what_parse_would_reject() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().to_path_buf());
         let lock = paths.acquire_lock().unwrap();
@@ -1182,7 +1182,7 @@ mod tests {
     }
 
     #[test]
-    fn load_and_save() {
+    fn approval_should_load_and_save() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().to_path_buf());
         assert_eq!(load(&paths).unwrap(), Approvals::default());

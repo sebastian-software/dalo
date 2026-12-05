@@ -367,7 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn control_characters_are_escaped_in_text_output() {
+    fn control_characters_should_be_escaped_in_text_output() {
         let mut p = problem();
         p.file = Some("servers/\u{1b}[31mred.toml".into());
         p.message = "servers/\u{1b}[31mred.toml in source `local` breaks rule `secret_hex`".into();
@@ -412,7 +412,7 @@ mod tests {
     ];
 
     #[test]
-    fn invisible_and_format_characters_are_escaped_after_a_letter() {
+    fn invisible_and_format_characters_should_be_escaped_after_a_letter() {
         for &(c, expected) in ESCAPED_AFTER_A_LETTER {
             let field = format!("a{c}b");
             assert_eq!(escape_field(&field), format!("a{expected}b"), "{c:?}");
@@ -427,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn combining_marks_stay_after_a_letter_only() {
+    fn combining_marks_should_stay_after_a_letter_only() {
         // A decomposed `ü` stays readable.
         assert_eq!(escape_field("mu\u{308}nchen"), "mu\u{308}nchen");
         // A lone combining mark at the start of a field is escaped.
@@ -436,7 +436,7 @@ mod tests {
     }
 
     #[test]
-    fn backslashes_and_quotes_are_printed_as_they_are() {
+    fn backslashes_and_should_quote_are_printed_as_they_are() {
         // A literal backslash followed by `n` stays two characters.
         let field = "a\\nb \"q\" 'r'";
         assert_eq!(escape_field(field), field);
@@ -448,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn printable_text_is_unchanged() {
+    fn printable_text_should_be_unchanged() {
         let text = "Grüße — café → ok\ttab";
         assert_eq!(escape_control(text, &['\n', '\t']), text);
         assert_eq!(escape_field("\u{a0}"), "\\u{a0}");
@@ -456,13 +456,13 @@ mod tests {
     }
 
     #[test]
-    fn display_field_escapes_a_path() {
+    fn display_field_should_escape_a_path() {
         let path = std::path::Path::new("/h/a\u{202e}b\nc");
         assert_eq!(display_field(path), "/h/a\\u{202e}b\\nc");
     }
 
     #[test]
-    fn warnings_and_errors_use_the_same_rule() {
+    fn warnings_and_errors_should_use_the_same_rule() {
         let mut report = Report::new(json!({}), "a\u{202e}b\nc".into());
         let mut p = problem();
         p.message = "m\u{e0041}n".into();

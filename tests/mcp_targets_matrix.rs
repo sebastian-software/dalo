@@ -49,7 +49,7 @@ fn selections(env: &TestEnv, id: &str) -> Vec<String> {
 }
 
 #[test]
-fn target_adoption_expectations_bind_the_resolved_project_file_and_layer() {
+fn target_adoption_expectations_should_bind_the_resolved_project_file_and_layer() {
     let env = setup();
     let root = add(&env, "work", "codex");
     let repo_a = env.root().join("repo-a");
@@ -101,7 +101,7 @@ fn target_adoption_expectations_bind_the_resolved_project_file_and_layer() {
 }
 
 #[test]
-fn four_roots_select_sync_repeat_and_filter_independently() {
+fn mcp_targets_should_select_sync_and_filter_four_roots_independently() {
     let env = setup();
     let bin = env.fake_claude_dir();
     let env = env.with_path(&[bin]);
@@ -165,7 +165,7 @@ fn four_roots_select_sync_repeat_and_filter_independently() {
 }
 
 #[test]
-fn removal_requires_releasing_records_and_selections_and_preserves_profile() {
+fn removal_should_require_releasing_records_and_selections_and_preserve_profile() {
     let env = setup();
     let root = add(&env, "work", "codex");
     fs::write(root.join("credentials"), "DALO_TEST_PRIVATE_SESSION").unwrap();
@@ -209,7 +209,7 @@ fn removal_requires_releasing_records_and_selections_and_preserves_profile() {
 }
 
 #[test]
-fn path_change_reserves_old_file_until_explicit_release() {
+fn path_change_should_reserve_old_file_until_explicit_release() {
     let env = setup();
     let old = add(&env, "a", "codex");
     let new = env.root().join("new");
@@ -247,7 +247,7 @@ fn path_change_reserves_old_file_until_explicit_release() {
 }
 
 #[test]
-fn invalid_peer_client_does_not_stop_healthy_target_and_named_env_is_pinned() {
+fn invalid_peer_client_should_not_stop_healthy_target_and_named_env_is_pinned() {
     let env = setup();
     let a = add(&env, "a", "codex");
     let b = add(&env, "b", "codex");
@@ -279,7 +279,7 @@ fn invalid_peer_client_does_not_stop_healthy_target_and_named_env_is_pinned() {
 }
 
 #[test]
-fn profile_probes_and_claude_writes_use_each_selected_root() {
+fn mcp_targets_matrix_should_cover_profile_probes_and_claude_writes_use_each_selected_root() {
     let env = setup();
     env.write_local(
         "one",
@@ -347,7 +347,7 @@ fn profile_probes_and_claude_writes_use_each_selected_root() {
 }
 
 #[test]
-fn adoption_expectations_cannot_cross_targets_or_explicit_origins() {
+fn adoption_expectations_should_not_cross_targets_or_explicit_origins() {
     let env = setup();
     let a = add(&env, "a", "codex");
     let b = add(&env, "b", "codex");
@@ -439,7 +439,7 @@ fn adoption_apply_args(args: &[&str], preview: &Value) -> Vec<String> {
 }
 
 #[test]
-fn joint_adoption_shares_one_definition_and_isolates_other_selections_and_records() {
+fn joint_adoption_should_share_one_definition_and_isolate_other_selections_and_record() {
     let env = setup();
     let root_a = add(&env, "a", "codex");
     let root_b = add(&env, "b", "codex");
@@ -521,7 +521,7 @@ fn joint_adoption_shares_one_definition_and_isolates_other_selections_and_record
 }
 
 #[test]
-fn joint_adoption_all_targets_handles_four_roots_and_leaves_empty_targets_unselected() {
+fn joint_adoption_all_targets_should_handle_four_roots_and_leave_empty_targets_unselected() {
     let env = setup();
     let bin = env.fake_claude_dir();
     let env = env.with_path(&[bin]);
@@ -571,7 +571,7 @@ fn joint_adoption_all_targets_handles_four_roots_and_leaves_empty_targets_unsele
 }
 
 #[test]
-fn joint_adoption_refuses_ambiguous_legacy_origins_expectations_and_preference() {
+fn joint_adoption_should_refuse_ambiguous_legacy_origins_expectations_and_preference() {
     let env = setup();
     for id in ["a", "b"] {
         let root = add(&env, id, "codex");
@@ -639,7 +639,7 @@ fn joint_adoption_refuses_ambiguous_legacy_origins_expectations_and_preference()
 }
 
 #[test]
-fn joint_adoption_preference_is_target_bound_and_conflicts_never_partially_write() {
+fn joint_adoption_preference_should_be_target_bound_and_conflict_never_partially_write() {
     let env = setup();
     for (id, command) in [("a", "node"), ("b", "python")] {
         let root = add(&env, id, "codex");
@@ -691,7 +691,7 @@ fn joint_adoption_preference_is_target_bound_and_conflicts_never_partially_write
 }
 
 #[test]
-fn joint_adoption_shared_local_definition_refuses_before_other_candidate_writes() {
+fn joint_adoption_shared_local_definition_should_refuse_before_other_candidate_writes() {
     let env = setup();
     let root_a = add(&env, "a", "codex");
     let root_b = add(&env, "b", "codex");
@@ -731,7 +731,7 @@ fn joint_adoption_shared_local_definition_refuses_before_other_candidate_writes(
 }
 
 #[test]
-fn joint_adoption_conflicting_same_harness_overrides_require_a_qualified_preference() {
+fn joint_adoption_conflicting_same_harness_overrides_should_require_a_qualified_preference() {
     let env = setup();
     for (id, timeout) in [("a", 10), ("b", 20)] {
         let root = add(&env, id, "codex");
@@ -781,7 +781,7 @@ fn joint_adoption_conflicting_same_harness_overrides_require_a_qualified_prefere
 }
 
 #[test]
-fn joint_adoption_keeps_target_specific_takeover_failure_and_healthy_progress() {
+fn joint_adoption_should_keep_target_specific_takeover_failure_and_healthy_progress() {
     let env = setup();
     let bin = env.fake_claude_dir();
     let env = env.with_path(&[bin]);
@@ -834,7 +834,7 @@ fn joint_adoption_keeps_target_specific_takeover_failure_and_healthy_progress() 
 }
 
 #[test]
-fn compatibility_commands_leave_named_owned_and_pending_records_untouched() {
+fn compatibility_commands_should_leave_named_owned_and_pending_records_untouched() {
     let env = setup();
     let owned_root = add(&env, "default-a", "codex");
     let pending_root = add(&env, "default-b", "codex");
@@ -891,7 +891,7 @@ fn compatibility_commands_leave_named_owned_and_pending_records_untouched() {
 }
 
 #[test]
-fn unmanage_retry_keeps_native_bytes_and_pending_target_interlocks() {
+fn unmanage_retry_should_keep_native_bytes_and_pending_target_interlocks() {
     // Persist the two interruption points of an interrupted unmanage:
     // ownership saved before config, and config saved before cleanup.
     for config_saved in [false, true] {

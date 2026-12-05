@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn the_view_shows_the_policy_and_its_rendering_per_client() {
+    fn the_view_should_show_the_policy_and_its_rendering_per_client() {
         let both = definition(
             "[tool_policy.tools]\nread_file = \"allow\"\nwrite_file = \"ask\"\ndelete_repo = \"deny\"\n\"a.b\" = \"deny\"\n",
         );
@@ -302,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn an_excluded_client_has_no_rendering_but_notes() {
+    fn an_excluded_client_should_have_no_rendering_but_notes() {
         let codex_only = definition(
             "[tool_policy]\nlimit_to = [\"codex\"]\n[tool_policy.tools]\nzap = \"deny\"\n",
         );
@@ -317,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn new_allow_warnings_name_the_tool() {
+    fn new_should_allow_warnings_name_the_tool() {
         assert!(new_allow_warning("read").starts_with("new `allow` in tool_policy: read: "));
     }
 }

@@ -195,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn display_hashes_are_keyed_and_stable() {
+    fn display_hashes_should_be_keyed_and_stable() {
         let a = HashKey::from_bytes([1; KEY_LEN]);
         let b = HashKey::from_bytes([2; KEY_LEN]);
         let entry = "0".repeat(64);
@@ -211,7 +211,7 @@ mod tests {
     }
 
     #[test]
-    fn the_file_form_round_trips_and_rejects_anything_else() {
+    fn the_file_form_should_round_trip_and_rejects_anything_else() {
         let key = HashKey::from_bytes([0xab; KEY_LEN]);
         assert_eq!(HashKey::parse(key.render().as_bytes()), Some(key.clone()));
         assert_eq!(
@@ -231,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn ensure_creates_once_and_load_never_creates() {
+    fn ensure_should_create_once_and_load_never_create() {
         let (_temp, paths) = paths();
         assert_eq!(load(&paths).unwrap(), None);
         assert!(!paths.hash_key.exists());
@@ -250,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn a_corrupt_key_is_reported_and_never_replaced() {
+    fn a_corrupt_key_should_be_reported_and_never_replaced() {
         let (_temp, paths) = paths();
         fs::write(&paths.hash_key, "not a key").unwrap();
         assert_eq!(load(&paths).unwrap_err().reason(), "hash_key_corrupt");

@@ -60,7 +60,7 @@ fn assert_store_unchanged(env: &TestEnv, args: &[&str], code: i32) -> Value {
 }
 
 #[test]
-fn pending_until_approved_then_updated() {
+fn inherited_entry_should_wait_for_approval_on_install_and_update() {
     let (env, team) = setup();
     select_codex(&env, "github");
     let server = resolved(&env, "github");
@@ -137,7 +137,7 @@ fn pending_until_approved_then_updated() {
 }
 
 #[test]
-fn revoke_removes_without_fall_through() {
+fn revoke_should_remove_without_fall_through() {
     let (env, team) = setup();
     // A directory definition of the same name.
     env.write_local("github", &stdio("github", "local-github"));
@@ -195,7 +195,7 @@ fn revoke_removes_without_fall_through() {
 }
 
 #[test]
-fn risk_acceptance_is_bound_to_the_findings() {
+fn risk_acceptance_should_be_bound_to_the_findings() {
     let (env, _team) = setup();
     select_codex(&env, "fetch");
     let server = resolved(&env, "fetch");
@@ -390,7 +390,7 @@ fn risk_accepted_under_a_kebab_rule_id_should_block_again_until_re_accepted() {
 }
 
 #[test]
-fn select_all_from_selects_every_offered_server() {
+fn select_all_from_should_select_every_offered_server() {
     let (env, team) = setup();
     team.write("servers/broken.toml", "name = ");
     team.commit("broken");
@@ -419,7 +419,7 @@ fn select_all_from_selects_every_offered_server() {
 }
 
 #[test]
-fn directory_sources_need_no_approval_and_findings_only_warn() {
+fn directory_sources_should_require_no_approval_and_findings_only_warn() {
     let env = TestEnv::new();
     env.init();
     env.write_local("local-fetch", &unpinned("local-fetch"));
@@ -491,7 +491,7 @@ fn directory_sources_need_no_approval_and_findings_only_warn() {
 }
 
 #[test]
-fn rollback_and_formatting_changes_need_no_new_approval() {
+fn rollback_and_formatting_changes_should_require_no_new_approval() {
     let (env, team) = setup();
     select_codex(&env, "github");
     approve(&env, "github");
@@ -515,7 +515,7 @@ fn rollback_and_formatting_changes_need_no_new_approval() {
 }
 
 #[test]
-fn resolve_status_inventory_and_sync_agree() {
+fn approval_audit_should_resolve_status_inventory_and_sync_agree() {
     let (env, team) = setup();
     team.write("servers/linear.toml", pinned("linear", "1.0.0"));
     team.write("servers/notion.toml", pinned("notion", "1.0.0"));
@@ -631,7 +631,7 @@ fn resolve_status_inventory_and_sync_agree() {
 }
 
 #[test]
-fn a_definition_removed_upstream_is_held_and_the_owned_entry_is_kept() {
+fn a_definition_removed_upstream_should_be_held_and_the_owned_entry_is_kept() {
     let (env, team) = setup();
     select_codex(&env, "github");
     approve(&env, "github");
@@ -656,7 +656,7 @@ fn a_definition_removed_upstream_is_held_and_the_owned_entry_is_kept() {
 }
 
 #[test]
-fn resolve_audit_is_absent_for_invalid_and_missing_revoked_git_winners() {
+fn resolve_audit_should_be_absent_for_invalid_and_missing_revoked_git_winners() {
     let (env, team) = setup();
     select_codex(&env, "github");
     team.write("servers/github.toml", "name = \"github\"\n[transport\n");
@@ -698,7 +698,7 @@ fn resolve_audit_is_absent_for_invalid_and_missing_revoked_git_winners() {
 }
 
 #[test]
-fn an_unavailable_source_reports_no_audit() {
+fn an_unavailable_source_should_report_no_audit() {
     let (env, team) = setup();
     select_codex(&env, "fetch");
     let candidate = resolved(&env, "fetch");
@@ -752,7 +752,7 @@ fn approve_report(env: &TestEnv, name: &str) -> Value {
 }
 
 #[test]
-fn a_policy_change_in_a_git_source_is_held_until_reapproved() {
+fn a_policy_change_in_a_git_source_should_be_held_until_reapproved() {
     let (env, team) = policy_setup(&with_policy(
         "web",
         "1.0.0",
@@ -844,7 +844,7 @@ fn a_policy_change_in_a_git_source_is_held_until_reapproved() {
 }
 
 #[test]
-fn approve_warns_about_an_unchanged_approve_policy_of_a_changed_server() {
+fn approve_should_warn_about_an_unchanged_approve_policy_of_a_changed_server() {
     let policy = tool("web_fetch", "approve");
     let (env, team) = policy_setup(&with_policy("web", "1.0.0", &policy));
     select_codex(&env, "web");
@@ -874,7 +874,7 @@ fn approve_warns_about_an_unchanged_approve_policy_of_a_changed_server() {
 }
 
 #[test]
-fn narrowing_approve_drops_broader_earlier_hashes() {
+fn narrowing_approve_should_drop_broader_earlier_hashes() {
     let broad = with_policy(
         "web",
         "1.0.0",
@@ -937,7 +937,7 @@ fn narrowing_approve_drops_broader_earlier_hashes() {
 }
 
 #[test]
-fn rollbacks_between_other_modes_stay_free() {
+fn rollbacks_between_other_modes_should_stay_free() {
     let prompt = with_policy("web", "1.0.0", &tool("web_fetch", "prompt"));
     let writes = with_policy(
         "web",
@@ -960,7 +960,7 @@ fn rollbacks_between_other_modes_stay_free() {
 }
 
 #[test]
-fn an_earlier_hash_that_cannot_be_resolved_is_dropped() {
+fn an_earlier_hash_that_should_not_be_resolved_is_dropped() {
     let (env, team) = policy_setup(&pinned("web", "1.0.0"));
     select_codex(&env, "web");
     approve(&env, "web");
@@ -989,7 +989,7 @@ fn an_earlier_hash_that_cannot_be_resolved_is_dropped() {
 }
 
 #[test]
-fn accept_risk_shows_the_policy_and_the_warning() {
+fn accept_risk_should_show_the_policy_and_the_warning() {
     let risky = format!(
         "{}[harness.codex]\ndefault_tools_approval_mode = \"approve\"\n",
         unpinned("fetch")

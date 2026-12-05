@@ -402,7 +402,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn drift_of_an_unselected_entry_advises_removal_or_unmanage() {
+    fn drift_of_an_unselected_entry_should_advise_removal_or_unmanage() {
         let texts = &crate::mcp::adapter::codex::TEXTS;
         let none = DriftPolicy::default();
         let selected = notice(
@@ -521,7 +521,7 @@ mod tests {
     }
 
     #[test]
-    fn rule_changes_and_widening_are_always_present_and_rendered() {
+    fn rule_changes_and_widening_should_be_always_present_and_rendered() {
         use super::super::rule_changes::{RuleChange, RuleChangeKind, RuleOutcome};
         use crate::mcp::adapter::claude::RuleArray;
         let mut report = HarnessReport::new(Harness::Claude, Scope::User);
@@ -571,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn statuses_and_the_aggregate_error() {
+    fn sync_report_should_summarize_statuses_and_the_aggregate_error() {
         assert_eq!(HarnessStatus::NotPresent.as_str(), "not_present");
         assert_eq!(HarnessStatus::LocationChanged.as_str(), "location_changed");
         let mut unsupported = HarnessReport::new(Harness::Codex, Scope::User);

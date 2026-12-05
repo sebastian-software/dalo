@@ -663,7 +663,7 @@ mod tests {
     use crate::mcp::definition::parse_definition;
 
     #[test]
-    fn registry_and_lookup() {
+    fn adapter_registry_should_look_up_supported_harnesses() {
         assert_eq!(registry().len(), 2);
         assert_eq!(registry()[0].harness(), Harness::Codex);
         assert_eq!(registry()[1].harness(), Harness::Claude);
@@ -683,7 +683,7 @@ mod tests {
     }
 
     #[test]
-    fn private_read_debug_hides_bytes() {
+    fn private_read_debug_should_hide_bytes() {
         let read = PrivateRead {
             target: None,
             bytes: b"ghp_secret".to_vec(),
@@ -696,7 +696,7 @@ mod tests {
     }
 
     #[test]
-    fn imports_from_unusable_scopes_are_gaps() {
+    fn imports_from_unusable_should_scope_are_gaps() {
         let adapter = adapter_for(Harness::Codex).unwrap();
         let read = ScopeRead::new(DiscoveredScope::User, PathBuf::from("/c"));
         let gaps = adapter.import(&read, "x").unwrap_err();

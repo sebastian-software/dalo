@@ -720,7 +720,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn planner_operations_map_to_classes() {
+    fn planner_operations_should_map_to_classes() {
         assert_eq!(class_of(Operation::Drift, true, true), Some(Class::Drifted));
         assert_eq!(
             class_of(Operation::Collision, false, true),
