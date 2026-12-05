@@ -16,8 +16,8 @@
 //! part that overflows `u64` does not.
 
 use crate::mcp::adapter::Adapter;
-use crate::mcp::process::{Exit, Invocation, ProcessRunner, RunError, find_program};
 use crate::mcp::store::Environment;
+use crate::process::{Exit, Invocation, ProcessRunner, RunError, find_program};
 
 /// The longest version line dalo mcp shows.
 const MAX_VERSION_LEN: usize = 64;

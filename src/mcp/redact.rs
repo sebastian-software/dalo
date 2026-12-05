@@ -35,7 +35,7 @@
 //! scopes stay redacted.
 //!
 //! The existing invariants are kept, not re-implemented here: child stdout
-//! is only parsed and child stderr is dropped ([`crate::mcp::process`]), sync
+//! is only parsed and child stderr is dropped ([`crate::process`]), sync
 //! reports carry no field values (except the validated approval modes and
 //! tool names of `approval_policy_changes`), and parser errors carry only
 //! file, line and column.

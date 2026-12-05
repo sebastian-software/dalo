@@ -63,7 +63,7 @@ pub struct SourceSnapshot {
     pub unavailable: Option<Unavailable>,
     /// The commit an available inherited source was read from; `None`
     /// otherwise. `sync` publishes exactly this commit.
-    pub commit: Option<crate::mcp::git::CommitId>,
+    pub commit: Option<crate::git::read_only::CommitId>,
     /// The `servers/*.toml` files.
     pub files: Vec<FileEntry>,
     /// Ignored entries in `servers/`.

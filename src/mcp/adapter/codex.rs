@@ -53,8 +53,8 @@ use super::{
 use crate::mcp::config::Harness;
 use crate::mcp::definition::{Auth, Definition, EnvValue, Transport};
 use crate::mcp::error::{Error, Result};
-use crate::mcp::process::{Invocation, ProcessRunner, find_program};
 use crate::mcp::store::{self, Environment, StoreWarning};
+use crate::process::{Invocation, ProcessRunner, find_program};
 
 pub use document::{ENTRY_HASH_TAG, PRESERVED_CLIENT_SECRET, canonical_entry, entry_hash};
 

@@ -401,6 +401,36 @@ fn approval_survives_skills_commit_and_never_crosses_identity() {
 }
 
 #[test]
+fn inherited_source_refresh_should_honor_the_git_timeout_override() {
+    use std::{os::unix::fs::PermissionsExt, time::Duration};
+
+    let env = setup();
+    let id = inherited(&env);
+    let wrapper = env.root().join("bin/git");
+    let real_git = env.git_bin().join("git");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in *' ls-tree '*) exec /bin/sleep 30;; esac\nexec '{}' \"$@\"\n",
+            real_git.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let result = env
+        .dalo()
+        .env("DALO_GIT_TIMEOUT_SECS", "1")
+        .timeout(Duration::from_secs(8))
+        .args(["mcp", "source", "refresh", &id, "--dry-run", "--json"])
+        .assert()
+        .code(4)
+        .stdout("");
+    let error: serde_json::Value = serde_json::from_slice(&result.get_output().stderr).unwrap();
+    assert_eq!(error["error"]["reason"], "git_timeout");
+}
+
+#[test]
 fn parent_source_writers_cannot_interleave_with_dependent_selection() {
     use std::io::{BufRead, Write};
     use std::os::unix::fs::PermissionsExt;

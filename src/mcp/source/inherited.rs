@@ -8,11 +8,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{MAX_DEFINITION_BYTES, MAX_ENTRIES, SourceSpec};
+use crate::git::read_only::{CommitId, Git};
 use crate::mcp::approval;
 use crate::mcp::config::{Config, SourceEntry, SourceOrigin};
 use crate::mcp::definition::{OverrideSites, is_valid_name, parse_definition_with_sites};
 use crate::mcp::error::{Error, Result};
-use crate::mcp::git::{CommitId, Git};
 use crate::mcp::resolver::{FileEntry, FileProblem, SourceSnapshot, Unavailable};
 use crate::mcp::rule::Rule;
 use crate::mcp::store::{

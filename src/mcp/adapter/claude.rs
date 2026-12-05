@@ -44,8 +44,8 @@ use super::{
 use crate::mcp::config::Harness;
 use crate::mcp::definition::{Auth, Definition, EnvValue, Transport};
 use crate::mcp::error::{Error, Result};
-use crate::mcp::process::{ProcessRunner, find_program};
 use crate::mcp::store::Environment;
+use crate::process::{ProcessRunner, find_program};
 
 pub use cli::{PROGRAM, uses_oauth};
 pub use file::{Parsed, canonical_entry, entry_hash};

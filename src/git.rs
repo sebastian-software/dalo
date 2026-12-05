@@ -1,4 +1,17 @@
-//! Narrow wrapper around the system `git` command.
+//! Git operations with separate hardening for core commands and MCP reads.
+//!
+//! | Setting | Core local and write | Core network | MCP read-only |
+//! | --- | --- | --- | --- |
+//! | Allowed transports | https, ssh, git, file | https, ssh, git, file | https, ssh, file |
+//! | Terminal prompts and stdin | disabled | disabled | disabled |
+//! | SSH configuration preflight | none | preserves user SSH configuration | none |
+//! | Hooks, fsmonitor and automatic GC | user configuration | user configuration | disabled |
+//! | Git environment and replace objects | inherited | inherited | redirection and tracing scrubbed, replacements disabled |
+//! | Output | uncapped files | uncapped files | capped stdout, stderr discarded |
+//! | Default timeout | 60 s | 300 s | 60 s |
+//!
+//! All Git classes honor `DALO_GIT_TIMEOUT_SECS` and terminate their process
+//! group on timeout. MCP reads also reject any inherited Git trace settings.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -16,7 +29,9 @@ use std::time::Instant;
 use tempfile::NamedTempFile;
 
 use crate::error::{DaloError, DaloResult};
-use crate::process::KillScope;
+use crate::process::{Capture, KillScope, run_command};
+
+pub(crate) mod read_only;
 
 const GIT_LOCAL_TIMEOUT: Duration = Duration::from_secs(60);
 const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
@@ -786,7 +801,7 @@ fn revision_is_missing_with_program(program: &str, path: &Path, revision: &str) 
             program,
             path,
             &["rev-parse", &disambiguate],
-            GIT_LOCAL_TIMEOUT,
+            git_timeout(GIT_LOCAL_TIMEOUT),
         )
         .is_ok_and(|output| output.trim().is_empty());
     }
@@ -803,7 +818,7 @@ fn revision_is_missing_with_program(program: &str, path: &Path, revision: &str) 
                 program,
                 path,
                 &["show-ref", "--verify", "--quiet", reference],
-                GIT_LOCAL_TIMEOUT,
+                git_timeout(GIT_LOCAL_TIMEOUT),
             ),
             Err(DaloError::CommandFailed { status, .. }) if status == "1"
         )
@@ -959,11 +974,7 @@ fn run_git_program_with_options(
     let stderr = NamedTempFile::new()?;
     let mut command = Command::new(program);
     configure_command(&mut command, GIT_ALLOWED_PROTOCOLS);
-    command
-        .args(args)
-        .current_dir(path)
-        .stdout(Stdio::from(stdout.reopen()?))
-        .stderr(Stdio::from(stderr.reopen()?));
+    command.args(args).current_dir(path);
     // Unit tests invoke this production path in-process rather than through
     // the integration-test command wrapper. Keep those Git calls hermetic
     // without changing how released binaries honor user Git configuration.
@@ -978,8 +989,17 @@ fn run_git_program_with_options(
         ssh_command_env.as_ref(),
         core_ssh_command_configured,
     );
-    let mut child = KillScope::Group.spawn(&mut command)?;
-    let Some(status) = KillScope::Group.wait(&mut child, timeout, GIT_POLL_INTERVAL)? else {
+    let Some(completed) = run_command(
+        &mut command,
+        KillScope::Group,
+        timeout,
+        GIT_POLL_INTERVAL,
+        Capture::Files {
+            stdout: stdout.as_file(),
+            stderr: stderr.as_file(),
+        },
+    )?
+    else {
         return Err(DaloError::CommandFailed {
             program: program.to_owned(),
             args: display_git_args(args),
@@ -988,6 +1008,7 @@ fn run_git_program_with_options(
             stderr: humanize_git_failure(args, &timeout_stderr(&stderr)),
         });
     };
+    let status = completed.status;
     let stdout_text = read_tempfile_lossy(&stdout);
     let stderr_text = read_tempfile_lossy(&stderr).trim().to_owned();
 
@@ -1312,6 +1333,50 @@ mod tests {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
+
+    #[test]
+    fn run_git_program_should_capture_large_output_without_truncating_it() {
+        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let fake_git = write_executable(
+            temp_dir.path(),
+            "fake-git",
+            "#!/bin/sh\nhead -c 2097152 /dev/zero | tr '\\000' x\nprintf end\n",
+        );
+
+        let output = run_git_program(
+            fake_git.to_str().expect("script path should be utf-8"),
+            temp_dir.path(),
+            &["show"],
+            Duration::from_secs(10),
+        )
+        .expect("large output should be captured");
+
+        assert_eq!(output, format!("{}end", "x".repeat(2_097_152)));
+    }
+
+    #[test]
+    fn add_and_commit_should_run_the_repository_pre_commit_hook() {
+        let repo = tempfile::tempdir().expect("tempdir should be created");
+        let path = repo.path();
+        init_repo(path).expect("fixture repository should initialize");
+        for (key, value) in [
+            ("user.name", "Test"),
+            ("user.email", "test@example.invalid"),
+        ] {
+            run_git(path, &["config", key, value]).expect("identity should be configured");
+        }
+        write_executable(
+            &path.join(".git/hooks"),
+            "pre-commit",
+            "#!/bin/sh\nprintf ran > hook-marker\n",
+        );
+        fs::write(path.join("SKILL.md"), "# Test").expect("skill should be written");
+
+        add_and_commit(path, Path::new("SKILL.md"), "feat: share a skill")
+            .expect("share commit should succeed");
+
+        assert_eq!(fs::read(path.join("hook-marker")).unwrap(), b"ran");
+    }
 
     #[test]
     fn run_git_program_should_report_missing_binary() {

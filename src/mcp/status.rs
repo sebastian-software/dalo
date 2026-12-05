@@ -40,7 +40,6 @@ use crate::mcp::definition::Definition;
 use crate::mcp::error::Result;
 use crate::mcp::inventory::StoreView;
 use crate::mcp::output::Report;
-use crate::mcp::process::ProcessRunner;
 use crate::mcp::resolver::Resolution;
 use crate::mcp::source::load_resolution;
 use crate::mcp::state::{RecordKey, RecordState};
@@ -50,6 +49,7 @@ use crate::mcp::sync::{
     Desired, HeldReason, LocationPlan, Operation, PlanStatus, PlannedEntry, desired_for,
     plan_location,
 };
+use crate::process::ProcessRunner;
 
 /// The caveat every `status` output carries.
 pub const ENVIRONMENT_CAVEAT: &str = "variables are checked in this shell only; a harness launched from a GUI (a desktop app, a dock or a launcher) can see a different environment";

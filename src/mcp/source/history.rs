@@ -18,9 +18,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::git::read_only::Git;
 use crate::mcp::approval::GuardPolicy;
 use crate::mcp::definition::parse_definition;
-use crate::mcp::git::Git;
 use crate::mcp::store::{Environment, StorePaths};
 
 use super::MAX_DEFINITION_BYTES;

@@ -29,12 +29,12 @@ use crate::mcp::definition::Definition;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey::{self, HashKey};
 use crate::mcp::output::Report;
-use crate::mcp::process::ProcessRunner;
 use crate::mcp::resolver::{HoldReason, Resolution, Status};
 use crate::mcp::source::{inherited, load_resolution, load_snapshots};
 use crate::mcp::state::{self, Hashes, Record, RecordKey, RecordState, Settled, State};
 use crate::mcp::store::{Environment, StoreLock, StorePaths};
 use crate::mcp::suggest::suggest;
+use crate::process::ProcessRunner;
 
 /// The notice part of an entry whose settings file was refused in the
 /// loosening half, after its entry step ran.

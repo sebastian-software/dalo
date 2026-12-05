@@ -33,12 +33,12 @@ use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey;
 use crate::mcp::inventory::{self, Class, Inventory, InventoryOptions};
 use crate::mcp::output::Report;
-use crate::mcp::process::ProcessRunner;
 use crate::mcp::resolver::{Resolution, Status};
 use crate::mcp::source::load_resolution;
 use crate::mcp::state::{self, OriginScope, State};
 use crate::mcp::status::{AUTH_WARNING, login_states};
 use crate::mcp::store::{Environment, StorePaths};
+use crate::process::ProcessRunner;
 use version::Probe;
 
 /// How serious a check is.

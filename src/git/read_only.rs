@@ -4,7 +4,7 @@
 //! commits, trees, blobs and file history. No call fetches, clones or
 //! pushes, and none writes to the repository.
 //!
-//! Every call runs through [`crate::mcp::process`] without a shell and carries the
+//! Every call runs through [`crate::process`] without a shell and carries the
 //! same hardening:
 //!
 //! - `-c core.hooksPath=/dev/null -c core.fsmonitor=false -c gc.auto=0`, so
@@ -47,18 +47,15 @@ mod validate;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 pub use validate::{CommitId, is_object_id};
 
 use crate::mcp::error::{Error, Result};
-use crate::mcp::process::{
+use crate::mcp::store::Environment;
+use crate::process::{
     DEFAULT_MAX_OUTPUT, Exit, Invocation, Output, ProcessRunner, RunError, find_program,
 };
-use crate::mcp::store::Environment;
 
-/// Timeout of the local calls.
-pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(60);
 /// The protocols git may use (defense in depth; no call asks git for a
 /// remote).
 pub const ALLOWED_PROTOCOLS: &str = "https:ssh:file";
@@ -174,11 +171,13 @@ impl Git {
 
     fn run(&self, operation: &'static str, invocation: Invocation, cap: usize) -> Result<Output> {
         let runner = ProcessRunner {
-            timeout: LOCAL_TIMEOUT,
+            timeout: super::git_timeout(super::GIT_LOCAL_TIMEOUT),
             max_output: cap,
         };
         runner
-            .run_git(&invocation, self.path.as_deref(), ALLOWED_PROTOCOLS)
+            .run_in_group(&invocation, self.path.as_deref(), |command| {
+                super::configure_command(command, ALLOWED_PROTOCOLS);
+            })
             .map_err(|error| match error {
                 RunError::NotFound { .. } => Error::GitNotFound,
                 RunError::Timeout { .. } => Error::GitTimeout { operation },

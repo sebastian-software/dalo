@@ -39,8 +39,8 @@ use crate::mcp::adapter::{
     Intent, Journal, LoginState, WriteKind, WriteOp,
 };
 use crate::mcp::error::{Error, Result};
-use crate::mcp::process::{Exit, Invocation, ProcessRunner, RunError, find_program};
 use crate::mcp::store::Environment;
+use crate::process::{Exit, Invocation, ProcessRunner, RunError, find_program};
 
 /// The program name.
 pub const PROGRAM: &str = "claude";
@@ -162,7 +162,7 @@ impl Cli {
         subcommand: &'static str,
         args: &[&str],
         secret: Option<&OsString>,
-    ) -> Result<crate::mcp::process::Output> {
+    ) -> Result<crate::process::Output> {
         let mut invocation = Invocation::new(&self.program)
             .args(["mcp", subcommand])
             .args(args.iter().copied())

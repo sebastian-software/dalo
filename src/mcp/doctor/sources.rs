@@ -3,9 +3,9 @@
 //! doctor check they run nothing: `git` is only looked up on `PATH`, and the
 //! approval state comes from the shared resolution.
 
+use crate::git::read_only::Git;
 use crate::mcp::approval::{self, Approvals, OrphanKind};
 use crate::mcp::config::{Config, SourceKind};
-use crate::mcp::git::Git;
 use crate::mcp::resolver::{HoldReason, Resolution, Status, orphan_message};
 use crate::mcp::source::orphaned_approvals;
 use crate::mcp::store::{Environment, StorePaths};

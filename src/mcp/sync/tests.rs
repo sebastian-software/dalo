@@ -11,9 +11,9 @@ use crate::mcp::adapter::{
 use crate::mcp::config::Harness;
 use crate::mcp::definition::{Definition, parse_definition};
 use crate::mcp::error::Result;
-use crate::mcp::process::ProcessRunner;
 use crate::mcp::state::RecordState;
 use crate::mcp::store::Environment;
+use crate::process::ProcessRunner;
 
 /// A planner test adapter: hashes are not comparable, and the Codex
 /// `disabled_tools` override is security-relevant for it.

@@ -42,8 +42,8 @@ use serde_json::Value;
 use crate::mcp::config::Harness;
 use crate::mcp::definition::Definition;
 use crate::mcp::error::{Error, Result};
-use crate::mcp::process::ProcessRunner;
 use crate::mcp::store::{Environment, StoreWarning};
+use crate::process::ProcessRunner;
 
 /// How an adapter writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
