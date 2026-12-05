@@ -23,8 +23,8 @@ trap cleanup EXIT INT TERM
 binary="${DALO_REHEARSAL_BINARY:-}"
 case "$binary" in
   "")
-    cargo build --release --locked
-    binary="$root/target/release/dalo"
+    cargo build --release --locked --bin dalo --message-format=json-render-diagnostics > "$test_root/cargo-messages.jsonl"
+    binary="$(node "$root/scripts/cargo-dalo-executable.mjs" "$test_root/cargo-messages.jsonl" "$root")"
     ;;
   /*) ;;
   *) binary="$root/$binary" ;;
