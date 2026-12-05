@@ -424,14 +424,12 @@ pub fn run_binary_cli(binary: BinaryCli) -> DaloResult<()> {
 /// Dalo store, printing its report on stdout.
 fn run_mcp(cli: &Cli, mut mcp: crate::mcp::Cli) -> DaloResult<()> {
     use crate::mcp::error::{Error, TargetError};
-    let parent_store = cli.mcp_store().map_err(|_| {
-        if std::env::var_os("HOME").is_none_or(|value| value.is_empty()) {
-            Error::HomeUnset
-        } else {
-            Error::StorePathInvalid {
-                path: cli.store.clone().unwrap_or_default(),
-            }
-        }
+    let parent_store = cli.mcp_store().map_err(|error| match error {
+        DaloError::StorePath { .. } => Error::HomeUnset,
+        DaloError::Io(_) => Error::CurrentDirUnavailable,
+        _ => Error::StorePathInvalid {
+            path: cli.store.clone().unwrap_or_default(),
+        },
     })?;
     let paths = store::StorePaths::new(parent_store);
     let parent = store::StorePaths::new(crate::mcp::target::identity(&paths.root)?);
@@ -6475,10 +6473,28 @@ pub fn write_error(
     store_root: Option<&std::path::Path>,
     err: &mut dyn io::Write,
 ) {
-    let message = store_root.map_or_else(
-        || error.to_string(),
-        |store_root| store::contextualize_dalo_commands(store_root, &error.to_string()),
-    );
+    let raw = error.to_string();
+    if !json && matches!(error, DaloError::Mcp(_)) {
+        let compact = store_root.map_or_else(
+            || status::compact_human_text(&raw),
+            |store_root| status::compact_store_text(store_root, &raw),
+        );
+        let message = match store_root {
+            Some(store_root) => store::contextualize_dalo_commands(store_root, &compact),
+            None => compact,
+        };
+        let _ = writeln!(
+            err,
+            "{}: {}",
+            term::error_label("error"),
+            term::terminal_safe_text(&message)
+        );
+        return;
+    }
+    let message = match store_root {
+        Some(store_root) => store::contextualize_dalo_commands(store_root, &raw),
+        None => raw,
+    };
     if json {
         let payload = JsonError {
             error: JsonErrorBody {
@@ -6498,11 +6514,7 @@ pub fn write_error(
         || status::compact_human_text(&message),
         |store_root| status::compact_store_text(store_root, &message),
     );
-    let message = if matches!(error, DaloError::Mcp(_)) {
-        term::terminal_safe_text(&message)
-    } else {
-        terminal_safe_error_message(&message)
-    };
+    let message = terminal_safe_error_message(&message);
     let _ = writeln!(err, "{}: {}", term::error_label("error"), message);
 }
 

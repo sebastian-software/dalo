@@ -60,11 +60,21 @@ fn a_target_holding_only_rule_records_should_be_not_empty() {
 
     // The path can still change; the records keep their recorded settings.
     let moved = env.root().join("moved");
-    env.cmd()
-        .args(["target", "set-path", "work", "--relocate", "--config-dir"])
+    let output = env
+        .cmd()
+        .args([
+            "--json",
+            "target",
+            "set-path",
+            "work",
+            "--relocate",
+            "--config-dir",
+        ])
         .arg(&moved)
         .assert()
         .success();
+    let report: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(report["action"], "set_path");
     assert_eq!(fs::read_to_string(&state).unwrap(), text);
     refused(&env, &["target", "remove", "work"], "target_not_empty");
 }

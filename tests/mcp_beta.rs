@@ -444,6 +444,40 @@ fn mcp_errors_should_name_a_custom_store() {
         message.contains(&format!("`dalo --store '{}' mcp init`", store.display())),
         "{message}"
     );
+    command(home.path())
+        .arg("--store")
+        .arg(&store)
+        .args(["mcp", "sync"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(format!(
+            "`dalo --store '{}' mcp init`",
+            store.display()
+        )));
+}
+
+#[test]
+fn mcp_relative_store_should_report_an_unavailable_current_directory() {
+    let home = tempfile::tempdir().unwrap();
+    let gone = home.path().join("gone");
+    fs::create_dir(&gone).unwrap();
+    let output = std::process::Command::new("/bin/sh")
+        .env_clear()
+        .env("HOME", home.path())
+        .args([
+            "-ec",
+            "cd \"$1\"; rmdir \"$1\"; exec \"$2\" --store relative mcp status --json",
+            "dalo-test",
+        ])
+        .arg(&gone)
+        .arg(assert_cmd::cargo::cargo_bin!("dalo"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    assert_eq!(
+        error_document(&output)["error"]["reason"],
+        "cwd_unavailable"
+    );
 }
 
 #[test]
@@ -526,5 +560,14 @@ fn stdout_write_failures_should_exit_1_without_a_panic() {
             stderr.contains("could not write the command output"),
             "{args:?}: {stderr}"
         );
+        if args.contains(&"--json") {
+            let error = error_document(&output);
+            assert_eq!(error["error"]["code"], "expected_failure");
+            if args.contains(&"mcp") {
+                assert_eq!(error["error"]["reason"], "output_write_failed");
+            } else {
+                assert!(error["error"].get("reason").is_none());
+            }
+        }
     }
 }

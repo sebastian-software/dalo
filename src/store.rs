@@ -1480,6 +1480,23 @@ mod tests {
     }
 
     #[test]
+    fn store_lock_should_refuse_a_hard_link_without_truncating_the_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().to_path_buf());
+        let unrelated = temp.path().join("unrelated");
+        fs::write(&unrelated, b"preserve").unwrap();
+        fs::hard_link(&unrelated, &paths.lock_guard_file).unwrap();
+        assert!(matches!(
+            StoreLock::try_acquire(&paths),
+            Err(DaloError::UnsafeStoreLock {
+                reason: "expected a file with one hard link",
+                ..
+            })
+        ));
+        assert_eq!(fs::read(unrelated).unwrap(), b"preserve");
+    }
+
+    #[test]
     fn home_dir_should_reject_an_empty_home() {
         assert!(matches!(
             home_dir_from(Some(OsStr::new(""))),

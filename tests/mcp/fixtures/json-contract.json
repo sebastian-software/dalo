@@ -220,6 +220,7 @@
     "status.recorded": ["owned", "pending", "none"],
     "status.state": ["ok", "missing", "cannot_verify"],
     "status.status": ["read", "not_present", "failed", "location_changed", "unsupported"],
+    "target.action": ["add", "set_path", "remove", "show", "list"],
     "uninstall.action": ["remove", "release", "forget", "drifted", "location_changed", "unsupported"],
     "uninstall.outcome": ["planned", "applied", "failed", "left"],
     "uninstall.reason": [
@@ -317,6 +318,7 @@
     "mcp_store_redirected": 1,
     "not_managed": 1,
     "not_selected": 1,
+    "output_write_failed": 1,
     "priority_invalid": 1,
     "priority_taken": 1,
     "purge_blocked": 1,

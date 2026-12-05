@@ -63,6 +63,8 @@ pub(crate) fn verify_store_lock(
         "expected a regular file"
     } else if metadata.uid() != owner {
         "file is owned by another user"
+    } else if metadata.nlink() != 1 {
+        "expected a file with one hard link"
     } else {
         return Ok(());
     };

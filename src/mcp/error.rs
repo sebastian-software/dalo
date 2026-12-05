@@ -41,6 +41,12 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// A dalo mcp error.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    /// Writing a command report to stdout failed.
+    #[error("could not write the command output: {kind}")]
+    OutputWrite {
+        /// Filesystem or stream error kind.
+        kind: io::ErrorKind,
+    },
     /// Ownership release stopped at a recoverable boundary.
     #[error("unmanage {phase}; retry `{retry}`")]
     ReleaseIncomplete {
@@ -642,6 +648,7 @@ impl Error {
     /// one exhaustive match so a new variant needs both.
     fn classify(&self) -> (&'static str, u8) {
         match self {
+            Error::OutputWrite { .. } => ("output_write_failed", EXIT_FAILURE),
             Error::ReleaseIncomplete { phase, .. } => {
                 let reason = match *phase {
                     "initial state save failed (ownership unchanged)" => {

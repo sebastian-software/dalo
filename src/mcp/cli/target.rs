@@ -232,7 +232,7 @@ fn registry_command(
     let state = TargetState::load(paths, &registry)?;
     let (action, affected_id) = match command {
         TargetCommand::Add { id, .. } => ("add", Some(id.as_str())),
-        TargetCommand::SetPath { id, .. } => ("set-path", Some(id.as_str())),
+        TargetCommand::SetPath { id, .. } => ("set_path", Some(id.as_str())),
         TargetCommand::Remove { id } => ("remove", Some(id.as_str())),
         TargetCommand::Show { id } => ("show", Some(id.as_str())),
         TargetCommand::List => ("list", None),

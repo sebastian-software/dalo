@@ -134,7 +134,7 @@ mod tests {
 
     #[test]
     fn connection_hash_should_ignore_policy_but_observation_hash_keeps_absent_and_empty_tables_distinct()
-    {
+     {
         let absent = json!({"command": "server"});
         let prompt = json!({
             "command": "server",

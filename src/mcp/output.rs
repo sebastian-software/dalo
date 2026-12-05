@@ -198,7 +198,10 @@ impl<'a> Ui<'a> {
         };
         match error {
             Some(error) => Err(DaloError::Mcp(error)),
-            None => printed,
+            None => printed.map_err(|error| match error {
+                DaloError::OutputWrite(error) => Error::OutputWrite { kind: error.kind() }.into(),
+                other => other,
+            }),
         }
     }
 }
@@ -345,11 +348,13 @@ mod tests {
         let mut err = Vec::new();
         let result = Ui::new(false, &mut out, &mut err).finish(&report, None);
         let error = result.unwrap_err();
-        assert!(matches!(error, DaloError::OutputWrite(_)), "{error:?}");
+        assert_eq!(error.detail_code(), Some("output_write_failed"));
         assert_eq!(error.exit_code() as u8, 1);
         let mut out = Failing(io::ErrorKind::StorageFull);
         let result = Ui::new(true, &mut out, &mut err).finish(&report, None);
-        assert_eq!(result.unwrap_err().exit_code() as u8, 1);
+        let error = result.unwrap_err();
+        assert_eq!(error.exit_code() as u8, 1);
+        assert_eq!(error.detail_code(), Some("output_write_failed"));
         let mut out = Failing(io::ErrorKind::BrokenPipe);
         assert!(
             Ui::new(true, &mut out, &mut err)

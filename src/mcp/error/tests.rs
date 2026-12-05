@@ -377,6 +377,9 @@ fn samples() -> Vec<Error> {
         },
         Error::HomeUnset,
         Error::CurrentDirUnavailable,
+        Error::OutputWrite {
+            kind: io::ErrorKind::StorageFull,
+        },
         Error::HashKeyCorrupt { path: path.clone() },
         Error::HashKeyUnavailable,
         Error::ApprovalBlocked { count: 1 },
@@ -439,6 +442,7 @@ fn samples() -> Vec<Error> {
             | Error::ConfigCorrupt { .. }
             | Error::SchemaUnsupported { .. }
             | Error::StoreLocked { .. }
+            | Error::OutputWrite { .. }
             | Error::UnsafeStoreLock { .. }
             | Error::SourceHeld { .. }
             | Error::SourceSelectionRequired { .. }

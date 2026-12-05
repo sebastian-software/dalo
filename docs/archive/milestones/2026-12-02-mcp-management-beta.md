@@ -35,7 +35,7 @@ transports, capped output and hooks disabled. Both honor
 `DALO_GIT_TIMEOUT_SECS`.
 
 Both stores reject lock files that are symlinks, non-regular files or owned
-by another user. Each uses its own guard file and the same retry interval.
+by another user or have another hard link. Each uses its own guard file and the same retry interval.
 Core records the lock holder PID. The MCP guard records no diagnostic
 metadata, so a failed or no-op command leaves the existing store unchanged.
 Both reject an empty `HOME` when locating the default store. Terminal output
