@@ -26,6 +26,7 @@ use crate::mcp::resolver::{FileEntry, FileProblem, Notice, SourceSnapshot};
 use crate::mcp::rule::Rule;
 use crate::mcp::store::{CappedReadError, StorePaths, read_regular_capped};
 
+pub(crate) use load::resolve_prepared;
 pub use load::{
     load_resolution, load_snapshots, orphaned_approvals, prepare_snapshots, resolve_snapshots,
 };

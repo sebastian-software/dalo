@@ -32,6 +32,16 @@ pub fn resolve_snapshots(
     approvals: &Approvals,
 ) -> Resolution {
     prepare_snapshots(snapshots, config, approvals);
+    resolve_prepared(snapshots, config, selections, approvals)
+}
+
+/// Resolves selections against snapshots already prepared for this store.
+pub(crate) fn resolve_prepared(
+    snapshots: &[SourceSnapshot],
+    config: &Config,
+    selections: &[Selection],
+    approvals: &Approvals,
+) -> Resolution {
     let mut resolution =
         resolve_with_detached(snapshots, selections, &detached_revoked(config, approvals));
     resolution.add_problems(

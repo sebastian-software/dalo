@@ -362,7 +362,7 @@ impl Problem {
         }
     }
 
-    fn sort_key(&self) -> impl Ord + '_ {
+    pub(super) fn sort_key(&self) -> impl Ord + '_ {
         (
             self.code,
             self.server.as_deref(),

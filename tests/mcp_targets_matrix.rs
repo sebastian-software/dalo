@@ -165,6 +165,92 @@ fn mcp_targets_should_select_sync_and_filter_four_roots_independently() {
 }
 
 #[test]
+fn default_sync_should_keep_each_targets_source_pin_when_saving_a_new_pin() {
+    let env = setup().with_git();
+    let claude_bin = env.fake_claude_dir();
+    let git_bin = env.git_bin();
+    let env = env.with_path(&[claude_bin, git_bin]);
+    fs::create_dir_all(env.codex_home()).unwrap();
+    fs::write(env.codex_config(), "").unwrap();
+
+    let team_a = env.team("team-a");
+    let team_b = env.team("team-b");
+    // Selecting this server before it exists makes the sync persist a new
+    // pin, forcing it to rewrite config.toml as well as both client files.
+    json_ok(&env, &["select", "late"]);
+    for (team, target, script) in [
+        (&team_a, "default-claude", "claude-server.js"),
+        (&team_b, "default-codex", "codex-server.js"),
+    ] {
+        team.write(
+            "servers/shared.toml",
+            format!("name = \"shared\"\n[transport]\ntype = \"stdio\"\ncommand = \"node\"\nargs = [\"{script}\"]\n"),
+        );
+        team.commit("offer shared");
+        json_ok(
+            &env,
+            &["select", "shared", "--source", &team.id, "--target", target],
+        );
+        let preview = json_ok(
+            &env,
+            &["approve", "shared", "--source", &team.id, "--dry-run"],
+        );
+        let hash = preview["definition_hash"].as_str().unwrap();
+        json_ok(
+            &env,
+            &["approve", "shared", "--source", &team.id, "--expect", hash],
+        );
+    }
+    team_b.write(
+        "servers/late.toml",
+        "name = \"late\"\n[transport]\ntype = \"stdio\"\ncommand = \"node\"\n",
+    );
+    team_b.commit("offer late");
+
+    let before = snapshot(env.root());
+    let preview = json_ok(&env, &["sync", "--dry-run"]);
+    assert!(preview["harnesses"].is_array(), "{preview:#}");
+    assert_eq!(snapshot(env.root()), before);
+    let applied = json_ok(&env, &["sync"]);
+    assert!(applied["harnesses"].is_array(), "{applied:#}");
+
+    let claude = fs::read_to_string(env.claude_config()).unwrap();
+    let codex = fs::read_to_string(env.codex_config()).unwrap();
+    assert!(claude.contains("claude-server.js"), "{claude}");
+    assert!(!claude.contains("codex-server.js"), "{claude}");
+    assert!(codex.contains("codex-server.js"), "{codex}");
+    assert!(!codex.contains("claude-server.js"), "{codex}");
+
+    let config = document(&env, "config.toml");
+    let selected_source = |server: &str, target: &str| {
+        config["selections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| {
+                row["server"].as_str() == Some(server)
+                    && row["targets"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|id| id.as_str() == Some(target))
+            })
+            .and_then(|row| row.get("source"))
+            .and_then(toml::Value::as_str)
+    };
+    for (target, source) in [
+        ("default-claude", &team_a.id),
+        ("default-codex", &team_b.id),
+    ] {
+        assert_eq!(selected_source("shared", target), Some(source.as_str()));
+        assert_eq!(selected_source("late", target), Some(team_b.id.as_str()));
+        let records = state(&env, target);
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert_eq!(records[0]["source"].as_str(), Some(source.as_str()));
+    }
+}
+
+#[test]
 fn removal_should_require_releasing_records_and_selections_and_preserve_profile() {
     let env = setup();
     let root = add(&env, "work", "codex");

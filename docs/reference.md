@@ -1708,7 +1708,8 @@ authentication, client overrides and tool permissions.
 Run `dalo mcp init` once for the global Dalo store. Use `dalo mcp source list`
 to find the inherited source ID. If multiple sources offer the same server,
 select the intended source explicitly with `dalo mcp select <server> --source
-<id>`. Preview its approval with `dalo mcp approve <server> --source <id>
+<id>`. Use `--target <id>` to pin different sources for the same server on
+different targets. A single sync uses each target’s own pin. Preview its approval with `dalo mcp approve <server> --source <id>
 --dry-run` and use the exact hash it reports with `--expect`.
 
 Run `dalo mcp sync` to apply the selected definitions, then complete any login
