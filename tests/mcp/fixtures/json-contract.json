@@ -99,7 +99,7 @@
     "adopt.variable_status": ["ok", "missing", "differs"],
     "adopt.verdict": ["single", "duplicate", "conflict"],
     "adopt.write": ["none", "update", "add"],
-    "approval.dropped_hash_reason": ["broader_approve", "unresolved", "lost_deny"],
+    "approval.dropped_hash_reason": ["broader_approve", "unresolved", "lost_deny", "superseded"],
     "doctor.check": [
       "store",
       "state",

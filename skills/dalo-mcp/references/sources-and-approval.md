@@ -53,10 +53,10 @@ that is not approved is held (`pending_approval`): sync leaves its existing entr
    - `view.approval_policy.hidden` lists policy parts dalo mcp does not show (an unsafe tool name, an
      unknown key): say that part of the policy is not visible and that the user should read the
      definition in the repository.
-   - `dropped_hashes` lists earlier approved versions that this approval would drop, because they
-     granted `approve` or a neutral `allow` where this one does not (`broader_approve`), lacked a
-     `deny` this one has (`lost_deny`), or could not be read from the source's history
-     (`unresolved`): tell the user that restoring one of them later needs a new approval.
+   - `dropped_hashes` lists every earlier hash this approval replaces. The reason is
+     `broader_approve`, `lost_deny`, `unresolved` or `superseded`. Restoring one of those
+     definitions later requires a new approval. An older record with multiple hashes also
+     requires a new approval.
    - A definition with a `tool_policy` (the neutral per-tool policy for Codex and Claude Code)
      shows it in `view.tool_policy`: every tool with its permission (`allow`, `ask`, `deny`),
      `limit_to`, the Codex keys and the Claude Code rules it becomes, and its notes. Show all of it.

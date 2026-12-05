@@ -1715,7 +1715,8 @@ Run `dalo mcp sync` to apply the selected definitions, then complete any login
 in the client. Ordinary `dalo sync` can advance a tracking team repository.
 Applying its MCP definitions remains an explicit MCP operation. A definition
 that stays identical across commits keeps its approval for the same source.
-Changes to the endpoint, launcher or tool permissions require review again.
+Approving a changed definition replaces the earlier approval for the same
+source and server. Restoring that earlier definition requires a new approval.
 If the selected team source becomes unavailable, MCP reports the affected
 servers and holds their existing entries in the client. A command that
 needs such a source fails with `inherited_source_unavailable` and a fixed
@@ -1773,8 +1774,12 @@ without a URL in the Dalo configuration binds no location: `dalo mcp source
 list` shows it as unavailable. It offers no servers and cannot be approved.
 The other sources keep working.
 `mcp/approvals.toml` uses schema 2: each entry names the source ID and the
-server, without a URL. A schema 1 file from an earlier beta is refused with
-`schema_unsupported`.
+server, without a URL. A new approval stores one active hash. An older
+record containing several hashes requires a new approval because the set
+does not record which definition was approved last. Preview and apply list
+the replaced hashes in `dropped_hashes`, with `superseded` when no specific
+policy change or unresolved definition explains the replacement. A schema 1
+file from an earlier beta is refused with `schema_unsupported`.
 
 ### MCP errors and JSON output
 

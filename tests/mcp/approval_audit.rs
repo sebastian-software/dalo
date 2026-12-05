@@ -466,7 +466,7 @@ fn directory_sources_should_require_no_approval_and_findings_only_warn() {
 }
 
 #[test]
-fn rollback_and_formatting_changes_should_require_no_new_approval() {
+fn rollback_should_require_approval_but_formatting_changes_should_not() {
     let (env, team) = setup();
     select_codex(&env, "github");
     approve(&env, "github");
@@ -482,11 +482,34 @@ fn rollback_and_formatting_changes_should_require_no_new_approval() {
     // Version two, approved; then a rollback commit to version one.
     team.write("servers/github.toml", pinned("github", "2.0.0"));
     team.commit("two");
-    approve(&env, "github");
+    let second = hash_of(&env, "github");
+    let dropped = serde_json::json!([{"definition_hash": first, "reason": "superseded"}]);
+    let preview = assert_store_unchanged(&env, &["--dry-run", "approve", "github"], 0);
+    assert_eq!(preview["dropped_hashes"], dropped);
+    let applied = approve_report(&env, "github");
+    assert_eq!(applied["dropped_hashes"], dropped);
+    sync_codex(&env, &[]);
+    let client = codex_config(&env);
+    assert!(client.contains("github-mcp@2.0.0"));
+
     team.write("servers/github.toml", pinned("github", "1.0.0"));
     team.commit("rollback");
-    assert_eq!(state(&env, "github"), ("resolved".to_owned(), Value::Null));
+    assert_eq!(
+        state(&env, "github"),
+        ("hold".to_owned(), "pending_approval".into())
+    );
     assert_eq!(hash_of(&env, "github"), first);
+    let held = sync_codex(&env, &[]);
+    assert_eq!(sync_entry(&held, "github")["reason"], "pending_approval");
+    assert_eq!(codex_config(&env), client);
+    let applied = approve_report(&env, "github");
+    assert_eq!(
+        applied["dropped_hashes"],
+        serde_json::json!([
+            {"definition_hash": second, "reason": "superseded"}
+        ])
+    );
+    assert_eq!(state(&env, "github"), ("resolved".to_owned(), Value::Null));
 }
 
 #[test]
@@ -793,7 +816,8 @@ fn a_policy_change_in_a_git_source_should_be_held_until_reapproved() {
             "hidden": [],
         })
     );
-    assert_eq!(preview["dropped_hashes"], serde_json::json!([]));
+    let replaced = serde_json::json!([{"definition_hash": first, "reason": "superseded"}]);
+    assert_eq!(preview["dropped_hashes"], replaced);
     let (code, text, _) = env.text(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0);
     assert!(
@@ -803,12 +827,12 @@ fn a_policy_change_in_a_git_source_should_be_held_until_reapproved() {
         "{text}"
     );
     assert!(text.contains(&format!("\n  {APPROVE_WARNING}")), "{text}");
-    // Broadening drops nothing: the earlier hash stays approved.
+    // A broader definition also replaces the earlier approval.
     let value = approve_report(&env, "web");
     assert_eq!(value["newly_approved"], true);
-    assert_eq!(value["dropped_hashes"], serde_json::json!([]));
+    assert_eq!(value["dropped_hashes"], replaced);
     let approvals = fs::read_to_string(store(&env).join("approvals.toml")).unwrap();
-    assert!(approvals.contains(&first), "{approvals}");
+    assert!(!approvals.contains(&first), "{approvals}");
     let (code, value, err) = env.json(&["sync"]);
     assert_eq!(code, 0, "{value} {err}");
     let codex = codex_config(&env);
@@ -905,14 +929,14 @@ fn narrowing_approve_should_drop_broader_earlier_hashes() {
     let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value, "web")["operation"], "held");
     assert_eq!(codex_config(&env), codex);
-    // A rollback that does not broaden `approve` stays free.
+    // The narrower definition is still the active approval.
     team.write("servers/web.toml", &narrow);
     team.commit("back to narrow");
     assert_eq!(state(&env, "web"), ("resolved".to_owned(), Value::Null));
 }
 
 #[test]
-fn rollbacks_between_other_modes_should_stay_free() {
+fn rollbacks_between_other_modes_should_require_approval() {
     let prompt = with_policy("web", "1.0.0", &tool("web_fetch", "prompt"));
     let writes = with_policy(
         "web",
@@ -925,13 +949,20 @@ fn rollbacks_between_other_modes_should_stay_free() {
     let (env, team) = policy_setup(&prompt);
     select_codex(&env, "web");
     approve(&env, "web");
+    let first = hash_of(&env, "web");
     team.write("servers/web.toml", &writes);
     team.commit("writes");
     let value = approve_report(&env, "web");
-    assert_eq!(value["dropped_hashes"], serde_json::json!([]));
+    assert_eq!(
+        value["dropped_hashes"],
+        serde_json::json!([{"definition_hash": first, "reason": "superseded"}])
+    );
     team.write("servers/web.toml", &prompt);
     team.commit("rollback");
-    assert_eq!(state(&env, "web"), ("resolved".to_owned(), Value::Null));
+    assert_eq!(
+        state(&env, "web"),
+        ("hold".to_owned(), "pending_approval".into())
+    );
 }
 
 #[test]

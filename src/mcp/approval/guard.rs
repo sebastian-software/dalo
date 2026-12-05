@@ -1,4 +1,4 @@
-//! The policy the rollback guard compares ([`super::Approvals::rollback_drops`]):
+//! The policy compared when explaining replaced approvals ([`super::Approvals::rollback_drops`]):
 //! one effective per-client policy of a definition, built from its neutral
 //! form (`tool_policy`, per `limit_to`) and its native Codex form
 //! (`default_tools_approval_mode`, `tools.<tool>.approval_mode`,
@@ -17,18 +17,14 @@
 //! Every tool the policies do not name shares one grant (the server default,
 //! or the `deny` of an `enabled_tools`), compared like a named tool.
 //!
-//! An earlier hash is dropped as `broader_approve` when it grants `allow` to
+//! A replaced hash is reported as `broader_approve` when it grants `allow` to
 //! a tool, on either client, that the new hash does not, and as `lost_deny`
 //! when the new hash denies a tool, on either client, that it does not deny.
 //! On the Codex side both are compared only when the new hash *uses
 //! denies*: it has `tool_policy`, a non-empty native `disabled_tools` or a
 //! native `enabled_tools`. Otherwise the Codex side is the mode comparison
-//! the guard always made ([`ApprovalPolicy::grants_approve_beyond`]), so
-//! approval behavior is unchanged without these keys. The Claude Code side
-//! is always compared: an earlier hash whose neutral `allow` reaches Claude
-//! Code beyond the new hash is dropped even when the new hash approves
-//! every Codex tool, and an earlier hash that cannot be resolved is always
-//! dropped (fail closed: it could carry such an `allow`).
+//! in [`ApprovalPolicy::grants_approve_beyond`]. The Claude Code side
+//! is always compared, including when the new hash approves every Codex tool.
 
 use std::collections::{BTreeMap, BTreeSet};
 

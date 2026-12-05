@@ -9,7 +9,7 @@
 //! [[approvals]]
 //! source = "dalo-0123456789abcdef0123456789a"
 //! server = "github"
-//! hashes = ["<definition_hash>", "<definition_hash>"]
+//! hashes = ["<definition_hash>"]
 //!
 //! [[revoked]]
 //! source = "dalo-0123456789abcdef0123456789a"
@@ -29,22 +29,13 @@
 //!   the registration, the URL and the subpath
 //!   ([`crate::mcp::source::inherited`]), so a source re-added with another
 //!   URL gets a new id that has no approvals. The file stores no URL.
-//! - An approval keeps a *set* of approved `definition_hash` values per
-//!   (source, server), so a rollback to an earlier approved commit needs no
-//!   re-approval.
-//! - **Rollback guard:** a rollback must not silently restore a broader
-//!   automatic approval or lose a `deny`. Recording a *new* approved hash
-//!   ([`Approvals::approve_guarded`]) drops every earlier hash of that set
-//!   whose definition grants `allow` / Codex `approve` (as server default
-//!   or for a tool) where the newly approved definition does not
-//!   ([`DropReason::BroaderApprove`]), or lacks a `deny` the newly approved
-//!   definition has ([`DropReason::LostDeny`]), compared per client on one
-//!   effective policy of the neutral and the native form
-//!   ([`GuardPolicy`]), so restoring it needs a new review. The file keeps
-//!   hashes only, so the caller resolves the earlier definitions (from the
-//!   Git source's history, [`crate::mcp::source::history`]); a hash it cannot
-//!   resolve is dropped too (fail safe). Every other rollback stays free.
-//!   The format is unchanged.
+//! - Only the last explicitly approved definition hash is active per source
+//!   and server. An approval replaces every earlier hash in that record.
+//!   The schema 2 array is retained for compatibility. Older arrays with
+//!   multiple hashes have no order and require a new explicit approval.
+//! - Approval previews and reports list the replaced hashes. They use the
+//!   source history to identify broader grants or missing denies and report
+//!   when an earlier definition cannot be resolved.
 //! - A revoked marker is recorded by `revoke`, which also drops the
 //!   approvals and accepted risks of that (source, server); a later approval
 //!   clears it. It blocks the (source, server) as long as it exists (fail
@@ -102,10 +93,10 @@ impl ApprovalKey {
     }
 }
 
-/// The approved definition hashes of a (source, server).
+/// The approval record of a (source, server).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Approval {
-    /// The approved `definition_hash` values; never empty.
+    /// One active hash, or an unordered set from an earlier beta.
     pub hashes: BTreeSet<String>,
 }
 
@@ -122,7 +113,7 @@ pub struct AcceptedRisk {
     pub accepted_at: u64,
 }
 
-/// Why the rollback guard dropped an earlier approved hash.
+/// Why an earlier definition hash lost its approval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DropReason {
@@ -134,6 +125,8 @@ pub enum DropReason {
     /// Its definition lacks a `deny` the newly approved one has (a native
     /// `enabled_tools` counts as a `deny` of every tool it does not list).
     LostDeny,
+    /// A different definition was approved for the same source and server.
+    Superseded,
 }
 
 impl DropReason {
@@ -143,11 +136,12 @@ impl DropReason {
             DropReason::BroaderApprove => "its definition grants `approve` where this one does not",
             DropReason::Unresolved => "its definition could not be read from the source's history",
             DropReason::LostDeny => "its definition lacks a `deny` this one has",
+            DropReason::Superseded => "this approval replaces it",
         }
     }
 }
 
-/// An earlier approved hash that the rollback guard drops.
+/// An earlier hash replaced by a new approval.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct DroppedHash {
     /// The dropped `definition_hash`.
@@ -195,9 +189,9 @@ fn is_hash(text: &str) -> bool {
 impl Approvals {
     /// Whether `definition_hash` is approved for `key`.
     pub fn is_approved(&self, key: &ApprovalKey, definition_hash: &str) -> bool {
-        self.approvals
-            .get(key)
-            .is_some_and(|approval| approval.hashes.contains(definition_hash))
+        self.approvals.get(key).is_some_and(|approval| {
+            approval.hashes.len() == 1 && approval.hashes.contains(definition_hash)
+        })
     }
 
     /// The approval record of `key`.
@@ -213,52 +207,36 @@ impl Approvals {
             || self.risks.keys().any(|(risk_key, _)| risk_key == key)
     }
 
-    /// Approves `definition_hash` for `key` and clears a revoked marker.
-    /// Returns whether the hash was newly approved.
+    /// Replaces the approval for `key` and clears any revoked marker.
+    /// Returns whether this definition was newly approved.
     pub fn approve(&mut self, key: &ApprovalKey, definition_hash: &str) -> bool {
+        let newly = !self.is_approved(key, definition_hash);
         self.revoked.remove(key);
-        self.approvals
-            .entry(key.clone())
-            .or_insert_with(|| Approval {
-                hashes: BTreeSet::new(),
-            })
-            .hashes
-            .insert(definition_hash.to_owned())
+        if newly {
+            self.approvals.insert(
+                key.clone(),
+                Approval {
+                    hashes: [definition_hash.to_owned()].into(),
+                },
+            );
+        }
+        newly
     }
 
-    /// The approved hashes of `key`, sorted; empty when it has no approval.
-    pub fn approved_hashes(&self, key: &ApprovalKey) -> BTreeSet<String> {
-        self.approvals
+    /// The other hashes that this approval will replace, including any
+    /// legacy hashes that are no longer active.
+    pub fn guarded_hashes(&self, key: &ApprovalKey, definition_hash: &str) -> BTreeSet<String> {
+        let mut hashes = self
+            .approvals
             .get(key)
             .map(|approval| approval.hashes.clone())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        hashes.remove(definition_hash);
+        hashes
     }
 
-    /// The earlier approved hashes the rollback guard checks when
-    /// `definition_hash` is approved for `key`: the other hashes of the
-    /// set, sorted. Empty when the hash is approved already (nothing new is
-    /// recorded) and when the approval starts from scratch (no record).
-    /// They are checked even when `approved` grants `approve` to every
-    /// Codex tool and uses no deny: nothing can be broader on Codex then,
-    /// but an earlier neutral `allow` can still reach Claude Code
-    /// ([`Self::rollback_drops`]).
-    pub fn guarded_hashes(&self, key: &ApprovalKey, definition_hash: &str) -> BTreeSet<String> {
-        match self.approvals.get(key) {
-            Some(approval) if !approval.hashes.contains(definition_hash) => approval.hashes.clone(),
-            _ => BTreeSet::new(),
-        }
-    }
-
-    /// The earlier approved hashes the rollback guard drops when
-    /// `definition_hash` is approved with the policy `approved`, sorted by
-    /// hash. `earlier` holds the policies of the resolved definitions behind
-    /// [`Self::guarded_hashes`]; a guarded hash missing from it is dropped as
-    /// [`DropReason::Unresolved`] (fail closed), whatever `approved` grants:
-    /// a definition the guard cannot read could carry a neutral `allow` for
-    /// Claude Code, so restoring it later needs a fresh review. When
-    /// `approved` grants `approve` to every Codex tool and uses no deny,
-    /// only the Claude Code side can be broader: a resolved hash is dropped
-    /// only when its neutral `allow` reaches Claude Code beyond `approved`.
+    /// Reports each replaced hash and the result of comparing its policy
+    /// to the current definition, when its history is available.
     pub fn rollback_drops(
         &self,
         key: &ApprovalKey,
@@ -268,22 +246,22 @@ impl Approvals {
     ) -> Vec<DroppedHash> {
         self.guarded_hashes(key, definition_hash)
             .into_iter()
-            .filter_map(|hash| {
+            .map(|hash| {
                 let reason = match earlier.get(&hash) {
                     None => DropReason::Unresolved,
-                    Some(policy) => policy.drop_reason(approved)?,
+                    Some(policy) => policy
+                        .drop_reason(approved)
+                        .unwrap_or(DropReason::Superseded),
                 };
-                Some(DroppedHash {
+                DroppedHash {
                     definition_hash: hash,
                     reason,
-                })
+                }
             })
             .collect()
     }
 
-    /// [`Self::approve`] with the rollback guard: also drops the
-    /// [`Self::rollback_drops`]. Returns whether the hash was newly
-    /// approved, and the dropped hashes.
+    /// Applies [`Self::approve`] and reports the replaced hashes.
     pub fn approve_guarded(
         &mut self,
         key: &ApprovalKey,
@@ -293,11 +271,6 @@ impl Approvals {
     ) -> (bool, Vec<DroppedHash>) {
         let dropped = self.rollback_drops(key, definition_hash, approved, earlier);
         let newly = self.approve(key, definition_hash);
-        if let Some(approval) = self.approvals.get_mut(key) {
-            for item in &dropped {
-                approval.hashes.remove(&item.definition_hash);
-            }
-        }
         (newly, dropped)
     }
 
@@ -671,8 +644,8 @@ mod tests {
         assert!(approvals.approve(&key, &hash('a')));
         assert!(approvals.approve(&key, &hash('b')));
         assert!(!approvals.approve(&key, &hash('b')));
-        // A rollback to an earlier approved hash stays approved.
-        assert!(approvals.is_approved(&key, &hash('a')));
+        assert!(!approvals.is_approved(&key, &hash('a')));
+        assert!(approvals.is_approved(&key, &hash('b')));
         // The approval is bound to the (source, server) alone.
         assert!(!approvals.is_approved(&ApprovalKey::new("other", "github"), &hash('a')));
         approvals.accept_risk(&key, risk('a'));
@@ -696,7 +669,7 @@ mod tests {
 
     #[test]
     fn the_rollback_guard_should_drop_earlier_hashes_with_a_broader_approve() {
-        use crate::mcp::adapter::codex::policy::ApprovalMode::{self, Approve, Auto, Prompt};
+        use crate::mcp::adapter::codex::policy::ApprovalMode::{self, Approve};
         // A definition with native Codex approval modes only.
         let policy = |default: Option<ApprovalMode>, tools: &[(&str, ApprovalMode)]| {
             let mut text = "name = \"web\"\n[transport]\ntype = \"stdio\"\n\
@@ -724,8 +697,13 @@ mod tests {
             approvals.approve_guarded(&key, &hash('a'), &broad, &earlier),
             (true, Vec::new())
         );
-        // A definition without a policy is free to come and go.
-        approvals.approve(&key, &hash('n'));
+        // An older beta could store both hashes as an unordered set.
+        approvals
+            .approvals
+            .get_mut(&key)
+            .unwrap()
+            .hashes
+            .insert(hash('n'));
         // Approving the narrower `b`: `a` granted `approve` to `search`.
         let earlier: BTreeMap<String, GuardPolicy> =
             [(hash('a'), broad.clone()), (hash('n'), none.clone())].into();
@@ -737,25 +715,36 @@ mod tests {
         assert!(newly);
         assert_eq!(
             dropped,
-            [DroppedHash {
-                definition_hash: hash('a'),
-                reason: DropReason::BroaderApprove
-            }]
+            [
+                DroppedHash {
+                    definition_hash: hash('a'),
+                    reason: DropReason::BroaderApprove,
+                },
+                DroppedHash {
+                    definition_hash: hash('n'),
+                    reason: DropReason::Superseded,
+                },
+            ]
         );
         assert!(!approvals.is_approved(&key, &hash('a')));
-        assert!(approvals.is_approved(&key, &hash('n')));
+        assert!(!approvals.is_approved(&key, &hash('n')));
         assert!(approvals.is_approved(&key, &hash('b')));
-        // Re-approving `a` later is a fresh review; the narrower `b` stays,
-        // because it grants nothing beyond `a`.
-        let earlier: BTreeMap<String, GuardPolicy> =
-            [(hash('b'), narrow.clone()), (hash('n'), none.clone())].into();
+        // A fresh approval of the broader version replaces the narrower one.
+        let earlier = [(hash('b'), narrow)].into();
         let (_, dropped) = approvals.approve_guarded(&key, &hash('a'), &broad, &earlier);
-        assert!(dropped.is_empty());
+        assert_eq!(
+            dropped,
+            [DroppedHash {
+                definition_hash: hash('b'),
+                reason: DropReason::Superseded,
+            }]
+        );
+        assert!(!approvals.is_approved(&key, &hash('b')));
         // An unresolved earlier hash is dropped (fail safe); an already
         // approved hash records nothing new and drops nothing.
         let (newly, dropped) = approvals.approve_guarded(&key, &hash('c'), &none, &BTreeMap::new());
         assert!(newly);
-        assert_eq!(dropped.len(), 3);
+        assert_eq!(dropped.len(), 1);
         assert!(
             dropped
                 .iter()
@@ -779,15 +768,6 @@ mod tests {
                 .guarded_hashes(&ApprovalKey::new("other", "github"), &hash('d'))
                 .is_empty()
         );
-        // Changes between the other modes stay free.
-        let mut approvals = Approvals::default();
-        approvals.approve(&key, &hash('p'));
-        let earlier: BTreeMap<String, GuardPolicy> =
-            [(hash('p'), policy(Some(Prompt), &[("web", Auto)]))].into();
-        let (_, dropped) =
-            approvals.approve_guarded(&key, &hash('q'), &policy(Some(Auto), &[]), &earlier);
-        assert!(dropped.is_empty());
-        assert_eq!(approvals.approval(&key).unwrap().hashes.len(), 2);
         assert_eq!(
             serde_json::to_value(DropReason::Unresolved).unwrap(),
             "unresolved"
@@ -820,15 +800,8 @@ mod tests {
         let key = ApprovalKey::new("personal", "web");
         let mut approvals = Approvals::default();
         approvals.approve(&key, &hash('a'));
-        assert_eq!(approvals.approved_hashes(&key), [hash('a')].into());
-        assert!(
-            approvals
-                .approved_hashes(&ApprovalKey::new("other", "web"))
-                .is_empty()
-        );
-        // `approve` for every tool and no deny: a resolved earlier hash
-        // without a Claude Code `allow` is kept, an unresolved one is
-        // dropped (fail closed).
+        assert!(approvals.is_approved(&key, &hash('a')));
+        // Resolved hashes without broader grants are still superseded.
         let all = GuardPolicy::of(&definition("default_tools_approval_mode = \"approve\"\n"));
         assert_eq!(
             approvals.guarded_hashes(&key, &hash('b')),
@@ -842,10 +815,12 @@ mod tests {
             }]
         );
         let earlier: BTreeMap<String, GuardPolicy> = [(hash('a'), GuardPolicy::default())].into();
-        assert!(
-            approvals
-                .rollback_drops(&key, &hash('b'), &all, &earlier)
-                .is_empty()
+        assert_eq!(
+            approvals.rollback_drops(&key, &hash('b'), &all, &earlier),
+            [DroppedHash {
+                definition_hash: hash('a'),
+                reason: DropReason::Superseded,
+            }]
         );
         // With a deny the Codex grants are compared: the unresolved earlier
         // hash is dropped (fail safe), a resolved one that approves the
@@ -904,21 +879,31 @@ mod tests {
         let key = ApprovalKey::new("personal", "web");
         let mut approvals = Approvals::default();
         approvals.approve(&key, &hash('a'));
-        approvals.approve(&key, &hash('c'));
+        approvals
+            .approvals
+            .get_mut(&key)
+            .unwrap()
+            .hashes
+            .insert(hash('c'));
         let earlier: BTreeMap<String, GuardPolicy> =
             [(hash('a'), allows), (hash('c'), codex_only)].into();
         let (newly, dropped) = approvals.approve_guarded(&key, &hash('b'), &all, &earlier);
         assert!(newly);
-        // The Codex-only allow is no broader than `approve` for every tool.
         assert_eq!(
             dropped,
-            [DroppedHash {
-                definition_hash: hash('a'),
-                reason: DropReason::BroaderApprove
-            }]
+            [
+                DroppedHash {
+                    definition_hash: hash('a'),
+                    reason: DropReason::BroaderApprove,
+                },
+                DroppedHash {
+                    definition_hash: hash('c'),
+                    reason: DropReason::Superseded,
+                },
+            ]
         );
         assert!(!approvals.is_approved(&key, &hash('a')));
-        assert!(approvals.is_approved(&key, &hash('c')));
+        assert!(!approvals.is_approved(&key, &hash('c')));
     }
 
     #[test]
@@ -975,7 +960,12 @@ mod tests {
         let linear = ApprovalKey::new("team", "linear");
         let gone = ApprovalKey::new("gone", "x");
         approvals.approve(&github, &hash('a'));
-        approvals.approve(&github, &hash('b'));
+        approvals
+            .approvals
+            .get_mut(&github)
+            .unwrap()
+            .hashes
+            .insert(hash('b'));
         approvals.approve(&linear, &hash('c'));
         approvals.accept_risk(&gone, risk('e'));
         let slack = ApprovalKey::new("personal", "slack");
@@ -990,6 +980,23 @@ mod tests {
         let parsed = Approvals::parse(&text, Path::new("x")).unwrap();
         assert_eq!(parsed, approvals);
         assert_eq!(parsed.render(), text);
+        assert!(!parsed.is_approved(&github, &hash('a')));
+        assert!(!parsed.is_approved(&github, &hash('b')));
+        assert!(parsed.is_approved(&linear, &hash('c')));
+
+        let mut reapproved = parsed.clone();
+        let (newly, dropped) = reapproved.approve_guarded(
+            &github,
+            &hash('a'),
+            &GuardPolicy::default(),
+            &BTreeMap::new(),
+        );
+        assert!(newly);
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].definition_hash, hash('b'));
+        assert!(reapproved.is_approved(&github, &hash('a')));
+        assert!(!reapproved.is_approved(&github, &hash('b')));
+        assert!(reapproved.is_approved(&linear, &hash('c')));
         let orphan = |key: &ApprovalKey, kind| Orphan {
             key: key.clone(),
             kind,

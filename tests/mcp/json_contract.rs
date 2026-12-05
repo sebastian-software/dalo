@@ -1150,7 +1150,7 @@ fn doctor_should_match_the_contract() {
 fn next_should_match_the_contract() {
     let name = "next";
     let actions = allowed("next.action");
-    assert_eq!(actions.len(), 15, "{actions:?}");
+    assert_eq!(actions.len(), 14, "{actions:?}");
     let check = |env: &TestEnv, expected: &str| {
         let value = success(env, &["next"], name);
         assert_in(&actions, &value["action"], "action");

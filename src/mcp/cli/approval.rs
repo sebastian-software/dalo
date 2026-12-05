@@ -11,17 +11,13 @@
 //!
 //! The preview shows the complete Codex tool approval policy of every
 //! definition (`approval_policy` in the view), and in text the `approve`
-//! warning below every policy that contains `approve`. Recording a new approved hash runs the
-//! rollback guard ([`Approvals::approve_guarded`]): the earlier approved
-//! hashes it drops are reported as `dropped_hashes`, in the dry run as what
-//! the run would drop.
+//! warning below every policy that contains `approve`. Approval replaces
+//! all older hashes for the same source and server. The preview and apply
+//! both report those hashes in `dropped_hashes`.
 //!
-//! A definition with `tool_policy` also gets `new_allows` (on `approve`):
-//! every tool a neutral `allow`
-//! grants on a client where no approved hash of the (source, server)
-//! granted `allow` (Codex `approve`) yet, with a warning line each in text.
-//! The earlier hashes are resolved from the source's history like those of
-//! the rollback guard; one that cannot be resolved vouches for nothing.
+//! `new_allows` lists tools granted a neutral `allow` on a client beyond
+//! the active approved definition. A legacy multi-hash record or an
+//! unresolved earlier definition vouches for no tools.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -466,11 +462,7 @@ fn definition_policy(definition: Option<&Definition>) -> GuardPolicy {
     definition.map(GuardPolicy::of).unwrap_or_default()
 }
 
-/// The policies of the definitions behind the earlier approved hashes that
-/// the rollback guard checks when `hash` is approved for `key` (every
-/// approved hash of the set, which [`new_allows`] compares too), resolved
-/// from the Git source's history (see [`history`]). No `git` runs when
-/// there is nothing to check.
+/// Resolves the policies of the hashes this approval replaces.
 fn earlier_policies(
     paths: &StorePaths,
     env: &Environment,
@@ -482,9 +474,8 @@ fn earlier_policies(
     history::approved_policies(paths, env, &key.source, &key.server, &wanted)
 }
 
-/// The tools a neutral `allow` of the policy `approved` grants beyond every
-/// approved hash of `key` (see the module comment); empty when `hash` is
-/// approved already.
+/// The tools granted a neutral `allow` beyond the active approval.
+/// Empty when `hash` is already approved.
 fn new_allows(
     approvals: &Approvals,
     key: &ApprovalKey,
@@ -495,11 +486,10 @@ fn new_allows(
     if approvals.is_approved(key, hash) {
         return Vec::new();
     }
-    let vouching = approvals.approved_hashes(key);
     approved.new_allows(
         earlier
             .iter()
-            .filter(|(hash, _)| vouching.contains(*hash))
+            .filter(|(hash, _)| approvals.is_approved(key, hash))
             .map(|(_, policy)| policy),
     )
 }

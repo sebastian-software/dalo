@@ -122,8 +122,7 @@ pub enum Command {
     /// Approve a server's definition from an inherited Dalo source, bound
     /// to its `definition_hash`; `--dry-run` shows the approval view
     /// (including a Codex tool approval policy) and the hash to pass.
-    /// Earlier approved hashes that grant `approve` where this one does
-    /// not, or whose definition cannot be resolved, are dropped.
+    /// This replaces any earlier approval for the same source and server.
     Approve {
         /// The server name.
         server: String,

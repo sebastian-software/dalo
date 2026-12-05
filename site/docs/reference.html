@@ -1512,7 +1512,8 @@ select the intended source explicitly with <code>dalo mcp select &lt;server&gt; 
 in the client. Ordinary <code>dalo sync</code> can advance a tracking team repository.
 Applying its MCP definitions remains an explicit MCP operation. A definition
 that stays identical across commits keeps its approval for the same source.
-Changes to the endpoint, launcher or tool permissions require review again.
+Approving a changed definition replaces the earlier approval for the same
+source and server. Restoring that earlier definition requires a new approval.
 If the selected team source becomes unavailable, MCP reports the affected
 servers and holds their existing entries in the client. A command that
 needs such a source fails with <code>inherited_source_unavailable</code> and a fixed
@@ -1563,8 +1564,12 @@ needs fresh approvals; the old approvals remain as orphans, which
 without a URL in the Dalo configuration binds no location: <code>dalo mcp source list</code> shows it as unavailable. It offers no servers and cannot be approved.
 The other sources keep working.
 <code>mcp/approvals.toml</code> uses schema 2: each entry names the source ID and the
-server, without a URL. A schema 1 file from an earlier beta is refused with
-<code>schema_unsupported</code>.</p>
+server, without a URL. A new approval stores one active hash. An older
+record containing several hashes requires a new approval because the set
+does not record which definition was approved last. Preview and apply list
+the replaced hashes in <code>dropped_hashes</code>, with <code>superseded</code> when no specific
+policy change or unresolved definition explains the replacement. A schema 1
+file from an earlier beta is refused with <code>schema_unsupported</code>.</p>
 <h3 id="mcp-errors-and-json-output"><a class="doc-anchor" href="#mcp-errors-and-json-output">MCP errors and JSON output</a></h3>
 <p><code>dalo mcp</code> uses the <a href="#exit-codes">exit codes</a> and the
 <a href="#json-output-shapes">JSON error document</a> of core Dalo. Every MCP error also
