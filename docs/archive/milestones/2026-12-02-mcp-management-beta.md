@@ -17,12 +17,37 @@ Ship the MCP server management for Codex and Claude Code. Mark the new MCP manag
 **Cumulative approach:** Preserve the MCP behavior and state formats, integrate through an additive Dalo command, and verify shared primitives before replacing upstream code.
 **Continuation decision:** Use the pinned main snapshot for implementation and verification.
 
+## Alignment with the Dalo core
+
+The beta uses Dalo's top-level error document and exit codes. MCP errors
+include a machine-readable `reason`, and successful JSON reports expose
+their data and `problems` at the top level. Dalo-owned values use
+`snake_case`. Older MCP rule records still load and are written in the
+current spelling at the next save.
+
+Earlier beta risk acceptances bind the previous audit rule IDs. Review the
+new findings and run `dalo mcp accept-risk` again. Definition approvals
+remain valid.
+
+Core and MCP Git commands share the process runner. Core Git keeps uncapped
+output and ordinary user hooks. MCP reads team checkouts with restricted
+transports, capped output and hooks disabled. Both honor
+`DALO_GIT_TIMEOUT_SECS`.
+
+Both stores reject lock files that are symlinks, non-regular files or owned
+by another user. Each uses its own guard file and the same retry interval.
+Core records the lock holder PID. The MCP guard records no diagnostic
+metadata, so a failed or no-op command leaves the existing store unchanged.
+Both reject an empty `HOME` when locating the default store. Terminal output
+escapes directional controls and other invisible characters while preserving
+combining marks in names.
+
 ## Architecture decisions
 
 - Add `dalo mcp` to the existing binary. Label the command group and its leaf help, generated reference and assistant guidance as beta. Define Tier 2 coverage in `docs/compatibility.md` for MCP commands, flags, JSON and persisted MCP formats. Keep the existing Tier 1 commitments intact. Add the subcommand through a binary-facing clap command builder that extends the existing command and dispatches MCP matches separately. Keep the public exhaustive `dalo::cli::Command` enum and the shapes of `Cli` and `GlobalOptions` intact. Generate CLI artifacts from the same binary-facing command tree. Keep MCP opt-in. Existing Dalo init, sync, autosync, discovery, status and updates retain their current scope.
 - Keep MCP definitions, selection, trust, ownership and recovery in a private module and a dedicated store under the reserved `mcp/` subtree of the selected Dalo store. Use Dalo’s existing scope flags to select the parent store and preserve them in rendered next commands. Refuse overlapping or aliased managed paths, with the reserved subtree as the sole allowed nesting.
 - Share Dalo primitives where their contracts match. Keep MCP trust separate from Dalo skill, hook and plugin approvals. Dalo's client registry can supply matching harness identity and shared path helpers. The MCP registry still represents explicit configuration roots, including several roots for a single harness. The Dalo plugin compatibility specification deliberately leaves MCP outside its current contract.
-- Preserve the dalo-mcp JSON envelope, error codes, exit statuses and flags under the new invocation, with documented differences for store selection, unsupported schemas, rendered commands, version and assistant delivery. Keep new Rust types private or crate-visible for beta. Ship with Dalo's existing release pipeline under Dalo's MIT or Apache-2.0 licensing.
+- Use the core JSON error shape and exit statuses for MCP, with a top-level report on success and a separate error on stderr on failure. Document the MCP-specific behavior for store selection, rendered commands and assistant delivery. Keep new Rust types private or crate-visible for beta. Ship with Dalo's existing release pipeline under Dalo's MIT or Apache-2.0 licensing.
 
 - Discover enabled Dalo team sources in the selected Dalo store as additional MCP sources. One registration serves both workflows. The team puts standalone dalo-mcp TOML definitions under `servers/<name>.toml` relative to the registered source root, including its configured `--subpath`. Keep Dalo’s team manifest and both store configuration files separate. Existing MCP directory and Git sources remain supported.
 

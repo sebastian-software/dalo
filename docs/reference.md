@@ -37,7 +37,7 @@ interactive initialization, and the versioned definition.
 | Variable | Purpose |
 | --- | --- |
 | `DALO_STORE` | Override the default store path; `--store` takes precedence. |
-| `DALO_GIT_TIMEOUT_SECS` | Positive timeout in seconds for every Git subprocess. Invalid or zero values use the built-in defaults. |
+| `DALO_GIT_TIMEOUT_SECS` | Positive timeout in seconds for every Git subprocess, including MCP reads. Invalid or zero values use the built-in defaults. |
 | `DALO_OFFLINE` | Disable passive update checks when set to a truthy value. |
 | `DALO_UPDATE_CHECK` | Set to `never` to disable passive update checks. |
 | `DALO_ASSISTANT_CHECK` | Set to `never` to disable automatic bundled assistant preparation and target delivery during setup/sync. Explicit assistant commands still work; an installed bundle remains eligible for ordinary sync. |
@@ -1751,6 +1751,11 @@ write the Dalo store, so without `--dry-run` they take that lock
 exclusively, as core writers do, with the same retry window and the same
 `store_locked`. They refuse, dry runs included, when the MCP store is not
 the `mcp` directory of the Dalo store.
+
+Both stores refuse a lock path that is a symlink, another non-regular
+file, or a file owned by another user. MCP reports `unsafe_store_lock`
+and names the path. MCP writers take their own lock under `mcp/` and use
+the same retry window.
 
 When several sources offer a server, or earlier syncs recorded different
 sources for it, and a command needs one of them, it fails with

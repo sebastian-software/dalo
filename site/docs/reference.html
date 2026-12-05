@@ -139,7 +139,7 @@ interactive initialization, and the versioned definition.</p>
 </tr>
 <tr>
 <td><code>DALO_GIT_TIMEOUT_SECS</code></td>
-<td>Positive timeout in seconds for every Git subprocess. Invalid or zero values use the built-in defaults.</td>
+<td>Positive timeout in seconds for every Git subprocess, including MCP reads. Invalid or zero values use the built-in defaults.</td>
 </tr>
 <tr>
 <td><code>DALO_OFFLINE</code></td>
@@ -1545,6 +1545,10 @@ write the Dalo store, so without <code>--dry-run</code> they take that lock
 exclusively, as core writers do, with the same retry window and the same
 <code>store_locked</code>. They refuse, dry runs included, when the MCP store is not
 the <code>mcp</code> directory of the Dalo store.</p>
+<p>Both stores refuse a lock path that is a symlink, another non-regular
+file, or a file owned by another user. MCP reports <code>unsafe_store_lock</code>
+and names the path. MCP writers take their own lock under <code>mcp/</code> and use
+the same retry window.</p>
 <p>When several sources offer a server, or earlier syncs recorded different
 sources for it, and a command needs one of them, it fails with
 <code>source_selection_required</code> and lists the offering IDs; repeat it with
