@@ -29,6 +29,8 @@ use std::io::Write;
 
 use serde_json::{Map, Value, json};
 
+use crate::term::escape_control;
+
 use crate::error::{DaloError, DaloResult};
 use crate::mcp::error::Error;
 use crate::mcp::resolver::Problem;
@@ -85,57 +87,6 @@ pub fn report_json(report: &Report, warnings: &[String], error: Option<&Error>) 
     Value::Object(document)
 }
 
-/// Escapes `text` for the text output, `escape_debug`-style (`\u{1b}`,
-/// `\n`, `\u{202e}`, ...), except the characters in `keep`, quotes and
-/// backslashes, which are printed as they are.
-///
-/// The decision is made per character: a character is escaped when
-/// `char::escape_debug` escapes it, except a visible combining mark that
-/// follows a character printed as itself. This escapes control characters,
-/// bidirectional controls, zero-width and other format characters, line
-/// and paragraph separators, Unicode tag characters and spaces other than
-/// U+0020, while a combining mark after a letter stays as it is, so a
-/// decomposed name (common in macOS paths) stays readable; a combining mark
-/// that starts `text` or follows an escaped character is escaped. No text
-/// is rebuilt from escaped output, so a backslash followed by `n` in `text`
-/// stays those two characters and never becomes a line break.
-pub fn escape_control(text: &str, keep: &[char]) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    // Whether the previous character was printed as itself, so a combining
-    // mark after it renders on it instead of standing alone.
-    let mut after_plain = false;
-    for c in text.chars() {
-        let plain = keep.contains(&c)
-            || matches!(c, '"' | '\'' | '\\')
-            || (after_plain && is_combining_mark(c))
-            || c.escape_debug().eq(std::iter::once(c));
-        if plain {
-            escaped.push(c);
-        } else {
-            escaped.extend(c.escape_debug());
-        }
-        after_plain = plain;
-    }
-    escaped
-}
-
-/// Whether `c` is a visible combining mark (the combining diacritical mark
-/// blocks), which decomposed names such as macOS paths use after a letter.
-/// Invisible grapheme extenders such as U+200C or tag characters are not
-/// in these blocks and stay escaped. The rule is spelled out instead of
-/// relying on `str::escape_debug`, whose handling of grapheme extenders
-/// differs between Rust releases.
-fn is_combining_mark(c: char) -> bool {
-    matches!(
-        c,
-        '\u{0300}'..='\u{036F}'
-            | '\u{1AB0}'..='\u{1AFF}'
-            | '\u{1DC0}'..='\u{1DFF}'
-            | '\u{20D0}'..='\u{20FF}'
-            | '\u{FE20}'..='\u{FE2F}'
-    )
-}
-
 /// A field of a text rendering: one value that comes from outside Dalo,
 /// such as an entry name, a path, a notice or a hint naming a path from a
 /// harness file a cloned repository controls (`.mcp.json`, a project Codex
@@ -181,16 +132,15 @@ fn style_line(line: &str) -> String {
     let body = line.trim_start_matches(' ');
     let indent = &line[..line.len() - body.len()];
     for label in ["next", "error", "warning"] {
-        if let Some(rest) = body
-            .strip_prefix(label)
-            .and_then(|rest| rest.strip_prefix(": "))
+        if let Some(rest) = body.strip_prefix(label)
+            && (rest.starts_with(": ") || (label == "error" && rest.starts_with(" [")))
         {
             let styled = if label == "next" {
                 crate::term::next_label(label)
             } else {
                 crate::term::stdout_label(label)
             };
-            return format!("{indent}{styled}: {rest}");
+            return format!("{indent}{styled}{rest}");
         }
     }
     line.to_owned()

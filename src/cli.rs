@@ -6499,7 +6499,7 @@ pub fn write_error(
         |store_root| status::compact_store_text(store_root, &message),
     );
     let message = if matches!(error, DaloError::Mcp(_)) {
-        crate::mcp::output::escape_control(&message, &[])
+        term::terminal_safe_text(&message)
     } else {
         terminal_safe_error_message(&message)
     };

@@ -469,8 +469,18 @@ fn mcp_color_should_follow_the_color_flag() {
     let stdout = String::from_utf8_lossy(&colored.stdout);
     assert!(stdout.starts_with("\x1b[1mnext\x1b[0m: "), "{stdout:?}");
 
+    let codex = home.path().join(".codex");
+    fs::create_dir(&codex).unwrap();
+    fs::write(codex.join("config.toml"), "invalid = [").unwrap();
+    command(home.path())
+        .args(["mcp", "status", "--color", "always"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("\x1b[31;1merror\x1b[0m ["));
+
     for args in [
         &["--color", "never", "mcp", "next"][..],
+        &["mcp", "status", "--color", "never"][..],
         &["--color", "never", "mcp", "target", "show", "nope"][..],
     ] {
         let plain = command(home.path()).args(args).output().unwrap();
