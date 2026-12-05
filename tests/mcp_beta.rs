@@ -461,9 +461,15 @@ fn mcp_relative_store_should_report_an_unavailable_current_directory() {
     let home = tempfile::tempdir().unwrap();
     let gone = home.path().join("gone");
     fs::create_dir(&gone).unwrap();
+    // LLVM writes the profile after the child has lost its working directory.
+    let profile = std::env::var_os("LLVM_PROFILE_FILE").map_or_else(
+        || home.path().join("dalo-%p.profraw"),
+        |path| std::path::absolute(path).unwrap(),
+    );
     let output = std::process::Command::new("/bin/sh")
         .env_clear()
         .env("HOME", home.path())
+        .env("LLVM_PROFILE_FILE", profile)
         .args([
             "-ec",
             "cd \"$1\"; rmdir \"$1\"; exec \"$2\" --store relative mcp status --json",
