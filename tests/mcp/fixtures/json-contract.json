@@ -155,7 +155,6 @@
       "doctor",
       "inspect_sync",
       "resolve",
-      "refresh_source",
       "check_name",
       "approve",
       "accept_risk",
@@ -187,7 +186,6 @@
       "invalid_winner",
       "not_offered",
       "source_unavailable",
-      "source_held",
       "shadowed",
       "notice",
       "pending_approval",
@@ -216,7 +214,7 @@
       "unsupported",
       "unchanged"
     ],
-    "status.reason": ["invalid_winner", "source_unavailable", "source_held", "not_offered", "pending_approval", "risk_not_accepted"],
+    "status.reason": ["invalid_winner", "source_unavailable", "not_offered", "pending_approval", "risk_not_accepted"],
     "status.recorded": ["owned", "pending", "none"],
     "status.state": ["ok", "missing", "cannot_verify"],
     "status.status": ["read", "not_present", "failed", "location_changed", "unsupported"],
@@ -331,7 +329,6 @@
     "selection_source_invalid": 1,
     "server_not_offered": 1,
     "source_handoff_required": 1,
-    "source_held": 3,
     "source_id_reserved": 1,
     "source_id_taken": 1,
     "source_not_found": 1,
@@ -839,43 +836,24 @@
         }
       ]
     },
-    "source refresh": {
-      "dry_run": false,
-      "invalid_definitions": [{"file": "servers/broken.toml", "rule": "toml_syntax"}],
+    "inherited source": {
+      "available": true,
+      "builtin": false,
+      "commit": "<commit>",
+      "id": "dalo-<hash>",
+      "kind": "git",
+      "path": "/home/me/.dalo/sources/team",
+      "priority": 10,
       "provenance": {
         "commit": "<commit>",
         "kind": "dalo_team",
         "parent_store": "/home/me/.dalo",
         "registration": "team",
-        "stale_snapshot": null,
         "subpath": "",
         "unavailable_reason": null,
         "url": "git@github.com:acme/team.git"
       },
-      "source": {
-        "available": true,
-        "builtin": false,
-        "commit": "<commit>",
-        "id": "dalo-<hash>",
-        "kind": "git",
-        "path": "/home/me/.dalo/mcp/sources/dalo-<hash>",
-        "priority": 10,
-        "provenance": {},
-        "url": "git@github.com:acme/team.git"
-      }
-    },
-    "source refresh (directory)": {
-      "dry_run": false,
-      "source": {
-        "available": true,
-        "builtin": false,
-        "commit": null,
-        "id": "team",
-        "kind": "directory",
-        "path": "/home/me/team-mcp",
-        "priority": 10,
-        "url": null
-      }
+      "url": "git@github.com:acme/team.git"
     },
     "source remove": {
       "dry_run": false,

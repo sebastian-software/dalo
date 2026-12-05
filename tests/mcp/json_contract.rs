@@ -1225,23 +1225,20 @@ fn uninstall_should_match_the_contract() {
     assert!(value["sync"].is_object());
 }
 
-/// An inherited Dalo team source in `source list` and `source refresh`, and
-/// the directory form of `source refresh`.
+/// The provenance of an inherited Dalo team source in `source list`.
 #[test]
 fn inherited_source_should_document_match_the_contract() {
     let env = TestEnv::new().with_git();
     let team = env.team("personal");
     team.write("servers/github.toml", stdio("github", "npx"));
     let commit = team.commit("first");
-    // An inherited source carries the extra `provenance` key in `source
-    // list` too; its shape is the source of the `source refresh` example.
     let (code, value, err) = env.json(&["source", "list"]);
     assert_eq!(code, 0, "{value:#} {err}");
     check_report(&value);
     let sources = value["sources"].as_array().unwrap();
     for source in sources {
         let documented = if source.get("provenance").is_some() {
-            &example("source refresh")["source"]
+            example("inherited source")
         } else {
             &example("source list")["sources"][0]
         };
@@ -1255,55 +1252,9 @@ fn inherited_source_should_document_match_the_contract() {
     assert_eq!(inherited["url"], team.url.as_str());
     assert_eq!(inherited["commit"], commit.as_str());
     assert_shape(
-        &example("source refresh")["provenance"],
+        &example("inherited source")["provenance"],
         &inherited["provenance"],
         "provenance",
-    );
-    for (args, dry_run) in [
-        (
-            vec!["--dry-run", "source", "refresh", team.id.as_str()],
-            true,
-        ),
-        (vec!["source", "refresh", team.id.as_str()], false),
-    ] {
-        let value = success(&env, &args, "source refresh");
-        assert_eq!(value["dry_run"], dry_run);
-        assert_eq!(value["source"]["commit"], commit.as_str());
-        assert_eq!(value["provenance"]["commit"], commit.as_str());
-        assert_eq!(value["provenance"], value["source"]["provenance"]);
-    }
-    // An invalid definition does not stop the refresh; it is listed.
-    team.write("servers/broken.toml", "name = ");
-    let broken = team.commit("broken");
-    for dry_run in [true, false] {
-        let mut args = vec!["source", "refresh", team.id.as_str()];
-        if dry_run {
-            args.insert(0, "--dry-run");
-        }
-        let (code, value, err) = env.json(&args);
-        assert_eq!(code, 0, "{value:#} {err}");
-        check_success(&value, "source refresh");
-        assert_eq!(
-            value["invalid_definitions"],
-            serde_json::json!([{"file": "servers/broken.toml", "rule": "toml_syntax"}]),
-            "{value:#}"
-        );
-        assert!(err.is_empty(), "{err}");
-        assert!(
-            value["problems"]
-                .to_string()
-                .contains("1 invalid definition"),
-            "{value:#}"
-        );
-        assert_eq!(value["source"]["commit"], broken.as_str());
-    }
-    let (code, value, err) = env.json(&["source", "refresh", "local"]);
-    assert_eq!(code, 0, "{value:#} {err}");
-    check_success(&value, "source refresh (directory)");
-    assert!(err.is_empty(), "{err}");
-    assert!(
-        value["problems"].to_string().contains("nothing to refresh"),
-        "{value:#}"
     );
     // An inherited source is removed through Dalo, not `dalo mcp`.
     let (code, value, _) = env.json(&["source", "remove", team.id.as_str()]);

@@ -1722,24 +1722,11 @@ needs such a source fails with `inherited_source_unavailable` and a fixed
 reason, such as a disabled source or a dirty checkout; `git_failed` means
 only that a `git` process failed.
 
-`dalo mcp` records the commit it last read from a team source in
-`mcp/sources/<id>/inherited.json`. That commit is the hold anchor: every
-`dalo mcp source refresh <id>` and every `dalo mcp sync` (not their dry runs)
-advances it, also when some definitions at the commit are invalid; such a
-definition holds a selected server as `invalid_winner`, and `source refresh`
-lists it in `invalid_definitions`. Dalo fast-forwards a tracking checkout or detaches a
-pinned one at its commit. When the checkout's HEAD no longer descends from
-the anchor, because someone reset it or checked out older or rewritten
-history, or when the record is unreadable or corrupt, the source is held:
-its servers report the hold reason `source_held`, a command that needs the
-source fails with `source_held`, and `dalo mcp next` recommends the action
-`refresh_source`. Review the checkout, then run `dalo mcp source refresh
-<id>` to accept its current HEAD and rewrite the record; its dry run reports
-the same without writing. The hold needs a record to compare with: a source
-seen for the first time, a source whose record was deleted, and every source
-after `dalo mcp uninstall --purge` take their current HEAD as the new anchor.
+Dalo fast-forwards a tracking checkout or detaches a pinned checkout at its
+selected commit. MCP reads definitions from the current committed checkout.
+An invalid definition holds the selected server as `invalid_winner`.
 Approvals stay bound to the definition hash, so an unapproved definition is
-still held for approval.
+held for approval.
 
 `dalo mcp` reads team sources under a shared lock on the Dalo store lock
 file, the same file core Dalo locks while it changes sources. A command waits
@@ -1764,8 +1751,8 @@ sources for it, and a command needs one of them, it fails with
 `dalo mcp select <server> --source <id>` first. `server_not_offered` means the
 source named with `--source`, or the selected source, does not offer the
 server; `revoke` accepts such a server only when `approvals.toml` already
-lists it for that source, so a mistyped name never records a marker. A held
-source fails with `source_held`, an otherwise unavailable one with
+lists it for that source, so a mistyped name never records a marker. An unavailable
+team source fails with
 `inherited_source_unavailable` and its reason, and `select <server> --source`
 with an unknown ID with `source_not_found`. `dalo mcp assistant status` and the dry runs of
 `install` and `uninstall` report `pending_removal`, the path of a
@@ -1783,8 +1770,7 @@ the repository again with another URL or subpath creates a new ID that
 needs fresh approvals; the old approvals remain as orphans, which
 `dalo mcp revoke <server> --source <old-id>` can still revoke. A team source
 without a URL in the Dalo configuration binds no location: `dalo mcp source
-list` shows it as unavailable, it offers no servers and cannot be approved,
-and `dalo mcp source refresh` reports `inherited_source_unavailable` for it.
+list` shows it as unavailable. It offers no servers and cannot be approved.
 The other sources keep working.
 `mcp/approvals.toml` uses schema 2: each entry names the source ID and the
 server, without a URL. A schema 1 file from an earlier beta is refused with
@@ -1807,7 +1793,7 @@ to one exit code:
 | Exit | `code` | Reasons |
 | --- | --- | --- |
 | `1` | `expected_failure` | `adopt_refused`, `approval_blocked`, `approval_not_needed`, `approvals_corrupt`, `assistant_blocked`, `config_corrupt`, `doctor_failed`, `expect_required`, `foreign_directory`, `harness_config_invalid`, `hash_key_corrupt`, `invalid_name`, `mcp_store_redirected`, `not_managed`, `not_selected`, `output_write_failed`, `priority_invalid`, `priority_taken`, `purge_blocked`, `reason_invalid`, `schema_unsupported`, `selection_source_invalid`, `server_not_offered`, `source_handoff_required`, `source_id_reserved`, `source_id_taken`, `source_not_found`, `source_path_in_store`, `source_path_not_directory`, `source_path_not_found`, `source_path_not_utf8`, `source_path_registered`, `source_selection_required`, `state_corrupt`, `store_not_initialized`, `store_path_invalid`, `sync_blocked`, `target_adoption_ambiguous`, `target_adoption_filter_required`, `target_destination_collision`, `target_filter_empty`, `target_filter_incompatible`, `target_filter_invalid`, `target_filtered_purge`, `target_harness_invalid`, `target_id_duplicate`, `target_id_invalid`, `target_not_empty`, `target_path_invalid`, `target_purge_blocked`, `target_reference_unknown`, `target_reserved`, `target_schema_unsupported`, `target_selection_duplicate`, `target_selection_invalid`, `target_store_corrupt`, `target_store_overlap`, `target_unknown`, `uninstall_incomplete`, `unknown_take_over` |
-| `3` | `unsafe_state` | `adopt_entry_changed`, `approval_changed`, `claude_settings_refused`, `harness_edit_failed`, `harness_file_changed`, `harness_verify_failed`, `release_cleanup_incomplete`, `release_config_incomplete`, `release_conflict`, `release_state_save_failed`, `source_held`, `store_locked`, `target_adoption_origin_mismatch`, `target_context_changed`, `target_harness_mismatch`, `unsafe_store_lock` |
+| `3` | `unsafe_state` | `adopt_entry_changed`, `approval_changed`, `claude_settings_refused`, `harness_edit_failed`, `harness_file_changed`, `harness_verify_failed`, `release_cleanup_incomplete`, `release_config_incomplete`, `release_conflict`, `release_state_save_failed`, `store_locked`, `target_adoption_origin_mismatch`, `target_context_changed`, `target_harness_mismatch`, `unsafe_store_lock` |
 | `4` | `environment_problem` | `cwd_unavailable`, `git_failed`, `git_not_found`, `git_timeout`, `harness_cli_failed`, `harness_cli_not_found`, `harness_cli_timeout`, `harness_no_neutral_dir`, `harness_path_not_utf8`, `hash_key_unavailable`, `home_unset`, `inherited_source_unavailable`, `io_error`, `target_path_unavailable`, `target_path_unresolved` |
 
 With `--json`, a successful MCP command prints its report to stdout as one
@@ -1824,8 +1810,7 @@ Every multi-word value that Dalo defines in MCP JSON output is snake_case:
 statuses, hold reasons, operations, problem codes, refusal reasons, doctor
 checks, and audit rule IDs such as `unpinned_npm_package`. Action codes are
 values, not commands. `next` reports the action `accept_risk` for the
-`dalo mcp accept-risk` command, and `refresh_source` for `dalo mcp source
-refresh`. Identifiers keep their spelling: target names such as
+`dalo mcp accept-risk` command. Identifiers keep their spelling: target names such as
 `default-claude`, server and source IDs, subcommands, and flags. Values that
 belong to a native Claude Code or Codex file keep the spelling that file uses.
 The MCP state files under `mcp/` also write snake_case, for example

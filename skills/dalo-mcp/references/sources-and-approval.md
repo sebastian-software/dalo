@@ -77,9 +77,8 @@ that is not approved is held (`pending_approval`): sync leaves its existing entr
   step 1.
 - `approval_not_needed`: the definition comes from a directory source, which needs no approval,
   or no source offers the server.
-- `source_held` (exit 3): the selected or named source is held, or, when no source is selected
-  and no available source offers the server, the held source it was synced or approved from;
-  see [Refresh](#refresh). `revoke` of an approval `approvals.toml` lists still works.
+- `inherited_source_unavailable`: check the team checkout and its registration with Dalo.
+  An existing approval can still be revoked.
 - `source_selection_required`: several sources offer the server, or earlier syncs recorded
   different sources for it. Ask the user which source they mean, then repeat the command with
   `--source <id>`. `accept-risk` has no `--source`: (ask first) select the source with
@@ -147,33 +146,12 @@ leave the entry unmanaged.
 `selected` and `already_selected`; it never removes or changes a selection, and it approves
 nothing: approve each server of an inherited source one by one, as above.
 
-## Refresh
+## Update team sources
 
-An inherited source is read from its team checkout as it is, so its definitions follow the commit
-core Dalo checked out (for example after `dalo sync`; see the `dalo` skill). dalo mcp never
-fetches. `dalo mcp source refresh <id> --dry-run --json` only checks the checkout and its
-definitions; after the user confirms, `dalo mcp source refresh <id> --json` also records that
-state as the source's last known snapshot, which `dalo mcp source list --json` reports when the
-checkout later becomes unavailable. `dalo mcp sync` records it too.
-
-The recorded commit is the hold anchor; every refresh and every sync (not their previews) moves
-it forward, also when some definitions at that commit are invalid (a refresh lists them in
-`invalid_definitions` and warns). Core Dalo fast-forwards a team checkout, or detaches it at a
-pinned commit. When its HEAD no longer descends from the recorded commit (someone reset it, or
-checked out older or rewritten history), or the record itself is unreadable, the source is held:
-`source list` shows it as unavailable and names the reason, its servers are held with the reason
-`source_held`, a command that needs it fails with `source_held`, and `dalo mcp next --json`
-recommends `refresh_source`. Tell the user what moved and let them check the checkout with core
-Dalo. Only after they confirm, `dalo mcp source refresh <id> --json` (ask first) accepts the
-current HEAD and rewrites the record; the preview warns about it first. For `local` and directory
-sources there is nothing to refresh.
-
-The hold needs a record to compare with. A source seen for the first time, a source whose
-`sources/<id>/inherited.json` was deleted, and every source after `dalo mcp uninstall --purge`
-have none: their current HEAD is taken as it is and becomes the new anchor. Approvals stay bound
-to the definition hash, so a definition the user never approved is still held for approval.
-A new commit approves nothing: a changed definition stays held, and sync keeps its existing entry
-until the user approves the new version.
+Run `dalo sync` to update tracking team checkouts. MCP reads definitions from the current
+committed checkout. Preview `dalo mcp sync` to see which entries would change. A commit
+change grants no approvals. An unapproved definition holds the existing client entry
+until the definition is approved.
 
 ## Revoke
 

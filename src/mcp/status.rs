@@ -601,14 +601,6 @@ pub(crate) fn build_from(
         {
             continue;
         }
-        if server.reason == Some(crate::mcp::resolver::HoldReason::SourceHeld)
-            && let Some(hint) = server
-                .source
-                .as_deref()
-                .and_then(|source| resolution.held_hint(source))
-        {
-            notices.push(format!("`{}` is held (source_held): {hint}", server.name));
-        }
         let findings = server
             .definition
             .as_ref()

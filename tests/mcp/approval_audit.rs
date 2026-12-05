@@ -129,11 +129,16 @@ fn inherited_entry_should_wait_for_approval_on_install_and_update() {
     assert_eq!(sync_entry(&value, "github")["operation"], "update");
     assert!(codex_config(&env).contains("github-mcp@1.1.0"));
 
-    // A refresh validates the checkout; its dry run writes nothing.
-    assert_store_unchanged(&env, &["--dry-run", "source", "refresh", &team.id], 0);
-    let (code, value, err) = env.json(&["source", "refresh", &team.id]);
+    assert_store_unchanged(&env, &["source", "list"], 0);
+    let (code, value, err) = env.json(&["source", "list"]);
     assert_eq!(code, 0, "{value} {err}");
-    assert_eq!(value["source"]["commit"], team.head().as_str());
+    let listed = value["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["id"] == team.id)
+        .unwrap();
+    assert_eq!(listed["commit"], team.head().as_str());
 }
 
 #[test]
@@ -458,36 +463,6 @@ fn directory_sources_should_require_no_approval_and_findings_only_warn() {
     }
     let (code, value, _) = env.json(&["approve", "x", "--source", "nope", "--expect", "x"]);
     assert_eq!((code, error_code(&value)), (1, "source_not_found"));
-    // Refresh has no effect on a directory source.
-    let team = env.source_dir("team");
-    env.cmd()
-        .args([
-            "source",
-            "add",
-            team.to_str().unwrap(),
-            "--id",
-            "team",
-            "--priority",
-            "3",
-        ])
-        .assert()
-        .success();
-    let (code, value, err) = env.json(&["source", "refresh", "team"]);
-    assert_eq!(code, 0);
-    assert_eq!(value["source"]["id"], "team");
-    assert_eq!(value["source"]["commit"], Value::Null);
-    assert!(err.is_empty(), "{err}");
-    assert!(
-        value["problems"].to_string().contains("nothing to refresh"),
-        "{value:#}"
-    );
-    let (code, value, err) = env.json(&["source", "refresh", "local"]);
-    assert_eq!(code, 0);
-    assert!(err.is_empty(), "{err}");
-    assert!(
-        value["problems"].to_string().contains("nothing to refresh"),
-        "{value:#}"
-    );
 }
 
 #[test]

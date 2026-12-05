@@ -172,8 +172,6 @@ pub struct McpStorePaths {
     pub hash_key: PathBuf,
     /// `approvals.toml`: approvals, revoked markers and accepted risks.
     pub approvals: PathBuf,
-    /// `sources/`, one directory per inherited source (`inherited.json`).
-    pub sources: PathBuf,
 }
 
 impl McpStorePaths {
@@ -186,7 +184,6 @@ impl McpStorePaths {
             state: root.join("state.toml"),
             hash_key: root.join(".hash-key"),
             approvals: root.join("approvals.toml"),
-            sources: root.join("sources"),
             root,
         }
     }

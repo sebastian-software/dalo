@@ -164,7 +164,6 @@ pub(crate) fn desired_for(
                 Status::Hold => Desired::Held(match server.reason {
                     Some(HoldReason::InvalidWinner) | None => HeldReason::InvalidWinner,
                     Some(HoldReason::SourceUnavailable) => HeldReason::SourceUnavailable,
-                    Some(HoldReason::SourceHeld) => HeldReason::SourceHeld,
                     Some(HoldReason::PendingApproval) => HeldReason::PendingApproval,
                     Some(HoldReason::RiskNotAccepted) => HeldReason::RiskNotAccepted,
                 }),
@@ -1106,21 +1105,6 @@ fn run(
         }
     }
     let approvals = approval::load(paths)?;
-    if lock.is_some() {
-        let snapshots = crate::mcp::source::load_snapshots(paths, &config);
-        // Every available inherited source is published at the commit its
-        // scan read, also with invalid definitions, so its hold anchor
-        // advances; a held source is not.
-        for spec in crate::mcp::source::source_specs(paths, &config) {
-            let scanned = snapshots
-                .iter()
-                .find(|s| s.id == spec.id && s.available)
-                .and_then(|s| s.commit.as_ref());
-            if let (Some(_), Some(commit)) = (spec.inherited(), scanned) {
-                crate::mcp::source::inherited::publish(paths, &spec, &config, commit)?;
-            }
-        }
-    }
     let resolution = load_resolution(paths, &config, &approvals);
     let baseline = Baseline::load(paths)?;
     let claude_in_scope = paths.accepts(Harness::Claude)

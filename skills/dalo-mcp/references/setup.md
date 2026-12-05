@@ -55,7 +55,7 @@ decides.
 <!-- json-fields: resolve -->
 - `servers[].name`
 - `servers[].status`: `resolved`, `hold`, `revoked`, `not_offered`
-- `servers[].reason`: `pending_approval`, `risk_not_accepted`, `invalid_winner`, `source_unavailable`, `source_held`
+- `servers[].reason`: `pending_approval`, `risk_not_accepted`, `invalid_winner`, `source_unavailable`
 - `servers[].source`
 - `servers[].findings[].rule`
 

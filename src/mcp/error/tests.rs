@@ -169,32 +169,7 @@ fn corrupt_config_hint_should_name_position_and_rule() {
 }
 
 #[test]
-fn inherited_source_hints_should_name_the_source_and_the_release_command() {
-    let moved = Error::SourceHeld {
-        id: "dalo-team".into(),
-        record: None,
-    };
-    assert_eq!(
-        moved.message(),
-        "the checkout of inherited Dalo source `dalo-team` no longer descends from the commit dalo mcp last saw; the source is held until you review the checkout and accept its current HEAD with `dalo mcp source refresh dalo-team`"
-    );
-    let corrupt = Error::SourceHeld {
-        id: "dalo-team".into(),
-        record: Some(PathBuf::from("/s/sources/dalo-team/inherited.json")),
-    };
-    assert!(
-        corrupt
-            .message()
-            .starts_with("the record /s/sources/dalo-team/inherited.json of inherited Dalo source `dalo-team` is unreadable or corrupt"),
-        "{}",
-        corrupt.message()
-    );
-    assert!(
-        corrupt
-            .message()
-            .ends_with("`dalo mcp source refresh dalo-team`")
-    );
-    assert_eq!(corrupt.exit_code(), EXIT_UNSAFE);
+fn inherited_source_hints_should_explain_source_selection() {
     assert_eq!(
         Error::SourceSelectionRequired {
             server: "github".into(),
@@ -297,10 +272,6 @@ fn samples() -> Vec<Error> {
         Error::UnsafeStoreLock {
             path: path.clone(),
             reason: "expected a regular file",
-        },
-        Error::SourceHeld {
-            id: "dalo-team".into(),
-            record: None,
         },
         Error::SourceSelectionRequired {
             server: "github".into(),
@@ -444,7 +415,6 @@ fn samples() -> Vec<Error> {
             | Error::StoreLocked { .. }
             | Error::OutputWrite { .. }
             | Error::UnsafeStoreLock { .. }
-            | Error::SourceHeld { .. }
             | Error::SourceSelectionRequired { .. }
             | Error::ServerNotOffered { .. }
             | Error::InheritedSourceUnavailable { .. }
@@ -534,7 +504,6 @@ fn exit_classes_should_follow_the_core_taxonomy() {
         assert_eq!(exits[reason], EXIT_FAILURE, "`{reason}`");
     }
     for reason in [
-        "source_held",
         "store_locked",
         "harness_file_changed",
         "harness_verify_failed",

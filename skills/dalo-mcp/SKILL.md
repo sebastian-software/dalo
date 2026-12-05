@@ -79,7 +79,7 @@ every change. You never edit harness configuration files yourself.
 ### Orientation
 
 <!-- json-fields: next -->
-- `action`: `init`, `sync`, `doctor`, `inspect_sync`, `resolve`, `refresh_source`, `check_name`, `approve`, `accept_risk`, `set_variables`, `not_offered`, `select`, `adopt`, `add_source`, `none`
+- `action`: `init`, `sync`, `doctor`, `inspect_sync`, `resolve`, `check_name`, `approve`, `accept_risk`, `set_variables`, `not_offered`, `select`, `adopt`, `add_source`, `none`
   (values, not commands: `accept_risk` points to the `accept-risk` command)
 - `command`
 - `reason`
@@ -91,16 +91,13 @@ when the step needs the user's own words (the `accept-risk` reason) or a variabl
 Run it like any other preview, then follow
 [Preview, confirm, apply](#preview-confirm-apply-with-the-binding) for the step after it. For
 `set_variables`, name the variables (never ask for values) and see
-[Environment gap](#environment-gap). For `refresh_source`, an inherited source is held: tell the
-user what moved and let them review the checkout first; the refresh itself accepts the current
-HEAD, a rewritten history included (ask first;
-[sources and approval](references/sources-and-approval.md#refresh)).
+[Environment gap](#environment-gap).
 
 ## Flows
 
 - First setup, directory sources, the skill itself, a second machine: [setup](references/setup.md)
 - Taking over existing entries: [adoption](references/adoption.md)
-- Sources, inherited team sources, refresh, approval, audit findings: [sources and approval](references/sources-and-approval.md)
+- Sources, inherited team sources, approval, audit findings: [sources and approval](references/sources-and-approval.md)
 - Logins and client secrets: [auth and logins](references/auth-and-logins.md)
 - Drift, collisions, vanished and held entries, Claude Code permission rules: [conflicts and drift](references/conflicts-and-drift.md)
 - Removing dalo mcp: [uninstall](references/uninstall.md)
@@ -155,7 +152,7 @@ Inspect state only with dalo mcp's JSON output: `dalo mcp inventory --json`, `da
   and the `config.toml` wherever `CODEX_HOME` points;
 - read token stores, keychains or secret managers (`security find-generic-password`, `secret-tool`,
   `op read` and the like);
-- read store files directly: `approvals.toml`, `.hash-key`, `sources/*/inherited.json`;
+- read store files directly: `approvals.toml`, `.hash-key`;
 - look into an inherited team source behind dalo mcp's back: its checkout (`git show`, `git log`),
   a fresh clone or the repository's web page. A value dalo mcp hides stays hidden from you;
 - read, `source` or `cat` the user's env files, or read a secret manager's output;
@@ -175,7 +172,7 @@ names only. To check the Claude Code permission rules dalo mcp owns (from a `too
 
 | Command | Preview | Apply, after the user confirms |
 |---|---|---|
-| `init`, `source add`, `source refresh`, `source remove`, `select`, `unselect`, `sync`, `unmanage`, `assistant install`, `assistant uninstall` | `--dry-run` | the same command without `--dry-run` |
+| `init`, `source add`, `source remove`, `select`, `unselect`, `sync`, `unmanage`, `assistant install`, `assistant uninstall` | `--dry-run` | the same command without `--dry-run` |
 | `approve` | `--dry-run` | with `--expect <definition_hash>` from the preview |
 | `revoke` | `--dry-run` | without `--dry-run`, (ask first) |
 | `accept-risk` | `dalo mcp approve <server> --source <id> --dry-run --json` (view and findings), then the user's reason, then `accept-risk --dry-run` | with `--expect <definition_hash>` |
@@ -373,7 +370,7 @@ they are set ([conflicts and drift](references/conflicts-and-drift.md)).
 - `harnesses[].entries[].name`
 - `harnesses[].entries[].operation`: `vanished`, `drift`, `held`, `unchanged`
 - `harnesses[].entries[].desired`: `resolved`, `held`, `revoked`, `not_selected`
-- `harnesses[].entries[].reason`: `pending_approval`, `risk_not_accepted`, `invalid_winner`, `source_unavailable`, `source_held`, `not_offered`
+- `harnesses[].entries[].reason`: `pending_approval`, `risk_not_accepted`, `invalid_winner`, `source_unavailable`, `not_offered`
 - `harnesses[].entries[].missing_variables`
 - `missing_variables`
 - `notices`

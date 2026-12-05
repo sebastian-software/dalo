@@ -175,17 +175,16 @@ fn not_offered(loaded: &Loaded, server: &str, what: &'static str) -> Error {
 /// Finds the target: with `source`, that source's file for `server`;
 /// otherwise the highest-priority available file for `server`, which must
 /// come from a Git source. A source that does not offer the server is
-/// refused (`source_held` or `inherited_source_unavailable` when it cannot
-/// be read, `server_not_offered` otherwise), except for `revoke`
+/// refused (`inherited_source_unavailable` when it cannot be read,
+/// `server_not_offered` otherwise), except for `revoke`
 /// (`require_file` false) when `approvals.toml` already holds an entry for
 /// that (source, server); the same holds for a source id that is no longer
 /// configured, refused as `source_not_found`. So a mistyped name or id
 /// never records a permanent marker. When no available source offers the
 /// server and nothing selects a source, the source the server was synced
 /// or approved from is used when it cannot be read
-/// ([`unreadable_sources`]), so the same rules name its `source_held` or
-/// `inherited_source_unavailable`. Several offering sources, or
-/// conflicting saved affiliations, without `--source` are
+/// ([`unreadable_sources`]), so the same rules report `inherited_source_unavailable`.
+/// Several offering sources or conflicting saved affiliations without `--source` are
 /// `source-selection-required`; `has_source_option` is false for a command
 /// without `--source` (`accept-risk`), whose hint then names `select`.
 fn find_target<'a>(

@@ -30,9 +30,8 @@ pub(crate) use crate::store_io::{CappedReadError, no_follow, read_regular_capped
 /// Store entries that may exist in a (possibly partial) store directory.
 /// `state.toml` is written by `sync`; `.hash-key` by `init` and by any
 /// mutating command that finds it missing (see [`crate::mcp::hashkey`]);
-/// `sources/` (the `inherited.json` snapshot of each inherited source) by
-/// `source refresh` and `sync`; `approvals.toml` by `approve`, `accept-risk`
-/// and `revoke`.
+/// `approvals.toml` is written by `approve`, `accept-risk` and `revoke`.
+/// `sources/` is recognized for cleanup of earlier beta stores.
 pub const KNOWN_ENTRIES: [&str; 7] = [
     "config.toml",
     "local",
@@ -289,11 +288,6 @@ impl StorePaths {
             self.root.file_name().is_some_and(|name| name == "mcp")
                 && parent.join("config.toml").exists()
         })
-    }
-
-    /// The store directory of an inherited source, `sources/<id>`.
-    pub fn source_dir(&self, id: &str) -> PathBuf {
-        self.sources.join(id)
     }
 
     /// Whether `config.toml` exists (as any file-system entry).

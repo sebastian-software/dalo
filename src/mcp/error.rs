@@ -199,18 +199,6 @@ pub enum Error {
         /// Why the file cannot be locked.
         reason: &'static str,
     },
-    /// A command needs an inherited Dalo source that is held: its checkout
-    /// no longer descends from the commit dalo mcp last saw, or its record
-    /// `inherited.json` is unreadable or corrupt. `source refresh` releases
-    /// it.
-    #[error("{}", source_held_hint(id, record.as_deref()))]
-    SourceHeld {
-        /// The source id.
-        id: String,
-        /// The record, when it is unreadable or corrupt; `None` when the
-        /// checkout moved off the last seen commit.
-        record: Option<PathBuf>,
-    },
     /// Several sources offer the server and `--source` is missing.
     #[error(
         "`{server}` is offered by several sources ({}); {}",
@@ -606,23 +594,6 @@ fn approval_blocked_hint(count: usize) -> String {
     )
 }
 
-/// The hint of [`Error::SourceHeld`]: why the source is held, and the
-/// command that releases it.
-fn source_held_hint(id: &str, record: Option<&std::path::Path>) -> String {
-    let why = match record {
-        None => format!(
-            "the checkout of inherited Dalo source `{id}` no longer descends from the commit dalo mcp last saw"
-        ),
-        Some(record) => format!(
-            "the record {} of inherited Dalo source `{id}` is unreadable or corrupt, so the commit dalo mcp last saw is unknown",
-            record.display()
-        ),
-    };
-    format!(
-        "{why}; the source is held until you review the checkout and accept its current HEAD with `dalo mcp source refresh {id}`"
-    )
-}
-
 /// The hint of [`Error::InheritedSourceUnavailable`].
 fn inherited_unavailable_hint(id: &str, reason: &str, path: Option<&std::path::Path>) -> String {
     match path {
@@ -683,7 +654,6 @@ impl Error {
             Error::SchemaUnsupported { .. } => ("schema_unsupported", EXIT_FAILURE),
             Error::StoreLocked { .. } => ("store_locked", EXIT_UNSAFE),
             Error::UnsafeStoreLock { .. } => ("unsafe_store_lock", EXIT_UNSAFE),
-            Error::SourceHeld { .. } => ("source_held", EXIT_UNSAFE),
             Error::SourceSelectionRequired { .. } => ("source_selection_required", EXIT_FAILURE),
             Error::ServerNotOffered { .. } => ("server_not_offered", EXIT_FAILURE),
             Error::InheritedSourceUnavailable { .. } => {

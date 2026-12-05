@@ -1,6 +1,6 @@
 //! Command-line definitions, dispatch and rendering.
 //!
-//! Mutating commands (`init`, `source add`, `source refresh`, `source
+//! Mutating commands (`init`, `source add`, `source
 //! remove`, `select`, `unselect`, `approve`, `accept-risk`, `revoke`, `sync`,
 //! `unmanage`, `adopt --apply`, `uninstall --apply`) take the store lock,
 //! then read `config.toml`, then write; each creates a missing display-hash
@@ -55,7 +55,6 @@ use crate::mcp::uninstall::{UninstallOptions, uninstall};
     long_about = None,
     arg_required_else_help = true,
     after_help = "Examples:\n  dalo mcp init\n  dalo mcp source add ~/team-mcp --id team --priority 10\n  \
-                  dalo mcp source refresh <source> --dry-run\n  \
                   dalo mcp approve github --expect <definition_hash>\n  \
                   dalo mcp select github --harness claude\n  dalo mcp select --all-from team\n  \
                   dalo mcp resolve --json\n  \
@@ -361,13 +360,6 @@ pub enum SourceCommand {
         #[arg(long)]
         priority: u32,
     },
-    /// Validate an inherited Dalo source and record its snapshot; this
-    /// accepts the checkout's current HEAD and releases a held source. A
-    /// directory source has nothing to refresh.
-    Refresh {
-        /// The source id.
-        id: String,
-    },
     /// List the sources, including the built-in `local` source (read-only).
     List,
     /// Unregister a directory source. The built-in `local` source and
@@ -537,7 +529,6 @@ fn dispatch_one(
             SourceCommand::Add { path, id, priority } => {
                 source_add(&paths, env, ui, path, id, *priority, dry_run)
             }
-            SourceCommand::Refresh { id } => source_refresh(&paths, ui, id, dry_run),
             SourceCommand::List => source_list(&paths),
             SourceCommand::Remove { id } => source_remove(&paths, ui, id, dry_run),
         },
@@ -838,92 +829,6 @@ fn source_remove(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) -
     Ok(Report::new(
         json!({ "source": source_json(&spec), "no_longer_offered": lost, "dry_run": dry_run }),
         text,
-    ))
-}
-
-/// `source refresh <id>`: validates an inherited Dalo source and records its
-/// snapshot (a dry run only validates); `local` and directory sources are
-/// read as they are and have nothing to refresh.
-fn source_refresh(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) -> Result<Report> {
-    paths.require_initialized()?;
-    let config = paths.load_config()?;
-    let Some(spec) = source_specs(paths, &config)
-        .into_iter()
-        .find(|spec| spec.id == id)
-    else {
-        let ids = config.sources.iter().map(|source| source.id.as_str());
-        return Err(Error::SourceNotFound {
-            id: id.to_owned(),
-            suggestions: suggest(id, ids.chain([LOCAL_SOURCE_ID])),
-        });
-    };
-    if spec.inherited().is_some() {
-        use crate::mcp::source::inherited::{self, Hold};
-        let _lock = if dry_run {
-            None
-        } else {
-            Some(paths.acquire_lock()?)
-        };
-        let published = inherited::refresh(paths, &spec, &config, dry_run)?;
-        let accept = if dry_run { "would accept" } else { "accepts" };
-        match &published.released {
-            Some(Hold::Moved { from }) => ui.warn(&format!(
-                "the checkout of `{id}` no longer descends from commit {from}, which dalo mcp last saw; this refresh {accept} its current HEAD"
-            )),
-            Some(Hold::Record { path }) => ui.warn(&format!(
-                "the record {} of `{id}` is unreadable or corrupt, so the commit dalo mcp last saw is unknown; this refresh {accept} the current HEAD and {} the record",
-                display(path),
-                if dry_run { "would rewrite" } else { "rewrites" }
-            )),
-            None => {}
-        }
-        let invalid: Vec<Value> = published
-            .invalid
-            .iter()
-            .map(|definition| json!({"file": definition.file, "rule": definition.rule}))
-            .collect();
-        if !published.invalid.is_empty() {
-            let files: Vec<String> = published
-                .invalid
-                .iter()
-                .map(|definition| format!("{} ({})", definition.file, definition.rule))
-                .collect();
-            ui.warn(&format!(
-                "`{id}` has {} invalid definition{} at its current HEAD: {}; {} recorded without a hash, and `dalo mcp resolve` names the problems",
-                files.len(),
-                if files.len() == 1 { "" } else { "s" },
-                files.join(", "),
-                if files.len() == 1 { "it is" } else { "they are" }
-            ));
-        }
-        let source = source_json(&spec);
-        let text = if published.invalid.is_empty() {
-            format!("{}Validated inherited Dalo source `{id}`", prefix(dry_run))
-        } else {
-            format!(
-                "{}{} inherited Dalo source `{id}` with {} invalid definition{}",
-                prefix(dry_run),
-                if dry_run { "refreshed" } else { "Refreshed" },
-                invalid.len(),
-                if invalid.len() == 1 { "" } else { "s" }
-            )
-        };
-        return Ok(Report::new(
-            json!({
-                "provenance": source["provenance"],
-                "source": source,
-                "invalid_definitions": invalid,
-                "dry_run": dry_run,
-            }),
-            text,
-        ));
-    }
-    ui.warn(&format!(
-        "source `{id}` is a directory source; it is read as it is and has nothing to refresh"
-    ));
-    Ok(Report::new(
-        json!({ "source": source_json(&spec), "dry_run": dry_run }),
-        format!("Source `{id}` is a directory source; nothing to refresh"),
     ))
 }
 

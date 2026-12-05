@@ -139,8 +139,7 @@ pub(super) fn pending_checks(resolution: &Resolution) -> Vec<Check> {
                     "review them with `dalo mcp accept-risk {name} --reason <text> --dry-run`, then run it with `--expect <definition_hash>`; until then sync keeps an existing entry unchanged"
                 )),
                 HoldReason::InvalidWinner
-                | HoldReason::SourceUnavailable
-                | HoldReason::SourceHeld => return None,
+                | HoldReason::SourceUnavailable => return None,
             };
             Some(check.server(name))
         })
