@@ -672,7 +672,7 @@ fn summarize(
                     .as_ref()
                     .map(|file| file.to_string_lossy().into_owned()),
                 state: harness.state,
-                code: harness.error.as_ref().map(Error::code),
+                code: harness.error.as_ref().map(Error::reason),
             });
         }
         for entry in &harness.entries {

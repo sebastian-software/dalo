@@ -7,7 +7,7 @@ use super::{
 };
 use crate::mcp::adapter::repository_root;
 use crate::mcp::approval;
-use crate::mcp::error::{Error, Result};
+use crate::mcp::error::{Error, Result, TargetError};
 use crate::mcp::hashkey;
 use crate::mcp::output::Report;
 use crate::mcp::store::{Environment, StoreLock, StorePaths};
@@ -58,9 +58,7 @@ pub(crate) fn adopt_targets(
     let registry = Registry::load(paths)?;
     for binding in bindings {
         if registry.targets.get(&binding.target.id) != Some(&binding.target) {
-            return Err(Error::TargetInvalid {
-                code: "target-adoption-origin-mismatch",
-            });
+            return Err(Error::Target(TargetError::AdoptionOriginMismatch));
         }
     }
     if applying {
@@ -263,7 +261,7 @@ pub(crate) fn adopt_targets(
                     Error::ConfigCorrupt { .. }
                     | Error::StateCorrupt { .. }
                     | Error::SchemaUnsupported { .. }
-                    | Error::TargetInvalid { .. } => true,
+                    | Error::Target(_) => true,
                     _ => false,
                 });
                 aggregate(&mut error, local_error.clone());
@@ -297,7 +295,7 @@ pub(crate) fn adopt_targets(
             render::text(adoption)
         ));
         if let Some(error) = &local_error {
-            text.push_str(&format!("{}: {}\n", binding.target.id, error.hint()));
+            text.push_str(&format!("{}: {}\n", binding.target.id, error.message()));
         }
         groups.push(json!({"target":binding.target.id,"harness":binding.target.harness,"file":file,"data":data,"error":local_error.as_ref().map(Error::to_json)}));
     }

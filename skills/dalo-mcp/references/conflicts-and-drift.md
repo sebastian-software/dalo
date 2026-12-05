@@ -1,7 +1,7 @@
 # Conflicts and drift
 
 `dalo mcp sync --dry-run --json` (or `dalo mcp status --json`) shows per entry what the next sync does.
-A sync with a blocked entry exits 1 (`sync-blocked`) and still applies every other entry. A
+A sync with a blocked entry exits 1 (`sync_blocked`) and still applies every other entry. A
 take-over or relocate is a full sync too: show every change of its preview, not only the entry in
 question.
 
@@ -125,7 +125,7 @@ was: (ask first) `dalo mcp sync --relocate --dry-run --json`, then `dalo mcp syn
 - `blocked`: the definition has an `important` gap in that harness (a variable name Claude Code
   reads as empty, a reserved name, Codex tool filters that Claude Code cannot express). Select the
   server for the other harness only, or change the definition. A Claude Code entry `blocked` with
-  the error `claude-settings-refused` is different: see
+  the error `claude_settings_refused` is different: see
   [Claude Code permission rules](#claude-code-permission-rules).
 - `unsupported`: a managed entry was rewritten in a style dalo mcp does not edit (a Codex inline or
   dotted table). The user rewrites it as a standard table, or (ask first) stops managing it:
@@ -174,7 +174,7 @@ Claude Code sessions, tell the user to restart every running session. A running 
 enforce tightened rules, and it can drop them when it rewrites its settings; until the restart and
 the next sync, the rules may not hold. Recommend the same after every `tool_policy` change.
 
-**Refused settings file.** A Claude Code entry `blocked` with the error `claude-settings-refused`
+**Refused settings file.** A Claude Code entry `blocked` with the error `claude_settings_refused`
 (exit 3) means the user's Claude Code settings file cannot be edited safely; `refused` names the
 reason (such as `invalid-json`, `duplicate-key` or `stale`). Its entry and rules stay as they are,
 also after `source remove` or a dropped `tool_policy`. The user fixes the file in their own editor;

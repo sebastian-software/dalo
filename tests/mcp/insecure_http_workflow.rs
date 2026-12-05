@@ -30,7 +30,7 @@ fn warnings_survive_sync(env: &TestEnv) {
     let before = snapshot(&env.default_store());
     let status = ok(env, &["status"]);
     assert!(
-        status["data"]["notices"]
+        status["notices"]
             .as_array()
             .unwrap()
             .iter()
@@ -38,7 +38,7 @@ fn warnings_survive_sync(env: &TestEnv) {
     );
     let doctor = ok(env, &["doctor"]);
     assert!(
-        doctor["data"]["checks"]
+        doctor["checks"]
             .as_array()
             .unwrap()
             .iter()
@@ -71,7 +71,7 @@ fn directory_cleartext_warning_is_nonfatal_and_opt_out_holds_owned_entry() {
             &CLEAR.replace("allow_insecure_http = true\n", replacement),
         );
         let sync = ok(&env, &["sync", "--harness", "codex"]);
-        let entry = &sync["data"]["harnesses"][0]["entries"][0];
+        let entry = &sync["harnesses"][0]["entries"][0];
         assert_eq!(entry["operation"], "held");
         assert_eq!(entry["reason"], "invalid-winner");
         assert_eq!(fs::read(env.codex_config()).unwrap(), native);
@@ -99,12 +99,12 @@ fn approved_git_cleartext_warning_remains_after_risk_acceptance_and_sync() {
     team.commit("cleartext definition");
     ok(&env, &["select", "clear", "--harness", "codex"]);
     let resolved = ok(&env, &["resolve"]);
-    let server = &resolved["data"]["servers"][0];
+    let server = &resolved["servers"][0];
     assert_eq!(server["status"], "hold");
     let hash = server["definition_hash"].as_str().unwrap();
     let (code, blocked, _) = env.json(&["approve", "clear", "--expect", hash]);
     assert_eq!(code, 1);
-    assert_eq!(blocked["data"]["blocked"], "risk-not-accepted");
+    assert_eq!(blocked["blocked"], "risk-not-accepted");
     ok(
         &env,
         &[
@@ -117,7 +117,7 @@ fn approved_git_cleartext_warning_remains_after_risk_acceptance_and_sync() {
         ],
     );
     let accepted = ok(&env, &["resolve"]);
-    assert_eq!(accepted["data"]["servers"][0]["status"], "hold");
+    assert_eq!(accepted["servers"][0]["status"], "hold");
     ok(&env, &["approve", "clear", "--expect", hash]);
     warnings_survive_sync(&env);
 }
@@ -134,7 +134,7 @@ fn adopt_opt_in_is_explicit_and_present_in_preview_and_apply_reports() {
     let (code, refused, _) = env.json(&["adopt", "codex:user:clear"]);
     assert_eq!(code, 1);
     assert!(
-        refused["data"]["servers"][0]["refusals"]
+        refused["servers"][0]["refusals"]
             .as_array()
             .unwrap()
             .iter()
@@ -142,7 +142,7 @@ fn adopt_opt_in_is_explicit_and_present_in_preview_and_apply_reports() {
     );
     let args = ["adopt", "codex:user:clear", "--allow-insecure-http"];
     let preview = ok(&env, &args);
-    let candidate = &preview["data"]["servers"][0];
+    let candidate = &preview["servers"][0];
     assert_eq!(candidate["definition"]["allow_insecure_http"], true);
     assert!(candidate["notices"].to_string().contains("cleartext"));
     assert!(!preview.to_string().contains("private-path"));
@@ -164,11 +164,11 @@ fn adopt_opt_in_is_explicit_and_present_in_preview_and_apply_reports() {
         ],
     );
     assert_eq!(
-        applied["data"]["servers"][0]["definition"]["allow_insecure_http"],
+        applied["servers"][0]["definition"]["allow_insecure_http"],
         true
     );
     assert!(
-        applied["data"]["servers"][0]["notices"]
+        applied["servers"][0]["notices"]
             .to_string()
             .contains("cleartext")
     );
@@ -190,10 +190,7 @@ fn adopt_opt_in_is_explicit_and_present_in_preview_and_apply_reports() {
         native["mcp_servers"]["clear"]["url"].as_str(),
         Some("http://homeassistant/private-path")
     );
-    assert_eq!(
-        applied["data"]["servers"][0]["entries"][0]["changed"],
-        json!([])
-    );
+    assert_eq!(applied["servers"][0]["entries"][0]["changed"], json!([]));
 }
 
 #[test]
@@ -210,7 +207,7 @@ fn insecure_http_adoption_refusal_preserves_unmanaged_entries_and_store() {
     let (code, refused, stderr) = env.json(&["adopt", "codex:user:clear"]);
     assert_eq!(code, 1, "{refused:#} {stderr}");
     assert!(
-        refused["data"]["servers"][0]["refusals"]
+        refused["servers"][0]["refusals"]
             .as_array()
             .unwrap()
             .iter()
@@ -235,9 +232,7 @@ fn approved_git_cleartext_change_needs_new_approval_then_revoke_removes_entry() 
     ok(&env, &["select", "clear", "--harness", "codex"]);
 
     let resolved = ok(&env, &["resolve"]);
-    let hash = resolved["data"]["servers"][0]["definition_hash"]
-        .as_str()
-        .unwrap();
+    let hash = resolved["servers"][0]["definition_hash"].as_str().unwrap();
     ok(
         &env,
         &[
@@ -259,21 +254,15 @@ fn approved_git_cleartext_change_needs_new_approval_then_revoke_removes_entry() 
     );
     team.commit("change cleartext definition");
     let changed = ok(&env, &["resolve"]);
-    assert_eq!(changed["data"]["servers"][0]["status"], "hold");
-    assert_eq!(changed["data"]["servers"][0]["reason"], "pending-approval");
+    assert_eq!(changed["servers"][0]["status"], "hold");
+    assert_eq!(changed["servers"][0]["reason"], "pending-approval");
     let sync = ok(&env, &["sync", "--harness", "codex"]);
-    assert_eq!(
-        sync["data"]["harnesses"][0]["entries"][0]["operation"],
-        "held"
-    );
+    assert_eq!(sync["harnesses"][0]["entries"][0]["operation"], "held");
     assert_eq!(fs::read(env.codex_config()).unwrap(), synced);
 
     ok(&env, &["revoke", "clear"]);
     let sync = ok(&env, &["sync", "--harness", "codex"]);
-    assert_eq!(
-        sync["data"]["harnesses"][0]["entries"][0]["operation"],
-        "remove"
-    );
+    assert_eq!(sync["harnesses"][0]["entries"][0]["operation"], "remove");
     assert!(
         !fs::read_to_string(env.codex_config())
             .unwrap()
@@ -295,7 +284,7 @@ fn text_apply_reports_cleartext_and_does_not_opt_in_unrelated_candidates() {
         ],
     );
     let mut bindings = Vec::new();
-    for candidate in preview["data"]["servers"].as_array().unwrap() {
+    for candidate in preview["servers"].as_array().unwrap() {
         assert_eq!(
             candidate["definition"]["allow_insecure_http"],
             candidate["name"] == "clear"

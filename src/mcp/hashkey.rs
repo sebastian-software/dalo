@@ -250,23 +250,23 @@ mod tests {
     fn a_corrupt_key_is_reported_and_never_replaced() {
         let (_temp, paths) = paths();
         fs::write(&paths.hash_key, "not a key").unwrap();
-        assert_eq!(load(&paths).unwrap_err().code(), "hash-key-corrupt");
+        assert_eq!(load(&paths).unwrap_err().reason(), "hash_key_corrupt");
         let lock = StoreLock::acquire(&paths).unwrap();
         assert_eq!(
-            ensure(&paths, &lock).unwrap_err().code(),
-            "hash-key-corrupt"
+            ensure(&paths, &lock).unwrap_err().reason(),
+            "hash_key_corrupt"
         );
         assert_eq!(fs::read(&paths.hash_key).unwrap(), b"not a key");
         fs::remove_file(&paths.hash_key).unwrap();
         fs::write(&paths.hash_key, vec![b'a'; 200]).unwrap();
-        assert_eq!(load(&paths).unwrap_err().code(), "hash-key-corrupt");
+        assert_eq!(load(&paths).unwrap_err().reason(), "hash_key_corrupt");
         fs::remove_file(&paths.hash_key).unwrap();
         fs::create_dir(&paths.hash_key).unwrap();
-        assert_eq!(load(&paths).unwrap_err().code(), "hash-key-corrupt");
+        assert_eq!(load(&paths).unwrap_err().reason(), "hash_key_corrupt");
         {
             fs::remove_dir(&paths.hash_key).unwrap();
             std::os::unix::fs::symlink(paths.root.join("elsewhere"), &paths.hash_key).unwrap();
-            assert_eq!(load(&paths).unwrap_err().code(), "hash-key-corrupt");
+            assert_eq!(load(&paths).unwrap_err().reason(), "hash_key_corrupt");
         }
     }
 }

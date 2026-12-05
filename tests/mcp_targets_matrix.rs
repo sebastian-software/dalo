@@ -82,13 +82,12 @@ fn target_adoption_expectations_bind_the_resolved_project_file_and_layer() {
     let (code, preview, err) = env.json_in(&repo_a, &args);
     assert_eq!(code, 0, "{preview:#}\n{err}");
     let applied_args = adoption_apply_args(&args, &preview);
-    let reviewed_hash =
-        &preview["data"]["targets"][0]["data"]["servers"][0]["entries"][0]["display_hash"];
+    let reviewed_hash = &preview["targets"][0]["data"]["servers"][0]["entries"][0]["display_hash"];
     let before = snapshot(env.root());
     for directory in [&repo_b, &nested] {
         let (code, changed_preview, err) = env.json_in(directory, &args);
         assert_eq!(code, 0, "{changed_preview:#}\n{err}");
-        let origin = &changed_preview["data"]["targets"][0]["data"]["servers"][0]["entries"][0];
+        let origin = &changed_preview["targets"][0]["data"]["servers"][0]["entries"][0];
         assert_eq!(
             origin["file"],
             directory.join(".codex/config.toml").to_str().unwrap()
@@ -132,7 +131,7 @@ fn four_roots_select_sync_repeat_and_filter_independently() {
     json_ok(&env, &["sync", "--all-targets", "--dry-run"]);
     assert_eq!(snapshot(env.root()), preview);
     let result = json_ok(&env, &["sync", "--all-targets"]);
-    assert_eq!(result["data"]["targets"].as_array().unwrap().len(), 6);
+    assert_eq!(result["targets"].as_array().unwrap().len(), 6);
     for (id, harness, root) in &roots {
         let file = root.join(if *harness == "claude" {
             ".claude.json"
@@ -178,11 +177,11 @@ fn removal_requires_releasing_records_and_selections_and_preserves_profile() {
     env.cmd()
         .args(["target", "remove", "work"])
         .assert()
-        .code(3);
+        .code(1);
     env.cmd()
         .args(["uninstall", "--purge", "--apply"])
         .assert()
-        .code(3);
+        .code(1);
     let client = fs::read(root.join("config.toml")).unwrap();
     env.cmd()
         .args(["unmanage", "one", "--target", "work"])
@@ -192,9 +191,9 @@ fn removal_requires_releasing_records_and_selections_and_preserves_profile() {
     // Existing unmanage semantics release both ownership and selection.
     let before = snapshot(env.root());
     let preview = json_ok(&env, &["target", "remove", "work", "--dry-run"]);
-    assert_eq!(preview["data"]["affected_target"]["target"], "work");
+    assert_eq!(preview["affected_target"]["target"], "work");
     assert_eq!(
-        preview["data"]["affected_target"]["file"],
+        preview["affected_target"]["file"],
         root.join("config.toml").to_str().unwrap()
     );
     assert_eq!(before, snapshot(env.root()));
@@ -233,7 +232,7 @@ fn path_change_reserves_old_file_until_explicit_release() {
         .args(["target", "add", "b", "--harness", "codex", "--config-dir"])
         .arg(&old)
         .assert()
-        .code(3);
+        .code(1);
     assert_eq!(before, snapshot(env.root()));
     env.cmd()
         .args(["unmanage", "one", "--target", "a"])
@@ -275,8 +274,8 @@ fn invalid_peer_client_does_not_stop_healthy_target_and_named_env_is_pinned() {
     assert!(state(&env, "a").is_empty());
     assert_eq!(state(&env, "b").len(), 1);
     let result: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(result["data"]["targets"][0]["target"], "a");
-    assert!(!result["data"]["targets"][0]["error"].is_null());
+    assert_eq!(result["targets"][0]["target"], "a");
+    assert!(!result["targets"][0]["error"].is_null());
 }
 
 #[test]
@@ -358,14 +357,12 @@ fn adoption_expectations_cannot_cross_targets_or_explicit_origins() {
     }
     let preview_a = json_ok(&env, &["adopt", "a@codex:user:external", "--target", "a"]);
     let preview_b = json_ok(&env, &["adopt", "b@codex:user:external", "--target", "b"]);
-    let hash_a =
-        preview_a["data"]["targets"][0]["data"]["servers"][0]["entries"][0]["display_hash"]
-            .as_str()
-            .unwrap();
-    let hash_b =
-        preview_b["data"]["targets"][0]["data"]["servers"][0]["entries"][0]["display_hash"]
-            .as_str()
-            .unwrap();
+    let hash_a = preview_a["targets"][0]["data"]["servers"][0]["entries"][0]["display_hash"]
+        .as_str()
+        .unwrap();
+    let hash_b = preview_b["targets"][0]["data"]["servers"][0]["entries"][0]["display_hash"]
+        .as_str()
+        .unwrap();
     assert_ne!(hash_a, hash_b);
     let before = snapshot(env.root());
     env.cmd()
@@ -392,7 +389,7 @@ fn adoption_expectations_cannot_cross_targets_or_explicit_origins() {
         ])
         .arg(format!("a@codex:user:external={hash_a}"))
         .assert()
-        .code(3);
+        .code(1);
     assert_eq!(before, snapshot(env.root()));
     env.cmd()
         .args([
@@ -404,7 +401,7 @@ fn adoption_expectations_cannot_cross_targets_or_explicit_origins() {
             "b",
         ])
         .assert()
-        .code(3);
+        .code(1);
     assert_eq!(before, snapshot(env.root()));
     env.cmd()
         .args([
@@ -426,7 +423,7 @@ fn adoption_expectations_cannot_cross_targets_or_explicit_origins() {
 fn adoption_apply_args(args: &[&str], preview: &Value) -> Vec<String> {
     let mut args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
     args.push("--apply".to_owned());
-    for target in preview["data"]["targets"].as_array().unwrap() {
+    for target in preview["targets"].as_array().unwrap() {
         for server in target["data"]["servers"].as_array().unwrap() {
             for entry in server["entries"].as_array().unwrap() {
                 args.push("--expect".to_owned());
@@ -470,7 +467,7 @@ fn joint_adoption_shares_one_definition_and_isolates_other_selections_and_record
     let before = snapshot(env.root());
     let preview = json_ok(&env, &args);
     assert_eq!(before, snapshot(env.root()));
-    let groups = preview["data"]["targets"].as_array().unwrap();
+    let groups = preview["targets"].as_array().unwrap();
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0]["data"]["servers"][0]["verdict"], "duplicate");
     let applied_args = adoption_apply_args(&args, &preview);
@@ -559,7 +556,7 @@ fn joint_adoption_all_targets_handles_four_roots_and_leaves_empty_targets_unsele
     let before = snapshot(env.root());
     let preview = json_ok(&env, &args);
     assert_eq!(before, snapshot(env.root()));
-    assert_eq!(preview["data"]["targets"].as_array().unwrap().len(), 6);
+    assert_eq!(preview["targets"].as_array().unwrap().len(), 6);
     env.cmd()
         .args(adoption_apply_args(&args, &preview))
         .assert()
@@ -636,7 +633,7 @@ fn joint_adoption_refuses_ambiguous_legacy_origins_expectations_and_preference()
     ];
     let before = snapshot(env.root());
     for args in cases {
-        env.cmd().args(*args).assert().code(3);
+        env.cmd().args(*args).assert().code(1);
         assert_eq!(before, snapshot(env.root()), "{args:?}");
     }
 }
@@ -673,7 +670,7 @@ fn joint_adoption_preference_is_target_bound_and_conflicts_never_partially_write
     let preferred: Vec<_> = args.into_iter().chain(["--from", "b@codex:user"]).collect();
     let preview = json_ok(&env, &preferred);
     assert_eq!(
-        preview["data"]["targets"][0]["data"]["servers"][0]["from"],
+        preview["targets"][0]["data"]["servers"][0]["from"],
         "b@codex:user"
     );
     assert_eq!(before, snapshot(env.root()));
@@ -759,7 +756,7 @@ fn joint_adoption_conflicting_same_harness_overrides_require_a_qualified_prefere
     let (code, preview, _) = env.json(&args);
     assert_eq!(code, 1, "{preview:#}");
     assert_eq!(
-        preview["data"]["targets"][0]["data"]["servers"][0]["verdict"],
+        preview["targets"][0]["data"]["servers"][0]["verdict"],
         "conflict"
     );
     env.cmd()
@@ -810,9 +807,9 @@ fn joint_adoption_keeps_target_specific_takeover_failure_and_healthy_progress() 
     env.claude_mode(&["fail remove external"]);
     let args = adoption_apply_args(&args, &preview);
     let (code, result, _) = env.json(&args.iter().map(String::as_str).collect::<Vec<_>>());
-    assert_eq!(code, 1, "{result:#}");
-    let groups = &result["data"]["targets"];
-    assert_eq!(groups[0]["error"]["code"], "harness-cli-failed");
+    assert_eq!(code, 4, "{result:#}");
+    let groups = &result["targets"];
+    assert_eq!(groups[0]["error"]["reason"], "harness_cli_failed");
     assert_eq!(
         groups[0]["data"]["servers"][0]["entries"][0]["outcome"],
         "failed"
@@ -870,7 +867,7 @@ fn compatibility_commands_leave_named_owned_and_pending_records_untouched() {
     let before = snapshot(env.root());
     let (code, report, _) = env.json(&["unmanage", "one"]);
     assert_eq!(code, 1, "{report:#}");
-    assert_eq!(report["error"]["code"], "not-managed");
+    assert_eq!(common::error_code(&report), "not_managed");
     json_ok(&env, &["sync"]);
     assert_eq!(before, snapshot(env.root()));
     for id in ["default-claude", "default-codex"] {
@@ -941,7 +938,7 @@ fn unmanage_retry_keeps_native_bytes_and_pending_target_interlocks() {
         ] {
             let (code, report, _) = env.json(&args);
             assert_eq!(code, 3, "{args:?}: {report:#}");
-            assert_eq!(report["error"]["code"], "release-conflict");
+            assert_eq!(common::error_code(&report), "release_conflict");
             assert_eq!(before, snapshot(env.root()));
         }
         json_ok(&env, &["sync", "--target", "peer"]);

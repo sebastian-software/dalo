@@ -78,7 +78,7 @@ and MCP servers in the selected store. A request limited to skills or to MCP
 stays within that area. Keep the same scope flags for both sets of commands.
 Check whether the installed CLI supports `dalo mcp`. Where it does, inspect
 `dalo mcp status --all-targets --json` and `dalo mcp source list --json` in
-that scope. A `store-not-initialized` result means there is no MCP setup to
+that scope. A `store_not_initialized` result means there is no MCP setup to
 update. Report it and continue the skill update. A different failure needs
 diagnosis. Leave unrelated stores, unmanaged entries, and logins alone.
 

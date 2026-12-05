@@ -179,12 +179,12 @@ fn a_failed_re_add_of_an_own_entry_is_rolled_back() {
     env.claude_mode(&["fail-once add-json github"]);
     let adds = calls(&env, "add-json").len();
     let (code, value, _) = sync_json(&env, &[]);
-    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(code, 4, "{value:#}");
     assert_eq!(op(&value, "github"), "update");
     assert_eq!(outcome(&value, "github"), "rolled-back");
     assert_eq!(
-        entry(&value, "github")["error"]["code"],
-        "harness-cli-failed"
+        entry(&value, "github")["error"]["reason"],
+        "harness_cli_failed"
     );
     assert!(
         entry(&value, "github")["notice"]
@@ -227,7 +227,7 @@ fn a_double_failure_is_lost_and_re_added_as_vanished() {
     env.write_local("github", GITHUB_V2);
     env.claude_mode(&["fail add-json github"]);
     let (code, value, _) = sync_json(&env, &[]);
-    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(code, 4, "{value:#}");
     assert_eq!(outcome(&value, "github"), "lost");
     let notice = entry(&value, "github")["notice"]
         .as_str()
@@ -266,8 +266,8 @@ fn an_add_that_times_out_before_writing_fails_with_the_timeout() {
     assert_eq!(op(&value, "github"), "add");
     assert_eq!(outcome(&value, "github"), "failed");
     assert_eq!(
-        entry(&value, "github")["error"]["code"],
-        "harness-cli-timeout"
+        entry(&value, "github")["error"]["reason"],
+        "harness_cli_timeout"
     );
     assert!(!servers(&env).contains_key("github"));
     assert_eq!(calls(&env, "add-json").len(), 1);
@@ -331,8 +331,8 @@ fn an_update_whose_re_add_times_out_before_writing_is_lost_without_a_rollback() 
     assert_eq!(op(&value, "github"), "update");
     assert_eq!(outcome(&value, "github"), "lost");
     assert_eq!(
-        entry(&value, "github")["error"]["code"],
-        "harness-cli-timeout"
+        entry(&value, "github")["error"]["reason"],
+        "harness_cli_timeout"
     );
     let notice = entry(&value, "github")["notice"]
         .as_str()
@@ -370,7 +370,7 @@ fn a_failed_re_add_after_a_take_over_is_never_rolled_back() {
     assert_eq!(entry(&value, "github")["hash"], Value::Null);
     env.claude_mode(&["fail add-json github"]);
     let (code, value, _) = sync_json(&env, &["--take-over", "github"]);
-    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(code, 4, "{value:#}");
     assert_eq!(op(&value, "github"), "update");
     assert_eq!(outcome(&value, "github"), "lost");
     // Only the new rendering was tried: foreign content never reaches argv.
@@ -417,22 +417,22 @@ fn removals_verify_absence() {
     assert_eq!(code, 3, "{value:#}");
     assert_eq!(outcome(&value, "tools"), "failed");
     assert_eq!(
-        entry(&value, "tools")["error"]["code"],
-        "harness-verify-failed"
+        entry(&value, "tools")["error"]["reason"],
+        "harness_verify_failed"
     );
     assert!(servers(&env).contains_key("tools"));
     assert!(state(&env).contains("name = \"tools\""));
     assert!(state(&env).contains("status = \"owned\""));
-    // A failing removal is a per-entry CLI failure, exit 1.
+    // A failing removal is a per-entry CLI failure, exit 4.
     env.claude_mode(&["fail remove tools"]);
     let (code, value, _) = sync_json(&env, &[]);
-    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(code, 4, "{value:#}");
     assert_eq!(
-        entry(&value, "tools")["error"]["code"],
-        "harness-cli-failed"
+        entry(&value, "tools")["error"]["reason"],
+        "harness_cli_failed"
     );
     assert!(
-        entry(&value, "tools")["error"]["hint"]
+        entry(&value, "tools")["error"]["message"]
             .as_str()
             .unwrap()
             .contains("`claude mcp remove` failed (exit status 1)")
@@ -558,9 +558,9 @@ fn a_missing_cli_fails_only_with_operations() {
     // With operations: harness-cli-not-found, exit 4; Codex proceeds.
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 4, "{value:#}");
-    assert_eq!(value["error"]["code"], "harness-cli-not-found");
+    assert_eq!(common::error_code(&value), "harness_cli_not_found");
     assert_eq!(claude(&value)["status"], "failed");
-    assert_eq!(claude(&value)["error"]["code"], "harness-cli-not-found");
+    assert_eq!(claude(&value)["error"]["reason"], "harness_cli_not_found");
     assert_eq!(outcome(&value, "github"), "failed");
     assert_eq!(harness(&value, "codex")["entries"][0]["outcome"], "applied");
     assert_eq!(fs::read_to_string(env.claude_config()).unwrap(), text);
@@ -906,16 +906,16 @@ fn invalid_and_unsupported_files_never_echo_content() {
     select(&env, "github");
     install(&env, &fixture("invalid.json"));
     let (code, value, _) = sync_json(&env, &[]);
-    assert_eq!(code, 3);
-    assert_eq!(claude(&value)["error"]["code"], "harness-config-invalid");
+    assert_eq!(code, 1);
+    assert_eq!(claude(&value)["error"]["reason"], "harness_config_invalid");
     assert!(
-        claude(&value)["error"]["hint"]
+        claude(&value)["error"]["message"]
             .as_str()
             .unwrap()
             .contains("not valid JSON at line 4, column")
     );
     let (code, stdout, stderr) = env.text(&["sync"]);
-    assert_eq!(code, 3);
+    assert_eq!(code, 1);
     assert!(!stdout.contains("CANARY") && !stderr.contains("CANARY"));
     assert!(!stdout.contains("expected"), "no serde message: {stdout}");
     install(&env, &fixture("array-root.json"));
@@ -943,8 +943,8 @@ fn a_write_that_changes_nothing_fails_verification_and_leaves_the_file_byte_iden
     assert_eq!(code, 3, "{value:#}");
     assert_eq!(outcome(&value, "github"), "failed");
     assert_eq!(
-        entry(&value, "github")["error"]["code"],
-        "harness-verify-failed"
+        entry(&value, "github")["error"]["reason"],
+        "harness_verify_failed"
     );
     assert_eq!(calls(&env, "add-json").len(), 1);
     // The fake changed nothing: the file is byte-identical, and the pending
@@ -968,8 +968,8 @@ fn a_write_that_reads_back_differently_fails_verification() {
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 3, "{value:#}");
     assert_eq!(
-        entry(&value, "github")["error"]["code"],
-        "harness-verify-failed"
+        entry(&value, "github")["error"]["reason"],
+        "harness_verify_failed"
     );
     assert!(!state(&env).contains("pending"), "{}", state(&env));
 }
@@ -1121,10 +1121,10 @@ fn no_neutral_working_directory_fails_before_any_call() {
         .output()
         .unwrap();
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(output.status.code(), Some(1), "{value:#}");
+    assert_eq!(output.status.code(), Some(4), "{value:#}");
     let error = &claude(&value)["error"];
-    assert_eq!(error["code"], "harness-no-neutral-dir", "{value:#}");
-    let hint = error["hint"].as_str().unwrap();
+    assert_eq!(error["reason"], "harness_no_neutral_dir", "{value:#}");
+    let hint = error["message"].as_str().unwrap();
     assert!(
         hint.starts_with("no neutral working directory for `claude`: "),
         "{hint}"
@@ -1195,7 +1195,7 @@ fn a_rolled_back_oauth_entry_reports_the_missing_client_secret_only() {
     env.write_local("oauth", &oauth("\"read\", \"write\""));
     env.claude_mode(&["fail-once add-json oauth"]);
     let (code, value) = sync_with_secret(&env, None);
-    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(code, 4, "{value:#}");
     assert_eq!(outcome(&value, "oauth"), "rolled-back");
     let reasons = gap_reasons(&value, "oauth");
     assert!(
@@ -1229,7 +1229,7 @@ fn a_rolled_back_oauth_entry_reports_the_missing_client_secret_only() {
     env.write_local("oauth", &oauth("\"read\", \"write\""));
     env.claude_mode(&["fail-once add-json oauth"]);
     let (code, value) = sync_with_secret(&env, Some("CANARY_SECRET"));
-    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(code, 4, "{value:#}");
     assert_eq!(outcome(&value, "oauth"), "rolled-back");
     let reasons = gap_reasons(&value, "oauth");
     assert!(
@@ -1355,4 +1355,33 @@ fn the_fake_claude_lookup_ignores_stale_builds() {
         &built.with_file_name("fake_claude-missing.d"),
         modified
     ));
+}
+
+#[test]
+fn partial_sync_failures_should_name_the_failed_entries_in_the_stdout_report() {
+    let env = setup();
+    env.write_local("github", GITHUB);
+    select(&env, "github");
+    env.claude_mode(&["fail add-json github"]);
+    let output = env.cmd().args(["--json", "sync"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    // The stdout report alone names the failed entry and the aggregate error.
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(entry(&report, "github")["outcome"], "failed");
+    assert_eq!(
+        entry(&report, "github")["error"]["reason"],
+        "harness_cli_failed"
+    );
+    let problems = report["problems"].as_array().unwrap();
+    assert!(
+        problems
+            .iter()
+            .any(|problem| problem["code"] == "error" && problem["reason"] == "harness_cli_failed"),
+        "{report:#}"
+    );
+    // stderr holds the same error as the one core error document.
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["error"]["code"], "environment_problem");
+    assert_eq!(error["error"]["reason"], "harness_cli_failed");
 }

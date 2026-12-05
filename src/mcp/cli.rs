@@ -28,7 +28,7 @@ use crate::mcp::config::{
 };
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::doctor::{DoctorOptions, doctor};
-use crate::mcp::error::{Error, Result};
+use crate::mcp::error::{Error, Result, TargetError};
 use crate::mcp::hashkey;
 use crate::mcp::inventory::{InventoryOptions, inventory};
 use crate::mcp::next::next;
@@ -388,12 +388,44 @@ fn with_warnings<T>(ui: &mut Ui<'_>, run: impl FnOnce(&mut Vec<String>) -> T) ->
     result
 }
 
-/// Runs a parsed command line and returns the process exit code.
-pub fn execute(cli: &Cli, env: &Environment, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+/// Runs a parsed command line: prints its report on `out` and its text
+/// warnings on `err`, and returns its error for the caller to render as
+/// every core error is rendered. A partial result prints its report and
+/// returns its error.
+pub fn execute(
+    cli: &Cli,
+    env: &Environment,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> crate::error::DaloResult<()> {
     let mut ui = Ui::new(cli.json, out, err);
     match dispatch(cli, env, &mut ui) {
-        Ok((report, error)) => ui.finish(&report, error.as_ref()),
-        Err(error) => ui.failure(&error),
+        Ok((report, error)) => ui.finish(&report, error),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Runs a parsed command line in this process with injected writers and
+/// renders an error on `err` as the binary does; returns the exit code.
+/// Commands in messages name the Dalo store that holds `--store`.
+#[cfg(test)]
+pub(crate) fn run_in_process(
+    cli: &Cli,
+    env: &Environment,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    match execute(cli, env, out, err) {
+        Ok(()) => 0,
+        Err(error) => {
+            crate::cli::write_error(
+                &error,
+                cli.json,
+                cli.store.as_deref().and_then(Path::parent),
+                err,
+            );
+            error.exit_code() as u8
+        }
     }
 }
 
@@ -958,9 +990,7 @@ fn select(
                 && record.meta.source.is_some()
                 && record.meta.source != selection.source
         }) {
-            return Err(Error::TargetInvalid {
-                code: "source-handoff-required-unmanage-before-reselection",
-            });
+            return Err(Error::Target(TargetError::SourceHandoffRequired));
         }
         Ok((config.select(selection), names))
     })?;
@@ -1131,7 +1161,7 @@ mod tests {
             .unwrap();
             let mut out = Vec::new();
             let mut err = Vec::new();
-            let code = execute(&cli, &self.env, &mut out, &mut err);
+            let code = run_in_process(&cli, &self.env, &mut out, &mut err);
             (
                 code,
                 String::from_utf8(out).unwrap(),
@@ -1139,10 +1169,16 @@ mod tests {
             )
         }
 
+        /// Runs with `--json`; returns the exit code and the report, or the
+        /// error document of a failure without a report.
         fn json(&self, args: &[&str]) -> (u8, Value) {
             let mut all = vec!["--json"];
             all.extend_from_slice(args);
-            let (code, out, _) = self.run(&all);
+            let (code, out, err) = self.run(&all);
+            if out.is_empty() {
+                assert_ne!(code, 0, "a success prints its report");
+                return (code, serde_json::from_str(&err).unwrap());
+            }
             (code, serde_json::from_str(&out).unwrap())
         }
 
@@ -1212,7 +1248,8 @@ mod tests {
         assert_eq!(code, 0);
         let (code, _, err) = f.run(&["unselect", "nothing"]);
         assert_eq!(code, 1);
-        assert!(err.contains("[not-selected]"));
+        assert!(err.starts_with("error: `nothing` is not selected"), "{err}");
+        assert!(!err.contains('['), "{err}");
 
         let (code, out, _) = f.run(&["source", "remove", "team"]);
         assert_eq!(code, 0);
@@ -1224,7 +1261,7 @@ mod tests {
         let f = Fixture::new();
         let (code, value) = f.json(&["--dry-run", "init"]);
         assert_eq!(code, 0);
-        assert_eq!(value["data"]["created"].as_array().unwrap().len(), 7);
+        assert_eq!(value["created"].as_array().unwrap().len(), 7);
         assert!(!f.temp.path().join("store").exists());
         let (code, out, _) = f.run(&["--dry-run", "init"]);
         assert_eq!(code, 0);
@@ -1256,17 +1293,28 @@ mod tests {
         f.run(&["init"]);
         let (code, out, err) = f.run(&["--json", "--dry-run", "source", "list"]);
         assert_eq!(code, 0);
-        assert!(err.contains("--dry-run has no effect"));
+        assert_eq!(err, "", "the warning is a problem of the report");
         let value: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(value["data"]["sources"][0]["id"], "local");
+        assert_eq!(value["sources"][0]["id"], "local");
+        assert_eq!(value["problems"][0]["code"], "warning");
+        assert!(
+            value["problems"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("--dry-run has no effect")
+        );
+        let (code, _, err) = f.run(&["--dry-run", "source", "list"]);
+        assert_eq!(code, 0);
+        assert!(err.starts_with("warning: --dry-run has no effect"), "{err}");
     }
 
     #[test]
     fn rejections() {
         let f = Fixture::new();
-        let (code, _, err) = f.run(&["resolve"]);
+        let (code, value) = f.json(&["resolve"]);
         assert_eq!(code, 1);
-        assert!(err.contains("[store-not-initialized]"));
+        assert_eq!(value["error"]["reason"], "store_not_initialized");
+        assert_eq!(value["error"]["code"], "expected_failure");
         f.run(&["init"]);
         let team = f.source_dir("team");
         let team = team.to_str().unwrap();
@@ -1274,47 +1322,53 @@ mod tests {
             f.json(&["source", "add", path, "--id", id, "--priority", priority])
         };
         assert_eq!(
-            add("local", "1", team).1["error"]["code"],
-            "source-id-reserved"
+            add("local", "1", team).1["error"]["reason"],
+            "source_id_reserved"
         );
-        assert_eq!(add("Team", "1", team).1["error"]["code"], "invalid-name");
+        assert_eq!(add("Team", "1", team).1["error"]["reason"], "invalid_name");
         assert_eq!(
-            add("team", "0", team).1["error"]["code"],
-            "priority-invalid"
+            add("team", "0", team).1["error"]["reason"],
+            "priority_invalid"
         );
         assert_eq!(
-            add("team", "1", "/nonexistent/x").1["error"]["code"],
-            "source-path-not-found"
+            add("team", "1", "/nonexistent/x").1["error"]["reason"],
+            "source_path_not_found"
         );
         let file = f.temp.path().join("file.txt");
         fs::write(&file, "x").unwrap();
         assert_eq!(
-            add("team", "1", file.to_str().unwrap()).1["error"]["code"],
-            "source-path-not-directory"
+            add("team", "1", file.to_str().unwrap()).1["error"]["reason"],
+            "source_path_not_directory"
         );
         let inside = f.temp.path().join("store/local");
         assert_eq!(
-            add("team", "1", inside.to_str().unwrap()).1["error"]["code"],
-            "source-path-in-store"
+            add("team", "1", inside.to_str().unwrap()).1["error"]["reason"],
+            "source_path_in_store"
         );
         assert_eq!(add("team", "1", team).0, 0);
-        assert_eq!(add("team", "2", team).1["error"]["code"], "source-id-taken");
-        assert_eq!(add("other", "1", team).1["error"]["code"], "priority-taken");
         assert_eq!(
-            add("other", "2", team).1["error"]["code"],
-            "source-path-registered"
+            add("team", "2", team).1["error"]["reason"],
+            "source_id_taken"
         );
         assert_eq!(
-            f.json(&["source", "remove", "local"]).1["error"]["code"],
-            "source-id-reserved"
+            add("other", "1", team).1["error"]["reason"],
+            "priority_taken"
         );
         assert_eq!(
-            f.json(&["source", "remove", "nope"]).1["error"]["code"],
-            "source-not-found"
+            add("other", "2", team).1["error"]["reason"],
+            "source_path_registered"
         );
         assert_eq!(
-            f.json(&["select", "Bad__name"]).1["error"]["code"],
-            "invalid-name"
+            f.json(&["source", "remove", "local"]).1["error"]["reason"],
+            "source_id_reserved"
+        );
+        assert_eq!(
+            f.json(&["source", "remove", "nope"]).1["error"]["reason"],
+            "source_not_found"
+        );
+        assert_eq!(
+            f.json(&["select", "Bad__name"]).1["error"]["reason"],
+            "invalid_name"
         );
     }
 }

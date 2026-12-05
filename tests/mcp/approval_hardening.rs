@@ -25,7 +25,7 @@ fn problems<'v>(value: &'v Value, code: &str) -> Vec<&'v Value> {
 }
 
 fn sync_operation(value: &Value, name: &str) -> String {
-    value["data"]["harnesses"][0]["entries"]
+    value["harnesses"][0]["entries"]
         .as_array()
         .unwrap()
         .iter()
@@ -83,7 +83,7 @@ fn invalid_names_are_refused_before_anything_is_written() {
         let (code, value, err) = env.json(args);
         assert_eq!(
             (code, error_code(&value)),
-            (1, "invalid-name"),
+            (1, "invalid_name"),
             "{args:?} {err}"
         );
         assert_eq!(snapshot(&store(&env)), before, "{args:?} changed the store");
@@ -94,7 +94,7 @@ fn invalid_names_are_refused_before_anything_is_written() {
     let (code, value, _) = env.json(&["doctor"]);
     assert_eq!(code, 0, "{value}");
     assert!(
-        value["data"]["checks"]
+        value["checks"]
             .as_array()
             .unwrap()
             .iter()
@@ -116,12 +116,12 @@ fn unknown_names_are_refused() {
         let (code, value, _) = env.json(&args);
         assert_eq!(
             (code, error_code(&value)),
-            (1, "approval-not-needed"),
+            (1, "approval_not_needed"),
             "{args:?}"
         );
     }
     let (code, value, _) = env.json(&["revoke", "github", "--source", "nosuch"]);
-    assert_eq!((code, error_code(&value)), (1, "source-not-found"));
+    assert_eq!((code, error_code(&value)), (1, "source_not_found"));
     assert_eq!(snapshot(&store(&env)), before);
     // With `--source`, a name the source does not offer and that
     // `approvals.toml` does not list is refused too, so a mistyped name
@@ -139,7 +139,7 @@ fn unknown_names_are_refused() {
         let (code, value, _) = env.json(&args);
         assert_eq!(
             (code, error_code(&value)),
-            (1, "server-not-offered"),
+            (1, "server_not_offered"),
             "{args:?}"
         );
     }
@@ -224,7 +224,7 @@ fn revoked_markers_are_bound_to_the_source_id_without_a_stored_url() {
     let (code, value, _) = env.json(&["revoke", "github", "--source", &team.id]);
     assert_eq!(code, 0, "{value}");
     // The URL stays display information of the current registration.
-    assert_eq!(value["data"]["url"], team.url.as_str(), "{value}");
+    assert_eq!(value["url"], team.url.as_str(), "{value}");
     let approvals = fs::read_to_string(store(&env).join("approvals.toml")).unwrap();
     assert!(approvals.starts_with("schema_version = 2\n"), "{approvals}");
     assert!(!approvals.contains("url"), "{approvals}");
@@ -233,7 +233,7 @@ fn revoked_markers_are_bound_to_the_source_id_without_a_stored_url() {
         "{approvals}"
     );
     let (_, value, _) = env.json(&["doctor"]);
-    let approvals_checks: Vec<&Value> = value["data"]["checks"]
+    let approvals_checks: Vec<&Value> = value["checks"]
         .as_array()
         .unwrap()
         .iter()
@@ -264,7 +264,7 @@ fn the_approve_dry_run_prints_the_source_to_apply_with() {
     let (code, value, _) =
         env.json(&["approve", "github", "--source", &team.id, "--expect", &hash]);
     assert_eq!(code, 0, "{value}");
-    assert_eq!(value["data"]["newly_approved"], true);
+    assert_eq!(value["newly_approved"], true);
 }
 
 #[test]
@@ -302,7 +302,7 @@ fn execution_env_and_unparsed_launchers_block_until_accepted() {
         let (code, value, _) = env.json(&["approve", name, "--expect", &hash]);
         assert_eq!(
             (code, error_code(&value)),
-            (1, "approval-blocked"),
+            (1, "approval_blocked"),
             "{name}"
         );
         let (code, stdout, stderr) = env.text(&["--dry-run", "approve", name]);

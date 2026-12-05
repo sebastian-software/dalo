@@ -40,7 +40,7 @@ fn sync_json(env: &TestEnv, args: &[&str]) -> (i32, Value, String) {
 }
 
 fn harness(value: &Value) -> &Value {
-    &value["data"]["harnesses"][0]
+    &value["harnesses"][0]
 }
 
 fn entry<'a>(value: &'a Value, name: &str) -> &'a Value {
@@ -132,8 +132,7 @@ fn an_update_in_the_middle_keeps_comments_and_neighbours() {
     // The hand-written `github` entry is a collision: reported, untouched.
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 1);
-    assert_eq!(value["ok"], false);
-    assert_eq!(value["error"]["code"], "sync-blocked");
+    assert_eq!(crate::common::error_code(&value), "sync_blocked");
     assert_eq!(op(&value, "github"), "collision");
     assert_eq!(entry(&value, "github")["hash"], Value::Null);
     assert_eq!(config(&env), original);
@@ -303,7 +302,7 @@ fn held_servers_keep_their_entries_and_resolve_agrees() {
     env.write_local("github", &format!("{GITHUB}[harness.codex]\nknob = 1\n"));
     let (code, value, _) = env.json(&["resolve"]);
     assert_eq!(code, 0);
-    let server = &value["data"]["servers"][0];
+    let server = &value["servers"][0];
     assert_eq!(server["status"], "hold");
     assert_eq!(server["reason"], "invalid-winner");
     let problem = value["problems"]
@@ -417,7 +416,7 @@ fn unsupported_styles_and_roots_are_left_untouched() {
         let (code, value, _) = sync_json(&env, &[]);
         assert_eq!(code, 1, "{root}");
         assert_eq!(harness(&value)["status"], "unsupported");
-        assert_eq!(value["error"]["code"], "sync-blocked");
+        assert_eq!(crate::common::error_code(&value), "sync_blocked");
         assert_eq!(config(&env), original);
     }
     // An owned entry turned into an inline table.
@@ -444,24 +443,29 @@ fn invalid_configs_abort_with_exit_3_and_never_echo_the_line() {
     env.write_local("github", GITHUB);
     select_codex(&env, "github");
     let (code, value, stderr) = sync_json(&env, &[]);
-    assert_eq!(code, 3);
-    assert_eq!(value["ok"], false);
-    assert_eq!(value["error"]["code"], "harness-config-invalid");
+    assert_eq!(code, 1);
+    assert_eq!(crate::common::error_code(&value), "harness_config_invalid");
     assert_eq!(harness(&value)["status"], "failed");
-    assert!(value["error"]["hint"].as_str().unwrap().contains("line"));
+    assert!(
+        harness(&value)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("line")
+    );
     let text = format!("{value}{stderr}");
     assert!(!text.contains("CANARY"), "{text}");
     assert_eq!(config(&env), original);
     let (code, stdout, stderr) = env.text(&["sync"]);
-    assert_eq!(code, 3);
-    assert!(stderr.contains("[harness-config-invalid]"));
+    assert_eq!(code, 1);
+    assert!(stderr.starts_with("error: "), "{stderr}");
+    assert!(!stderr.contains("[harness_config_invalid]"), "{stderr}");
     assert!(!format!("{stdout}{stderr}").contains("CANARY"));
     // Non-UTF-8 and non-regular files.
     fs::write(env.codex_config(), b"\xff\xfe").unwrap();
     let (code, value, _) = sync_json(&env, &[]);
-    assert_eq!(code, 3);
+    assert_eq!(code, 1);
     assert!(
-        value["error"]["hint"]
+        harness(&value)["error"]["message"]
             .as_str()
             .unwrap()
             .contains("not UTF-8")
@@ -469,9 +473,9 @@ fn invalid_configs_abort_with_exit_3_and_never_echo_the_line() {
     fs::remove_file(env.codex_config()).unwrap();
     fs::create_dir(env.codex_config()).unwrap();
     let (code, value, _) = sync_json(&env, &[]);
-    assert_eq!(code, 3);
+    assert_eq!(code, 1);
     assert!(
-        value["error"]["hint"]
+        harness(&value)["error"]["message"]
             .as_str()
             .unwrap()
             .contains("not a regular file")
@@ -834,7 +838,7 @@ fn dry_runs_leave_every_file_byte_identical() {
     let before = snapshot(env.root());
     let (code, value, _) = sync_json(&env, &["--dry-run"]);
     assert_eq!(code, 1);
-    assert_eq!(value["data"]["dry_run"], true);
+    assert_eq!(value["dry_run"], true);
     assert_eq!(entry(&value, "demo-new")["outcome"], "planned");
     let (_, text, _) = env.text(&["--dry-run", "sync", "--take-over", "github"]);
     // The unpinned `npx` of the local definitions adds audit warnings below.
@@ -848,7 +852,7 @@ fn dry_runs_leave_every_file_byte_identical() {
     let before = snapshot(env.root());
     let (code, value, _) = env.json(&["--dry-run", "unmanage", "github"]);
     assert_eq!(code, 0);
-    assert_eq!(value["data"]["dry_run"], true);
+    assert_eq!(value["dry_run"], true);
     let (_, value, _) = sync_json(&env, &["--dry-run"]);
     assert_eq!(op(&value, "github"), "unchanged");
     assert_eq!(snapshot(env.root()), before);
@@ -867,10 +871,10 @@ fn unmanage_drops_records_and_harnesses() {
 
     let (code, value, _) = env.json(&["unmanage", "github"]);
     assert_eq!(code, 0, "{value:#}");
-    assert_eq!(value["data"]["harnesses"], serde_json::json!(["codex"]));
-    assert_eq!(value["data"]["selection"], serde_json::json!(["claude"]));
-    assert_eq!(value["data"]["converted_from_all"], true);
-    assert_eq!(value["data"]["selection_removed"], false);
+    assert_eq!(value["harnesses"], serde_json::json!(["codex"]));
+    assert_eq!(value["selection"], serde_json::json!(["claude"]));
+    assert_eq!(value["converted_from_all"], true);
+    assert_eq!(value["selection_removed"], false);
     let config_text = fs::read_to_string(env.default_store().join("config.toml")).unwrap();
     let saved: toml::Value = toml::from_str(&config_text).unwrap();
     let selected = saved["selections"]
@@ -899,11 +903,11 @@ fn unmanage_drops_records_and_harnesses() {
 
     let (code, value, _) = env.json(&["unmanage", "github"]);
     assert_eq!(code, 1);
-    assert_eq!(value["error"]["code"], "not-managed");
+    assert_eq!(crate::common::error_code(&value), "not_managed");
     // `claude` has an adapter now; without a record it is not managed there.
     let (code, value, _) = env.json(&["unmanage", "github", "--harness", "claude"]);
     assert_eq!(code, 1);
-    assert_eq!(value["error"]["code"], "not-managed");
+    assert_eq!(crate::common::error_code(&value), "not_managed");
     let (code, value, _) = sync_json(&env, &["--harness", "claude"]);
     assert_eq!(code, 0, "{value:#}");
     assert_eq!(harness(&value)["harness"], "claude");
@@ -1592,29 +1596,28 @@ fn sync_rejections() {
     let env = TestEnv::new().without_codex();
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 1);
-    assert_eq!(value["error"]["code"], "store-not-initialized");
+    assert_eq!(crate::common::error_code(&value), "store_not_initialized");
     assert!(!env.default_store().exists());
     env.init();
     let (code, value, _) = sync_json(&env, &["--take-over", "nobody"]);
     assert_eq!(code, 1);
-    assert_eq!(value["error"]["code"], "unknown-take-over");
-    assert_eq!(value["data"], Value::Null);
+    assert_eq!(crate::common::error_code(&value), "unknown_take_over");
     fs::write(
         env.default_store().join("state.toml"),
         "schema_version = 2\nx = 1\n",
     )
     .unwrap();
     let (code, value, _) = sync_json(&env, &[]);
-    assert_eq!(code, 3);
-    assert_eq!(value["error"]["code"], "target-invalid");
+    assert_eq!(code, 1);
+    assert_eq!(crate::common::error_code(&value), "target_store_corrupt");
     fs::write(
         env.default_store().join("state.toml"),
         "schema_version = 9\n",
     )
     .unwrap();
     let (code, value, _) = env.json(&["unmanage", "x"]);
-    assert_eq!(code, 3);
-    assert_eq!(value["error"]["code"], "schema-unsupported");
+    assert_eq!(code, 1);
+    assert_eq!(crate::common::error_code(&value), "schema_unsupported");
     fs::remove_file(env.default_store().join("state.toml")).unwrap();
     let (code, value, _) = sync_json(&env, &["--harness", "codex"]);
     assert_eq!(code, 0);

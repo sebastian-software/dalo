@@ -32,11 +32,11 @@ Explain each action:
   or enters the values in the harness by hand.
 - `forget`: the entry is already gone; only the record is dropped.
 - `drifted`, `location-changed`, `unsupported`: the entry is left as it is, and the run exits 1
-  (`uninstall-incomplete`). Resolve them first ([conflicts and drift](conflicts-and-drift.md)), or
+  (`uninstall_incomplete`). Resolve them first ([conflicts and drift](conflicts-and-drift.md)), or
   accept leaving them.
 
 After the user confirms: (ask first) `dalo mcp uninstall --apply --json`. Removing Claude Code
-entries needs `claude` on `PATH` (`harness-cli-not-found` otherwise).
+entries needs `claude` on `PATH` (`harness_cli_not_found` otherwise).
 
 ### Named targets
 
@@ -65,11 +65,11 @@ configuration, definitions, write state, approvals and inherited source snapshot
 sources outside the store are never touched. Then, after explicit consent:
 `dalo mcp uninstall --apply --purge --json` (ask first).
 
-Before anything is deleted, the purge is refused with the error code `target-invalid` (exit 3,
-hint `target operation refused: target-purge-blocked`) while a named target still holds selections
+Before anything is deleted, the purge is refused with the error reason `target_purge_blocked`
+(exit 1) while a named target still holds selections
 or records, or any target still holds permission-rule records. Nothing is written then: finish
 [named targets](#named-targets) and the uninstall of step 1, then preview again. `--purge` never
-takes target flags (`target-filtered-purge`); it always covers the whole store.
+takes target flags (`target_filtered_purge`); it always covers the whole store.
 
 `purge.blocked` stops the purge:
 
@@ -88,7 +88,7 @@ Deleting the MCP store never touches the skill. Remove it as a separate step:
 2. After the user confirms, `dalo mcp assistant uninstall --json`, then `dalo sync` to remove its
    links from the agent skill folders. This removes these instructions as well, so do it last.
 
-A modified or foreign `local/skills/dalo-mcp` is refused with `assistant-blocked` and left; the user
+A modified or foreign `local/skills/dalo-mcp` is refused with `assistant_blocked` and left; the user
 removes it by hand if they want.
 
 ## The CLI itself

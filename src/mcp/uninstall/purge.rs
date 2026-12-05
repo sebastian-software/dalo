@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use super::BlockReason;
 use crate::mcp::config::Harness;
-use crate::mcp::error::{Error, Result};
+use crate::mcp::error::{Error, Result, TargetError};
 use crate::mcp::store::{KNOWN_ENTRIES, StorePaths};
 use crate::mcp::target::{Registry, TargetState};
 
@@ -41,11 +41,7 @@ pub(super) fn guard(paths: &StorePaths) -> Result<()> {
             "purge blocked by pending release",
         ));
     }
-    let blocked = || {
-        Err(Error::TargetInvalid {
-            code: "target-purge-blocked",
-        })
-    };
+    let blocked = || Err(Error::Target(TargetError::PurgeBlocked));
     let registry = Registry::load(paths)?;
     let state = TargetState::load(paths, &registry)?;
     for target in registry.targets.values().filter(|t| t.config_dir.is_some()) {

@@ -300,8 +300,10 @@ impl TestEnv {
         )
     }
 
-    /// Runs `dalo-mcp --json <args>` and returns exit code, parsed stdout and
-    /// stderr.
+    /// Runs `dalo-mcp --json <args>` and returns the exit code, the parsed
+    /// document and stderr: the report on stdout, or for a failure without
+    /// a report the error document on stderr. It checks the output contract
+    /// on every call (see [`checked_json`]).
     pub fn json(&self, args: &[&str]) -> (i32, Value, String) {
         let output = self
             .cmd()
@@ -309,14 +311,7 @@ impl TestEnv {
             .args(args)
             .output()
             .expect("run dalo-mcp");
-        let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
-        let value: Value = serde_json::from_str(&stdout)
-            .unwrap_or_else(|error| panic!("stdout is not JSON ({error}): {stdout}"));
-        (
-            output.status.code().expect("exit code"),
-            value,
-            String::from_utf8(output.stderr).expect("utf-8 stderr"),
-        )
+        checked_json(args, output)
     }
 
     /// Initializes the default store.
@@ -350,7 +345,7 @@ impl TestEnv {
         self.init();
         let (code, value, err) = self.json(&["source", "list"]);
         assert_eq!(code, 0, "{value} {err}");
-        let id = value["data"]["sources"]
+        let id = value["sources"]
             .as_array()
             .expect("sources")
             .iter()
@@ -358,7 +353,7 @@ impl TestEnv {
             .and_then(|source| source["id"].as_str())
             .unwrap_or_else(|| panic!("no inherited source for {name}: {value:#}"))
             .to_owned();
-        let url = value["data"]["sources"]
+        let url = value["sources"]
             .as_array()
             .expect("sources")
             .iter()
@@ -593,8 +588,7 @@ impl TestEnv {
         cmd
     }
 
-    /// Runs `dalo-mcp --json <args>` from `dir`; returns exit code, parsed
-    /// stdout and stderr.
+    /// Runs `dalo-mcp --json <args>` from `dir`, like [`TestEnv::json`].
     pub fn json_in(&self, dir: &Path, args: &[&str]) -> (i32, Value, String) {
         let output = self
             .cmd_in(dir)
@@ -602,14 +596,7 @@ impl TestEnv {
             .args(args)
             .output()
             .expect("run dalo-mcp");
-        let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
-        let value: Value = serde_json::from_str(&stdout)
-            .unwrap_or_else(|error| panic!("stdout is not JSON ({error}): {stdout}"));
-        (
-            output.status.code().expect("exit code"),
-            value,
-            String::from_utf8(output.stderr).expect("utf-8 stderr"),
-        )
+        checked_json(args, output)
     }
 
     /// Runs `dalo-mcp <args>` in text mode from `dir`.
@@ -841,8 +828,102 @@ pub fn store(env: &TestEnv) -> PathBuf {
     env.default_store()
 }
 
+/// The `reason` of an error document, or of the `error` problem of a
+/// partial report: what a consumer reading only the document sees.
 pub fn error_code(value: &Value) -> &str {
-    value["error"]["code"].as_str().unwrap_or_default()
+    if let Some(reason) = value["error"]["reason"].as_str() {
+        return reason;
+    }
+    value["problems"]
+        .as_array()
+        .and_then(|problems| problems.iter().find(|problem| problem["code"] == "error"))
+        .and_then(|problem| problem["reason"].as_str())
+        .unwrap_or_default()
+}
+
+/// Whether `text` is snake_case: `^[a-z0-9]+(_[a-z0-9]+)*$`.
+pub fn is_snake_case(text: &str) -> bool {
+    !text.is_empty()
+        && text.split('_').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+}
+
+/// Parses stderr as the one core error document
+/// `{"error":{"code","message","reason"}}` and checks its fields.
+pub fn error_document(stderr: &str) -> Value {
+    let value: Value = serde_json::from_str(stderr)
+        .unwrap_or_else(|error| panic!("stderr is not one JSON document ({error}): {stderr}"));
+    let error = value["error"]
+        .as_object()
+        .unwrap_or_else(|| panic!("no error object: {stderr}"));
+    assert_eq!(value.as_object().unwrap().len(), 1, "{stderr}");
+    assert_eq!(error.len(), 3, "error keys: {stderr}");
+    assert!(
+        matches!(
+            error["code"].as_str(),
+            Some("expected_failure" | "unsafe_state" | "environment_problem")
+        ),
+        "{stderr}"
+    );
+    assert!(
+        error["message"].as_str().is_some_and(|m| !m.is_empty()),
+        "{stderr}"
+    );
+    assert!(
+        error["reason"].as_str().is_some_and(is_snake_case),
+        "{stderr}"
+    );
+    value
+}
+
+/// Checks the `dalo mcp --json` output contract and returns the exit code,
+/// the document and stderr.
+///
+/// - A success prints one bare report with `schema_version` 1 and a
+///   `problems` array on stdout, and nothing on stderr.
+/// - A failure prints nothing on stdout and exactly one error document on
+///   stderr; the document is returned.
+/// - A partial result prints its report, which carries an `error` problem,
+///   and the error document on stderr; the report is returned.
+pub fn checked_json(args: &[&str], output: std::process::Output) -> (i32, Value, String) {
+    let code = output.status.code().expect("exit code");
+    let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+    let stderr = String::from_utf8(output.stderr).expect("utf-8 stderr");
+    if stdout.is_empty() {
+        assert_ne!(code, 0, "{args:?}: a success prints its report\n{stderr}");
+        return (code, error_document(&stderr), stderr);
+    }
+    let value: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("{args:?}: stdout is not JSON ({error}): {stdout}"));
+    assert_eq!(value["schema_version"], 1, "{args:?}: {stdout}");
+    let problems = value["problems"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{args:?}: problems is not an array: {stdout}"));
+    assert!(
+        value.get("ok").is_none() && value.get("data").is_none(),
+        "{args:?}: no envelope"
+    );
+    let failed = problems.iter().any(|problem| problem["code"] == "error");
+    if code == 0 {
+        assert_eq!(stderr, "", "{args:?}: --json keeps stderr empty on success");
+        assert!(!failed, "{args:?}: {stdout}");
+    } else {
+        let error = error_document(&stderr);
+        assert!(
+            failed,
+            "{args:?}: a partial report marks its error: {stdout}"
+        );
+        assert!(
+            problems.iter().any(|problem| problem["code"] == "error"
+                && problem["reason"] == error["error"]["reason"]),
+            "{args:?}: {stdout}\n{stderr}"
+        );
+    }
+    (code, value, stderr)
 }
 
 pub fn ok(env: &TestEnv, args: &[&str]) -> Value {
@@ -953,7 +1034,7 @@ pub fn codex_config(env: &TestEnv) -> String {
 
 /// The harness `name` of a JSON document's `data.harnesses`.
 pub fn harness<'a>(value: &'a Value, name: &str) -> &'a Value {
-    value["data"]["harnesses"]
+    value["harnesses"]
         .as_array()
         .unwrap()
         .iter()
@@ -963,7 +1044,7 @@ pub fn harness<'a>(value: &'a Value, name: &str) -> &'a Value {
 
 /// The entry `name` of any scope of the harness `harness`.
 pub fn harness_entry<'a>(value: &'a Value, harness: &str, name: &str) -> &'a Value {
-    value["data"]["harnesses"]
+    value["harnesses"]
         .as_array()
         .unwrap()
         .iter()

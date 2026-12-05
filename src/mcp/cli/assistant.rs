@@ -179,7 +179,7 @@ mod tests {
     use clap::Parser;
     use serde_json::Value;
 
-    use crate::mcp::cli::{Cli, execute};
+    use crate::mcp::cli::{Cli, run_in_process};
     use crate::mcp::store::Environment;
     use crate::store::{StoreLock, StorePaths, init_store};
 
@@ -204,8 +204,10 @@ mod tests {
         )
         .unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = execute(&cli, &env, &mut out, &mut err);
-        let report = serde_json::from_slice(&out)
+        let code = run_in_process(&cli, &env, &mut out, &mut err);
+        // A failure prints only the error document, on stderr.
+        let document = if out.is_empty() { &err } else { &out };
+        let report = serde_json::from_slice(document)
             .unwrap_or_else(|_| panic!("{args:?}: {}", String::from_utf8_lossy(&err)));
         (code, report)
     }
@@ -219,7 +221,7 @@ mod tests {
             fs::write(&paths.lock_guard_file, "").unwrap();
             let (code, report) = run(&mcp, &["assistant", command]);
             assert_eq!(code, 0, "{report:#}");
-            assert_eq!(report["data"]["action"], action, "{report:#}");
+            assert_eq!(report["action"], action, "{report:#}");
             // Only the core lock records its holder; the shared parent lock
             // opens the file read-only and would have conflicted with it.
             assert_eq!(
@@ -241,7 +243,7 @@ mod tests {
         for command in ["uninstall", "install"] {
             let (code, report) = run(&mcp, &["assistant", command]);
             assert_eq!(code, 3, "{command}: {report:#}");
-            assert_eq!(report["error"]["code"], "store-locked", "{report:#}");
+            assert_eq!(report["error"]["reason"], "store_locked", "{report:#}");
             assert!(skill.join("SKILL.md").is_file(), "{command}");
         }
     }
@@ -259,9 +261,9 @@ mod tests {
         ] {
             let (code, report) = run(&custom, args);
             assert_eq!(code, 1, "{args:?}: {report:#}");
-            assert_eq!(report["error"]["code"], "assistant-blocked", "{report:#}");
+            assert_eq!(report["error"]["reason"], "assistant_blocked", "{report:#}");
             assert!(
-                report["error"]["hint"]
+                report["error"]["message"]
                     .as_str()
                     .unwrap()
                     .contains("is not the `mcp` directory of the Dalo store"),
@@ -273,6 +275,6 @@ mod tests {
         // The read-only status still reports the skill.
         let (code, report) = run(&custom, &["assistant", "status"]);
         assert_eq!(code, 0, "{report:#}");
-        assert_eq!(report["data"]["state"], "missing");
+        assert_eq!(report["state"], "missing");
     }
 }

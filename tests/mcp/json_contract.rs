@@ -64,9 +64,8 @@ fn assert_shape(documented: &Value, actual: &Value, path: &str) {
     }
 }
 
-/// Checks the envelope and the `data` shape of a successful run.
-/// Runs a command with `--json`, expects exit 0 and checks the success
-/// document against the contract example `name`.
+/// Runs a command with `--json`, expects exit 0 and checks the report
+/// against the contract example `name`.
 fn success(env: &TestEnv, args: &[&str], name: &str) -> Value {
     let (code, value, stderr) = env.json(args);
     assert_eq!(code, 0, "{args:?}: {stderr}");
@@ -74,20 +73,61 @@ fn success(env: &TestEnv, args: &[&str], name: &str) -> Value {
     value
 }
 
-fn check_success(value: &Value, name: &str) {
-    assert_shape(example("envelope"), value, "envelope");
-    assert_eq!(value["schema_version"], 1);
-    assert_eq!(value["ok"], true);
-    assert_eq!(value["error"], Value::Null);
-    assert_shape(example(name), &value["data"], name);
-    if let Some(problems) = value["problems"].as_array() {
-        let problem = example("problem");
-        for item in problems {
-            assert_shape(problem, item, "problem");
-            let object = item.as_object().unwrap();
-            assert_eq!(object.len(), problem.as_object().unwrap().len());
-        }
+/// The documented fields of a report: everything but the `schema_version`
+/// and `problems` every report carries.
+fn fields(value: &Value) -> Value {
+    let mut fields = value.clone();
+    let object = fields.as_object_mut().expect("a report is an object");
+    object.remove("schema_version");
+    object.remove("problems");
+    fields
+}
+
+/// Checks the keys every report carries (example `report`) and the shape of
+/// its problems; an `error` problem adds its snake_case `reason`.
+fn check_report(value: &Value) {
+    let mut shared = serde_json::Map::new();
+    for key in ["schema_version", "problems"] {
+        shared.insert(key.to_owned(), value[key].clone());
     }
+    assert_shape(example("report"), &Value::Object(shared), "report");
+    assert_eq!(value["schema_version"], 1);
+    let problem = example("problem");
+    let codes = allowed("resolve.problem_code");
+    for item in value["problems"].as_array().expect("problems is an array") {
+        assert_in(&codes, &item["code"], "problem code");
+        let mut item = item.clone();
+        if item["code"] == "error" {
+            let reason = item.as_object_mut().unwrap().remove("reason").unwrap();
+            assert!(common::is_snake_case(reason.as_str().unwrap()), "{reason}");
+        }
+        assert_shape(problem, &item, "problem");
+        let object = item.as_object().unwrap();
+        assert_eq!(object.len(), problem.as_object().unwrap().len());
+    }
+}
+
+/// The `error` problem of a partial report.
+fn error_problem(value: &Value) -> &Value {
+    value["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|problem| problem["code"] == "error")
+        .unwrap_or_else(|| panic!("no error problem: {value:#}"))
+}
+
+fn check_success(value: &Value, name: &str) {
+    check_report(value);
+    assert!(
+        value["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|problem| problem["code"] != "error"),
+        "{value:#}"
+    );
+    assert_shape(example(name), &fields(value), name);
 }
 
 #[test]
@@ -123,7 +163,7 @@ fn every_command_matches_the_contract() {
         ],
         "source add",
     );
-    assert_shape(example("source"), &value["data"]["source"], "source");
+    assert_shape(example("source"), &value["source"], "source");
 
     success(&env, &["source", "list"], "source list");
 
@@ -157,7 +197,7 @@ fn every_command_matches_the_contract() {
     for code in documented_codes {
         assert!(problem_contract.contains(&code));
     }
-    let linear = value["data"]["servers"]
+    let linear = value["servers"]
         .as_array()
         .unwrap()
         .iter()
@@ -188,20 +228,20 @@ fn every_command_matches_the_contract() {
 #[test]
 fn failures_use_the_error_envelope() {
     let env = TestEnv::new();
+    // `env.json` checks that stdout is empty and stderr holds exactly the
+    // error document.
     let (code, value, _) = env.json(&["resolve"]);
     assert_eq!(code, 1);
-    assert_shape(example("envelope"), &value, "envelope");
-    assert_eq!(value["ok"], false);
-    assert_eq!(value["data"], Value::Null);
-    assert_eq!(value["problems"], serde_json::json!([]));
+    assert_shape(example("error"), &value, "error");
     let error = value["error"].as_object().unwrap();
     assert_eq!(
         error.keys().collect::<Vec<_>>(),
-        ["code", "hint"],
+        ["code", "message", "reason"],
         "error object keys"
     );
-    assert_eq!(value["error"]["code"], "store-not-initialized");
-    check_error_exit("store-not-initialized", code);
+    assert_eq!(value["error"]["code"], "expected_failure");
+    assert_eq!(common::error_code(&value), "store_not_initialized");
+    check_error_exit("store_not_initialized", code);
 }
 
 #[test]
@@ -224,11 +264,11 @@ fn dry_run_documents_match_the_contract() {
         dry.extend(args.iter().copied());
         let (code, value, _) = env.json(&dry);
         assert_eq!(code, 0, "{dry:?}");
-        assert_eq!(value["data"]["dry_run"], true);
+        assert_eq!(value["dry_run"], true);
         check_success(&value, name);
         let (code, value, _) = env.json(args);
         assert_eq!(code, 0, "{args:?}");
-        assert_eq!(value["data"]["dry_run"], false);
+        assert_eq!(value["dry_run"], false);
         check_success(&value, name);
     }
     for (args, name) in [
@@ -289,36 +329,33 @@ fn every_exit_class_uses_the_documented_error_envelope() {
         .args(["--json", "resolve"])
         .output()
         .unwrap();
-    seen.push((
-        output.status.code().unwrap(),
-        serde_json::from_slice(&output.stdout).unwrap(),
-    ));
+    let (code, value, _) = common::checked_json(&["resolve"], output);
+    seen.push((code, value));
     let (code, value, _) = env.json(&["unselect", "x"]);
     seen.push((code, value));
     let expected = [
-        (3, "schema-unsupported"),
-        (3, "config-corrupt"),
-        (4, "home-unset"),
-        (3, "config-corrupt"),
+        (1, "expected_failure", "schema_unsupported"),
+        (1, "expected_failure", "config_corrupt"),
+        (4, "environment_problem", "home_unset"),
+        (1, "expected_failure", "config_corrupt"),
     ];
-    for ((code, value), (exit, error)) in seen.iter().zip(expected) {
+    for ((code, value), (exit, class, error)) in seen.iter().zip(expected) {
         assert_eq!(*code, exit);
-        assert_shape(example("envelope"), value, "envelope");
-        assert_eq!(value["ok"], false);
-        assert_eq!(value["data"], Value::Null);
-        assert_eq!(value["error"]["code"], error);
+        assert_shape(example("error"), value, "error");
+        assert_eq!(value["error"]["code"], class);
+        assert_eq!(common::error_code(value), error);
         check_error_exit(error, exit);
     }
 }
 
-/// Checks the envelope of a `sync` run that exits non-zero: `data` is still
-/// the documented document, with `ok: false` and the aggregate error.
+/// Checks a `sync` run that exits non-zero: stdout still holds the
+/// documented report, which names the aggregate error in an `error`
+/// problem (`env.json` checks the error document on stderr).
 fn check_sync_failure(value: &Value, exit: i32, code: i32, error: &str) {
     assert_eq!(code, exit);
-    assert_shape(example("envelope"), value, "envelope");
-    assert_eq!(value["ok"], false);
-    assert_eq!(value["error"]["code"], error);
-    assert_shape(example("sync"), &value["data"], "sync");
+    check_report(value);
+    assert_eq!(error_problem(value)["reason"], error);
+    assert_shape(example("sync"), &fields(value), "sync");
     check_error_exit(error, exit);
 }
 
@@ -326,7 +363,7 @@ fn check_sync_failure(value: &Value, exit: i32, code: i32, error: &str) {
 /// and `widening`, both `null`: the only change to the output.
 fn assert_rule_fields_null(value: &Value) {
     let mut seen = 0;
-    for harness in value["data"]["harnesses"].as_array().unwrap() {
+    for harness in value["harnesses"].as_array().unwrap() {
         for entry in harness["entries"].as_array().unwrap() {
             let entry = entry.as_object().unwrap();
             for key in ["permission_rule_changes", "widening"] {
@@ -352,7 +389,7 @@ fn sync_and_unmanage_documents_match_the_contract() {
     env.write_local("github", &github);
     env.json(&["select", "github"]);
     let value = success(&env, &["sync"], "sync");
-    assert_eq!(value["data"]["harnesses"][0]["status"], "not-present");
+    assert_eq!(value["harnesses"][0]["status"], "not-present");
 
     fs::create_dir_all(env.codex_home()).unwrap();
     fs::write(env.codex_config(), "").unwrap();
@@ -367,7 +404,7 @@ fn sync_and_unmanage_documents_match_the_contract() {
         (vec!["sync"], Value::Null),
     ] {
         let value = success(&env, &args, "sync");
-        let entries = &value["data"]["harnesses"][0]["entries"];
+        let entries = &value["harnesses"][0]["entries"];
         assert_eq!(entries[0]["approval_policy_changes"]["kind"], kind);
         let gaps = &entries[1]["gaps"];
         assert_eq!(gaps[0]["field"], "auth.client_secret_env");
@@ -382,26 +419,23 @@ fn sync_and_unmanage_documents_match_the_contract() {
     )
     .unwrap();
     let (code, value, _) = env.json(&["sync"]);
-    check_sync_failure(&value, 1, code, "sync-blocked");
-    assert_eq!(
-        value["data"]["harnesses"][0]["entries"][0]["operation"],
-        "drift"
-    );
+    check_sync_failure(&value, 1, code, "sync_blocked");
+    assert_eq!(value["harnesses"][0]["entries"][0]["operation"], "drift");
     // The drift is not policy-only: the generic notice, and no policy change
     // (the policies are equal).
     assert_eq!(
-        value["data"]["harnesses"][0]["entries"][0]["approval_policy_changes"],
+        value["harnesses"][0]["entries"][0]["approval_policy_changes"],
         Value::Null
     );
 
-    // Exit 3: an invalid harness file, with data.
+    // Exit 1: an invalid harness file, with data.
     fs::write(env.codex_config(), "[[").unwrap();
     let (code, value, _) = env.json(&["sync"]);
-    check_sync_failure(&value, 3, code, "harness-config-invalid");
-    assert_eq!(value["data"]["harnesses"][0]["status"], "failed");
+    check_sync_failure(&value, 1, code, "harness_config_invalid");
+    assert_eq!(value["harnesses"][0]["status"], "failed");
     assert_eq!(
-        value["data"]["harnesses"][0]["error"]["code"],
-        "harness-config-invalid"
+        value["harnesses"][0]["error"]["reason"],
+        "harness_config_invalid"
     );
     fs::write(env.codex_config(), text).unwrap();
 
@@ -412,18 +446,16 @@ fn sync_and_unmanage_documents_match_the_contract() {
         success(&env, &args, "unmanage");
     }
     let value = success(&env, &["unmanage", "linear"], "unmanage");
-    assert_eq!(value["data"]["selection"], Value::Null);
-    assert_eq!(value["data"]["selection_removed"], true);
+    assert_eq!(value["selection"], Value::Null);
+    assert_eq!(value["selection_removed"], true);
 
     // Global errors carry no data.
     let (code, value, _) = env.json(&["sync", "--take-over", "nobody"]);
     assert_eq!(code, 1);
-    assert_eq!(value["data"], Value::Null);
-    assert_eq!(value["error"]["code"], "unknown-take-over");
+    assert_eq!(common::error_code(&value), "unknown_take_over");
     let (code, value, _) = env.json(&["unmanage", "github"]);
     assert_eq!(code, 1);
-    assert_eq!(value["data"], Value::Null);
-    assert_eq!(value["error"]["code"], "not-managed");
+    assert_eq!(common::error_code(&value), "not_managed");
 }
 
 #[test]
@@ -445,26 +477,26 @@ fn claude_sync_and_unmanage_documents_match_the_contract() {
         vec!["sync", "--harness", "claude"],
     ] {
         let value = success(&env, &args, "sync");
-        let harnesses = value["data"]["harnesses"].as_array().unwrap();
+        let harnesses = value["harnesses"].as_array().unwrap();
         assert_eq!(harnesses.len(), 1);
         assert_eq!(harnesses[0]["harness"], "claude");
         assert_rule_fields_null(&value);
     }
 
-    // Exit 1: a failed CLI call, with the per-entry error.
+    // Exit 4: a failed CLI call, with the per-entry error.
     env.write_local("github", &stdio("github", "/usr/bin/github-v2"));
     env.claude_mode(&["fail add-json github"]);
     let (code, value, _) = env.json(&["sync", "--harness", "claude"]);
-    check_sync_failure(&value, 1, code, "harness-cli-failed");
-    let entry = &value["data"]["harnesses"][0]["entries"][0];
+    check_sync_failure(&value, 4, code, "harness_cli_failed");
+    let entry = &value["harnesses"][0]["entries"][0];
     assert_eq!(entry["outcome"], "lost");
-    assert_eq!(entry["error"]["code"], "harness-cli-failed");
-    assert!(entry["error"]["hint"].is_string());
+    assert_eq!(entry["error"]["reason"], "harness_cli_failed");
+    assert!(entry["error"]["message"].is_string());
 
     // Exit 3: the entry does not read back as written.
     env.claude_mode(&["alter add-json github"]);
     let (code, value, _) = env.json(&["sync", "--harness", "claude"]);
-    check_sync_failure(&value, 3, code, "harness-verify-failed");
+    check_sync_failure(&value, 3, code, "harness_verify_failed");
     env.claude_mode(&[]);
 
     // Exit 4: the CLI is missing while there are operations.
@@ -496,7 +528,7 @@ fn claude_sync_and_unmanage_documents_match_the_contract() {
         &value,
         4,
         output.status.code().unwrap(),
-        "harness-cli-not-found",
+        "harness_cli_not_found",
     );
 
     for args in [
@@ -504,7 +536,7 @@ fn claude_sync_and_unmanage_documents_match_the_contract() {
         vec!["unmanage", "linear", "--harness", "claude"],
     ] {
         let value = success(&env, &args, "unmanage");
-        assert_eq!(value["data"]["harnesses"], serde_json::json!(["claude"]));
+        assert_eq!(value["harnesses"], serde_json::json!(["claude"]));
     }
 }
 
@@ -530,7 +562,7 @@ fn claude_tool_policy_sync_matches_the_contract() {
     env.json(&["select", "plain", "--harness", "claude"]);
     let rules = "permission_rule_changes";
     let changes_of = |value: &Value, name: &str| {
-        value["data"]["harnesses"][0]["entries"]
+        value["harnesses"][0]["entries"]
             .as_array()
             .unwrap()
             .iter()
@@ -581,12 +613,12 @@ fn claude_tool_policy_sync_matches_the_contract() {
         ),
     );
     let (code, value, _) = env.json(&["sync", "--harness", "claude"]);
-    check_sync_failure(&value, 3, code, "claude-settings-refused");
+    check_sync_failure(&value, 3, code, "claude_settings_refused");
     let entry = changes_of(&value, "gh");
     assert_eq!(entry["operation"], "blocked");
     assert_eq!(entry["outcome"], "blocked");
-    assert_eq!(entry["error"]["code"], "claude-settings-refused");
-    let hint = entry["error"]["hint"].as_str().unwrap();
+    assert_eq!(entry["error"]["reason"], "claude_settings_refused");
+    let hint = entry["error"]["message"].as_str().unwrap();
     assert!(
         hint.contains("settings.json") && hint.contains("invalid-json"),
         "{hint}"
@@ -603,7 +635,7 @@ fn claude_tool_policy_sync_matches_the_contract() {
     // `unmanage` names the rules it leaves behind, without reading or
     // writing the (still refused) settings file.
     let value = success(&env, &["unmanage", "gh"], "unmanage");
-    let left = value["data"]["rules_left_behind"].as_array().unwrap();
+    let left = value["rules_left_behind"].as_array().unwrap();
     assert_eq!(left.len(), 3, "{value:#}");
     let arrays = allowed("permission_rules.rule_array");
     for item in left {
@@ -625,7 +657,7 @@ fn claude_tool_policy_sync_matches_the_contract() {
     }
     let (code, value, _) = env.json(&["unmanage", "plain"]);
     assert_eq!(code, 0, "{value:#}");
-    assert_eq!(value["data"]["rules_left_behind"], Value::Null);
+    assert_eq!(value["rules_left_behind"], Value::Null);
 }
 
 /// The tool-policy fields of `approve`: `dropped_hashes` (with
@@ -649,16 +681,13 @@ fn tool_policy_approval_documents_match_the_contract() {
     let approve = |env: &TestEnv| {
         let (code, preview, _) = env.json(&["--dry-run", "approve", "web"]);
         assert_eq!(code, 0, "{preview}");
-        let hash = preview["data"]["definition_hash"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let hash = preview["definition_hash"].as_str().unwrap().to_owned();
         let (code, value, _) = env.json(&["approve", "web", "--expect", &hash]);
         assert_eq!(code, 0, "{value}");
         (hash, value)
     };
     let (first, value) = approve(&env);
-    assert_eq!(value["data"]["new_allows"], json!([]));
+    assert_eq!(value["new_allows"], json!([]));
 
     // `read` becomes `allow`, `wipe` is denied, and the policy is limited to
     // Claude Code, where a manual `deny` contradicts the `allow`.
@@ -677,7 +706,7 @@ fn tool_policy_approval_documents_match_the_contract() {
     // documented examples are without it.
     let without_view_policy = |value: &Value, view: &str| {
         let mut value = value.clone();
-        let pointer = format!("/data/{view}");
+        let pointer = format!("/{view}");
         let removed = value
             .pointer_mut(&pointer)
             .and_then(Value::as_object_mut)
@@ -686,7 +715,7 @@ fn tool_policy_approval_documents_match_the_contract() {
         value
     };
     let (_, value) = approve(&env);
-    let mut data = value["data"].clone();
+    let mut data = value.clone();
     // The keys a `tool_policy` adds to the documented `approve` document.
     let new_allows = data.as_object_mut().unwrap().remove("new_allows").unwrap();
     assert_eq!(new_allows, json!(["read"]));
@@ -709,12 +738,11 @@ fn tool_policy_approval_documents_match_the_contract() {
         conflicts["conflicts"],
         json!([{ "kind": "contradicting", "source": "user-settings", "array": "deny", "rule": "mcp__web__read" }])
     );
-    let mut stripped = value.clone();
-    stripped["data"] = data;
+    let stripped = data;
     check_success(&without_view_policy(&stripped, "view"), "approve");
     // The earlier hash lacks the new `deny`: `lost-deny`, a documented
     // reason.
-    let dropped = &value["data"]["dropped_hashes"];
+    let dropped = &value["dropped_hashes"];
     assert_eq!(
         dropped,
         &json!([{ "definition_hash": first, "reason": "lost-deny" }])
@@ -764,7 +792,7 @@ fn inventory_matches_the_contract() {
     let (code, value, _) = env.json_in(&setup.cwd, &["inventory"]);
     assert_eq!(code, 0, "{value:#}");
     check_success(&value, "inventory");
-    let policies: Vec<&Value> = value["data"]["harnesses"]
+    let policies: Vec<&Value> = value["harnesses"]
         .as_array()
         .unwrap()
         .iter()
@@ -787,7 +815,7 @@ fn inventory_matches_the_contract() {
     let kinds = allowed("adopt.replacement_kind");
     let gap_reasons = allowed("inventory.gap_reason");
     let mut seen = BTreeSet::new();
-    for harness in value["data"]["harnesses"].as_array().unwrap() {
+    for harness in value["harnesses"].as_array().unwrap() {
         for scope in harness["scopes"].as_array().unwrap() {
             assert_in(&scopes, &scope["scope"], "scope");
             assert_in_or_null(&trusts, &scope["trust"], "trust");
@@ -807,19 +835,17 @@ fn inventory_matches_the_contract() {
     for class in ["managed", "drifted", "unmanaged", "local"] {
         assert!(seen.contains(class), "{class} not seen: {seen:?}");
     }
-    for group in value["data"]["same_name"].as_array().unwrap() {
+    for group in value["same_name"].as_array().unwrap() {
         assert_in(&verdicts, &group["verdict"], "verdict");
     }
 }
 
-/// Checks the envelope of a run that exits non-zero and still carries its
-/// documented `data` (`adopt`, `uninstall`, `doctor`).
+/// Checks a run that exits non-zero and still prints its documented report
+/// (`adopt`, `uninstall`, `doctor`), with the error as an `error` problem.
 fn check_failure_with_data(value: &Value, name: &str, error: &str) {
-    assert_shape(example("envelope"), value, "envelope");
-    assert_eq!(value["schema_version"], 1);
-    assert_eq!(value["ok"], false);
-    assert_eq!(value["error"]["code"], error, "{value:#}");
-    assert_shape(example(name), &value["data"], name);
+    check_report(value);
+    assert_eq!(error_problem(value)["reason"], error, "{value:#}");
+    assert_shape(example(name), &fields(value), name);
 }
 
 fn assert_in(allowed: &[&str], value: &Value, what: &str) {
@@ -853,8 +879,8 @@ fn adopt_matches_the_contract() {
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(0), "{value:#}");
     check_success(&value, "adopt");
-    assert!(value["data"].as_object().unwrap().contains_key("retry"));
-    assert!(value["data"]["retry"].is_null());
+    assert!(value.as_object().unwrap().contains_key("retry"));
+    assert!(value["retry"].is_null());
     // Refusals exit 1 and still carry the document.
     let (code, refused, _) = env.json_in(
         &setup.cwd,
@@ -866,7 +892,7 @@ fn adopt_matches_the_contract() {
         ],
     );
     assert_eq!(code, 1);
-    check_failure_with_data(&refused, "adopt", "adopt-refused");
+    check_failure_with_data(&refused, "adopt", "adopt_refused");
     let verdicts = allowed("adopt.verdict");
     let scopes = allowed("adopt.scope");
     let writes = allowed("adopt.write");
@@ -875,7 +901,7 @@ fn adopt_matches_the_contract() {
     let statuses = allowed("adopt.variable_status");
     let refusal_reasons = allowed("adopt.refusal_reason");
     for document in [&value, &refused] {
-        for server in document["data"]["servers"].as_array().unwrap() {
+        for server in document["servers"].as_array().unwrap() {
             assert_in_or_null(&verdicts, &server["verdict"], "verdict");
             for entry in server["entries"].as_array().unwrap() {
                 assert_in(&scopes, &entry["scope"], "scope");
@@ -909,8 +935,8 @@ fn adoption_retry_has_the_documented_populated_and_null_shapes() {
     fs::write(env.codex_config(), "[mcp_servers.tasks]\ncommand = 'x'\n").unwrap();
     let (code, value, _) = env.json(&["adopt", "claude:user:tasks", "codex:user:tasks"]);
     assert_eq!(code, 1, "{value:#}");
-    check_failure_with_data(&value, "adopt", "adopt-refused");
-    let retry = &value["data"]["retry"];
+    check_failure_with_data(&value, "adopt", "adopt_refused");
+    let retry = &value["retry"];
     assert_shape(example("adopt retry"), retry, "data.retry");
     assert_eq!(retry["entries"], json!(["codex:user:tasks"]));
     assert_eq!(
@@ -924,10 +950,10 @@ fn adoption_retry_has_the_documented_populated_and_null_shapes() {
             "codex:user:tasks"
         ])
     );
-    assert_eq!(value["data"]["written"], Value::Null);
+    assert_eq!(value["written"], Value::Null);
     let (_, value, _) = env.json(&["adopt", "claude:user:tasks"]);
-    assert!(value["data"].as_object().unwrap().contains_key("retry"));
-    assert!(value["data"]["retry"].is_null());
+    assert!(value.as_object().unwrap().contains_key("retry"));
+    assert!(value["retry"].is_null());
 }
 
 #[test]
@@ -955,7 +981,7 @@ fn status_matches_the_contract() {
     let actual = allowed("status.actual");
     let logins = allowed("status.login");
     let mut seen = BTreeSet::new();
-    for harness in value["data"]["harnesses"].as_array().unwrap() {
+    for harness in value["harnesses"].as_array().unwrap() {
         assert_in(&statuses, &harness["status"], "status");
         for entry in harness["entries"].as_array().unwrap() {
             assert_in(&desired, &entry["desired"], "desired");
@@ -1007,7 +1033,7 @@ fn permission_rules_match_the_contract() {
     let arrays = allowed("status.array");
     let value = success(&env, &["status"], name);
     let mut seen = 0;
-    for harness in value["data"]["harnesses"].as_array().unwrap() {
+    for harness in value["harnesses"].as_array().unwrap() {
         for entry in harness["entries"].as_array().unwrap() {
             let rules = &entry["permission_rules"];
             if harness["harness"] != "claude" {
@@ -1045,7 +1071,7 @@ fn permission_rules_match_the_contract() {
     let value = success(&env, &["doctor"], "doctor");
     let checks = allowed("doctor.check");
     assert!(checks.contains(&"permission-rules"));
-    let found: Vec<&Value> = value["data"]["checks"]
+    let found: Vec<&Value> = value["checks"]
         .as_array()
         .unwrap()
         .iter()
@@ -1054,7 +1080,7 @@ fn permission_rules_match_the_contract() {
     assert_eq!(found.len(), 1, "{value:#}");
     assert_eq!(found[0]["severity"], "warn");
     // In the documented order: after `name-length`, before `credential-names`.
-    let order: Vec<&str> = value["data"]["checks"]
+    let order: Vec<&str> = value["checks"]
         .as_array()
         .unwrap()
         .iter()
@@ -1072,7 +1098,7 @@ fn doctor_matches_the_contract() {
     let checks = allowed("doctor.check");
     let severities = allowed("doctor.severity");
     let check_all = |value: &Value| {
-        for check in value["data"]["checks"].as_array().unwrap() {
+        for check in value["checks"].as_array().unwrap() {
             assert_in(&checks, &check["check"], "check");
             assert_in(&severities, &check["severity"], "severity");
             assert_in_or_null(&["claude", "codex"], &check["harness"], "harness");
@@ -1088,7 +1114,7 @@ fn doctor_matches_the_contract() {
     let env = TestEnv::new();
     let (code, value, _) = env.json(&["doctor"]);
     assert_eq!(code, 1);
-    check_failure_with_data(&value, "doctor", "doctor-failed");
+    check_failure_with_data(&value, "doctor", "doctor_failed");
     check_all(&value);
 }
 
@@ -1099,8 +1125,8 @@ fn next_matches_the_contract() {
     assert_eq!(actions.len(), 15, "{actions:?}");
     let check = |env: &TestEnv, expected: &str| {
         let value = success(env, &["next"], name);
-        assert_in(&actions, &value["data"]["action"], "action");
-        assert_eq!(value["data"]["action"], expected, "{value:#}");
+        assert_in(&actions, &value["action"], "action");
+        assert_eq!(value["action"], expected, "{value:#}");
     };
     let env = TestEnv::new();
     check(&env, "init");
@@ -1140,18 +1166,18 @@ fn uninstall_matches_the_contract() {
     let outcomes = allowed("uninstall.outcome");
     let blocked_reasons = allowed("uninstall.reason");
     let check_all = |value: &Value| {
-        for harness in value["data"]["harnesses"].as_array().unwrap() {
+        for harness in value["harnesses"].as_array().unwrap() {
             assert_in(&statuses, &harness["status"], "status");
             for entry in harness["entries"].as_array().unwrap() {
                 assert_in(&actions, &entry["action"], "action");
                 assert_in(&outcomes, &entry["outcome"], "outcome");
             }
         }
-        for blocked in value["data"]["purge"]["blocked"].as_array().unwrap() {
+        for blocked in value["purge"]["blocked"].as_array().unwrap() {
             assert_in(&blocked_reasons, &blocked["reason"], "blocked");
         }
-        if value["data"]["sync"].is_object() {
-            assert_shape(example("sync"), &value["data"]["sync"], "sync");
+        if value["sync"].is_object() {
+            assert_shape(example("sync"), &value["sync"], "sync");
         }
     };
     let value = success(&env, &["uninstall", "--purge"], "uninstall");
@@ -1166,9 +1192,9 @@ fn uninstall_matches_the_contract() {
     .unwrap();
     let (code, value, _) = env.json(&["uninstall", "--apply"]);
     assert_eq!(code, 1, "{value:#}");
-    check_failure_with_data(&value, "uninstall", "uninstall-incomplete");
+    check_failure_with_data(&value, "uninstall", "uninstall_incomplete");
     check_all(&value);
-    assert!(value["data"]["sync"].is_object());
+    assert!(value["sync"].is_object());
 }
 
 /// An inherited Dalo team source in `source list` and `source refresh`, and
@@ -1183,8 +1209,8 @@ fn inherited_source_documents_match_the_contract() {
     // list` too; its shape is the source of the `source refresh` example.
     let (code, value, err) = env.json(&["source", "list"]);
     assert_eq!(code, 0, "{value:#} {err}");
-    assert_shape(example("envelope"), &value, "envelope");
-    let sources = value["data"]["sources"].as_array().unwrap();
+    check_report(&value);
+    let sources = value["sources"].as_array().unwrap();
     for source in sources {
         let documented = if source.get("provenance").is_some() {
             &example("source refresh")["source"]
@@ -1213,13 +1239,10 @@ fn inherited_source_documents_match_the_contract() {
         (vec!["source", "refresh", team.id.as_str()], false),
     ] {
         let value = success(&env, &args, "source refresh");
-        assert_eq!(value["data"]["dry_run"], dry_run);
-        assert_eq!(value["data"]["source"]["commit"], commit.as_str());
-        assert_eq!(value["data"]["provenance"]["commit"], commit.as_str());
-        assert_eq!(
-            value["data"]["provenance"],
-            value["data"]["source"]["provenance"]
-        );
+        assert_eq!(value["dry_run"], dry_run);
+        assert_eq!(value["source"]["commit"], commit.as_str());
+        assert_eq!(value["provenance"]["commit"], commit.as_str());
+        assert_eq!(value["provenance"], value["source"]["provenance"]);
     }
     // An invalid definition does not stop the refresh; it is listed.
     team.write("servers/broken.toml", "name = ");
@@ -1233,31 +1256,40 @@ fn inherited_source_documents_match_the_contract() {
         assert_eq!(code, 0, "{value:#} {err}");
         check_success(&value, "source refresh");
         assert_eq!(
-            value["data"]["invalid_definitions"],
+            value["invalid_definitions"],
             serde_json::json!([{"file": "servers/broken.toml", "rule": "toml-syntax"}]),
             "{value:#}"
         );
-        assert!(err.contains("1 invalid definition"), "{err}");
-        assert_eq!(value["data"]["source"]["commit"], broken.as_str());
+        assert!(err.is_empty(), "{err}");
+        assert!(
+            value["problems"]
+                .to_string()
+                .contains("1 invalid definition"),
+            "{value:#}"
+        );
+        assert_eq!(value["source"]["commit"], broken.as_str());
     }
     let (code, value, err) = env.json(&["source", "refresh", "local"]);
     assert_eq!(code, 0, "{value:#} {err}");
     check_success(&value, "source refresh (directory)");
-    assert!(err.contains("nothing to refresh"), "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(
+        value["problems"].to_string().contains("nothing to refresh"),
+        "{value:#}"
+    );
     // An inherited source is removed through Dalo, not `dalo mcp`.
     let (code, value, _) = env.json(&["source", "remove", team.id.as_str()]);
     assert_eq!(code, 1, "{value:#}");
-    assert_shape(example("envelope"), &value, "envelope");
-    assert_eq!(value["error"]["code"], "source-id-reserved");
+    assert_shape(example("error"), &value, "error");
+    assert_eq!(common::error_code(&value), "source_id_reserved");
 }
 
-/// Checks the envelope of a run that failed with `code` but carries `data`
-/// (a blocked approval), and the `data` shape.
+/// Checks a run that failed with `code` but prints its report (a blocked
+/// approval), and the report's shape.
 fn check_with_error(value: &Value, name: &str, code: &str) {
-    assert_shape(example("envelope"), value, "envelope");
-    assert_eq!(value["ok"], false);
-    assert_eq!(value["error"]["code"], code);
-    assert_shape(example(name), &value["data"], name);
+    check_report(value);
+    assert_eq!(error_problem(value)["reason"], code);
+    assert_shape(example(name), &fields(value), name);
 }
 
 #[test]
@@ -1273,25 +1305,19 @@ fn approval_documents_match_the_contract() {
     team.commit("first");
     success(&env, &["select", "github"], "select");
     let value = success(&env, &["resolve"], "resolve");
-    assert_eq!(value["data"]["servers"][0]["reason"], "pending-approval");
+    assert_eq!(value["servers"][0]["reason"], "pending-approval");
 
     let value = success(&env, &["--dry-run", "approve", "github"], "approve");
-    let hash = value["data"]["definition_hash"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let hash = value["definition_hash"].as_str().unwrap().to_owned();
     success(&env, &["approve", "github", "--expect", &hash], "approve");
     let (code, value, _) = env.json(&["--dry-run", "approve", "broken"]);
     assert_eq!(code, 1);
-    check_with_error(&value, "approve", "approval-blocked");
-    assert!(value["data"]["problem"].is_object());
+    check_with_error(&value, "approve", "approval_blocked");
+    assert!(value["problem"].is_object());
     let (code, value, _) = env.json(&["--dry-run", "approve", "fetch"]);
     assert_eq!(code, 1);
-    check_with_error(&value, "approve", "approval-blocked");
-    let fetch = value["data"]["definition_hash"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    check_with_error(&value, "approve", "approval_blocked");
+    let fetch = value["definition_hash"].as_str().unwrap().to_owned();
 
     for args in [
         vec!["--dry-run", "accept-risk", "fetch", "--reason", "ours"],
@@ -1325,7 +1351,7 @@ fn approval_documents_match_the_contract() {
     }
     success(&env, &["resolve"], "resolve");
     for (args, code) in [
-        (vec!["approve", "github"], "expect-required"),
+        (vec!["approve", "github"], "expect_required"),
         (
             vec![
                 "accept-risk",
@@ -1333,16 +1359,16 @@ fn approval_documents_match_the_contract() {
                 "--reason",
                 "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
             ],
-            "reason-invalid",
+            "reason_invalid",
         ),
         (
             vec!["approve", "nobody", "--expect", "x"],
-            "approval-not-needed",
+            "approval_not_needed",
         ),
     ] {
         let (_, value, _) = env.json(&args);
-        assert_shape(example("envelope"), &value, "envelope");
-        assert_eq!(value["error"]["code"], code);
+        assert_shape(example("error"), &value, "error");
+        assert_eq!(common::error_code(&value), code);
     }
     // A removed team source leaves orphaned approvals: a documented problem
     // in `resolve` and an `approvals` warning in `doctor`.
@@ -1372,7 +1398,7 @@ fn approval_documents_match_the_contract() {
         assert_eq!(problem["source"], team.id.as_str());
     }
     let value = success(&env, &["doctor"], "doctor");
-    let approvals: Vec<&Value> = value["data"]["checks"]
+    let approvals: Vec<&Value> = value["checks"]
         .as_array()
         .unwrap()
         .iter()
@@ -1406,25 +1432,16 @@ fn approval_policy_documents_match_the_contract() {
     );
     team.commit("first");
     let value = success(&env, &["--dry-run", "approve", "web"], "approve");
-    assert!(value["data"]["view"]["approval_policy"].is_object());
-    let hash = value["data"]["definition_hash"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    assert!(value["view"]["approval_policy"].is_object());
+    let hash = value["definition_hash"].as_str().unwrap().to_owned();
     success(&env, &["approve", "web", "--expect", &hash], "approve");
 
     team.write("servers/web.toml", web(&tool("web_fetch")));
     team.commit("narrow");
     let value = success(&env, &["--dry-run", "approve", "web"], "approve");
-    assert!(value["data"]["view"]["approval_policy"].is_object());
-    assert!(value["data"]["dropped_hashes"][0].is_object());
-    let hash = value["data"]["definition_hash"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    assert!(value["view"]["approval_policy"].is_object());
+    assert!(value["dropped_hashes"][0].is_object());
+    let hash = value["definition_hash"].as_str().unwrap().to_owned();
     let value = success(&env, &["approve", "web", "--expect", &hash], "approve");
-    assert_eq!(
-        value["data"]["dropped_hashes"][0]["reason"],
-        "broader-approve"
-    );
+    assert_eq!(value["dropped_hashes"][0]["reason"], "broader-approve");
 }

@@ -174,8 +174,8 @@ pub fn text(status: &Status) -> String {
         if let Some(error) = &harness.error {
             lines.push(format!(
                 "  error [{}]: {}",
-                error.code(),
-                escape_field(&error.hint())
+                error.reason(),
+                escape_field(&error.message())
             ));
         }
         lines.extend(

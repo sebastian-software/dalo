@@ -48,7 +48,7 @@ pub fn setup() -> (TestEnv, Team) {
 pub fn resolved(env: &TestEnv, name: &str) -> Value {
     let (code, value, _) = env.json(&["resolve"]);
     assert_eq!(code, 0, "{value}");
-    value["data"]["servers"]
+    value["servers"]
         .as_array()
         .unwrap()
         .iter()

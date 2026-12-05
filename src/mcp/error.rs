@@ -1,29 +1,39 @@
-//! The error enum, its exit codes and its stable error codes.
+//! The error enum, its exit codes and its stable reasons.
 //!
 //! Every variant maps to exactly one documented exit code and one stable
-//! error code (see `docs/reference.md`). Messages name paths, ids, rule codes
-//! and positions only; they never contain a definition or config value.
+//! snake_case reason (see `docs/reference.md`). An MCP error reaches the user
+//! as [`crate::error::DaloError::Mcp`], so it is rendered like every core
+//! error: the reason is the additive `reason` field of the JSON error
+//! envelope. Messages name paths, ids, rule codes and positions only; they
+//! never contain a definition or config value.
+//!
+//! The exit codes follow the core taxonomy ([`DaloExitCode`]):
 //!
 //! | Exit | Meaning |
 //! |---:|---|
 //! | 0 | Success, including resolution problems, holds and warnings |
-//! | 1 | Expected failure |
+//! | 1 | Expected failure: invalid input, an unreadable or unsupported persisted file |
 //! | 2 | Usage error (clap) |
-//! | 3 | Unsafe state |
-//! | 4 | Environment problem |
+//! | 3 | Unsafe state: a held source, a busy lock, a file or approval that changed under the user, partly applied state |
+//! | 4 | Environment problem: I/O, Git, a harness CLI, HOME or the working directory |
 
 use std::io;
 use std::path::PathBuf;
 
+use crate::error::DaloExitCode;
 use crate::mcp::rule::Rule;
 use crate::mcp::suggest::did_you_mean;
 
+mod target;
+
+pub use target::TargetError;
+
 /// Exit code for an expected failure.
-pub const EXIT_FAILURE: u8 = 1;
+pub const EXIT_FAILURE: u8 = DaloExitCode::ExpectedFailure as u8;
 /// Exit code for an unsafe store state.
-pub const EXIT_UNSAFE: u8 = 3;
+pub const EXIT_UNSAFE: u8 = DaloExitCode::UnsafeState as u8;
 /// Exit code for an environment problem.
-pub const EXIT_ENVIRONMENT: u8 = 4;
+pub const EXIT_ENVIRONMENT: u8 = DaloExitCode::EnvironmentProblem as u8;
 
 /// Result alias for dalo mcp operations.
 pub type Result<T> = std::result::Result<T, Error>;
@@ -39,12 +49,10 @@ pub enum Error {
         /// The normalized original request.
         retry: String,
     },
-    /// A target registry, selector or destination failed validation.
-    #[error("target operation refused: {code}")]
-    TargetInvalid {
-        /// Stable failure classification; never client content.
-        code: &'static str,
-    },
+    /// A target registry, selector or destination failed validation; each
+    /// refusal has its own reason, exit class and message.
+    #[error("{0}")]
+    Target(TargetError),
     /// The store directory has no `config.toml`.
     #[error("the store at {} is not initialized; run `dalo mcp init`", path.display())]
     StoreNotInitialized {
@@ -622,85 +630,89 @@ impl Error {
         }
     }
 
-    /// The stable error code and the documented exit code, decided
-    /// together in one exhaustive match so a new variant needs both.
+    /// The stable reason and the documented exit code, decided together in
+    /// one exhaustive match so a new variant needs both.
     fn classify(&self) -> (&'static str, u8) {
         match self {
             Error::ReleaseIncomplete { phase, .. } => {
-                let code = match *phase {
+                let reason = match *phase {
                     "initial state save failed (ownership unchanged)" => {
-                        "release-state-save-failed"
+                        "release_state_save_failed"
                     }
-                    "config save failed (ownership released)" => "release-config-incomplete",
-                    "cleanup save failed (config persisted)" => "release-cleanup-incomplete",
-                    _ => "release-conflict",
+                    "config save failed (ownership released)" => "release_config_incomplete",
+                    "cleanup save failed (config persisted)" => "release_cleanup_incomplete",
+                    _ => "release_conflict",
                 };
-                (code, EXIT_UNSAFE)
+                (reason, EXIT_UNSAFE)
             }
-            Error::TargetInvalid { .. } => ("target-invalid", EXIT_UNSAFE),
-            Error::StoreNotInitialized { .. } => ("store-not-initialized", EXIT_FAILURE),
-            Error::StorePathInvalid { .. } => ("store-path-invalid", EXIT_FAILURE),
-            Error::ForeignDirectory { .. } => ("foreign-directory", EXIT_FAILURE),
-            Error::InvalidName { .. } => ("invalid-name", EXIT_FAILURE),
-            Error::SourceIdReserved => ("source-id-reserved", EXIT_FAILURE),
-            Error::SourceIdTaken { .. } => ("source-id-taken", EXIT_FAILURE),
-            Error::PriorityInvalid => ("priority-invalid", EXIT_FAILURE),
-            Error::PriorityTaken { .. } => ("priority-taken", EXIT_FAILURE),
-            Error::SourcePathNotFound { .. } => ("source-path-not-found", EXIT_FAILURE),
-            Error::SourcePathNotDirectory { .. } => ("source-path-not-directory", EXIT_FAILURE),
-            Error::SourcePathNotUtf8 => ("source-path-not-utf8", EXIT_FAILURE),
-            Error::SourcePathRegistered { .. } => ("source-path-registered", EXIT_FAILURE),
-            Error::SourcePathInStore { .. } => ("source-path-in-store", EXIT_FAILURE),
-            Error::SourceNotFound { .. } => ("source-not-found", EXIT_FAILURE),
-            Error::NotSelected { .. } => ("not-selected", EXIT_FAILURE),
-            Error::ConfigCorrupt { .. } => ("config-corrupt", EXIT_UNSAFE),
-            Error::SchemaUnsupported { .. } => ("schema-unsupported", EXIT_UNSAFE),
-            Error::StoreLocked { .. } => ("store-locked", EXIT_UNSAFE),
-            Error::SourceHeld { .. } => ("source-held", EXIT_UNSAFE),
-            Error::SourceSelectionRequired { .. } => ("source-selection-required", EXIT_FAILURE),
-            Error::ServerNotOffered { .. } => ("server-not-offered", EXIT_FAILURE),
+            Error::Target(refusal) => (refusal.reason(), refusal.exit_code()),
+            Error::StoreNotInitialized { .. } => ("store_not_initialized", EXIT_FAILURE),
+            Error::StorePathInvalid { .. } => ("store_path_invalid", EXIT_FAILURE),
+            Error::ForeignDirectory { .. } => ("foreign_directory", EXIT_FAILURE),
+            Error::InvalidName { .. } => ("invalid_name", EXIT_FAILURE),
+            Error::SourceIdReserved => ("source_id_reserved", EXIT_FAILURE),
+            Error::SourceIdTaken { .. } => ("source_id_taken", EXIT_FAILURE),
+            Error::PriorityInvalid => ("priority_invalid", EXIT_FAILURE),
+            Error::PriorityTaken { .. } => ("priority_taken", EXIT_FAILURE),
+            Error::SourcePathNotFound { .. } => ("source_path_not_found", EXIT_FAILURE),
+            Error::SourcePathNotDirectory { .. } => ("source_path_not_directory", EXIT_FAILURE),
+            Error::SourcePathNotUtf8 => ("source_path_not_utf8", EXIT_FAILURE),
+            Error::SourcePathRegistered { .. } => ("source_path_registered", EXIT_FAILURE),
+            Error::SourcePathInStore { .. } => ("source_path_in_store", EXIT_FAILURE),
+            Error::SourceNotFound { .. } => ("source_not_found", EXIT_FAILURE),
+            Error::NotSelected { .. } => ("not_selected", EXIT_FAILURE),
+            // Unreadable or unsupported persisted files are expected
+            // failures, as `CorruptState`, `FileParse` and
+            // `UnsupportedSchema` are in the core.
+            Error::ConfigCorrupt { .. } => ("config_corrupt", EXIT_FAILURE),
+            Error::SchemaUnsupported { .. } => ("schema_unsupported", EXIT_FAILURE),
+            Error::StoreLocked { .. } => ("store_locked", EXIT_UNSAFE),
+            Error::SourceHeld { .. } => ("source_held", EXIT_UNSAFE),
+            Error::SourceSelectionRequired { .. } => ("source_selection_required", EXIT_FAILURE),
+            Error::ServerNotOffered { .. } => ("server_not_offered", EXIT_FAILURE),
             Error::InheritedSourceUnavailable { .. } => {
-                ("inherited-source-unavailable", EXIT_ENVIRONMENT)
+                ("inherited_source_unavailable", EXIT_ENVIRONMENT)
             }
-            Error::HarnessFileChanged { .. } => ("harness-file-changed", EXIT_UNSAFE),
-            Error::HarnessConfigInvalid { .. } => ("harness-config-invalid", EXIT_UNSAFE),
-            Error::HarnessVerifyFailed { .. } => ("harness-verify-failed", EXIT_UNSAFE),
-            Error::HarnessEditFailed { .. } => ("harness-edit-failed", EXIT_UNSAFE),
-            Error::HarnessPathNotUtf8 { .. } => ("harness-path-not-utf8", EXIT_ENVIRONMENT),
-            Error::HarnessCliNotFound { .. } => ("harness-cli-not-found", EXIT_ENVIRONMENT),
-            Error::HarnessCliFailed { .. } => ("harness-cli-failed", EXIT_FAILURE),
-            Error::HarnessCliTimeout { .. } => ("harness-cli-timeout", EXIT_ENVIRONMENT),
-            Error::HarnessNoNeutralDir { .. } => ("harness-no-neutral-dir", EXIT_FAILURE),
-            Error::StateCorrupt { .. } => ("state-corrupt", EXIT_UNSAFE),
-            Error::SyncBlocked { .. } => ("sync-blocked", EXIT_FAILURE),
-            Error::NotManaged { .. } => ("not-managed", EXIT_FAILURE),
-            Error::UnknownTakeOver { .. } => ("unknown-take-over", EXIT_FAILURE),
-            Error::AdoptRefused { .. } => ("adopt-refused", EXIT_FAILURE),
-            Error::AdoptEntryChanged { .. } => ("adopt-entry-changed", EXIT_UNSAFE),
-            Error::ClaudeSettingsRefused { .. } => ("claude-settings-refused", EXIT_UNSAFE),
-            Error::DoctorFailed { .. } => ("doctor-failed", EXIT_FAILURE),
-            Error::UninstallIncomplete { .. } => ("uninstall-incomplete", EXIT_FAILURE),
-            Error::PurgeBlocked { .. } => ("purge-blocked", EXIT_FAILURE),
-            Error::AssistantBlocked { .. } => ("assistant-blocked", EXIT_FAILURE),
-            Error::HomeUnset => ("home-unset", EXIT_ENVIRONMENT),
-            Error::CurrentDirUnavailable => ("cwd-unavailable", EXIT_ENVIRONMENT),
-            Error::HashKeyCorrupt { .. } => ("hash-key-corrupt", EXIT_UNSAFE),
-            Error::HashKeyUnavailable => ("hash-key-unavailable", EXIT_ENVIRONMENT),
-            Error::ApprovalBlocked { .. } => ("approval-blocked", EXIT_FAILURE),
-            Error::ApprovalNotNeeded { .. } => ("approval-not-needed", EXIT_FAILURE),
-            Error::ExpectRequired { .. } => ("expect-required", EXIT_FAILURE),
-            Error::ReasonInvalid { .. } => ("reason-invalid", EXIT_FAILURE),
-            Error::ApprovalChanged { .. } => ("approval-changed", EXIT_UNSAFE),
-            Error::ApprovalsCorrupt { .. } => ("approvals-corrupt", EXIT_UNSAFE),
-            Error::GitNotFound => ("git-not-found", EXIT_ENVIRONMENT),
-            Error::GitTimeout { .. } => ("git-timeout", EXIT_ENVIRONMENT),
-            Error::GitFailed { .. } => ("git-failed", EXIT_ENVIRONMENT),
-            Error::Io { .. } => ("io-error", EXIT_ENVIRONMENT),
+            Error::HarnessFileChanged { .. } => ("harness_file_changed", EXIT_UNSAFE),
+            Error::HarnessConfigInvalid { .. } => ("harness_config_invalid", EXIT_FAILURE),
+            Error::HarnessVerifyFailed { .. } => ("harness_verify_failed", EXIT_UNSAFE),
+            Error::HarnessEditFailed { .. } => ("harness_edit_failed", EXIT_UNSAFE),
+            Error::HarnessPathNotUtf8 { .. } => ("harness_path_not_utf8", EXIT_ENVIRONMENT),
+            Error::HarnessCliNotFound { .. } => ("harness_cli_not_found", EXIT_ENVIRONMENT),
+            Error::HarnessCliFailed { .. } => ("harness_cli_failed", EXIT_ENVIRONMENT),
+            Error::HarnessCliTimeout { .. } => ("harness_cli_timeout", EXIT_ENVIRONMENT),
+            Error::HarnessNoNeutralDir { .. } => ("harness_no_neutral_dir", EXIT_ENVIRONMENT),
+            Error::StateCorrupt { .. } => ("state_corrupt", EXIT_FAILURE),
+            Error::SyncBlocked { .. } => ("sync_blocked", EXIT_FAILURE),
+            Error::NotManaged { .. } => ("not_managed", EXIT_FAILURE),
+            Error::UnknownTakeOver { .. } => ("unknown_take_over", EXIT_FAILURE),
+            Error::AdoptRefused { .. } => ("adopt_refused", EXIT_FAILURE),
+            Error::AdoptEntryChanged { .. } => ("adopt_entry_changed", EXIT_UNSAFE),
+            Error::ClaudeSettingsRefused { .. } => ("claude_settings_refused", EXIT_UNSAFE),
+            Error::DoctorFailed { .. } => ("doctor_failed", EXIT_FAILURE),
+            Error::UninstallIncomplete { .. } => ("uninstall_incomplete", EXIT_FAILURE),
+            Error::PurgeBlocked { .. } => ("purge_blocked", EXIT_FAILURE),
+            Error::AssistantBlocked { .. } => ("assistant_blocked", EXIT_FAILURE),
+            Error::HomeUnset => ("home_unset", EXIT_ENVIRONMENT),
+            Error::CurrentDirUnavailable => ("cwd_unavailable", EXIT_ENVIRONMENT),
+            Error::HashKeyCorrupt { .. } => ("hash_key_corrupt", EXIT_FAILURE),
+            Error::HashKeyUnavailable => ("hash_key_unavailable", EXIT_ENVIRONMENT),
+            Error::ApprovalBlocked { .. } => ("approval_blocked", EXIT_FAILURE),
+            Error::ApprovalNotNeeded { .. } => ("approval_not_needed", EXIT_FAILURE),
+            Error::ExpectRequired { .. } => ("expect_required", EXIT_FAILURE),
+            Error::ReasonInvalid { .. } => ("reason_invalid", EXIT_FAILURE),
+            Error::ApprovalChanged { .. } => ("approval_changed", EXIT_UNSAFE),
+            Error::ApprovalsCorrupt { .. } => ("approvals_corrupt", EXIT_FAILURE),
+            Error::GitNotFound => ("git_not_found", EXIT_ENVIRONMENT),
+            Error::GitTimeout { .. } => ("git_timeout", EXIT_ENVIRONMENT),
+            Error::GitFailed { .. } => ("git_failed", EXIT_ENVIRONMENT),
+            Error::Io { .. } => ("io_error", EXIT_ENVIRONMENT),
         }
     }
 
-    /// The stable error code.
-    pub fn code(&self) -> &'static str {
+    /// The stable snake_case reason, the `reason` field of the JSON error
+    /// envelope.
+    pub fn reason(&self) -> &'static str {
         self.classify().0
     }
 
@@ -709,14 +721,29 @@ impl Error {
         self.classify().1
     }
 
-    /// The human-readable hint; the same text as [`std::fmt::Display`].
-    pub fn hint(&self) -> String {
+    /// The exit class in the core taxonomy.
+    pub fn exit_class(&self) -> DaloExitCode {
+        match self.exit_code() {
+            EXIT_UNSAFE => DaloExitCode::UnsafeState,
+            EXIT_ENVIRONMENT => DaloExitCode::EnvironmentProblem,
+            _ => DaloExitCode::ExpectedFailure,
+        }
+    }
+
+    /// The human-readable message; the same text as [`std::fmt::Display`].
+    pub fn message(&self) -> String {
         self.to_string()
     }
 
-    /// The `{ "code", "hint" }` object of JSON output.
+    /// The error object of the core JSON error envelope,
+    /// `{ "code", "message", "reason" }`, as reports embed it for a failed
+    /// entry, harness or target.
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({ "code": self.code(), "hint": self.hint() })
+        serde_json::json!({
+            "code": self.exit_class().as_str(),
+            "message": self.message(),
+            "reason": self.reason(),
+        })
     }
 }
 

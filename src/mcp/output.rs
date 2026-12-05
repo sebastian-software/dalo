@@ -1,33 +1,45 @@
-//! Output: the JSON envelope, text rendering and warnings on stderr.
+//! Output: bare JSON reports, text rendering and warnings.
 //!
-//! With `--json`, stdout carries exactly one JSON document, the envelope:
+//! With `--json`, a command prints one bare report object on stdout, as core
+//! commands do: the command's fields plus `schema_version` and `problems`
+//! (always an array).
 //!
 //! ```json
-//! { "schema_version": 1, "ok": true, "data": {}, "problems": [], "error": null }
+//! { "schema_version": 1, "store": "/home/me/.dalo/mcp", "servers": [], "problems": [] }
 //! ```
 //!
-//! Warnings always go to stderr, so stdout stays valid JSON. Text output is
-//! plain and does not depend on colour. Characters in text output that
-//! `escape_debug` would escape (from file names, for example) are printed
-//! as `\u{…}` or `\n`-style escapes, so a name cannot inject terminal escape
-//! sequences, reorder the line with a bidirectional control, or hide text
-//! behind an invisible format character; JSON output escapes control
-//! characters itself and keeps every other character as it is.
+//! Warnings become `warning` problems of that report, so stderr stays empty
+//! on success. A failure prints nothing on stdout and returns the error,
+//! which the core renders as [`crate::error::DaloError::Mcp`]: the JSON error
+//! envelope on stderr, or `error: <message>` in text mode. A partial result
+//! prints its report first, which marks the failed entries and carries an
+//! `error` problem, so stdout alone shows that it is incomplete; the error
+//! follows on stderr and decides the exit code.
+//!
+//! Text output is plain, except the fixed labels (`error`, `warning`,
+//! `next`), which are styled through [`crate::term`] and honour `--color`.
+//! Characters in text output that `escape_debug` would escape (from file
+//! names, for example) are printed as `\u{…}` or `\n`-style escapes, so a
+//! name cannot inject terminal escape sequences, reorder the line with a
+//! bidirectional control, or hide text behind an invisible format
+//! character; JSON output escapes control characters itself and keeps every
+//! other character as it is.
 
-use std::io::{self, Write};
+use std::io::Write;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use crate::mcp::error::{EXIT_FAILURE, Error};
+use crate::error::{DaloError, DaloResult};
+use crate::mcp::error::Error;
 use crate::mcp::resolver::Problem;
 
-/// Schema version of the JSON envelope.
-pub const ENVELOPE_SCHEMA_VERSION: u32 = 1;
+/// Schema version of every `dalo mcp` JSON report.
+pub const REPORT_SCHEMA_VERSION: u32 = 1;
 
-/// The successful result of a command.
+/// The result of a command.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report {
-    /// The command's `data` document.
+    /// The command's report fields, a JSON object.
     pub data: Value,
     /// Problems to report next to the data.
     pub problems: Vec<Problem>,
@@ -51,15 +63,26 @@ pub(crate) fn display(path: &std::path::Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// Builds the JSON envelope.
-pub fn envelope(data: Option<&Value>, problems: &[Problem], error: Option<&Error>) -> Value {
-    json!({
-        "schema_version": ENVELOPE_SCHEMA_VERSION,
-        "ok": error.is_none(),
-        "data": data.cloned().unwrap_or(Value::Null),
-        "problems": problems,
-        "error": error.map(Error::to_json),
-    })
+/// Builds the bare JSON report: the fields of `report.data`, then
+/// `schema_version` and `problems`. `warnings` follow the report's problems
+/// as `warning` problems, and the error of a partial result follows as an
+/// `error` problem.
+pub fn report_json(report: &Report, warnings: &[String], error: Option<&Error>) -> Value {
+    debug_assert!(report.data.is_object(), "a report is a JSON object");
+    let mut document = Map::new();
+    document.insert("schema_version".to_owned(), json!(REPORT_SCHEMA_VERSION));
+    if let Value::Object(fields) = &report.data {
+        for (key, value) in fields {
+            document.insert(key.clone(), value.clone());
+        }
+    }
+    let mut problems = report.problems.clone();
+    problems.extend(warnings.iter().cloned().map(Problem::warning));
+    if let Some(error) = error {
+        problems.push(Problem::error(error.reason(), error.message()));
+    }
+    document.insert("problems".to_owned(), json!(problems));
+    Value::Object(document)
 }
 
 /// Escapes `text` for the text output, `escape_debug`-style (`\u{1b}`,
@@ -151,12 +174,34 @@ pub fn problem_line(problem: &Problem) -> String {
     escape_control(&line, &[])
 }
 
+/// Styles a fixed label at the start of a text line (after its
+/// indentation): `next`, `error` and `warning`. The line is already
+/// escaped, so the styling is the only escape sequence in it.
+fn style_line(line: &str) -> String {
+    let body = line.trim_start_matches(' ');
+    let indent = &line[..line.len() - body.len()];
+    for label in ["next", "error", "warning"] {
+        if let Some(rest) = body
+            .strip_prefix(label)
+            .and_then(|rest| rest.strip_prefix(": "))
+        {
+            let styled = if label == "next" {
+                crate::term::next_label(label)
+            } else {
+                crate::term::stdout_label(label)
+            };
+            return format!("{indent}{styled}: {rest}");
+        }
+    }
+    line.to_owned()
+}
+
 /// The terminal: stdout, stderr and the output mode.
 pub struct Ui<'a> {
     json: bool,
     out: &'a mut dyn Write,
     err: &'a mut dyn Write,
-    write_failed: bool,
+    warnings: Vec<String>,
 }
 
 impl<'a> Ui<'a> {
@@ -166,99 +211,74 @@ impl<'a> Ui<'a> {
             json,
             out,
             err,
-            write_failed: false,
+            warnings: Vec::new(),
         }
     }
 
-    fn record(&mut self, result: io::Result<()>) {
-        if let Err(error) = result
-            && error.kind() != io::ErrorKind::BrokenPipe
-        {
-            self.write_failed = true;
-        }
-    }
-
-    /// Writes a warning line to stderr, in both modes. Control characters
-    /// are escaped.
+    /// Reports a warning. With `--json` it becomes a `warning` problem of
+    /// the report, so stderr stays free; otherwise it is a `warning:` line
+    /// on stderr. Control characters are escaped in text.
     pub fn warn(&mut self, message: &str) {
-        let result = writeln!(self.err, "warning: {}", escape_control(message, &[]));
-        self.record(result);
-    }
-
-    /// Prints a successful report and returns the exit code: 0, or 1 when
-    /// stdout could not be written for a reason other than a broken pipe.
-    pub fn success(&mut self, report: &Report) -> u8 {
-        let result = if self.json {
-            let document = envelope(Some(&report.data), &report.problems, None);
-            writeln!(self.out, "{document:#}")
+        if self.json {
+            self.warnings.push(message.to_owned());
         } else {
-            self.print_text(report)
-        };
-        self.record(result);
-        if self.write_failed { EXIT_FAILURE } else { 0 }
-    }
-
-    fn print_text(&mut self, report: &Report) -> io::Result<()> {
-        if !report.text.is_empty() {
-            // Line breaks and tab separators belong to the layout.
-            writeln!(self.out, "{}", escape_control(&report.text, &['\n', '\t']))?;
-        }
-        if !report.problems.is_empty() {
-            writeln!(self.out, "problems:")?;
-            for problem in &report.problems {
-                writeln!(self.out, "  {}", problem_line(problem))?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Prints a report that may come with an aggregate error, and returns
-    /// the exit code: the error's, or as [`Ui::success`] without one. With
-    /// `--json` the envelope carries `data` either way, with `ok: false` and
-    /// the error when there is one (the `sync` extension of the envelope);
-    /// in text mode the report goes to stdout and the error to stderr.
-    pub fn finish(&mut self, report: &Report, error: Option<&Error>) -> u8 {
-        let Some(error) = error else {
-            return self.success(report);
-        };
-        let result = if self.json {
-            let document = envelope(Some(&report.data), &report.problems, Some(error));
-            writeln!(self.out, "{document:#}")
-        } else {
-            self.print_text(report).and_then(|()| {
-                writeln!(
-                    self.err,
-                    "error: {} [{}]",
-                    escape_control(&error.hint(), &[]),
-                    error.code()
-                )
-            })
-        };
-        self.record(result);
-        error.exit_code()
-    }
-
-    /// Prints an error and returns its exit code. With `--json` the envelope
-    /// goes to stdout; otherwise the message goes to stderr.
-    pub fn failure(&mut self, error: &Error) -> u8 {
-        let result = if self.json {
-            let document = envelope(None, &[], Some(error));
-            writeln!(self.out, "{document:#}")
-        } else {
-            writeln!(
+            // A warning that cannot reach stderr is dropped; the result
+            // does not depend on it.
+            let _ = writeln!(
                 self.err,
-                "error: {} [{}]",
-                escape_control(&error.hint(), &[]),
-                error.code()
-            )
-        };
-        self.record(result);
-        error.exit_code()
+                "{}: {}",
+                crate::term::warning_label("warning"),
+                escape_control(message, &[])
+            );
+        }
     }
+
+    /// Prints the report on stdout and returns the error of a partial
+    /// result, for the core to render. A failure to write stdout for a
+    /// reason other than a broken pipe is an error with exit 1, unless the
+    /// command failed itself; its error wins.
+    pub fn finish(self, report: &Report, error: Option<Error>) -> DaloResult<()> {
+        let printed = if self.json {
+            crate::cli::print_json_to(
+                self.out,
+                &report_json(report, &self.warnings, error.as_ref()),
+            )
+        } else {
+            crate::cli::write_output(self.out, text_report(report).as_bytes())
+        };
+        match error {
+            Some(error) => Err(DaloError::Mcp(error)),
+            None => printed,
+        }
+    }
+}
+
+/// The text rendering of a report: its text, then its problems, with every
+/// character escaped except the layout's line breaks and tabs, and the
+/// fixed labels styled.
+fn text_report(report: &Report) -> String {
+    let mut text = String::new();
+    if !report.text.is_empty() {
+        // Line breaks and tab separators belong to the layout.
+        let escaped = escape_control(&report.text, &['\n', '\t']);
+        for line in escaped.split('\n') {
+            text.push_str(&style_line(line));
+            text.push('\n');
+        }
+    }
+    if !report.problems.is_empty() {
+        text.push_str("problems:\n");
+        for problem in &report.problems {
+            text.push_str(&format!("  {}\n", problem_line(problem)));
+        }
+    }
+    text
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
     use super::*;
     use crate::mcp::resolver::ProblemCode;
 
@@ -287,79 +307,113 @@ mod tests {
             line: Some(3),
             column: Some(5),
             message: "servers/a.toml in source `local` breaks rule `secret-hex`".into(),
+            reason: None,
         }
     }
 
-    #[test]
-    fn envelope_shape() {
-        let ok = envelope(Some(&json!({"x": 1})), &[], None);
-        assert_eq!(
-            ok,
-            json!({"schema_version": 1, "ok": true, "data": {"x": 1}, "problems": [], "error": null})
-        );
-        let error = Error::HomeUnset;
-        let failed = envelope(None, &[], Some(&error));
-        assert_eq!(failed["ok"], false);
-        assert_eq!(failed["data"], Value::Null);
-        assert_eq!(failed["error"]["code"], "home-unset");
+    fn finish(
+        json: bool,
+        report: &Report,
+        warnings: &[&str],
+        error: Option<Error>,
+    ) -> (DaloResult<()>, String, String) {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut ui = Ui::new(json, &mut out, &mut err);
+        for warning in warnings {
+            ui.warn(warning);
+        }
+        let result = ui.finish(report, error);
+        (
+            result,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
     }
 
     #[test]
-    fn text_and_json_rendering() {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
+    fn report_json_should_be_a_bare_object_with_schema_version_and_problems() {
+        let report = Report::new(json!({"x": 1}), String::new());
+        assert_eq!(
+            report_json(&report, &[], None),
+            json!({"schema_version": 1, "x": 1, "problems": []})
+        );
+    }
+
+    #[test]
+    fn warnings_should_become_problems_under_json() {
+        let mut report = Report::new(json!({"a": 1}), "done".into());
+        report.problems.push(problem());
+        let (result, out, err) = finish(true, &report, &["careful"], None);
+        assert!(result.is_ok());
+        assert_eq!(err, "", "stderr stays empty with --json");
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(parsed["a"], 1);
+        assert_eq!(parsed["schema_version"], 1);
+        assert_eq!(parsed["problems"][0]["code"], "invalid-definition");
+        assert_eq!(parsed["problems"][1]["code"], "warning");
+        assert_eq!(parsed["problems"][1]["message"], "careful");
+        assert!(parsed.get("data").is_none() && parsed.get("ok").is_none());
+    }
+
+    #[test]
+    fn text_should_print_the_report_and_warnings_on_stderr() {
         let mut report = Report::new(json!({}), "done".into());
         report.problems.push(problem());
-        let mut ui = Ui::new(false, &mut out, &mut err);
-        ui.warn("careful");
-        assert_eq!(ui.success(&report), 0);
-        assert_eq!(ui.failure(&Error::HomeUnset), 4);
-        let out = String::from_utf8(out).unwrap();
+        let (result, out, err) = finish(false, &report, &["careful"], None);
+        assert!(result.is_ok());
         assert!(out.starts_with("done\nproblems:\n  invalid-definition: "));
         assert!(out.contains("(line 3, column 5, field `env.X.value`)"));
-        let err = String::from_utf8(err).unwrap();
-        assert!(err.starts_with("warning: careful\nerror: HOME is unset"));
-        assert!(err.contains("[home-unset]"));
-
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let mut ui = Ui::new(true, &mut out, &mut err);
-        assert_eq!(ui.success(&Report::new(json!({"a": 1}), String::new())), 0);
-        let parsed: Value = serde_json::from_slice(&out).unwrap();
-        assert_eq!(parsed["data"]["a"], 1);
+        assert_eq!(err, "warning: careful\n");
     }
 
     #[test]
-    fn finish_carries_data_with_an_error() {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let mut ui = Ui::new(true, &mut out, &mut err);
+    fn partial_results_should_print_the_report_and_return_the_error() {
         let report = Report::new(json!({"harnesses": []}), "text".into());
         let error = Error::SyncBlocked { count: 1 };
-        assert_eq!(ui.finish(&report, Some(&error)), 1);
-        let parsed: Value = serde_json::from_slice(&out).unwrap();
-        assert_eq!(parsed["ok"], false);
-        assert_eq!(parsed["data"]["harnesses"], json!([]));
-        assert_eq!(parsed["error"]["code"], "sync-blocked");
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let mut ui = Ui::new(false, &mut out, &mut err);
-        assert_eq!(ui.finish(&report, Some(&error)), 1);
-        assert_eq!(ui.finish(&report, None), 0);
-        assert_eq!(String::from_utf8(out).unwrap(), "text\ntext\n");
-        assert!(String::from_utf8(err).unwrap().contains("[sync-blocked]"));
+        let (result, out, err) = finish(true, &report, &[], Some(error.clone()));
+        let Err(DaloError::Mcp(returned)) = result else {
+            panic!("the partial result returns its error")
+        };
+        assert_eq!(returned.reason(), "sync_blocked");
+        assert_eq!(err, "", "the core renders the error");
+        let parsed: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(parsed["harnesses"], json!([]));
+        let problem = &parsed["problems"][0];
+        assert_eq!(problem["code"], "error");
+        assert_eq!(problem["reason"], "sync_blocked");
+        assert_eq!(problem["message"], error.message());
+        let (result, out, _) = finish(false, &report, &[], Some(error));
+        assert!(result.is_err());
+        assert_eq!(out, "text\n");
     }
 
     #[test]
-    fn write_failures() {
+    fn write_failures_should_fail_with_exit_1_except_a_broken_pipe() {
+        let report = Report::new(json!({}), "x".into());
         let mut out = Failing(io::ErrorKind::StorageFull);
         let mut err = Vec::new();
-        let mut ui = Ui::new(false, &mut out, &mut err);
-        assert_eq!(ui.success(&Report::new(json!({}), "x".into())), 1);
+        let result = Ui::new(false, &mut out, &mut err).finish(&report, None);
+        let error = result.unwrap_err();
+        assert!(matches!(error, DaloError::OutputWrite(_)), "{error:?}");
+        assert_eq!(error.exit_code() as u8, 1);
+        let mut out = Failing(io::ErrorKind::StorageFull);
+        let result = Ui::new(true, &mut out, &mut err).finish(&report, None);
+        assert_eq!(result.unwrap_err().exit_code() as u8, 1);
         let mut out = Failing(io::ErrorKind::BrokenPipe);
-        let mut ui = Ui::new(true, &mut out, &mut err);
-        assert_eq!(ui.success(&Report::new(json!({}), String::new())), 0);
-        assert_eq!(ui.failure(&Error::PriorityInvalid), 1);
+        assert!(
+            Ui::new(true, &mut out, &mut err)
+                .finish(&report, None)
+                .is_ok()
+        );
+        // The command's own error wins over a write failure.
+        let mut out = Failing(io::ErrorKind::StorageFull);
+        let result =
+            Ui::new(true, &mut out, &mut err).finish(&report, Some(Error::PriorityInvalid));
+        assert!(matches!(
+            result,
+            Err(DaloError::Mcp(Error::PriorityInvalid))
+        ));
     }
 
     #[test]
@@ -370,31 +424,28 @@ mod tests {
         let line = problem_line(&p);
         assert!(!line.contains('\u{1b}'), "{line}");
         assert!(line.contains("servers/\\u{1b}[31mred.toml"), "{line}");
-        let mut out = Vec::new();
-        let mut err = Vec::new();
         let mut report = Report::new(json!({}), "a\tb\nc\u{7}d".into());
         report.problems.push(p.clone());
-        let mut ui = Ui::new(false, &mut out, &mut err);
-        ui.warn("bad\u{1b}name\nnext");
-        assert_eq!(ui.success(&report), 0);
-        let out = String::from_utf8(out).unwrap();
+        let (_, out, err) = finish(false, &report, &["bad\u{1b}name\nnext"], None);
         assert!(out.starts_with("a\tb\nc\\u{7}d\n"), "{out:?}");
         assert!(!out.contains('\u{1b}'), "{out:?}");
-        assert_eq!(
-            String::from_utf8(err).unwrap(),
-            "warning: bad\\u{1b}name\\nnext\n"
-        );
+        assert_eq!(err, "warning: bad\\u{1b}name\\nnext\n");
         // JSON output keeps the real value; serde_json escapes it.
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let mut ui = Ui::new(true, &mut out, &mut err);
         let mut report = Report::new(json!({}), String::new());
         report.problems.push(p);
-        assert_eq!(ui.success(&report), 0);
-        let text = String::from_utf8(out).unwrap();
+        let (_, text, _) = finish(true, &report, &[], None);
         assert!(!text.contains('\u{1b}'));
         let parsed: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(parsed["problems"][0]["file"], "servers/\u{1b}[31mred.toml");
+    }
+
+    #[test]
+    fn style_line_should_leave_labels_plain_without_color() {
+        // Tests run without `--color always`, and their stdout is no
+        // terminal, so the labels stay plain.
+        assert_eq!(style_line("next: dalo mcp sync"), "next: dalo mcp sync");
+        assert_eq!(style_line("  error: x"), "  error: x");
+        assert_eq!(style_line("nextish: x"), "nextish: x");
     }
 
     /// Characters that `escape_debug` escapes after a letter: a
@@ -462,20 +513,13 @@ mod tests {
 
     #[test]
     fn warnings_and_errors_use_the_same_rule() {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let mut ui = Ui::new(false, &mut out, &mut err);
-        ui.warn("x\u{202e}y\u{2028}z");
         let mut report = Report::new(json!({}), "a\u{202e}b\nc".into());
         let mut p = problem();
         p.message = "m\u{e0041}n".into();
         report.problems.push(p);
-        assert_eq!(ui.success(&report), 0);
-        assert_eq!(
-            String::from_utf8(err).unwrap(),
-            "warning: x\\u{202e}y\\u{2028}z\n"
-        );
-        let out = String::from_utf8(out).unwrap();
+        let (result, out, err) = finish(false, &report, &["x\u{202e}y\u{2028}z"], None);
+        assert!(result.is_ok());
+        assert_eq!(err, "warning: x\\u{202e}y\\u{2028}z\n");
         assert!(out.starts_with("a\\u{202e}b\nc\n"), "{out:?}");
         assert!(out.contains("m\\u{e0041}n"), "{out:?}");
     }

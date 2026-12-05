@@ -407,7 +407,7 @@ pub(super) fn scan(spec: &SourceSpec, registration: &Registration) -> SourceSnap
                 Error::InheritedSourceUnavailable { reason, .. } => {
                     Unavailable::Other(reason.to_owned())
                 }
-                other => Unavailable::Other(other.hint()),
+                other => Unavailable::Other(other.message()),
             };
             empty_snapshot(spec, None, Some(unavailable))
         })

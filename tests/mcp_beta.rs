@@ -54,7 +54,7 @@ fn unsupported_and_mixed_pairs_are_untouched() {
                 "/sandbox",
             ],
         ] {
-            command(home.path()).args(args).assert().code(3);
+            command(home.path()).args(args).assert().code(1);
         }
         assert_eq!(
             fs::read_to_string(store.join("config.toml")).unwrap(),
@@ -104,7 +104,8 @@ fn unsupported_orphan_state_is_untouched() {
     let store = home.path().join(".dalo/mcp");
     fs::create_dir_all(&store).unwrap();
     fs::write(store.join("state.toml"), "schema_version = 1\n").unwrap();
-    command(home.path()).args(["mcp", "init"]).assert().code(3);
+    // An unsupported persisted schema is an expected failure, as in the core.
+    command(home.path()).args(["mcp", "init"]).assert().code(1);
     assert_eq!(fs::read_dir(store).unwrap().count(), 1);
 }
 
@@ -113,9 +114,15 @@ fn assistant(home: &std::path::Path, command: &str) -> (bool, serde_json::Value)
         .args(["mcp", "assistant", command, "--json"])
         .output()
         .unwrap();
+    // A failure prints no report, only the error document on stderr.
+    let document = if output.stdout.is_empty() {
+        &output.stderr
+    } else {
+        &output.stdout
+    };
     (
         output.status.success(),
-        serde_json::from_slice(&output.stdout).unwrap(),
+        serde_json::from_slice(document).unwrap(),
     )
 }
 
@@ -124,21 +131,18 @@ fn bundled_skill_lives_in_the_local_source_and_preserves_edited_content() {
     let home = tempfile::tempdir().unwrap();
     let (ok, report) = assistant(home.path(), "install");
     assert!(!ok);
-    assert_eq!(report["error"]["code"], "assistant-blocked");
+    assert_eq!(report["error"]["reason"], "assistant_blocked");
     command(home.path()).arg("init").assert().success();
     let (ok, report) = assistant(home.path(), "status");
     assert!(ok);
-    assert_eq!(report["data"]["state"], "missing");
+    assert_eq!(report["state"], "missing");
     let (ok, report) = assistant(home.path(), "install");
     assert!(ok);
-    assert_eq!(report["data"]["action"], "install");
-    assert_eq!(report["data"]["next_command"], "dalo --dry-run sync");
+    assert_eq!(report["action"], "install");
+    assert_eq!(report["next_command"], "dalo --dry-run sync");
     let (_, report) = assistant(home.path(), "status");
-    assert_eq!(report["data"]["state"], "current");
-    assert_eq!(
-        report["data"]["installed_version"],
-        env!("CARGO_PKG_VERSION")
-    );
+    assert_eq!(report["state"], "current");
+    assert_eq!(report["installed_version"], env!("CARGO_PKG_VERSION"));
     let skill = home.path().join(".dalo/local/skills/dalo-mcp/SKILL.md");
     assert!(skill.is_file());
     let target = home.path().join("agent-skills");
@@ -152,8 +156,8 @@ fn bundled_skill_lives_in_the_local_source_and_preserves_edited_content() {
     fs::write(&skill, "user-authored content\n").unwrap();
     let (ok, report) = assistant(home.path(), "uninstall");
     assert!(!ok);
-    assert_eq!(report["error"]["code"], "assistant-blocked");
-    let hint = report["error"]["hint"].as_str().unwrap();
+    assert_eq!(report["error"]["reason"], "assistant_blocked");
+    let hint = report["error"]["message"].as_str().unwrap();
     assert!(hint.contains("the bundled dalo-mcp skill at"), "{hint}");
     assert_eq!(
         fs::read_to_string(&skill).unwrap(),
@@ -163,7 +167,7 @@ fn bundled_skill_lives_in_the_local_source_and_preserves_edited_content() {
     assistant(home.path(), "install");
     let (ok, report) = assistant(home.path(), "uninstall");
     assert!(ok);
-    assert_eq!(report["data"]["action"], "remove");
+    assert_eq!(report["action"], "remove");
     assert!(!skill.exists());
     command(home.path()).arg("sync").assert().success();
     assert!(!target.join("dalo-mcp").exists());
@@ -181,11 +185,8 @@ fn an_interrupted_skill_removal_is_reported_then_finished_by_install() {
     fs::remove_file(removal.join("SKILL.md")).unwrap();
     let (ok, report) = assistant(home.path(), "status");
     assert!(ok, "{report:#}");
-    assert_eq!(report["data"]["state"], "missing");
-    assert_eq!(
-        report["data"]["pending_removal"],
-        removal.display().to_string()
-    );
+    assert_eq!(report["state"], "missing");
+    assert_eq!(report["pending_removal"], removal.display().to_string());
     let output = command(home.path())
         .args(["mcp", "assistant", "install", "--dry-run"])
         .output()
@@ -196,8 +197,8 @@ fn an_interrupted_skill_removal_is_reported_then_finished_by_install() {
     assert!(removal.join(".dalo-bundle.toml").is_file());
     let (ok, report) = assistant(home.path(), "install");
     assert!(ok, "{report:#}");
-    assert_eq!(report["data"]["action"], "install");
-    assert_eq!(report["data"]["pending_removal"], serde_json::Value::Null);
+    assert_eq!(report["action"], "install");
+    assert_eq!(report["pending_removal"], serde_json::Value::Null);
     assert!(!removal.exists());
     assert!(store.join("local/skills/dalo-mcp/SKILL.md").is_file());
 }
@@ -218,7 +219,7 @@ fn nested_store_alias_cannot_escape_its_reserved_subtree() {
         command(home.path())
             .args(["mcp", "init", "--json"])
             .assert()
-            .code(3);
+            .code(1);
         assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
         assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
     }
@@ -290,7 +291,7 @@ fn doctor_names_the_current_schema_of_a_valid_store() {
         .output()
         .unwrap();
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    let store = report["data"]["checks"]
+    let store = report["checks"]
         .as_array()
         .unwrap()
         .iter()
@@ -324,7 +325,7 @@ fn doctor_reports_a_corrupt_config_or_state_with_its_file() {
         let stdout = String::from_utf8_lossy(&output.stdout);
         let report: serde_json::Value = serde_json::from_str(&stdout)
             .unwrap_or_else(|_| panic!("{file}: {stdout} {:?}", output.stderr));
-        let found = report["data"]["checks"]
+        let found = report["checks"]
             .as_array()
             .unwrap_or_else(|| panic!("{file}: no doctor report: {report:#}"))
             .iter()
@@ -337,7 +338,7 @@ fn doctor_reports_a_corrupt_config_or_state_with_its_file() {
         );
         // The file is reported once, under its own check; the other store
         // check does not repeat it.
-        let checks = report["data"]["checks"].as_array().unwrap();
+        let checks = report["checks"].as_array().unwrap();
         let naming = checks
             .iter()
             .filter(|entry| {
@@ -363,6 +364,157 @@ fn doctor_reports_a_corrupt_config_or_state_with_its_file() {
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "schema_version = 2\nbroken = [\n"
+        );
+    }
+}
+
+/// Parses stderr as the one core error document of a `--json` run.
+fn error_document(output: &std::process::Output) -> serde_json::Value {
+    assert!(output.stdout.is_empty(), "{output:?}");
+    serde_json::from_slice(&output.stderr).unwrap_or_else(|_| panic!("{output:?}"))
+}
+
+#[test]
+fn mcp_target_refusal_should_name_the_problem_without_a_code_suffix() {
+    let home = tempfile::tempdir().unwrap();
+    command(home.path())
+        .args(["mcp", "init"])
+        .assert()
+        .success();
+    let output = command(home.path())
+        .args(["mcp", "target", "show", "nope", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let document = error_document(&output);
+    assert_eq!(document["error"]["code"], "expected_failure");
+    assert_eq!(document["error"]["reason"], "target_unknown");
+    let message = document["error"]["message"].as_str().unwrap();
+    assert!(!message.contains("refused"), "{message}");
+    assert!(!message.contains('['), "{message}");
+
+    let output = command(home.path())
+        .args(["mcp", "target", "show", "nope"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(stderr, format!("error: {message}\n"));
+}
+
+#[test]
+fn mcp_errors_inside_a_project_should_name_the_mcp_store() {
+    let home = tempfile::tempdir().unwrap();
+    let project = home.path().join("project");
+    let nested = project.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(project.join("dalo-project.toml"), "schema_version = 1\n").unwrap();
+    let output = command(home.path())
+        .current_dir(&nested)
+        .args(["mcp", "sync", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let document = error_document(&output);
+    assert_eq!(document["error"]["reason"], "store_not_initialized");
+    let message = document["error"]["message"].as_str().unwrap();
+    let store = home.path().join(".dalo");
+    assert!(
+        message.contains(&format!("`dalo --store '{}' mcp init`", store.display())),
+        "{message}"
+    );
+    assert!(!project.join(".dalo").exists());
+}
+
+#[test]
+fn mcp_errors_should_name_a_custom_store() {
+    let home = tempfile::tempdir().unwrap();
+    let store = home.path().join("custom");
+    let output = command(home.path())
+        .arg("--store")
+        .arg(&store)
+        .args(["mcp", "sync", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let document = error_document(&output);
+    assert_eq!(document["error"]["reason"], "store_not_initialized");
+    let message = document["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("`dalo --store '{}' mcp init`", store.display())),
+        "{message}"
+    );
+}
+
+#[test]
+fn mcp_color_should_follow_the_color_flag() {
+    let home = tempfile::tempdir().unwrap();
+    let uninitialized = command(home.path())
+        .args(["--color", "always", "mcp", "sync"])
+        .output()
+        .unwrap();
+    assert_eq!(uninitialized.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&uninitialized.stderr);
+    assert!(stderr.starts_with("\x1b[31;1merror\x1b[0m: "), "{stderr:?}");
+
+    command(home.path())
+        .args(["mcp", "init"])
+        .assert()
+        .success();
+    let colored = command(home.path())
+        .args(["--color", "always", "mcp", "next"])
+        .output()
+        .unwrap();
+    assert_eq!(colored.status.code(), Some(0), "{colored:?}");
+    let stdout = String::from_utf8_lossy(&colored.stdout);
+    assert!(stdout.starts_with("\x1b[1mnext\x1b[0m: "), "{stdout:?}");
+
+    for args in [
+        &["--color", "never", "mcp", "next"][..],
+        &["--color", "never", "mcp", "target", "show", "nope"][..],
+    ] {
+        let plain = command(home.path()).args(args).output().unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&plain.stdout),
+            String::from_utf8_lossy(&plain.stderr)
+        );
+        assert!(!text.contains('\x1b'), "{args:?}: {text:?}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stdout_write_failures_should_exit_1_without_a_panic() {
+    let home = tempfile::tempdir().unwrap();
+    command(home.path()).arg("init").assert().success();
+    command(home.path())
+        .args(["mcp", "init"])
+        .assert()
+        .success();
+    for args in [
+        &["mcp", "target", "list", "--json"][..],
+        &["mcp", "target", "list"][..],
+        &["--json", "status"][..],
+    ] {
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let output = std::process::Command::new(assert_cmd::cargo::cargo_bin!("dalo"))
+            .env_clear()
+            .env("HOME", home.path())
+            .current_dir(home.path())
+            .args(args)
+            .stdout(full)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(!stderr.contains("panicked"), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("could not write the command output"),
+            "{args:?}: {stderr}"
         );
     }
 }

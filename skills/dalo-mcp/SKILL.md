@@ -103,25 +103,32 @@ HEAD, a rewritten history included (ask first;
 - Logins and client secrets: [auth and logins](references/auth-and-logins.md)
 - Drift, collisions, vanished and held entries, Claude Code permission rules: [conflicts and drift](references/conflicts-and-drift.md)
 - Removing dalo mcp: [uninstall](references/uninstall.md)
-- Error codes and doctor checks: [troubleshooting](references/troubleshooting.md)
+- Error reasons and doctor checks: [troubleshooting](references/troubleshooting.md)
 
 The everyday loop: `dalo mcp sync --dry-run --json`, confirm, `dalo mcp sync --json`, then
 `dalo mcp status --json` ([After every sync](#after-every-sync)).
 
 ## Reading dalo mcp output
 
-Always add `--json`. Stdout then holds exactly one JSON document:
+Always add `--json`. Stdout then holds the command's report, one JSON object:
 
-<!-- json-fields: envelope -->
-- `ok`: whether the command succeeded (exit 0).
-- `error.code`: the stable error code ([troubleshooting](references/troubleshooting.md)).
-- `error.hint`: what dalo mcp suggests next; relay it in plain words.
-- `data`: the command's document. On a failure, `sync`, `adopt`, `uninstall`, `doctor` and a
-  blocked `approve` still carry it.
-- `problems`: definition and source problems (from `resolve` and `sync`).
+<!-- json-fields: report -->
+- `schema_version`: `1`.
+- the command's own fields, such as `harnesses` for `sync` or `servers` for `resolve`.
+- `problems`: definition and source problems, warnings (`code: "warning"`) and, when the command
+  failed after printing its report, one problem with `code: "error"` and the `reason`.
 
-Warnings arrive on stderr as `warning: ...` lines; pass them on to the user. A usage error
-(exit 2) prints help text on stderr and nothing on stdout.
+A failed command prints the error to stderr as one JSON document:
+
+<!-- json-fields: error -->
+- `error.code`: the exit class: `expected_failure`, `unsafe_state` or `environment_problem`.
+- `error.message`: what went wrong and what to do next; relay it in plain words.
+- `error.reason`: the stable reason ([troubleshooting](references/troubleshooting.md)).
+
+On a failure `sync`, `adopt`, `uninstall`, `doctor`, a blocked `approve` and the `assistant`
+commands still print their report to stdout; the other commands print nothing to stdout. With
+`--json`, warnings are only in `problems`; pass them on to the user. A usage error (exit 2) prints
+help text on stderr and nothing on stdout.
 
 ## Rules
 
@@ -183,19 +190,19 @@ names only. To check the Claude Code permission rules dalo mcp owns (from a `too
   between the confirmation and the apply to obtain a fresh value.
 - A command without `--expect` applies right after the confirmation. If another dalo mcp command ran
   since its preview, preview again and ask again.
-- On `approval-changed` or `adopt-entry-changed` (exit 3), stop: something changed after the
+- On `approval_changed` or `adopt_entry_changed` (exit 3), stop: something changed after the
   preview. Show the new preview and ask again. Never retry on your own.
-- `expect-required` means a preview step was skipped: run the preview first.
+- `expect_required` means a preview step was skipped: run the preview first.
 
 ### Exit codes
 
 | Exit | Meaning | What you do |
 |---|---|---|
-| 0 | Success | Relay the stderr warnings, if any. |
-| 1 | Expected refusal | Read `error.code`, and `data` where the command keeps it (above); explain the refusal and offer the next step. |
+| 0 | Success | Relay the warnings in `problems`, if any. |
+| 1 | Expected refusal | Read `error.reason`, and the report where the command keeps it (above); explain the refusal and offer the next step. |
 | 2 | Usage error; nothing ran | Fix the command against `--help`; never guess flags. |
-| 3 | Unsafe state | Stop, explain, re-run the preview; never force a change. Only `store-locked` may be retried, once, after a few seconds. |
-| 4 | Environment problem | Look up `error.code` in [troubleshooting](references/troubleshooting.md); for a harness or store problem run `dalo mcp doctor --json`; inside a sandbox see [Harness sandbox](#harness-sandbox). |
+| 3 | Unsafe state | Stop, explain, re-run the preview; never force a change. Only `store_locked` may be retried, once, after a few seconds. |
+| 4 | Environment problem | Look up `error.reason` in [troubleshooting](references/troubleshooting.md); for a harness or store problem run `dalo mcp doctor --json`; inside a sandbox see [Harness sandbox](#harness-sandbox). |
 
 ### Risky steps
 
@@ -379,7 +386,7 @@ commands that reach the network even as a preview or read:
 MCP store (`mcp/` under the selected Dalo store), the harness file it changes (Codex's `config.toml`, or Claude
 Code's configuration through the `claude` CLI, plus Claude Code's user settings file for a server
 with a `tool_policy`), the Dalo store's local source (`assistant install` and
-`assistant uninstall`) or the OAuth servers (`--auth`). Exit 4 with `io-error` (permission denied,
+`assistant uninstall`) or the OAuth servers (`--auth`). Exit 4 with `io_error` (permission denied,
 read-only file system) inside a sandbox is the trigger, not a reason to change flags. A narrow prefix rule such as
 `dalo mcp sync` is fine if the user wants one; say that it also covers the take-over and relocate
 syncs. Never suggest a prefix rule for dalo mcp as a whole, and never ask for blanket bypass modes,

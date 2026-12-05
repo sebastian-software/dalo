@@ -74,26 +74,26 @@ fn owned_entries_are_removed_after_a_read_only_preview() {
 
     let before = everything(&env);
     let preview = ok(&env, &["uninstall"]);
-    assert_eq!(preview["data"]["apply"], false);
-    assert_eq!(preview["data"]["dry_run"], true);
+    assert_eq!(preview["apply"], false);
+    assert_eq!(preview["dry_run"], true);
     for (harness, name) in [("codex", "github"), ("codex", "tools"), ("claude", "tools")] {
         let item = entry(&preview, harness, name);
         assert_eq!(item["action"], "remove", "{item}");
         assert_eq!(item["outcome"], "planned");
     }
     let dry = ok(&env, &["--dry-run", "uninstall", "--apply"]);
-    assert_eq!(dry["data"]["harnesses"], preview["data"]["harnesses"]);
-    assert_eq!(dry["data"]["dry_run"], true);
+    assert_eq!(dry["harnesses"], preview["harnesses"]);
+    assert_eq!(dry["dry_run"], true);
     assert_eq!(everything(&env), before, "the preview wrote something");
     // Uninstall never runs `codex`.
     assert!(!env.codex_home().join("fake-codex.log").exists());
 
     let applied = ok(&env, &["uninstall", "--apply"]);
-    assert_eq!(applied["data"]["dry_run"], false);
+    assert_eq!(applied["dry_run"], false);
     for (harness, name) in [("codex", "github"), ("codex", "tools"), ("claude", "tools")] {
         assert_eq!(entry(&applied, harness, name)["outcome"], "applied");
     }
-    let sync = &applied["data"]["sync"];
+    let sync = &applied["sync"];
     assert_eq!(sync["harnesses"].as_array().unwrap().len(), 2, "{sync:#}");
     assert!(
         !fs::read_to_string(env.codex_config())
@@ -106,7 +106,7 @@ fn owned_entries_are_removed_after_a_read_only_preview() {
     // Nothing is left to uninstall.
     let again = ok(&env, &["uninstall", "--apply"]);
     assert!(
-        again["data"]["harnesses"][0]["entries"]
+        again["harnesses"][0]["entries"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -134,7 +134,7 @@ fn adopted_and_taken_over_entries_stay_in_the_harness_unowned() {
     let vars = [("NOTES_TOKEN", "lit")];
     let (code, preview, _) = run(&env, &vars, &["adopt", "claude:user:notes"]);
     assert_eq!(code, 0, "{preview:#}");
-    let hash = preview["data"]["servers"][0]["entries"][0]["display_hash"]
+    let hash = preview["servers"][0]["entries"][0]["display_hash"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -183,7 +183,7 @@ fn adopted_and_taken_over_entries_stay_in_the_harness_unowned() {
             .join("local/servers/notes.toml")
             .exists()
     );
-    assert!(!value["data"]["sync"].is_object());
+    assert!(!value["sync"].is_object());
 }
 
 #[test]
@@ -203,8 +203,7 @@ fn drifted_entries_are_left_with_exit_1_and_keep_their_records() {
 
     let (code, value, _) = run(&env, &[], &["uninstall", "--apply"]);
     assert_eq!(code, 1, "{value:#}");
-    assert_eq!(value["ok"], false);
-    assert_eq!(value["error"]["code"], "uninstall-incomplete");
+    assert_eq!(crate::common::error_code(&value), "uninstall_incomplete");
     let wiki = entry(&value, "codex", "wiki");
     assert_eq!(wiki["action"], "drifted");
     assert_eq!(wiki["outcome"], "left");
@@ -226,7 +225,7 @@ fn drifted_entries_are_left_with_exit_1_and_keep_their_records() {
     // `--purge` drops its record with the store; the entry is still left.
     let (code, value, _) = run(&env, &[], &["uninstall", "--apply", "--purge"]);
     assert_eq!(code, 1, "{value:#}");
-    assert_eq!(value["data"]["purge"]["deleted"], true);
+    assert_eq!(value["purge"]["deleted"], true);
     assert!(!env.default_store().exists());
     assert!(
         fs::read_to_string(env.codex_config())

@@ -153,8 +153,8 @@ pub fn text(inventory: &Inventory) -> String {
             if let Some(error) = &scope.error {
                 lines.push(format!(
                     "  error [{}]: {}",
-                    error.code(),
-                    escape_field(&error.hint())
+                    error.reason(),
+                    escape_field(&error.message())
                 ));
             }
             if scope.entries.is_empty() && scope.error.is_none() && scope.present {

@@ -15,7 +15,7 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 use crate::mcp::adapter::adapter_for;
 use crate::mcp::config::{Config, Harness, HarnessSet, SCHEMA_VERSION, Selection, parse_sources};
 use crate::mcp::definition::is_valid_name;
-use crate::mcp::error::{Error, Result};
+use crate::mcp::error::{Error, Result, TargetError};
 use crate::mcp::spanned::{self, Node, NodeKind};
 use crate::mcp::state::State;
 use crate::mcp::store::{Environment, StorePaths};
@@ -60,8 +60,8 @@ impl Target {
     }
 }
 
-fn invalid(code: &'static str) -> Error {
-    Error::TargetInvalid { code }
+fn invalid(refusal: TargetError) -> Error {
+    Error::Target(refusal)
 }
 
 fn version(table: &Table) -> Result<i64> {
@@ -71,13 +71,13 @@ fn version(table: &Table) -> Result<i64> {
             path: PathBuf::from("MCP store"),
             found,
         }),
-        _ => Err(invalid("target-schema-unsupported")),
+        _ => Err(invalid(TargetError::SchemaUnsupported)),
     }
 }
 
 fn exact_keys(table: &Table, keys: &[&str]) -> Result<()> {
     if table.iter().any(|(key, _)| !keys.contains(&key)) {
-        return Err(invalid("target-store-corrupt"));
+        return Err(invalid(TargetError::StoreCorrupt));
     }
     Ok(())
 }
@@ -86,7 +86,7 @@ fn string<'a>(table: &'a Table, key: &str) -> Result<&'a str> {
     table
         .get(key)
         .and_then(Item::as_str)
-        .ok_or_else(|| invalid("target-store-corrupt"))
+        .ok_or_else(|| invalid(TargetError::StoreCorrupt))
 }
 
 fn tables(doc: &Table, key: &str) -> Result<Vec<Table>> {
@@ -95,7 +95,7 @@ fn tables(doc: &Table, key: &str) -> Result<Vec<Table>> {
         Some(item) => item
             .as_array_of_tables()
             .map(|a| a.iter().cloned().collect())
-            .ok_or_else(|| invalid("target-store-corrupt")),
+            .ok_or_else(|| invalid(TargetError::StoreCorrupt)),
     }
 }
 
@@ -114,7 +114,7 @@ fn harness(text: &str) -> Result<Harness> {
     match text {
         "claude" => Ok(Harness::Claude),
         "codex" => Ok(Harness::Codex),
-        _ => Err(invalid("target-harness-invalid")),
+        _ => Err(invalid(TargetError::HarnessInvalid)),
     }
 }
 
@@ -132,7 +132,8 @@ pub struct Registry {
 impl Registry {
     /// Strictly validate schema 2 without mutating it.
     pub fn parse(text: &str) -> Result<Self> {
-        let doc = toml_edit::Document::parse(text).map_err(|_| invalid("target-store-corrupt"))?;
+        let doc =
+            toml_edit::Document::parse(text).map_err(|_| invalid(TargetError::StoreCorrupt))?;
         let root = doc.as_table();
         version(root)?;
         let mut targets: BTreeMap<String, Target> = Harness::ALL
@@ -154,12 +155,12 @@ impl Registry {
             exact_keys(&table, &["id", "harness", "config_dir"])?;
             let id = string(&table, "id")?.to_owned();
             if !is_valid_name(&id) || targets.contains_key(&id) {
-                return Err(invalid("target-id-invalid"));
+                return Err(invalid(TargetError::IdInvalid));
             }
             let h = harness(string(&table, "harness")?)?;
             let root = PathBuf::from(string(&table, "config_dir")?);
             if !root.is_absolute() || root.components().any(|c| matches!(c, Component::ParentDir)) {
-                return Err(invalid("target-path-invalid"));
+                return Err(invalid(TargetError::PathInvalid));
             }
             targets.insert(
                 id.clone(),
@@ -177,24 +178,24 @@ impl Registry {
                     .get(key)
                     .is_some_and(|source| !source.as_str().is_some_and(is_valid_name))
             }) {
-                return Err(invalid("selection-source-invalid"));
+                return Err(invalid(TargetError::SelectionSourceInvalid));
             }
             let server = string(&table, "server")?;
             if !is_valid_name(server) {
-                return Err(invalid("target-selection-invalid"));
+                return Err(invalid(TargetError::SelectionInvalid));
             }
             let ids = table
                 .get("targets")
                 .and_then(Item::as_array)
-                .ok_or_else(|| invalid("target-selection-invalid"))?;
+                .ok_or_else(|| invalid(TargetError::SelectionInvalid))?;
             if ids.is_empty() {
-                return Err(invalid("target-selection-invalid"));
+                return Err(invalid(TargetError::SelectionInvalid));
             }
             for id in ids {
                 let id = id
                     .as_str()
                     .filter(|id| targets.contains_key(*id))
-                    .ok_or_else(|| invalid("target-reference-unknown"))?;
+                    .ok_or_else(|| invalid(TargetError::ReferenceUnknown))?;
                 if selections
                     .insert(
                         (id.to_owned(), server.to_owned()),
@@ -211,7 +212,7 @@ impl Registry {
                     )
                     .is_some()
                 {
-                    return Err(invalid("target-selection-duplicate"));
+                    return Err(invalid(TargetError::SelectionDuplicate));
                 }
             }
         }
@@ -220,7 +221,7 @@ impl Registry {
             &["schema_version", "sources", "targets", "selections"],
         )?;
         let config = Config {
-            sources: parse_sources(text, root).map_err(|_| invalid("target-store-corrupt"))?,
+            sources: parse_sources(text, root).map_err(|_| invalid(TargetError::StoreCorrupt))?,
             selections: Vec::new(),
         };
         Ok(Self {
@@ -253,7 +254,7 @@ impl Registry {
         if let Some(target) = &paths.target
             && registry.targets.get(&target.id) != Some(target)
         {
-            return Err(invalid("target-context-changed"));
+            return Err(invalid(TargetError::ContextChanged));
         }
         Ok(registry)
     }
@@ -277,7 +278,7 @@ impl Registry {
                 let target = self
                     .targets
                     .get(target)
-                    .ok_or_else(|| invalid("target-reference-unknown"))?;
+                    .ok_or_else(|| invalid(TargetError::ReferenceUnknown))?;
                 by_name
                     .entry(name.clone())
                     .or_default()
@@ -319,7 +320,7 @@ impl Registry {
                 let t = self
                     .targets
                     .get(target)
-                    .ok_or_else(|| invalid("target-reference-unknown"))?;
+                    .ok_or_else(|| invalid(TargetError::ReferenceUnknown))?;
                 if s.harnesses.contains(t.harness) {
                     self.selections.insert(
                         (target.clone(), s.server.clone()),
@@ -390,12 +391,7 @@ pub struct TargetState {
 /// `target-store-corrupt` refusal, so the persisted file can name the place to
 /// fix. Structural refusals of valid TOML keep their target code.
 fn syntax_position(text: &str, error: &Error) -> Option<(usize, usize)> {
-    if !matches!(
-        error,
-        Error::TargetInvalid {
-            code: "target-store-corrupt"
-        }
-    ) {
+    if !matches!(error, Error::Target(TargetError::StoreCorrupt)) {
         return None;
     }
     let syntax = toml_edit::Document::parse(text).err()?;
@@ -432,7 +428,8 @@ impl TargetState {
     /// Parses `state.toml` text exactly as [`TargetState::load`] does; `save`
     /// checks its rendered text with it before writing.
     pub(crate) fn parse(text: &str, paths: &StorePaths, registry: &Registry) -> Result<Self> {
-        let doc = toml_edit::Document::parse(text).map_err(|_| invalid("target-store-corrupt"))?;
+        let doc =
+            toml_edit::Document::parse(text).map_err(|_| invalid(TargetError::StoreCorrupt))?;
         let table = doc.as_table();
         version(table)?;
         exact_keys(table, &["schema_version", "records", "pending_releases"])?;
@@ -442,17 +439,17 @@ impl TargetState {
             .get("records")
             .is_some_and(|item| !item.is_array_of_tables())
         {
-            return Err(invalid("target-store-corrupt"));
+            return Err(invalid(TargetError::StoreCorrupt));
         }
         let mut root = spanned::table_entries(text, table);
         let mut grouped: BTreeMap<String, Vec<(usize, Node)>> = BTreeMap::new();
         if let Some(records) = root.iter_mut().find(|entry| entry.key == "records") {
             let NodeKind::Array(items) = &mut records.value.kind else {
-                return Err(invalid("target-store-corrupt"));
+                return Err(invalid(TargetError::StoreCorrupt));
             };
             for (position, mut record) in items.drain(..).enumerate() {
                 let NodeKind::Table(entries) = &mut record.kind else {
-                    return Err(invalid("target-store-corrupt"));
+                    return Err(invalid(TargetError::StoreCorrupt));
                 };
                 let string = |key| {
                     entries
@@ -461,7 +458,7 @@ impl TargetState {
                             NodeKind::String(text) if entry.key == key => Some(text.as_str()),
                             _ => None,
                         })
-                        .ok_or_else(|| invalid("target-store-corrupt"))
+                        .ok_or_else(|| invalid(TargetError::StoreCorrupt))
                 };
                 let h = harness(string("harness")?)?;
                 let id = string("target")?.to_owned();
@@ -469,7 +466,7 @@ impl TargetState {
                     .targets
                     .get(&id)
                     .filter(|target| target.harness == h)
-                    .ok_or_else(|| invalid("target-reference-unknown"))?;
+                    .ok_or_else(|| invalid(TargetError::ReferenceUnknown))?;
                 entries.retain(|entry| entry.key != "target");
                 grouped.entry(id).or_default().push((position, record));
             }
@@ -499,7 +496,7 @@ impl TargetState {
                 .iter()
                 .any(|id| !registry.targets.contains_key(id))
         }) {
-            return Err(invalid("target-reference-unknown"));
+            return Err(invalid(TargetError::ReferenceUnknown));
         }
         Ok(Self { states, releases })
     }
@@ -609,17 +606,18 @@ pub(crate) fn identity(path: &Path) -> Result<PathBuf> {
                 missing.push(
                     ancestor
                         .file_name()
-                        .ok_or_else(|| invalid("target-path-unresolved"))?
+                        .ok_or_else(|| invalid(TargetError::PathUnresolved))?
                         .to_owned(),
                 );
                 ancestor = ancestor
                     .parent()
-                    .ok_or_else(|| invalid("target-path-unresolved"))?;
+                    .ok_or_else(|| invalid(TargetError::PathUnresolved))?;
             }
-            Err(_) => return Err(invalid("target-path-unresolved")),
+            Err(_) => return Err(invalid(TargetError::PathUnresolved)),
         }
     }
-    let mut result = fs::canonicalize(ancestor).map_err(|_| invalid("target-path-unresolved"))?;
+    let mut result =
+        fs::canonicalize(ancestor).map_err(|_| invalid(TargetError::PathUnresolved))?;
     for component in missing.into_iter().rev() {
         result.push(component);
     }
@@ -670,7 +668,7 @@ pub fn preflight_registry(
 fn settings_destination(file: &Path) -> Result<PathBuf> {
     match fs::symlink_metadata(file) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            let target = fs::read_link(file).map_err(|_| invalid("target-path-unresolved"))?;
+            let target = fs::read_link(file).map_err(|_| invalid(TargetError::PathUnresolved))?;
             Ok(match file.parent() {
                 Some(parent) if target.is_relative() => parent.join(target),
                 _ => target,
@@ -678,7 +676,7 @@ fn settings_destination(file: &Path) -> Result<PathBuf> {
         }
         Ok(_) => Ok(file.to_path_buf()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(file.to_path_buf()),
-        Err(_) => Err(invalid("target-path-unresolved")),
+        Err(_) => Err(invalid(TargetError::PathUnresolved)),
     }
 }
 
@@ -727,7 +725,7 @@ pub(crate) fn check_settings_destination(paths: &StorePaths, env: &Environment) 
     }
     for other in &others {
         if same_file(&file, other)? {
-            return Err(invalid("target-destination-collision"));
+            return Err(invalid(TargetError::DestinationCollision));
         }
     }
     Ok(())
@@ -743,17 +741,17 @@ fn check_store_destination(paths: &StorePaths, file: &Path) -> Result<()> {
     let destination = identity(file)?;
     for root in roots {
         if destination.starts_with(identity(&root)?) {
-            return Err(invalid("target-store-overlap"));
+            return Err(invalid(TargetError::StoreOverlap));
         }
         // Immediate managed entries cover hard-linked control files as well
         // as managed directory roots redirected through a symlink.
-        for entry in fs::read_dir(&root).map_err(|_| invalid("target-path-unresolved"))? {
-            let entry = entry.map_err(|_| invalid("target-path-unresolved"))?;
+        for entry in fs::read_dir(&root).map_err(|_| invalid(TargetError::PathUnresolved))? {
+            let entry = entry.map_err(|_| invalid(TargetError::PathUnresolved))?;
             let path = entry.path();
             if same_file(file, &path)?
                 || (path.is_dir() && destination.starts_with(identity(&path)?))
             {
-                return Err(invalid("target-store-overlap"));
+                return Err(invalid(TargetError::StoreOverlap));
             }
         }
     }
@@ -793,7 +791,7 @@ fn check_destinations(
                 continue;
             }
             if id != other && same_file(path, file)? {
-                return Err(invalid("target-destination-collision"));
+                return Err(invalid(TargetError::DestinationCollision));
             }
         }
     }

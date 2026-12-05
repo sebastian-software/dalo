@@ -78,7 +78,7 @@ fn rule_block(settings: &Path, target: Option<&str>) -> String {
 
 fn code(result: Result<()>) -> &'static str {
     match result {
-        Err(Error::TargetInvalid { code }) => code,
+        Err(Error::Target(refusal)) => refusal.reason(),
         other => panic!("not refused: {other:?}"),
     }
 }
@@ -124,8 +124,8 @@ fn v2_rule_records_load_view_update_and_render_by_target() {
         TargetState::load(&fixture.paths, &registry)
             .err()
             .unwrap()
-            .code(),
-        "target-invalid"
+            .reason(),
+        "target_reference_unknown"
     );
 }
 
@@ -188,7 +188,7 @@ fn saving_rule_records_into_a_codex_target_is_refused() {
     let lock = crate::mcp::store::StoreLock::acquire(&paths).unwrap();
     assert_eq!(
         code(crate::mcp::state::save(&paths, &lock, &state).map(|_| ())),
-        "target-harness-mismatch"
+        "target_harness_mismatch"
     );
 }
 
@@ -221,7 +221,7 @@ fn saving_a_v2_state_that_load_would_reject_is_refused_without_a_write() {
     }
     let lock = crate::mcp::store::StoreLock::acquire(&paths).unwrap();
     let error = crate::mcp::state::save(&paths, &lock, &state).unwrap_err();
-    assert_eq!(error.code(), "state-corrupt");
+    assert_eq!(error.reason(), "state_corrupt");
     assert_eq!(fs::read(&fixture.paths.state).unwrap(), before);
 }
 
@@ -252,7 +252,7 @@ fn a_recorded_settings_path_stays_reserved_for_its_target() {
     fixture.check().unwrap();
     // Another target that holds rules for the same file collides.
     fixture.rules(&[("work", &old), ("play", &old)]);
-    assert_eq!(code(fixture.check()), "target-destination-collision");
+    assert_eq!(code(fixture.check()), "target_destination_collision");
     // The scoped preflight of an uninvolved target does not check the pair.
     let mut scoped = StorePaths::new(fixture.paths.root.clone());
     let registry = Registry::load(&scoped).unwrap();
@@ -261,11 +261,11 @@ fn a_recorded_settings_path_stays_reserved_for_its_target() {
     scoped.target = Some(registry.targets["play"].clone());
     assert_eq!(
         code(preflight(&scoped, &fixture.env)),
-        "target-destination-collision"
+        "target_destination_collision"
     );
     // Recorded settings inside the store overlap it.
     fixture.rules(&[("work", &fixture.paths.root.join("settings.json"))]);
-    assert_eq!(code(fixture.check()), "target-store-overlap");
+    assert_eq!(code(fixture.check()), "target_store_overlap");
 }
 
 #[test]
@@ -277,10 +277,10 @@ fn recorded_settings_are_checked_after_the_one_hop_symlink() {
     // A settings link into the store overlaps it, also when relative.
     link(&fixture.paths.state, &work);
     fixture.rules(&[("work", &work)]);
-    assert_eq!(code(fixture.check()), "target-store-overlap");
+    assert_eq!(code(fixture.check()), "target_store_overlap");
     fs::remove_file(&work).unwrap();
     link(Path::new("../store/settings.json"), &work);
-    assert_eq!(code(fixture.check()), "target-store-overlap");
+    assert_eq!(code(fixture.check()), "target_store_overlap");
     fs::remove_file(&work).unwrap();
 
     // Two rule-holding targets whose settings resolve to the same file.
@@ -292,17 +292,17 @@ fn recorded_settings_are_checked_after_the_one_hop_symlink() {
     fixture.rules(&[("work", &work)]);
     fixture.check().unwrap();
     fixture.rules(&[("work", &work), ("play", &play)]);
-    assert_eq!(code(fixture.check()), "target-destination-collision");
+    assert_eq!(code(fixture.check()), "target_destination_collision");
     // The same with a dangling target: both reserve the missing file.
     fs::remove_file(&shared).unwrap();
-    assert_eq!(code(fixture.check()), "target-destination-collision");
+    assert_eq!(code(fixture.check()), "target_destination_collision");
     fixture.rules(&[("work", &work)]);
     fixture.check().unwrap();
 
     // A settings link onto another target's client file collides.
     fs::remove_file(&work).unwrap();
     link(&fixture.path("cx/config.toml"), &work);
-    assert_eq!(code(fixture.check()), "target-destination-collision");
+    assert_eq!(code(fixture.check()), "target_destination_collision");
 }
 
 #[test]
@@ -313,12 +313,12 @@ fn an_existing_regular_settings_file_is_a_destination_as_it_is() {
     fixture.rules(&[("work", &work)]);
     fixture.check().unwrap();
     fixture.rules(&[("work", &work), ("play", &work)]);
-    assert_eq!(code(fixture.check()), "target-destination-collision");
+    assert_eq!(code(fixture.check()), "target_destination_collision");
     // Inside the store, an existing file overlaps it.
     let inside = fixture.paths.root.join("settings.json");
     fs::write(&inside, "{}").unwrap();
     fixture.rules(&[("work", &inside)]);
-    assert_eq!(code(fixture.check()), "target-store-overlap");
+    assert_eq!(code(fixture.check()), "target_store_overlap");
 }
 
 #[test]
@@ -327,7 +327,7 @@ fn a_recorded_settings_path_below_a_regular_file_is_unresolved() {
     let plain = fixture.path("work/plain");
     fs::write(&plain, "{}").unwrap();
     fixture.rules(&[("work", &plain.join("settings.json"))]);
-    assert_eq!(code(fixture.check()), "target-path-unresolved");
+    assert_eq!(code(fixture.check()), "target_path_unresolved");
 }
 
 #[test]
@@ -345,7 +345,7 @@ fn destinations_protect_the_parent_store_and_managed_aliases() {
     };
     assert_eq!(
         code(check_settings_destination(&paths, &env)),
-        "target-store-overlap"
+        "target_store_overlap"
     );
     let registry = Registry::parse(&format!(
         "schema_version = 2\n[[targets]]\nid = \"bad\"\nharness = \"codex\"\nconfig_dir = {:?}\n",
@@ -355,7 +355,7 @@ fn destinations_protect_the_parent_store_and_managed_aliases() {
     let state = TargetState::load(&paths, &registry).unwrap();
     assert_eq!(
         code(preflight_registry(&paths, &registry, &state, &env)),
-        "target-store-overlap"
+        "target_store_overlap"
     );
     for file in [
         root.join("config.toml"),
@@ -364,14 +364,14 @@ fn destinations_protect_the_parent_store_and_managed_aliases() {
     ] {
         assert_eq!(
             code(check_store_destination(&paths, &file)),
-            "target-store-overlap"
+            "target_store_overlap"
         );
     }
     let alias = temp.path().join("alias.toml");
     fs::hard_link(root.join("config.toml"), &alias).unwrap();
     assert_eq!(
         code(check_store_destination(&paths, &alias)),
-        "target-store-overlap"
+        "target_store_overlap"
     );
     {
         let external = temp.path().join("external");
@@ -382,7 +382,7 @@ fn destinations_protect_the_parent_store_and_managed_aliases() {
                 &paths,
                 &external.join("settings.json")
             )),
-            "target-store-overlap"
+            "target_store_overlap"
         );
     }
     check_store_destination(&paths, &temp.path().join("normal/settings.json")).unwrap();
@@ -469,9 +469,7 @@ fn target_state_keeps_array_of_tables_shape_restriction() {
         let text = format!("schema_version = 2\nrecords = {records}\n");
         assert!(matches!(
             TargetState::parse(&text, &fixture.paths, &registry),
-            Err(Error::TargetInvalid {
-                code: "target-store-corrupt"
-            })
+            Err(Error::Target(TargetError::StoreCorrupt))
         ));
     }
 }

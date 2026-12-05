@@ -191,8 +191,8 @@ mod tests {
             ),
         ] {
             let error = parse_mcp_json(path, bytes).unwrap_err();
-            assert!(error.hint().contains(reason), "{}", error.hint());
-            assert!(!error.hint().contains("CANARY"));
+            assert!(error.message().contains(reason), "{}", error.message());
+            assert!(!error.message().contains("CANARY"));
         }
     }
 
@@ -306,8 +306,8 @@ mod tests {
         assert_eq!(project.scope.as_str(), "project");
         assert!(project.present);
         assert_eq!(
-            project.error.as_ref().map(crate::mcp::error::Error::code),
-            Some("io-error")
+            project.error.as_ref().map(crate::mcp::error::Error::reason),
+            Some("io_error")
         );
         assert!(project.entries.is_empty());
     }

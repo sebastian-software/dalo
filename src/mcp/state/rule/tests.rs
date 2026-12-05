@@ -307,8 +307,8 @@ fn every_deviation_of_a_rule_record_is_corrupt() {
         assert_eq!(corrupt_field(&reorder(order)), field, "{order:?}");
     }
     let error = State::parse(&reorder(&[0, 1, 3, 2, 4, 5]), Path::new("/s")).unwrap_err();
-    assert_eq!(error.code(), "state-corrupt");
-    assert_eq!(error.exit_code(), 3);
+    assert_eq!(error.reason(), "state_corrupt");
+    assert_eq!(error.exit_code(), 1);
 }
 
 #[test]
@@ -384,7 +384,7 @@ fn saving_rule_records() {
             record(RuleState::Owned, false),
         );
         let error = save(&paths, &lock, &lossy).unwrap_err();
-        assert_eq!(error.code(), "harness-path-not-utf8");
+        assert_eq!(error.reason(), "harness_path_not_utf8");
         assert_eq!(load(&paths).unwrap(), mixed());
     }
 }
@@ -414,7 +414,7 @@ fn saving_a_state_that_load_would_reject_is_refused_without_a_write() {
     save(&paths, &lock, &mixed()).unwrap();
     let before = std::fs::read(&paths.state).unwrap();
     let error = save(&paths, &lock, &disagreeing()).unwrap_err();
-    assert_eq!(error.code(), "state-corrupt");
+    assert_eq!(error.reason(), "state_corrupt");
     assert_eq!(std::fs::read(&paths.state).unwrap(), before);
     assert_eq!(load(&paths).unwrap(), mixed());
 }

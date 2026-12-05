@@ -11,7 +11,7 @@ use serde_json::json;
 use super::{Cli, Command, Ui};
 use crate::mcp::config::Harness;
 use crate::mcp::definition::is_valid_name;
-use crate::mcp::error::{Error, Result};
+use crate::mcp::error::{Error, Result, TargetError};
 use crate::mcp::output::Report;
 use crate::mcp::store::{self, Environment, StoreLock, StorePaths};
 use crate::mcp::target::{self, Registry, Target, TargetState};
@@ -169,8 +169,8 @@ pub enum TargetCommand {
     },
 }
 
-fn invalid(code: &'static str) -> Error {
-    Error::TargetInvalid { code }
+fn invalid(refusal: TargetError) -> Error {
+    Error::Target(refusal)
 }
 
 fn info(
@@ -194,7 +194,7 @@ fn info(
 
 fn root(path: &std::path::Path, env: &Environment) -> Result<PathBuf> {
     if path.as_os_str().is_empty() {
-        return Err(invalid("target-path-invalid"));
+        return Err(invalid(TargetError::PathInvalid));
     }
     let absolute = env.absolute(path)?;
     if absolute.to_str().is_none()
@@ -202,12 +202,12 @@ fn root(path: &std::path::Path, env: &Environment) -> Result<PathBuf> {
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        return Err(invalid("target-path-invalid"));
+        return Err(invalid(TargetError::PathInvalid));
     }
     match fs::metadata(&absolute) {
-        Ok(metadata) if !metadata.is_dir() => return Err(invalid("target-path-invalid")),
+        Ok(metadata) if !metadata.is_dir() => return Err(invalid(TargetError::PathInvalid)),
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(invalid("target-path-unavailable"));
+            return Err(invalid(TargetError::PathUnavailable));
         }
         _ => {}
     }
@@ -253,10 +253,10 @@ fn registry_command(
             config_dir,
         } => {
             if !is_valid_name(id) {
-                return Err(invalid("target-id-invalid"));
+                return Err(invalid(TargetError::IdInvalid));
             }
             if registry.targets.contains_key(id) {
-                return Err(invalid("target-id-duplicate"));
+                return Err(invalid(TargetError::IdDuplicate));
             }
             registry.targets.insert(
                 id.clone(),
@@ -271,9 +271,9 @@ fn registry_command(
             let target = registry
                 .targets
                 .get_mut(id)
-                .ok_or_else(|| invalid("target-unknown"))?;
+                .ok_or_else(|| invalid(TargetError::Unknown))?;
             if target.config_dir.is_none() {
-                return Err(invalid("target-reserved"));
+                return Err(invalid(TargetError::Reserved));
             }
             target.config_dir = Some(root(config_dir, env)?);
         }
@@ -281,18 +281,18 @@ fn registry_command(
             let target = registry
                 .targets
                 .get(id)
-                .ok_or_else(|| invalid("target-unknown"))?;
+                .ok_or_else(|| invalid(TargetError::Unknown))?;
             if target.config_dir.is_none() {
-                return Err(invalid("target-reserved"));
+                return Err(invalid(TargetError::Reserved));
             }
             if !registry.view(Some(id))?.selections.is_empty() || !state.view(Some(id)).is_empty() {
-                return Err(invalid("target-not-empty"));
+                return Err(invalid(TargetError::NotEmpty));
             }
             registry.targets.remove(id);
         }
         TargetCommand::Show { id } => {
             if !registry.targets.contains_key(id) {
-                return Err(invalid("target-unknown"));
+                return Err(invalid(TargetError::Unknown));
             }
         }
         TargetCommand::List => {}
@@ -397,7 +397,7 @@ pub(super) fn dispatch(
     }
     if let Command::Target { command } = &cli.command {
         if !cli.targets.is_empty() || cli.all_targets {
-            return Err(invalid("target-filter-invalid"));
+            return Err(invalid(TargetError::FilterInvalid));
         }
         return registry_command(command, cli, &paths, env, ui);
     }
@@ -413,7 +413,7 @@ pub(super) fn dispatch(
                 || expect.iter().any(|e| e.target.is_some())
                 || from.as_ref().is_some_and(|origin| origin.target.is_some()))
         {
-            return Err(invalid("target-adoption-filter-required"));
+            return Err(invalid(TargetError::AdoptionFilterRequired));
         }
         // The purge guards run inside `uninstall`, under the store lock.
         return super::dispatch_one(cli, env, ui, paths);
@@ -433,10 +433,10 @@ pub(super) fn dispatch(
             | Command::Uninstall { .. }
     );
     if !supported {
-        return Err(invalid("target-filter-invalid"));
+        return Err(invalid(TargetError::FilterInvalid));
     }
     if matches!(cli.command, Command::Uninstall { purge: true, .. }) {
-        return Err(invalid("target-filtered-purge"));
+        return Err(invalid(TargetError::FilteredPurge));
     }
     let registry = Registry::load(&paths)?;
     TargetState::load(&paths, &registry)?;
@@ -451,17 +451,17 @@ pub(super) fn dispatch(
         let target = registry
             .targets
             .get(&id)
-            .ok_or_else(|| invalid("target-unknown"))?;
+            .ok_or_else(|| invalid(TargetError::Unknown))?;
         if !filter.is_empty() && !filter.contains(&target.harness) {
             if cli.all_targets {
                 continue;
             }
-            return Err(invalid("target-filter-incompatible"));
+            return Err(invalid(TargetError::FilterIncompatible));
         }
         targets.push(target.clone());
     }
     if targets.is_empty() {
-        return Err(invalid("target-filter-empty"));
+        return Err(invalid(TargetError::FilterEmpty));
     }
     if matches!(cli.command, Command::Unmanage { .. })
         && targets.iter().all(|t| t.config_dir.is_none())
@@ -499,7 +499,7 @@ pub(super) fn dispatch(
                 .collect();
             match matching.as_slice() {
                 [index] => Ok(*index),
-                _ => Err(invalid("target-adoption-ambiguous")),
+                _ => Err(invalid(TargetError::AdoptionAmbiguous)),
             }
         };
         let mut bindings: Vec<_> = targets
@@ -517,7 +517,7 @@ pub(super) fn dispatch(
         for expect in expect {
             let index = resolve(expect.target.as_deref(), expect.expect.entry.place.harness)?;
             if !bindings[index].entries.contains(&expect.expect.entry) {
-                return Err(invalid("target-adoption-origin-mismatch"));
+                return Err(invalid(TargetError::AdoptionOriginMismatch));
             }
             bindings[index].expect.push(expect.expect.clone());
         }
@@ -530,7 +530,7 @@ pub(super) fn dispatch(
                     .iter()
                     .any(|entry| entry.place == from.place)
                 {
-                    return Err(invalid("target-adoption-origin-mismatch"));
+                    return Err(invalid(TargetError::AdoptionOriginMismatch));
                 }
                 Ok(targets[index].id.as_str())
             })
@@ -572,13 +572,12 @@ pub(super) fn dispatch(
             Error::ConfigCorrupt { .. }
             | Error::StateCorrupt { .. }
             | Error::SchemaUnsupported { .. } => true,
-            Error::TargetInvalid { code } => matches!(
-                *code,
-                "target-store-corrupt"
-                    | "target-schema-unsupported"
-                    | "target-reference-unknown"
-                    | "target-harness-mismatch"
-            ),
+            Error::Target(
+                TargetError::StoreCorrupt
+                | TargetError::SchemaUnsupported
+                | TargetError::ReferenceUnknown
+                | TargetError::HarnessMismatch,
+            ) => true,
             _ => false,
         });
         let location = target.file(env).ok();
@@ -624,7 +623,7 @@ pub(super) fn dispatch(
             report.text
         ));
         if let Some(error) = &error {
-            text.push_str(&format!("{}: {}\n", target.id, error.hint()));
+            text.push_str(&format!("{}: {}\n", target.id, error.message()));
             if aggregate.as_ref().is_none_or(|old| {
                 crate::mcp::sync::rank(error.exit_code()) > crate::mcp::sync::rank(old.exit_code())
             }) {

@@ -75,6 +75,18 @@ pub fn error_label(label: &str) -> String {
     emphasize(Stream::Stderr, label)
 }
 
+/// Style a warning label for stderr.
+#[must_use]
+pub fn warning_label(label: &str) -> String {
+    emphasize(Stream::Stderr, label)
+}
+
+/// Style a fixed status label (`error`, `warning`) inside stdout text.
+#[must_use]
+pub fn stdout_label(label: &str) -> String {
+    emphasize(Stream::Stdout, label)
+}
+
 /// Style a doctor severity label for stdout.
 #[must_use]
 pub fn doctor_severity(label: &str) -> String {

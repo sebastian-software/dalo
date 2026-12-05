@@ -28,7 +28,7 @@ fn adoption_keeps_all_modes_exact_names_empty_tables_and_both_transports_local()
             fs::write(env.codex_config(), &source).unwrap();
             let claude = fs::read(env.claude_config()).unwrap();
             let preview = ok(&env, &["adopt", "codex:user:pol", "--local-policy"]);
-            let server = &preview["data"]["servers"][0];
+            let server = &preview["servers"][0];
             assert_eq!(
                 server["definition"]["policy_ownership"], "local",
                 "{preview:#}"
@@ -60,7 +60,7 @@ fn adoption_keeps_all_modes_exact_names_empty_tables_and_both_transports_local()
 
             let applied = adopt(&env, "pol", true);
             assert_eq!(
-                applied["data"]["written"]["selections"],
+                applied["written"]["selections"],
                 json!(["pol"]),
                 "{applied:#}"
             );
@@ -219,7 +219,7 @@ fn adoption_preview_binds_policy_values_absence_and_empty_tool_tables() {
         assert_eq!(snapshot(env.root()), before);
         let expected = format!(
             "--expect=codex:user:pol={}",
-            preview["data"]["servers"][0]["entries"][0]["display_hash"]
+            preview["servers"][0]["entries"][0]["display_hash"]
                 .as_str()
                 .unwrap()
         );
@@ -233,7 +233,7 @@ fn adoption_preview_binds_policy_values_absence_and_empty_tool_tables() {
             &expected,
         ]);
         assert_eq!(code, 3, "{value:#}");
-        assert_eq!(value["error"]["code"], "adopt-entry-changed");
+        assert_eq!(crate::common::error_code(&value), "adopt_entry_changed");
         assert_eq!(snapshot(env.root()), before);
     }
 }
@@ -252,9 +252,9 @@ fn adoption_dry_run_and_retry_preserve_the_local_option() {
             "--apply",
         ],
     );
-    assert_eq!(preview["data"]["apply"], false);
+    assert_eq!(preview["apply"], false);
     assert_eq!(
-        preview["data"]["servers"][0]["definition"]["policy_ownership"],
+        preview["servers"][0]["definition"]["policy_ownership"],
         "local"
     );
     assert_eq!(snapshot(env.root()), before);
@@ -272,12 +272,9 @@ fn adoption_dry_run_and_retry_preserve_the_local_option() {
         "--local-policy",
     ]);
     assert_eq!(code, 1, "{partial:#}");
-    assert_eq!(
-        partial["data"]["retry"]["entries"],
-        json!(["codex:user:pol"])
-    );
+    assert_eq!(partial["retry"]["entries"], json!(["codex:user:pol"]));
     assert!(
-        partial["data"]["retry"]["argv"]
+        partial["retry"]["argv"]
             .as_array()
             .unwrap()
             .contains(&json!("--local-policy")),
@@ -309,7 +306,7 @@ fn local_project_adoption_refuses_restrictive_and_permissive_policy_without_prom
             }
             let (code, value, _) = env.json(&args);
             assert_eq!(code, 1, "{value:#}");
-            let refusal = value["data"]["servers"][0]["refusals"]
+            let refusal = value["servers"][0]["refusals"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -388,7 +385,7 @@ fn inventory_status_and_sync_observe_user_layer_inheritance_without_global_claim
     for command in ["inventory", "status", "sync"] {
         let value = ok(&env, &[command, "--harness", "codex"]);
         let item = if command == "inventory" {
-            &value["data"]["harnesses"][0]["scopes"][0]["entries"][0]["view"]
+            &value["harnesses"][0]["scopes"][0]["entries"][0]["view"]
         } else {
             entry(&value, "pol")
         };

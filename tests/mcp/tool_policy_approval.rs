@@ -38,7 +38,7 @@ fn setup(definition: &str) -> (TestEnv, Team) {
 }
 
 fn sync_entry(value: &Value) -> &Value {
-    &value["data"]["harnesses"][0]["entries"][0]
+    &value["harnesses"][0]["entries"][0]
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
     // The first approval: no `allow`, so nothing new.
     let (code, preview, _) = env.json(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0, "{preview}");
-    assert_eq!(preview["data"]["new_allows"], json!([]));
+    assert_eq!(preview["new_allows"], json!([]));
     let first = hash_of(&env, "web");
     approve(&env, "web");
     let value = sync_codex(&env, &[]);
@@ -73,9 +73,9 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
     // earlier hash, which lacks the new `deny`.
     let (code, preview, _) = env.json(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0, "{preview}");
-    assert_eq!(preview["data"]["new_allows"], json!(["read"]));
+    assert_eq!(preview["new_allows"], json!(["read"]));
     let dropped = json!([{"definition_hash": first, "reason": "lost-deny"}]);
-    assert_eq!(preview["data"]["dropped_hashes"], dropped);
+    assert_eq!(preview["dropped_hashes"], dropped);
     let (_, text, _) = env.text(&["--dry-run", "approve", "web"]);
     assert!(text.contains(ALLOW_WARNING), "{text}");
     assert!(
@@ -85,15 +85,15 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
     // `--expect` binds the new hash.
     let (code, value, _) = env.json(&["approve", "web", "--expect", &first]);
     assert_eq!(code, 3, "{value}");
-    assert_eq!(value["error"]["code"], "approval-changed");
+    assert_eq!(common::error_code(&value), "approval_changed");
     let value = approve(&env, "web");
-    assert_eq!(value["data"]["dropped_hashes"], dropped);
-    assert_eq!(value["data"]["new_allows"], json!(["read"]));
+    assert_eq!(value["dropped_hashes"], dropped);
+    assert_eq!(value["new_allows"], json!(["read"]));
     let approvals = fs::read_to_string(store(&env).join("approvals.toml")).unwrap();
     assert!(!approvals.contains(&first) && approvals.contains(&second));
     // Approved again: nothing new to warn about.
     let (_, preview, _) = env.json(&["--dry-run", "approve", "web"]);
-    assert_eq!(preview["data"]["new_allows"], json!([]));
+    assert_eq!(preview["new_allows"], json!([]));
     let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value)["operation"], "update");
     let config = fs::read_to_string(env.codex_config()).unwrap();
@@ -125,11 +125,11 @@ fn native_denies_drop_an_earlier_policy_without_them() {
     team.commit("native");
     let value = approve(&env, "web");
     assert_eq!(
-        value["data"]["dropped_hashes"],
+        value["dropped_hashes"],
         json!([{"definition_hash": first, "reason": "lost-deny"}])
     );
     // Without `tool_policy`, no `new_allows` key.
-    assert!(value["data"].get("new_allows").is_none(), "{value}");
+    assert!(value.get("new_allows").is_none(), "{value}");
 
     // (b) A native `enabled_tools` against an earlier policy that allows
     // `b`.
@@ -142,7 +142,7 @@ fn native_denies_drop_an_earlier_policy_without_them() {
     );
     team.commit("enabled");
     let value = approve(&env, "web");
-    let dropped = value["data"]["dropped_hashes"].as_array().unwrap();
+    let dropped = value["dropped_hashes"].as_array().unwrap();
     assert_eq!(dropped.len(), 1, "{value}");
     assert_eq!(dropped[0]["definition_hash"], first.as_str());
     assert_eq!(dropped[0]["reason"], "broader-approve");
@@ -164,9 +164,9 @@ fn approving_every_codex_tool_drops_an_earlier_claude_code_allow() {
     let dropped = json!([{"definition_hash": first, "reason": "broader-approve"}]);
     let (code, preview, _) = env.json(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0, "{preview}");
-    assert_eq!(preview["data"]["dropped_hashes"], dropped);
+    assert_eq!(preview["dropped_hashes"], dropped);
     let value = approve(&env, "web");
-    assert_eq!(value["data"]["dropped_hashes"], dropped);
+    assert_eq!(value["dropped_hashes"], dropped);
     let approvals = fs::read_to_string(store(&env).join("approvals.toml")).unwrap();
     assert!(!approvals.contains(&first), "{approvals}");
 
@@ -190,7 +190,7 @@ fn approve_shows_new_allows_and_permission_rule_conflicts() {
     .unwrap();
     let (code, value, _) = env.json(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0, "{value}");
-    let item = &value["data"];
+    let item = &value;
     assert_eq!(item["new_allows"], json!(["read"]));
     let conflicts = &item["permission_rule_conflicts"];
     assert_eq!(

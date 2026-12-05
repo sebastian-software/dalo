@@ -36,7 +36,7 @@ fn inventory(env: &TestEnv, setup: &RealSetup) -> Value {
     assert!(!env.codex_home().join("fake-codex.log").exists());
     assert!(!stderr.contains(CANARY), "{stderr}");
     assert!(!value.to_string().contains(CANARY), "{value:#}");
-    value["data"].clone()
+    value
 }
 
 /// The first scope of a harness with this kind and, if given, this path
@@ -206,7 +206,7 @@ fn every_fixture_entry_is_classified() {
         .iter()
         .find(|scope| scope["file"] == setup.cwd.join(".codex/config.toml").to_str().unwrap())
         .unwrap();
-    assert_eq!(broken["error"]["code"], "harness-config-invalid");
+    assert_eq!(broken["error"]["reason"], "harness_config_invalid");
     assert!(broken["entries"].as_array().unwrap().is_empty());
 
     let claude = scope(&data, "claude", "user", None);
@@ -288,7 +288,7 @@ fn the_text_form_lists_scopes_and_redacts_content() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("  error [harness-config-invalid]:"),
+        stdout.contains("  error [harness_config_invalid]:"),
         "{stdout}"
     );
     assert!(
@@ -349,7 +349,7 @@ fn drift_vanish_and_location_changes_are_classes() {
         .unwrap();
     assert!(output.status.success());
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let user = scope(&value["data"], "codex", "user", None);
+    let user = scope(&value, "codex", "user", None);
     assert_eq!(entry(user, "fetch")["class"], "location-changed");
     assert_eq!(entry(user, "time")["class"], "location-changed");
 }
@@ -453,9 +453,9 @@ fn an_unparsable_file_does_not_abort_the_inventory() {
     .unwrap();
     let data = inventory(&env, &setup);
     let claude = scope(&data, "claude", "user", None);
-    assert_eq!(claude["error"]["code"], "harness-config-invalid");
+    assert_eq!(claude["error"]["reason"], "harness_config_invalid");
     assert!(
-        claude["error"]["hint"]
+        claude["error"]["message"]
             .as_str()
             .unwrap()
             .contains("line 1, column")
@@ -534,7 +534,7 @@ fn no_read_only_command_creates_the_key() {
     // Doctor warns and hints at `dalo mcp init`.
     let (code, value, _) = env.json_in(&setup.cwd, &["doctor"]);
     assert_eq!(code, 0, "{value:#}");
-    let checks = value["data"]["checks"].as_array().unwrap();
+    let checks = value["checks"].as_array().unwrap();
     let hash_key = checks.iter().find(|c| c["check"] == "hash-key").unwrap();
     assert_eq!(hash_key["severity"], "warn", "{value:#}");
     assert!(hash_key.to_string().contains("dalo mcp init"), "{hash_key}");

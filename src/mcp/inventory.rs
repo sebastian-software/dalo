@@ -324,7 +324,7 @@ impl StoreView {
         let key = match hashkey::load(paths) {
             Ok(key) => key,
             Err(error) => {
-                warnings.push(format!("no display hashes: {}", error.hint()));
+                warnings.push(format!("no display hashes: {}", error.message()));
                 None
             }
         };

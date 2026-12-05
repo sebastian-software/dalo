@@ -676,18 +676,22 @@ mod tests {
         );
         fs::write(&path, "{\"mcpServers\": {\"a\": CANARY}}").unwrap();
         let error = read(&path).unwrap_err();
-        assert_eq!(error.code(), "harness-config-invalid");
-        assert!(error.hint().contains("not valid JSON at line 1, column 22"));
-        assert!(!error.hint().contains("CANARY"));
+        assert_eq!(error.reason(), "harness_config_invalid");
+        assert!(
+            error
+                .message()
+                .contains("not valid JSON at line 1, column 22")
+        );
+        assert!(!error.message().contains("CANARY"));
         fs::write(&path, b"\xff").unwrap();
-        assert_eq!(read(&path).unwrap_err().code(), "harness-config-invalid");
+        assert_eq!(read(&path).unwrap_err().reason(), "harness_config_invalid");
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
-        assert_eq!(read(&path).unwrap_err().code(), "harness-config-invalid");
+        assert_eq!(read(&path).unwrap_err().reason(), "harness_config_invalid");
         {
             let link = temp.path().join("link.json");
             std::os::unix::fs::symlink(temp.path().join("missing"), &link).unwrap();
-            assert_eq!(read(&link).unwrap_err().code(), "harness-config-invalid");
+            assert_eq!(read(&link).unwrap_err().reason(), "harness_config_invalid");
         }
     }
 

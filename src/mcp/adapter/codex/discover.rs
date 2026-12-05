@@ -234,8 +234,8 @@ mod tests {
         assert!(reads[1].entries.contains_key("p"));
         assert_eq!(reads[2].file, sub.join(".codex/config.toml"));
         let error = reads[2].error.as_ref().unwrap();
-        assert_eq!(error.code(), "harness-config-invalid");
-        assert!(!error.hint().contains("CANARY"));
+        assert_eq!(error.reason(), "harness_config_invalid");
+        assert!(!error.message().contains("CANARY"));
         // An unreadable user configuration leaves the trust unknown.
         fs::write(root.join("codex/config.toml"), "x = [").unwrap();
         let reads = CodexAdapter.discover(&env, &repo);

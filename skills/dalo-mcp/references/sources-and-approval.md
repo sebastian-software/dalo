@@ -73,18 +73,18 @@ that is not approved is held (`pending-approval`): sync leaves its existing entr
 
 - `blocked` is set: the definition has findings that need `accept-risk` first, or it is invalid
   (`problem` names the file position and rule; the fix belongs in the repository).
-- `approval-changed` (exit 3): the definition changed after the preview. Stop and start again at
+- `approval_changed` (exit 3): the definition changed after the preview. Stop and start again at
   step 1.
-- `approval-not-needed`: the definition comes from a directory source, which needs no approval,
+- `approval_not_needed`: the definition comes from a directory source, which needs no approval,
   or no source offers the server.
-- `source-held` (exit 3): the selected or named source is held, or, when no source is selected
+- `source_held` (exit 3): the selected or named source is held, or, when no source is selected
   and no available source offers the server, the held source it was synced or approved from;
   see [Refresh](#refresh). `revoke` of an approval `approvals.toml` lists still works.
-- `source-selection-required`: several sources offer the server, or earlier syncs recorded
+- `source_selection_required`: several sources offer the server, or earlier syncs recorded
   different sources for it. Ask the user which source they mean, then repeat the command with
   `--source <id>`. `accept-risk` has no `--source`: (ask first) select the source with
   `dalo mcp select <server> --source <id> --json`, then run `accept-risk` again.
-- `server-not-offered`: the selected or named source does not offer the server. Check the name
+- `server_not_offered`: the selected or named source does not offer the server. Check the name
   and `available` in `dalo mcp source list --json`.
 
 ## Audit findings
@@ -113,8 +113,8 @@ nothing" and name these limits.
 
 `accept-risk` records that the user accepts the findings of one definition; it does not approve.
 
-1. `dalo mcp approve <server> --source <id> --dry-run --json` (exit 1, `approval-blocked`, with the
-   view and the findings in `data`). Explain every finding.
+1. `dalo mcp approve <server> --source <id> --dry-run --json` (exit 1, `approval_blocked`, with the
+   view and the findings in the stdout report). Explain every finding.
 2. Ask the user why the risk is acceptable, in their own words: one line, at most 500 characters,
    no secrets. Never write the reason for them. dalo mcp stores it and never shows it again.
 3. `dalo mcp accept-risk <server> --reason '<reason>' --dry-run --json`, with the user's words in
@@ -162,7 +162,7 @@ it forward, also when some definitions at that commit are invalid (a refresh lis
 pinned commit. When its HEAD no longer descends from the recorded commit (someone reset it, or
 checked out older or rewritten history), or the record itself is unreadable, the source is held:
 `source list` shows it as unavailable and names the reason, its servers are held with the reason
-`source-held`, a command that needs it fails with `source-held`, and `dalo mcp next --json`
+`source-held`, a command that needs it fails with `source_held`, and `dalo mcp next --json`
 recommends `refresh-source`. Tell the user what moved and let them check the checkout with core
 Dalo. Only after they confirm, `dalo mcp source refresh <id> --json` (ask first) accepts the
 current HEAD and rewrites the record; the preview warns about it first. For `local` and directory
@@ -183,7 +183,7 @@ managed entries, while a Codex local-policy entry is disabled with `enabled = fa
 with its approvals, and blocked from silent reactivation. No lower-priority definition takes its
 place. A later `approve` does not clear a local revocation block; release and fresh re-adoption are
 required. `revoke` needs a server the source offers, or one `approvals.toml` already lists for that
-source; any other name is `server-not-offered`, so a mistyped name never records a marker.
+source; any other name is `server_not_offered`, so a mistyped name never records a marker.
 
 ## Remove a source
 
@@ -195,7 +195,7 @@ The source id binds the approvals: it is derived from the parent store, the regi
 and the subpath, so a registration with another URL or subpath gets a new id that needs fresh
 approvals. (ask first) `dalo mcp revoke <server> --source <old-id> --json` still revokes an orphan,
 but only for an id and server that `approvals.toml` already lists; any other unknown id is
-`source-not-found`. The `url` field of `approve`, `accept-risk`, `revoke` and `source list` is
+`source_not_found`. The `url` field of `approve`, `accept-risk`, `revoke` and `source list` is
 display information from the current registration and is `null` once the source is gone.
 
 ## A second machine: `not-winning`

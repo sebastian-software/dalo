@@ -25,7 +25,7 @@ initialized store (`dalo init`). Run `dalo mcp assistant status --json` to
 inspect it. Preview with `dalo mcp assistant install --dry-run --json`, then
 install with `dalo mcp assistant install --json` after the user confirms, and
 run `dalo sync` to link it into the agent skill folders. Later Dalo commands
-keep an unmodified copy current. On `assistant-blocked`, relay the hint: a
+keep an unmodified copy current. On `assistant_blocked`, relay the message: a
 modified or foreign `local/skills/dalo-mcp` stays as it is until the user
 decides.
 

@@ -12,12 +12,14 @@ fn every_variant_matches_the_error_contract() {
     assert_eq!(exits.len(), samples.len(), "error contract size");
     for sample in samples {
         assert_eq!(
-            exits.get(sample.code()).and_then(serde_json::Value::as_u64),
+            exits
+                .get(sample.reason())
+                .and_then(serde_json::Value::as_u64),
             Some(u64::from(sample.exit_code())),
             "exit for `{}`",
-            sample.code()
+            sample.reason()
         );
-        assert!(!sample.hint().is_empty());
+        assert!(!sample.message().is_empty());
     }
 }
 
@@ -39,7 +41,7 @@ fn io_errors_keep_only_the_kind() {
         &io::Error::new(io::ErrorKind::NotFound, "ghp_secret in an OS message"),
     );
     assert!(!error.to_string().contains("ghp_secret"));
-    assert_eq!(error.code(), "io-error");
+    assert_eq!(error.reason(), "io_error");
     assert_eq!(error.exit_code(), EXIT_ENVIRONMENT);
 }
 
@@ -51,7 +53,7 @@ fn harness_hints_name_positions_only() {
         position: Some((4, 2)),
     };
     assert_eq!(
-        invalid.hint(),
+        invalid.message(),
         "/c/config.toml is not valid TOML at line 4, column 2; fix it by hand, dalo mcp will not edit it"
     );
     let regular = Error::HarnessConfigInvalid {
@@ -59,24 +61,24 @@ fn harness_hints_name_positions_only() {
         reason: "not a regular file",
         position: None,
     };
-    assert!(regular.hint().contains("not a regular file; fix"));
+    assert!(regular.message().contains("not a regular file; fix"));
     let failed = Error::HarnessVerifyFailed {
         path: PathBuf::from("/c/config.toml"),
         restored: Some(false),
     };
-    assert!(failed.hint().contains("FAILED"));
+    assert!(failed.message().contains("FAILED"));
     let cli = Error::HarnessVerifyFailed {
         path: PathBuf::from("/c/.claude.json"),
         restored: None,
     };
-    assert!(cli.hint().contains("left as the harness wrote it"));
+    assert!(cli.message().contains("left as the harness wrote it"));
     let failed = Error::HarnessCliFailed {
         program: "claude",
         subcommand: "add-json",
         status: "exit status 1".into(),
     };
     assert_eq!(
-        failed.hint(),
+        failed.message(),
         "`claude mcp add-json` failed (exit status 1); its output is not shown because it can contain secrets"
     );
     let neutral = Error::HarnessNoNeutralDir {
@@ -85,14 +87,14 @@ fn harness_hints_name_positions_only() {
         path: PathBuf::from("/tmp/dalo-mcp-x"),
     };
     assert_eq!(
-        neutral.hint(),
+        neutral.message(),
         "no neutral working directory for `claude`: /tmp/dalo-mcp-x has a `.mcp.json` at or above it or an exact working-directory `projects` entry of the claude configuration, so nothing was run for claude; remove it or set TMPDIR to another directory"
     );
-    assert_eq!(neutral.code(), "harness-no-neutral-dir");
-    assert_eq!(neutral.exit_code(), EXIT_FAILURE);
+    assert_eq!(neutral.reason(), "harness_no_neutral_dir");
+    assert_eq!(neutral.exit_code(), EXIT_ENVIRONMENT);
     assert!(
         Error::SyncBlocked { count: 1 }
-            .hint()
+            .message()
             .starts_with("1 entry is")
     );
     let state = Error::StateCorrupt {
@@ -101,7 +103,7 @@ fn harness_hints_name_positions_only() {
         column: 1,
         field: String::new(),
     };
-    assert!(state.hint().contains("line 2, column 1; fix"));
+    assert!(state.message().contains("line 2, column 1; fix"));
 }
 
 #[test]
@@ -134,18 +136,18 @@ fn suggestions_extend_the_hint_on_one_line() {
         ]
     };
     for (plain, suggested) in with(&[]).into_iter().zip(with(&["github", "gitlab"])) {
-        let hint = suggested.hint();
+        let hint = suggested.message();
         assert!(!hint.is_empty());
         assert!(!hint.contains('\n'), "{hint}");
         assert_eq!(
             hint,
-            format!("{} (did you mean `github`, `gitlab`?)", plain.hint())
+            format!("{} (did you mean `github`, `gitlab`?)", plain.message())
         );
-        assert_eq!(suggested.code(), plain.code());
+        assert_eq!(suggested.reason(), plain.reason());
         assert_eq!(suggested.exit_code(), plain.exit_code());
     }
     assert_eq!(
-        with(&[])[0].hint(),
+        with(&[])[0].message(),
         "no source with id `tem` exists",
         "unchanged without suggestions"
     );
@@ -161,7 +163,7 @@ fn corrupt_config_hint_names_position_and_rule() {
         rule: Rule::TomlSyntax,
     };
     assert_eq!(
-        error.hint(),
+        error.message(),
         "/s/config.toml is corrupt at line 3, column 7 (rule `toml-syntax`); fix it by hand, dalo mcp will not rewrite it"
     );
 }
@@ -173,7 +175,7 @@ fn inherited_source_hints_name_the_source_and_the_release_command() {
         record: None,
     };
     assert_eq!(
-        moved.hint(),
+        moved.message(),
         "the checkout of inherited Dalo source `dalo-team` no longer descends from the commit dalo mcp last saw; the source is held until you review the checkout and accept its current HEAD with `dalo mcp source refresh dalo-team`"
     );
     let corrupt = Error::SourceHeld {
@@ -182,14 +184,14 @@ fn inherited_source_hints_name_the_source_and_the_release_command() {
     };
     assert!(
         corrupt
-            .hint()
+            .message()
             .starts_with("the record /s/sources/dalo-team/inherited.json of inherited Dalo source `dalo-team` is unreadable or corrupt"),
         "{}",
-        corrupt.hint()
+        corrupt.message()
     );
     assert!(
         corrupt
-            .hint()
+            .message()
             .ends_with("`dalo mcp source refresh dalo-team`")
     );
     assert_eq!(corrupt.exit_code(), EXIT_UNSAFE);
@@ -199,7 +201,7 @@ fn inherited_source_hints_name_the_source_and_the_release_command() {
             offers: vec!["dalo-a".into(), "dalo-b".into()],
             select_first: false,
         }
-        .hint(),
+        .message(),
         "`github` is offered by several sources (`dalo-a`, `dalo-b`); select one with `--source <id>`"
     );
     assert_eq!(
@@ -208,7 +210,7 @@ fn inherited_source_hints_name_the_source_and_the_release_command() {
             offers: vec!["dalo-a".into(), "dalo-b".into()],
             select_first: true,
         }
-        .hint(),
+        .message(),
         "`github` is offered by several sources (`dalo-a`, `dalo-b`); select one with `dalo mcp select github --source <id>`, then run the command again"
     );
     let config = Error::InheritedSourceUnavailable {
@@ -217,17 +219,17 @@ fn inherited_source_hints_name_the_source_and_the_release_command() {
         path: Some(PathBuf::from("/home/me/.dalo/config.toml")),
     };
     assert_eq!(
-        config.hint(),
+        config.message(),
         "the Dalo configuration cannot be read (/home/me/.dalo/config.toml), so dalo mcp cannot read the inherited Dalo sources; `dalo doctor` shows the problem"
     );
     assert_eq!(config.exit_code(), EXIT_ENVIRONMENT);
     let locked = Error::StoreLocked {
         path: PathBuf::from("/home/me/.dalo/.lock"),
     };
-    assert!(locked.hint().contains("/home/me/.dalo/.lock"));
+    assert!(locked.message().contains("/home/me/.dalo/.lock"));
     assert!(
         locked
-            .hint()
+            .message()
             .contains("a dalo mcp run or a core Dalo command")
     );
 }
@@ -236,7 +238,7 @@ fn inherited_source_hints_name_the_source_and_the_release_command() {
 /// makes adding a variant without a sample a compile error.
 fn samples() -> Vec<Error> {
     let path = PathBuf::from("/store");
-    let samples = vec![
+    let mut samples = vec![
         Error::ReleaseIncomplete {
             phase: "initial state save failed (ownership unchanged)",
             retry: "dalo mcp unmanage x --target default-codex".into(),
@@ -252,9 +254,6 @@ fn samples() -> Vec<Error> {
         Error::ReleaseIncomplete {
             phase: "overlaps a pending release",
             retry: "dalo mcp unmanage x --target default-codex".into(),
-        },
-        Error::TargetInvalid {
-            code: "target-invalid",
         },
         Error::StoreNotInitialized { path: path.clone() },
         Error::StorePathInvalid { path: path.clone() },
@@ -411,13 +410,14 @@ fn samples() -> Vec<Error> {
             kind: io::ErrorKind::PermissionDenied,
         },
     ];
+    samples.extend(TargetError::ALL.iter().copied().map(Error::Target));
     for sample in &samples {
         // Exhaustiveness guard: a new variant must be listed here and
         // above.
         match sample {
             Error::StoreNotInitialized { .. }
             | Error::ReleaseIncomplete { .. }
-            | Error::TargetInvalid { .. }
+            | Error::Target(_)
             | Error::StorePathInvalid { .. }
             | Error::ForeignDirectory { .. }
             | Error::InvalidName { .. }
@@ -476,4 +476,156 @@ fn samples() -> Vec<Error> {
         }
     }
     samples
+}
+
+/// Whether `reason` is snake_case: `^[a-z0-9]+(_[a-z0-9]+)*$`.
+fn is_snake_case(reason: &str) -> bool {
+    !reason.is_empty()
+        && reason.split('_').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+}
+
+#[test]
+fn reasons_should_be_unique_snake_case() {
+    let mut seen = std::collections::BTreeSet::new();
+    for sample in samples() {
+        assert!(is_snake_case(sample.reason()), "`{}`", sample.reason());
+        seen.insert(sample.reason());
+    }
+    assert_eq!(
+        seen.len(),
+        samples().len(),
+        "every sample has its own reason"
+    );
+}
+
+#[test]
+fn exit_classes_should_follow_the_core_taxonomy() {
+    let exits: std::collections::BTreeMap<&str, u8> = samples()
+        .iter()
+        .map(|sample| (sample.reason(), sample.exit_code()))
+        .collect();
+    for reason in [
+        "config_corrupt",
+        "state_corrupt",
+        "approvals_corrupt",
+        "hash_key_corrupt",
+        "schema_unsupported",
+        "server_not_offered",
+        "source_selection_required",
+        "target_unknown",
+        "target_store_overlap",
+        "target_store_corrupt",
+        "target_schema_unsupported",
+    ] {
+        assert_eq!(exits[reason], EXIT_FAILURE, "`{reason}`");
+    }
+    for reason in [
+        "source_held",
+        "store_locked",
+        "harness_file_changed",
+        "harness_verify_failed",
+        "approval_changed",
+        "adopt_entry_changed",
+        "claude_settings_refused",
+        "release_state_save_failed",
+        "release_config_incomplete",
+        "release_cleanup_incomplete",
+        "release_conflict",
+        "target_context_changed",
+        "target_adoption_origin_mismatch",
+        "target_harness_mismatch",
+    ] {
+        assert_eq!(exits[reason], EXIT_UNSAFE, "`{reason}`");
+    }
+    for reason in [
+        "io_error",
+        "git_not_found",
+        "git_failed",
+        "git_timeout",
+        "harness_cli_not_found",
+        "harness_cli_failed",
+        "harness_cli_timeout",
+        "home_unset",
+        "cwd_unavailable",
+        "inherited_source_unavailable",
+    ] {
+        assert_eq!(exits[reason], EXIT_ENVIRONMENT, "`{reason}`");
+    }
+}
+
+#[test]
+fn exit_class_should_match_the_exit_code() {
+    for sample in samples() {
+        assert_eq!(
+            sample.exit_class() as u8,
+            sample.exit_code(),
+            "`{}`",
+            sample.reason()
+        );
+    }
+}
+
+#[test]
+fn target_refusals_should_name_the_problem_without_a_code() {
+    for refusal in TargetError::ALL {
+        // Exhaustiveness guard: a new refusal must be listed in `ALL`.
+        match refusal {
+            TargetError::SchemaUnsupported
+            | TargetError::StoreCorrupt
+            | TargetError::HarnessInvalid
+            | TargetError::IdInvalid
+            | TargetError::PathInvalid
+            | TargetError::PathUnavailable
+            | TargetError::PathUnresolved
+            | TargetError::SelectionSourceInvalid
+            | TargetError::SelectionInvalid
+            | TargetError::ReferenceUnknown
+            | TargetError::SelectionDuplicate
+            | TargetError::ContextChanged
+            | TargetError::DestinationCollision
+            | TargetError::StoreOverlap
+            | TargetError::StoreRedirected
+            | TargetError::IdDuplicate
+            | TargetError::Unknown
+            | TargetError::Reserved
+            | TargetError::NotEmpty
+            | TargetError::FilterInvalid
+            | TargetError::AdoptionFilterRequired
+            | TargetError::FilteredPurge
+            | TargetError::FilterIncompatible
+            | TargetError::FilterEmpty
+            | TargetError::AdoptionAmbiguous
+            | TargetError::AdoptionOriginMismatch
+            | TargetError::HarnessMismatch
+            | TargetError::PurgeBlocked
+            | TargetError::SourceHandoffRequired => {}
+        }
+        let message = Error::Target(refusal).message();
+        assert!(!message.contains("refused"), "{message}");
+        assert!(!message.contains(refusal.reason()), "{message}");
+        assert!(!message.contains('['), "{message}");
+    }
+    let unknown = Error::Target(TargetError::Unknown);
+    assert_eq!(unknown.reason(), "target_unknown");
+    assert_eq!(unknown.exit_code(), EXIT_FAILURE);
+}
+
+#[test]
+fn to_json_should_use_the_core_error_object() {
+    let error = Error::StoreLocked {
+        path: PathBuf::from("/s/mcp/.lock"),
+    };
+    assert_eq!(
+        error.to_json(),
+        serde_json::json!({
+            "code": "unsafe_state",
+            "message": error.message(),
+            "reason": "store_locked",
+        })
+    );
 }

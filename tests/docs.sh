@@ -1231,4 +1231,29 @@ git -C "$team_repo" init -q -b main
   grep -Fq "version = \"$upstream_second\"" dalo.toml
 ) > /dev/null
 
+# Every MCP error reason in the JSON contract fixture is documented in the
+# reference under its exit code, and the error table of the dalo-mcp skill does
+# not name it in its retired kebab-case spelling.
+mcp_reasons="$(awk '/^  "error_exits": \{$/{on=1;next} on && /^  \}/{exit} on{print}' "$root/tests/mcp/fixtures/json-contract.json")"
+test -n "$mcp_reasons"
+mcp_reference="$(awk '/^### MCP errors and JSON output$/{on=1;next} on && /^## /{exit} on{print}' "$root/docs/reference.md")"
+printf '%s\n' "$mcp_reasons" | while IFS= read -r line; do
+  reason="$(printf '%s\n' "$line" | sed -n 's/^ *"\([a-z0-9_]*\)": \([0-9]\),*$/\1/p')"
+  exit_code="$(printf '%s\n' "$line" | sed -n 's/^ *"\([a-z0-9_]*\)": \([0-9]\),*$/\2/p')"
+  if [ -z "$reason" ]; then
+    echo "unexpected error_exits line in the MCP contract fixture: $line" >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$mcp_reference" | grep "^| \`$exit_code\` |" | grep -Fq "\`$reason\`"; then
+    echo "docs/reference.md does not list the MCP reason $reason under exit $exit_code" >&2
+    exit 1
+  fi
+  kebab="$(printf '%s' "$reason" | tr '_' '-')"
+  if [ "$kebab" != "$reason" ] &&
+    grep -Fq "\`$kebab\`" "$root/skills/dalo-mcp/references/troubleshooting.md"; then
+    echo "skills/dalo-mcp names the MCP reason $reason as \`$kebab\`" >&2
+    exit 1
+  fi
+done
+
 echo "documentation checks passed"

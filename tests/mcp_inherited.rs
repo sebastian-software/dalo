@@ -15,9 +15,14 @@ fn ok(env: &TestEnv, args: &[&str]) -> assert_cmd::assert::Assert {
 fn fails(env: &TestEnv, args: &[&str]) -> assert_cmd::assert::Assert {
     env.dalo().args(args).assert().failure()
 }
-/// Runs a command with `--json`: exit code, document and stderr.
+/// Runs a command with `--json`: exit code, document and stderr. A
+/// `dalo mcp` command is checked against the MCP output contract and
+/// returns its error document when it prints no report.
 fn json(env: &TestEnv, args: &[&str]) -> (i32, serde_json::Value, String) {
     let output = env.dalo().args(args).arg("--json").output().unwrap();
+    if args.first() == Some(&"mcp") {
+        return common::checked_json(args, output);
+    }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let value = serde_json::from_str(&stdout).unwrap_or_else(|_| panic!("{args:?}: {stdout}"));
     (
@@ -141,10 +146,10 @@ fn discovery_selection_snapshot_and_source_loss() {
     assert!(config.contains(&format!("source = \"{id}\"")), "{config}");
     assert!(!config.contains(&format!("id = \"{id}\"")), "{config}");
     let refresh = json_ok(&env, &["mcp", "source", "refresh", &id]);
-    let refreshed = &refresh["data"]["source"];
+    let refreshed = &refresh["source"];
     assert_eq!(refreshed["available"], true);
     assert_eq!(refreshed["commit"], refreshed["provenance"]["commit"]);
-    assert_eq!(refreshed["provenance"], refresh["data"]["provenance"]);
+    assert_eq!(refreshed["provenance"], refresh["provenance"]);
     let snapshot = root
         .join(".dalo/mcp/sources")
         .join(&id)
@@ -158,7 +163,7 @@ fn discovery_selection_snapshot_and_source_loss() {
     assert_eq!(value["files"][0]["key"], "demo");
     assert!(value["files"][0]["hash"].as_str().is_some());
     let listed_source = || {
-        sources(&env)["data"]["sources"]
+        sources(&env)["sources"]
             .as_array()
             .unwrap()
             .iter()
@@ -244,8 +249,8 @@ fn explicit_collision_and_parent_lock_contention() {
     .unwrap();
     let (code, value, _) = json(&env, &["mcp", "select", "demo"]);
     assert_eq!(code, 1, "{value:#}");
-    assert_eq!(value["error"]["code"], "source-selection-required");
-    let hint = value["error"]["hint"].as_str().unwrap();
+    assert_eq!(common::error_code(&value), "source_selection_required");
+    let hint = value["error"]["message"].as_str().unwrap();
     assert!(
         hint.contains(&format!("`{id}`")) && hint.contains("`local`"),
         "{hint}"
@@ -254,16 +259,16 @@ fn explicit_collision_and_parent_lock_contention() {
     // `--source`, so its hint names `select`.
     let (code, value, _) = json(&env, &["mcp", "approve", "demo", "--dry-run"]);
     assert_eq!(code, 1, "{value:#}");
-    assert_eq!(value["error"]["code"], "source-selection-required");
-    let hint = value["error"]["hint"].as_str().unwrap();
+    assert_eq!(common::error_code(&value), "source_selection_required");
+    let hint = value["error"]["message"].as_str().unwrap();
     assert!(hint.ends_with("select one with `--source <id>`"), "{hint}");
     let (code, value, _) = json(
         &env,
         &["mcp", "accept-risk", "demo", "--reason", "r", "--dry-run"],
     );
     assert_eq!(code, 1, "{value:#}");
-    assert_eq!(value["error"]["code"], "source-selection-required");
-    let hint = value["error"]["hint"].as_str().unwrap();
+    assert_eq!(common::error_code(&value), "source_selection_required");
+    let hint = value["error"]["message"].as_str().unwrap();
     assert!(
         hint.contains("`dalo mcp select demo --source <id>`"),
         "{hint}"
@@ -292,15 +297,15 @@ fn explicit_collision_and_parent_lock_contention() {
     ] {
         let (code, value, _) = json(&env, &args);
         assert_eq!(code, 1, "{args:?}: {value:#}");
-        assert_eq!(value["error"]["code"], "server-not-offered", "{args:?}");
+        assert_eq!(common::error_code(&value), "server_not_offered", "{args:?}");
     }
     assert_eq!(fs::read(&approvals).ok(), before);
     // A mistyped source id is `source-not-found`, with a suggestion.
     let typo = format!("{id}x");
     let (code, value, _) = json(&env, &["mcp", "select", "demo", "--source", &typo]);
     assert_eq!(code, 1, "{value:#}");
-    assert_eq!(value["error"]["code"], "source-not-found");
-    let hint = value["error"]["hint"].as_str().unwrap();
+    assert_eq!(common::error_code(&value), "source_not_found");
+    let hint = value["error"]["message"].as_str().unwrap();
     assert!(hint.contains(&format!("`{id}`")), "{hint}");
     ok(&env, &["mcp", "select", "demo", "--source", &id]);
 
@@ -320,8 +325,8 @@ fn explicit_collision_and_parent_lock_contention() {
     let lock = dalo::store::StoreLock::acquire(&paths).unwrap();
     let (code, value, _) = json(&env, &["mcp", "status"]);
     assert_eq!(code, 3, "{value:#}");
-    assert_eq!(value["error"]["code"], "store-locked");
-    let hint = value["error"]["hint"].as_str().unwrap();
+    assert_eq!(common::error_code(&value), "store_locked");
+    let hint = value["error"]["message"].as_str().unwrap();
     assert!(
         hint.contains(&paths.lock_guard_file.display().to_string()),
         "{hint}"
@@ -570,13 +575,13 @@ fn lost_inherited_identity_can_only_be_revoked() {
     for (server, source) in [("demo", unknown), ("other", id.as_str())] {
         let (code, value, _) = json(&env, &["mcp", "revoke", server, "--source", source]);
         assert_ne!(code, 0, "{value:#}");
-        assert_eq!(value["error"]["code"], "source-not-found", "{value:#}");
+        assert_eq!(common::error_code(&value), "source_not_found", "{value:#}");
         assert_eq!(fs::read_to_string(&approvals_file).unwrap(), approvals);
     }
     let value = json_ok(&env, &["mcp", "revoke", "demo", "--source", &id]);
-    assert_eq!(value["data"]["source"], id);
+    assert_eq!(value["source"], id);
     // The URL is display information of the current registration only.
-    assert!(value["data"]["url"].is_null(), "{value:#}");
+    assert!(value["url"].is_null(), "{value:#}");
     let approvals = fs::read_to_string(&approvals_file).unwrap();
     assert!(approvals.contains(&id), "{approvals}");
     assert!(!approvals.contains("url"), "{approvals}");
@@ -596,7 +601,7 @@ fn approve_sync_and_revoke_at(repo: &str) {
         &env,
         &["mcp", "approve", "demo", "--source", &id, "--dry-run"],
     );
-    assert_eq!(value["data"]["url"], url.as_str(), "{value:#}");
+    assert_eq!(value["url"], url.as_str(), "{value:#}");
     let expected = hash(&value).expect("approval hash");
     ok(
         &env,
@@ -617,8 +622,8 @@ fn approve_sync_and_revoke_at(repo: &str) {
             .contains("[mcp_servers.demo]")
     );
     let value = json_ok(&env, &["mcp", "revoke", "demo", "--source", &id]);
-    assert_eq!(value["data"]["had_approval"], true, "{value:#}");
-    assert_eq!(value["data"]["url"], url.as_str(), "{value:#}");
+    assert_eq!(value["had_approval"], true, "{value:#}");
+    assert_eq!(value["url"], url.as_str(), "{value:#}");
     ok(&env, &["mcp", "sync", "--harness", "codex"]);
     assert!(!fs::read_to_string(&client).unwrap().contains("demo"));
 }
@@ -664,9 +669,9 @@ fn a_team_source_without_a_url_is_refused_as_unavailable() {
     ] {
         let (code, value, _) = json(&env, &args);
         assert_eq!(code, 4, "{value:#}");
-        assert_eq!(value["error"]["code"], "inherited-source-unavailable");
+        assert_eq!(common::error_code(&value), "inherited_source_unavailable");
         assert!(
-            value["error"]["hint"]
+            value["error"]["message"]
                 .as_str()
                 .unwrap()
                 .contains("team source has no URL"),
@@ -696,9 +701,9 @@ fn a_team_source_without_a_url_is_refused_as_unavailable() {
     ] {
         let (code, value, _) = json(&env, &args);
         assert_eq!(code, 4, "{args:?}: {value:#}");
-        assert_eq!(value["error"]["code"], "inherited-source-unavailable");
+        assert_eq!(common::error_code(&value), "inherited_source_unavailable");
         assert!(
-            value["error"]["hint"]
+            value["error"]["message"]
                 .as_str()
                 .unwrap()
                 .contains("team source has no URL"),
@@ -713,10 +718,7 @@ fn a_team_source_without_a_url_is_refused_as_unavailable() {
     ok(&env, &["mcp", "select", "native"]);
     let (code, value, _) = json(&env, &["mcp", "resolve"]);
     assert_eq!(code, 0, "{value:#}");
-    assert_eq!(
-        value["data"]["servers"][0]["status"], "resolved",
-        "{value:#}"
-    );
+    assert_eq!(value["servers"][0]["status"], "resolved", "{value:#}");
     assert!(!root.join(".dalo/mcp/approvals.toml").exists());
     assert!(!root.join(".dalo/mcp/sources").join(&id).exists());
 }
@@ -778,7 +780,7 @@ args = ["example-mcp"]
             "--dry-run",
         ],
     );
-    assert_eq!(value["data"]["source"], id);
+    assert_eq!(value["source"], id);
     let expected = hash(&value).unwrap();
     let risk = json_ok(
         &env,
@@ -792,13 +794,13 @@ args = ["example-mcp"]
             "reviewed",
         ],
     );
-    assert_eq!(risk["data"]["source"], id);
+    assert_eq!(risk["source"], id);
     ok(&env, &["mcp", "approve", "demo", "--expect", &expected]);
     let approvals = fs::read_to_string(root.join(".dalo/mcp/approvals.toml")).unwrap();
     assert!(approvals.contains(&id), "{approvals}");
     assert!(!approvals.contains("source = \"native\""), "{approvals}");
     let value = json_ok(&env, &["mcp", "revoke", "demo"]);
-    assert_eq!(value["data"]["source"], id);
+    assert_eq!(value["source"], id);
 }
 
 #[test]
@@ -831,7 +833,11 @@ fn approval_commands_and_reselection_use_the_latest_native_owner_after_a_collisi
     for operation in ["approve", "revoke"] {
         let (code, value, _) = json(&env, &["mcp", operation, "native", "--dry-run"]);
         assert_ne!(code, 0, "{value:#}");
-        assert_eq!(value["error"]["code"], "approval-not-needed", "{value:#}");
+        assert_eq!(
+            common::error_code(&value),
+            "approval_not_needed",
+            "{value:#}"
+        );
     }
     ok(&env, &["mcp", "select", "native"]);
     let config = fs::read_to_string(root.join(".dalo/mcp/config.toml")).unwrap();
@@ -839,7 +845,7 @@ fn approval_commands_and_reselection_use_the_latest_native_owner_after_a_collisi
 }
 
 fn source(env: &TestEnv, id: &str) -> serde_json::Value {
-    sources(env)["data"]["sources"]
+    sources(env)["sources"]
         .as_array()
         .unwrap()
         .iter()
@@ -909,7 +915,7 @@ fn a_held_source_names_source_held_and_its_release_command() {
 
     let (code, value, _) = json(&env, &["mcp", "resolve"]);
     assert_eq!(code, 0, "{value:#}");
-    let demo = &value["data"]["servers"][0];
+    let demo = &value["servers"][0];
     assert_eq!(demo["status"], "hold", "{value:#}");
     assert_eq!(demo["reason"], "source-held", "{value:#}");
     let held: Vec<&serde_json::Value> = value["problems"]
@@ -930,11 +936,11 @@ fn a_held_source_names_source_held_and_its_release_command() {
 
     let (code, value, _) = json(&env, &["mcp", "status", "--harness", "codex"]);
     assert_eq!(code, 0, "{value:#}");
-    let entry = &value["data"]["harnesses"][0]["entries"][0];
+    let entry = &value["harnesses"][0]["entries"][0];
     assert_eq!(entry["name"], "demo", "{value:#}");
     assert_eq!(entry["reason"], "source-held", "{value:#}");
     assert!(
-        value["data"]["notices"]
+        value["notices"]
             .as_array()
             .unwrap()
             .iter()
@@ -947,7 +953,7 @@ fn a_held_source_names_source_held_and_its_release_command() {
 
     let (code, value, _) = json(&env, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(code, 0, "{value:#}");
-    let entry = &value["data"]["harnesses"][0]["entries"][0];
+    let entry = &value["harnesses"][0]["entries"][0];
     assert_eq!(entry["operation"], "held", "{value:#}");
     assert_eq!(entry["reason"], "source-held", "{value:#}");
     let problems = value["problems"].as_array().unwrap();
@@ -965,15 +971,15 @@ fn a_held_source_names_source_held_and_its_release_command() {
 
     let (code, value, _) = json(&env, &["mcp", "next"]);
     assert_eq!(code, 0, "{value:#}");
-    assert_eq!(value["data"]["action"], "refresh-source", "{value:#}");
-    let command = value["data"]["command"].as_str().unwrap();
+    assert_eq!(value["action"], "refresh-source", "{value:#}");
+    let command = value["command"].as_str().unwrap();
     assert!(command.starts_with("dalo mcp "), "{command}");
     assert!(
         command.ends_with(&format!(" source refresh {id} --dry-run")),
         "{command}"
     );
     assert!(
-        value["data"]["reason"].as_str().unwrap().contains(&release),
+        value["reason"].as_str().unwrap().contains(&release),
         "{value:#}"
     );
     let next = text(&env, &["mcp", "next"]);
@@ -999,19 +1005,22 @@ fn a_held_source_names_source_held_and_its_release_command() {
     ] {
         let (code, value, _) = json(&env, &args);
         assert_eq!(code, 3, "{args:?}: {value:#}");
-        assert_eq!(value["error"]["code"], "source-held", "{args:?}");
+        assert_eq!(common::error_code(&value), "source_held", "{args:?}");
         assert!(
-            value["error"]["hint"].as_str().unwrap().contains(&release),
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(&release),
             "{value:#}"
         );
     }
     // `revoke` of the approved server still works: `approvals.toml` lists it.
     let value = json_ok(&env, &["mcp", "revoke", "demo", "--dry-run"]);
-    assert_eq!(value["data"]["had_approval"], true, "{value:#}");
+    assert_eq!(value["had_approval"], true, "{value:#}");
 
     ok(&env, &["mcp", "source", "refresh", &id]);
     let (_, value, _) = json(&env, &["mcp", "resolve"]);
-    assert_ne!(value["data"]["servers"][0]["reason"], "source-held");
+    assert_ne!(value["servers"][0]["reason"], "source-held");
 }
 
 #[test]
@@ -1040,23 +1049,30 @@ fn a_held_source_without_a_selection_is_named_and_its_approval_can_be_revoked() 
     ] {
         let (code, value, _) = json(&env, &args);
         assert_eq!(code, 3, "{args:?}: {value:#}");
-        assert_eq!(value["error"]["code"], "source-held", "{args:?}");
+        assert_eq!(common::error_code(&value), "source_held", "{args:?}");
         assert!(
-            value["error"]["hint"].as_str().unwrap().contains(&release),
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(&release),
             "{value:#}"
         );
     }
     // A server nothing approved or synced is still not offered.
     let (code, value, _) = json(&env, &["mcp", "approve", "other", "--dry-run"]);
     assert_ne!(code, 0, "{value:#}");
-    assert_eq!(value["error"]["code"], "approval-not-needed", "{value:#}");
+    assert_eq!(
+        common::error_code(&value),
+        "approval_not_needed",
+        "{value:#}"
+    );
 
     // Revoking the existing approval stays possible.
     let value = json_ok(&env, &["mcp", "revoke", "demo", "--dry-run"]);
-    assert_eq!(value["data"]["source"], id, "{value:#}");
-    assert_eq!(value["data"]["had_approval"], true, "{value:#}");
+    assert_eq!(value["source"], id, "{value:#}");
+    assert_eq!(value["had_approval"], true, "{value:#}");
     let value = json_ok(&env, &["mcp", "revoke", "demo"]);
-    assert_eq!(value["data"]["had_approval"], true, "{value:#}");
+    assert_eq!(value["had_approval"], true, "{value:#}");
     let approvals = fs::read_to_string(root.join(".dalo/mcp/approvals.toml")).unwrap();
     assert!(approvals.contains(&id), "{approvals}");
     assert!(!approvals.contains(&expected), "{approvals}");
@@ -1079,13 +1095,13 @@ fn a_corrupt_record_holds_the_source_until_a_refresh_rewrites_it() {
     let listed = source(&env, &id);
     assert_eq!(listed["available"], false, "{listed:#}");
     let (_, value, _) = json(&env, &["mcp", "next"]);
-    assert_eq!(value["data"]["action"], "refresh-source", "{value:#}");
+    assert_eq!(value["action"], "refresh-source", "{value:#}");
     assert!(
-        value["data"]["reason"].as_str().unwrap().contains(&shown),
+        value["reason"].as_str().unwrap().contains(&shown),
         "{value:#}"
     );
     let (_, value, _) = json(&env, &["mcp", "resolve"]);
-    assert_eq!(value["data"]["servers"][0]["reason"], "source-held");
+    assert_eq!(value["servers"][0]["reason"], "source-held");
     // `sync` keeps holding it and leaves the record alone.
     fs::create_dir_all(root.join(".codex")).unwrap();
     ok(&env, &["mcp", "sync", "--harness", "codex"]);
@@ -1097,21 +1113,28 @@ fn a_corrupt_record_holds_the_source_until_a_refresh_rewrites_it() {
     fs::write(checkout.join("team/servers/demo.toml"), "dirty").unwrap();
     let (code, value, _) = json(&env, &["mcp", "source", "refresh", &id]);
     assert_eq!(code, 4, "{value:#}");
-    assert_eq!(value["error"]["code"], "inherited-source-unavailable");
+    assert_eq!(common::error_code(&value), "inherited_source_unavailable");
     assert_eq!(fs::read(&record).unwrap(), b"not json");
     git(&env, &checkout, &["checkout", "--", "."]);
 
     let (code, value, err) = json(&env, &["mcp", "source", "refresh", &id, "--dry-run"]);
     assert_eq!(code, 0, "{value:#} {err}");
+    let warnings = value["problems"].to_string();
+    assert!(err.is_empty(), "{err}");
     assert!(
-        err.contains(&shown) && err.contains("would rewrite"),
-        "{err}"
+        warnings.contains(&shown) && warnings.contains("would rewrite"),
+        "{value:#}"
     );
     assert_eq!(fs::read(&record).unwrap(), b"not json");
 
     let (code, value, err) = json(&env, &["mcp", "source", "refresh", &id]);
     assert_eq!(code, 0, "{value:#} {err}");
-    assert!(err.contains(&shown) && err.contains("rewrites"), "{err}");
+    let warnings = value["problems"].to_string();
+    assert!(err.is_empty(), "{err}");
+    assert!(
+        warnings.contains(&shown) && warnings.contains("rewrites"),
+        "{value:#}"
+    );
     let rewritten: serde_json::Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
     assert!(rewritten["commit"].as_str().unwrap().len() >= 40);
     assert_eq!(source(&env, &id)["available"], true);

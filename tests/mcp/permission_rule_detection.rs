@@ -108,7 +108,7 @@ fn tree(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 }
 
 fn rule_checks(value: &Value) -> Vec<&Value> {
-    value["data"]["checks"]
+    value["checks"]
         .as_array()
         .unwrap()
         .iter()
@@ -322,7 +322,7 @@ fn without_owned_deny_or_ask_records_nothing_is_reported() {
         let settings = store(&env, None, records);
         fs::write(&settings, MISSING_DENY).unwrap();
         let (status, doctor, text) = observe(&env);
-        for harness in status["data"]["harnesses"].as_array().unwrap() {
+        for harness in status["harnesses"].as_array().unwrap() {
             for entry in harness["entries"].as_array().unwrap() {
                 let object = entry.as_object().unwrap();
                 assert_eq!(object["permission_rules"], json!(null), "{entry:#}");

@@ -337,7 +337,7 @@ fn a_lost_update_removes_the_allow_and_recovers_as_vanished() {
     env.write_local("gh", &definition("gh", TOOLS).replace("gh-mcp", "gh-mcp2"));
     env.claude_mode(&["fail add-json gh"]);
     let (code, value) = sync_json(&env, &[]);
-    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(code, 4, "{value:#}");
     assert_eq!(entry(&value, "gh")["outcome"], "lost");
     assert_eq!(
         rules(&value, "gh"),
@@ -528,7 +528,7 @@ fn doctor_promises_the_re_add_that_sync_delivers() {
     let checks = |env: &TestEnv| -> Vec<Value> {
         let (code, value, _) = env.json(&["doctor"]);
         assert_eq!(code, 0, "{value:#}");
-        value["data"]["checks"]
+        value["checks"]
             .as_array()
             .unwrap()
             .iter()
@@ -754,8 +754,8 @@ fn a_refused_settings_file_blocks_only_opted_in_entries() {
     let gh = entry(&value, "gh");
     assert_eq!(gh["operation"], "blocked");
     assert_eq!(gh["outcome"], "blocked");
-    assert_eq!(gh["error"]["code"], "claude-settings-refused");
-    let hint = gh["error"]["hint"].as_str().unwrap();
+    assert_eq!(gh["error"]["reason"], "claude_settings_refused");
+    let hint = gh["error"]["message"].as_str().unwrap();
     assert!(hint.contains(&*settings(&env).to_string_lossy()) && hint.contains("invalid-json"));
     assert_eq!(gh["permission_rule_changes"]["refused"], "invalid-json");
     assert!(
@@ -763,7 +763,7 @@ fn a_refused_settings_file_blocks_only_opted_in_entries() {
             .iter()
             .all(|(_, _, _, outcome)| outcome == "blocked")
     );
-    assert_eq!(claude(&value)["error"]["code"], "claude-settings-refused");
+    assert_eq!(claude(&value)["error"]["reason"], "claude_settings_refused");
     // The other entry proceeds; the blocked one is not written.
     assert_eq!(entry(&value, "plain")["outcome"], "applied");
     assert!(servers(&env).contains_key("plain") && !servers(&env).contains_key("gh"));
@@ -793,7 +793,7 @@ fn a_failed_cli_add_keeps_the_deny_and_skips_the_allow() {
     let env = opted_in();
     env.claude_mode(&["fail add-json gh"]);
     let (code, value) = sync_json(&env, &[]);
-    assert_eq!(code, 1, "{value:#}");
+    assert_eq!(code, 4, "{value:#}");
     assert_eq!(entry(&value, "gh")["outcome"], "failed");
     assert_eq!(
         rules(&value, "gh"),
@@ -815,8 +815,8 @@ fn a_failed_cli_remove_keeps_the_entry_its_deny_and_retries() {
     unselect(&env, "gh");
     env.claude_mode(&["fail remove gh"]);
     let (code, value) = sync_json(&env, &[]);
-    assert_eq!(code, 1, "{value:#}");
-    assert_eq!(entry(&value, "gh")["error"]["code"], "harness-cli-failed");
+    assert_eq!(code, 4, "{value:#}");
+    assert_eq!(entry(&value, "gh")["error"]["reason"], "harness_cli_failed");
     assert_eq!(
         rules(&value, "gh"),
         [
@@ -858,8 +858,8 @@ fn a_refused_file_keeps_the_entry_after_source_remove() {
     assert_eq!(code, 3, "{value:#}");
     assert_eq!(entry(&value, "gh")["operation"], "blocked");
     assert_eq!(
-        entry(&value, "gh")["error"]["code"],
-        "claude-settings-refused"
+        entry(&value, "gh")["error"]["reason"],
+        "claude_settings_refused"
     );
     assert_eq!(
         entry(&value, "gh")["permission_rule_changes"]["refused"],
@@ -873,7 +873,7 @@ fn a_refused_file_keeps_the_entry_after_source_remove() {
 fn definition_hash(env: &TestEnv, name: &str) -> String {
     let (code, value, _) = env.json(&["resolve"]);
     assert_eq!(code, 0, "{value}");
-    value["data"]["servers"]
+    value["servers"]
         .as_array()
         .unwrap()
         .iter()

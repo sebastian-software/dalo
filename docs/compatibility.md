@@ -50,6 +50,14 @@ documented field names, their types, and the `snake_case` enum spellings in the
 "Common status values" table. Errors keep the documented
 `{"error":{"code":"...","message":"..."}}` envelope on stderr.
 
+The error object may carry an optional `reason` field. Today only
+`dalo mcp` errors set it, with a snake_case reason listed under
+[MCP errors and JSON output](reference.md#mcp-errors-and-json-output). The
+presence of `reason` and its values are
+[Tier 2](#tier-2-experimental), like the rest of the MCP interface: script
+against `code` and the exit code, and treat `reason` as a refinement that may
+be missing or new.
+
 Within 1.x, fields are added but never removed or retyped, and no existing enum
 value is renamed. **Consumers must ignore unknown fields and tolerate unknown
 enum values**; that is the price of additive evolution. New enum values may be

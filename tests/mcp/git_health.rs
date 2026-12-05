@@ -41,7 +41,7 @@ fn accept_and_approve_fetch(env: &TestEnv) {
 
 /// The doctor checks of one kind.
 fn checks<'v>(value: &'v Value, id: &str) -> Vec<&'v Value> {
-    value["data"]["checks"]
+    value["checks"]
         .as_array()
         .unwrap()
         .iter()
@@ -172,7 +172,7 @@ fn doctor_warns_when_git_is_missing_and_never_runs_it() {
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     let git = check(&value, "git");
     assert_eq!(git["severity"], "warn");
-    assert_eq!(git["code"], "git-not-found");
+    assert_eq!(git["code"], "git_not_found");
     assert!(git["hint"].as_str().unwrap().contains("inherited"));
     // Read-only work goes on without git.
     let output = env
@@ -206,7 +206,7 @@ fn doctor_reports_corrupt_approvals_as_errors() {
     assert_eq!(code, 1, "{value:#}");
     let check_approvals = check(&value, "approvals");
     assert_eq!(check_approvals["severity"], "error");
-    assert_eq!(check_approvals["code"], "approvals-corrupt");
+    assert_eq!(check_approvals["code"], "approvals_corrupt");
     assert!(checks(&value, "drift").is_empty());
     assert_eq!(
         fs::read_to_string(&approvals).unwrap(),
@@ -231,16 +231,16 @@ fn approvals_of_schema_1_are_unsupported_and_a_url_key_is_corrupt() {
     for (text, code) in [
         (
             with_url.replacen("schema_version = 2", "schema_version = 1", 1),
-            "schema-unsupported",
+            "schema_unsupported",
         ),
-        (with_url.clone(), "approvals-corrupt"),
+        (with_url.clone(), "approvals_corrupt"),
     ] {
         fs::write(&approvals, &text).unwrap();
         let (_, value) = doctor(&env);
         assert_eq!(check(&value, "approvals")["code"], code, "{value:#}");
         let (exit, value, _) = env.json(&["approve", "github", "--source", &team.id, "--dry-run"]);
-        assert_eq!(exit, 3, "{value:#}");
-        assert_eq!(value["error"]["code"], code, "{value:#}");
+        assert_eq!(exit, 1, "{value:#}");
+        assert_eq!(value["error"]["reason"], code, "{value:#}");
         assert_eq!(fs::read_to_string(&approvals).unwrap(), text);
     }
 }

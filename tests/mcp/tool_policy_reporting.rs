@@ -390,7 +390,7 @@ fn a_new_claude_target_is_widening() {
     ok(&env, &["select", "gh", "--target", "work"]);
     let (code, value, err) = env.json(&["sync", "--target", "work"]);
     assert_eq!(code, 0, "{value:#}\n{err}");
-    let data = &value["data"]["targets"][0]["data"];
+    let data = &value["targets"][0]["data"];
     let gh = data["harnesses"][0]["entries"]
         .as_array()
         .unwrap()
@@ -427,13 +427,13 @@ fn a_settings_file_shared_by_two_claude_targets_is_refused() {
     ok(&env, &["select", "gh", "--target", "work"]);
     let before = snapshot(env.root());
     let (code, value, err) = env.json(&["sync", "--target", "work"]);
-    assert_eq!(code, 3, "{value:#}\n{err}");
+    assert_eq!(code, 1, "{value:#}\n{err}");
     assert_eq!(
-        value["data"]["targets"][0]["error"]["code"], "target-invalid",
+        value["targets"][0]["error"]["reason"], "target_destination_collision",
         "{value:#}"
     );
     assert!(
-        value.to_string().contains("target-destination-collision"),
+        value.to_string().contains("target_destination_collision"),
         "{value:#}"
     );
     assert!(!value.to_string().contains("CANARY"));
@@ -465,15 +465,12 @@ fn a_dry_run_previews_both_harnesses_without_writing() {
     ok(&env, &["select", "github"]);
     // The example validates.
     let resolved = ok(&env, &["resolve"]);
-    assert_eq!(
-        resolved["data"]["servers"][0]["status"], "resolved",
-        "{resolved:#}"
-    );
+    assert_eq!(resolved["servers"][0]["status"], "resolved", "{resolved:#}");
     let before = snapshot(env.root());
     let (code, value) = sync_json(&env, &["--dry-run"]);
     assert_eq!(code, 0, "{value:#}");
     assert_eq!(before, snapshot(env.root()), "the dry run wrote something");
-    assert_eq!(value["data"]["dry_run"], true);
+    assert_eq!(value["dry_run"], true);
 
     let codex = entry(&value, "codex", "github");
     assert_eq!(
@@ -573,7 +570,7 @@ fn adopt_never_imports_native_rules_or_a_codex_policy_into_tool_policy() {
         !preview.to_string().contains("\"tool_policy\""),
         "{preview:#}"
     );
-    let expects: Vec<String> = preview["data"]["servers"]
+    let expects: Vec<String> = preview["servers"]
         .as_array()
         .unwrap()
         .iter()
@@ -626,7 +623,7 @@ fn the_approval_preview_shows_the_policy_its_notes_and_conflicts() {
     let (code, value, err) = env.json(&["approve", "gh", "--dry-run"]);
     assert_eq!(code, 0, "{value:#}\n{err}");
     assert!(!value.to_string().contains("CANARY"), "{value:#}");
-    let view = &value["data"]["view"]["tool_policy"];
+    let view = &value["view"]["tool_policy"];
     assert_eq!(
         view["claude"],
         json!({ "allow": ["mcp__gh__read"], "ask": [], "deny": ["mcp__gh__get_user"] }),
@@ -639,7 +636,7 @@ fn the_approval_preview_shows_the_policy_its_notes_and_conflicts() {
     assert_eq!(view["notes"][0]["harness"], "claude");
     assert_eq!(view["notes"][0]["field"], "tool_policy.tools.\"get.user\"");
     assert_eq!(
-        value["data"]["permission_rule_conflicts"],
+        value["permission_rule_conflicts"],
         json!({
             "settings": settings(&env).to_string_lossy(),
             "conflicts": [
@@ -665,9 +662,6 @@ fn the_approval_preview_shows_the_policy_its_notes_and_conflicts() {
 
     let (code, value, err) = env.json(&["approve", "plain", "--dry-run"]);
     assert_eq!(code, 0, "{value:#}\n{err}");
-    assert!(
-        value["data"]["view"].get("tool_policy").is_none(),
-        "{value:#}"
-    );
-    assert!(value["data"].get("permission_rule_conflicts").is_none());
+    assert!(value["view"].get("tool_policy").is_none(), "{value:#}");
+    assert!(value.get("permission_rule_conflicts").is_none());
 }

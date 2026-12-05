@@ -187,7 +187,7 @@ fn revoke_removes_the_entry_and_only_its_owned_rules() {
     select(&env, "gh");
     let (code, value, _) = env.json(&["resolve"]);
     assert_eq!(code, 0, "{value}");
-    let hash = value["data"]["servers"][0]["definition_hash"]
+    let hash = value["servers"][0]["definition_hash"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -206,7 +206,7 @@ fn revoke_removes_the_entry_and_only_its_owned_rules() {
 
 /// The uninstall entry of `name` in the Claude Code harness.
 fn uninstall_entry<'a>(value: &'a Value, name: &str) -> &'a Value {
-    value["data"]["harnesses"]
+    value["harnesses"]
         .as_array()
         .unwrap()
         .iter()
@@ -217,7 +217,7 @@ fn uninstall_entry<'a>(value: &'a Value, name: &str) -> &'a Value {
 }
 
 fn uninstall_notices(value: &Value) -> Vec<String> {
-    value["data"]["harnesses"]
+    value["harnesses"]
         .as_array()
         .unwrap()
         .iter()
@@ -251,7 +251,7 @@ fn uninstall_removes_only_owned_rules_and_then_the_purge_runs() {
     assert_eq!(uninstall_entry(&value, "gh")["outcome"], "applied");
     // The scoped sync removed the entry and its owned rules in the write
     // order, and reports each rule.
-    let sync = &value["data"]["sync"];
+    let sync = &value["sync"];
     assert_eq!(entry(sync, "gh")["operation"], "remove");
     assert_removed_report(sync);
     assert_only_owned_removed(&env);
@@ -315,9 +315,9 @@ fn rules_recorded_at_another_settings_path_are_kept_and_said_so() {
         "{value:#}"
     );
     let (code, value) = run(&env, &["uninstall", "--purge"]);
-    assert_eq!(code, 3, "{value:#}");
+    assert_eq!(code, 1, "{value:#}");
     assert!(
-        value.to_string().contains("target-purge-blocked"),
+        value.to_string().contains("target_purge_blocked"),
         "{value:#}"
     );
 }
@@ -330,11 +330,11 @@ fn a_refused_settings_file_keeps_the_entry_and_its_records_and_blocks_the_purge(
     let (code, value) = run(&env, &["uninstall", "--apply"]);
     assert_eq!(code, 3, "{value:#}");
     assert_eq!(uninstall_entry(&value, "gh")["outcome"], "failed");
-    let sync = &value["data"]["sync"];
+    let sync = &value["sync"];
     assert_eq!(entry(sync, "gh")["operation"], "blocked");
     assert_eq!(
-        entry(sync, "gh")["error"]["code"],
-        "claude-settings-refused"
+        entry(sync, "gh")["error"]["reason"],
+        "claude_settings_refused"
     );
     assert!(servers(&env).contains_key("gh"));
     assert_eq!(rule_records(&env), 2);
@@ -348,10 +348,10 @@ fn a_refused_settings_file_keeps_the_entry_and_its_records_and_blocks_the_purge(
         &["uninstall", "--purge", "--apply"][..],
     ] {
         let (code, value) = run(&env, args);
-        assert_eq!(code, 3, "{value:#}");
-        assert_eq!(value["error"]["code"], "target-invalid", "{value:#}");
-        assert!(
-            value.to_string().contains("target-purge-blocked"),
+        assert_eq!(code, 1, "{value:#}");
+        assert_eq!(
+            common::error_code(&value),
+            "target_purge_blocked",
             "{value:#}"
         );
         assert_eq!(store, common::snapshot(env.root()));
@@ -372,7 +372,7 @@ fn uninstall_removes_the_rules_of_a_released_entry_and_unmanage_names_them_first
     assert_eq!(code, 0, "{value:#}");
     let file = settings(&env).to_string_lossy().into_owned();
     assert_eq!(
-        value["data"]["rules_left_behind"],
+        value["rules_left_behind"],
         json!([
             { "settings": file, "array": "allow", "rule": READ },
             { "settings": file, "array": "ask", "rule": WRITE },
@@ -412,7 +412,7 @@ fn uninstall_removes_the_rules_of_a_released_entry_and_unmanage_names_them_first
             .contains("; its owned permission rules are removed"),
         "{value:#}"
     );
-    let sync = &value["data"]["sync"];
+    let sync = &value["sync"];
     assert_eq!(entry(sync, "gh")["operation"], "orphaned");
     assert_eq!(
         rules(sync, "gh"),
@@ -455,8 +455,8 @@ fn unmanage_for_codex_leaves_the_claude_rules_alone() {
     let written = settings_text(&env);
     let (code, value) = run(&env, &["unmanage", "gh", "--harness", "codex"]);
     assert_eq!(code, 0, "{value:#}");
-    assert_eq!(value["data"]["harnesses"], json!(["codex"]));
-    assert_eq!(value["data"]["rules_left_behind"], Value::Null);
+    assert_eq!(value["harnesses"], json!(["codex"]));
+    assert_eq!(value["rules_left_behind"], Value::Null);
     assert_eq!(rule_records(&env), 3);
     assert_eq!(settings_text(&env), written);
     // The Claude Code rules still follow their entry.
@@ -527,15 +527,12 @@ fn unmanage_releases_rule_records_without_an_entry_record() {
     assert!(!state(&env).contains("name = \"gh\""));
     let (code, value) = run(&env, &["unmanage", "gh"]);
     assert_eq!(code, 0, "{value:#}");
-    assert_eq!(value["data"]["harnesses"], json!(["claude"]));
-    assert_eq!(
-        value["data"]["rules_left_behind"].as_array().unwrap().len(),
-        3
-    );
+    assert_eq!(value["harnesses"], json!(["claude"]));
+    assert_eq!(value["rules_left_behind"].as_array().unwrap().len(), 3);
     assert_eq!(rule_records(&env), 0);
     assert_eq!(settings_text(&env), written);
     // Nothing is managed any more.
     let (code, value) = run(&env, &["unmanage", "gh"]);
     assert_eq!(code, 1, "{value:#}");
-    assert_eq!(value["error"]["code"], "not-managed");
+    assert_eq!(common::error_code(&value), "not_managed");
 }

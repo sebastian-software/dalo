@@ -561,6 +561,7 @@ pub fn contextualize_dalo_commands(store_root: &Path, text: &str) -> String {
                     | "doctor"
                     | "agent"
                     | "team"
+                    | "mcp"
                     | "--dry-run"
                     | "--json"
             )
@@ -2033,6 +2034,17 @@ mod tests {
         assert_eq!(
             contextualize_dalo_commands(custom_store, message),
             "dalo store is unavailable at `/tmp/dalo sync`; run `dalo --store '/tmp/custom store' sync` or `dalo --store '/tmp/old' init`"
+        );
+    }
+
+    #[test]
+    fn contextualize_dalo_commands_should_add_the_store_to_mcp_commands() {
+        let custom_store = Path::new("/tmp/custom store");
+        let message = "the store at /tmp/custom store/mcp is not initialized; run `dalo mcp init`";
+
+        assert_eq!(
+            contextualize_dalo_commands(custom_store, message),
+            "the store at /tmp/custom store/mcp is not initialized; run `dalo --store '/tmp/custom store' mcp init`"
         );
     }
 }

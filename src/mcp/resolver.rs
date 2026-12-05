@@ -104,7 +104,7 @@ impl SourceSnapshot {
                 id: self.id.clone(),
                 record: record.map(std::path::Path::to_path_buf),
             }
-            .hint()
+            .message()
         })
     }
 }
@@ -302,6 +302,12 @@ pub enum ProblemCode {
     /// source (the id binds the URL, see `stable_id` in
     /// `crate::mcp::source::inherited`).
     OrphanedApproval,
+    /// A warning of the command, reported in the JSON report instead of on
+    /// stderr.
+    Warning,
+    /// The command failed after it produced a partial result; the report
+    /// marks the failed entries, and `reason` names the error.
+    Error,
 }
 
 /// The message of an orphaned entry of `approvals.toml`, built from names
@@ -348,9 +354,26 @@ pub struct Problem {
     pub column: Option<usize>,
     /// A human-readable summary built from codes and names only.
     pub message: String,
+    /// The snake_case reason of the error, for an `error` problem.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
 }
 
 impl Problem {
+    /// A `warning` problem: a command warning under `--json`.
+    pub fn warning(message: String) -> Self {
+        Self::new(ProblemCode::Warning, message)
+    }
+
+    /// An `error` problem: the error of a partial result, by its reason and
+    /// message.
+    pub fn error(reason: &'static str, message: String) -> Self {
+        Self {
+            reason: Some(reason),
+            ..Self::new(ProblemCode::Error, message)
+        }
+    }
+
     fn new(code: ProblemCode, message: String) -> Self {
         Self {
             target: None,
@@ -365,6 +388,7 @@ impl Problem {
             line: None,
             column: None,
             message,
+            reason: None,
         }
     }
 

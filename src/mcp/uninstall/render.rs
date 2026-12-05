@@ -77,7 +77,7 @@ pub fn text(uninstall: &Uninstall) -> String {
             harness.state.as_str()
         ));
         if let Some(error) = &harness.error {
-            lines.push(format!("  error: {} [{}]", error.hint(), error.code()));
+            lines.push(format!("  error: {} [{}]", error.message(), error.reason()));
         }
         lines.extend(
             harness

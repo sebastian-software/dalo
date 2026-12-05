@@ -849,7 +849,7 @@ fn a_concurrent_change_is_refused_as_stale() {
 /// The error code of a failed (not refused) operation.
 fn failure(result: std::result::Result<impl Sized, PermissionsError>) -> &'static str {
     match result {
-        Err(PermissionsError::Failed(error)) => error.code(),
+        Err(PermissionsError::Failed(error)) => error.reason(),
         Err(other) => panic!("not an I/O failure: {other:?}"),
         Ok(_) => panic!("not failed"),
     }
@@ -880,9 +880,9 @@ fn a_config_root_that_is_a_file_fails_and_stays_untouched() {
     let location = SettingsLocation::resolve(&env).unwrap();
     assert_eq!(
         failure(apply(&location, &add(A, "a"), &Hooks::default())),
-        "io-error"
+        "io_error"
     );
-    assert_eq!(failure(read_presence(&location)), "io-error");
+    assert_eq!(failure(read_presence(&location)), "io_error");
     assert_eq!(fs::read_to_string(&root).unwrap(), "CANARY");
 }
 
@@ -892,8 +892,8 @@ fn a_symlink_below_a_regular_file_fails_without_a_write() {
     let plain = fixture.root().join("plain");
     fs::write(&plain, "CANARY").unwrap();
     std::os::unix::fs::symlink(plain.join("settings.json"), fixture.settings()).unwrap();
-    assert_eq!(failure(fixture.apply(&add(A, "a"))), "io-error");
-    assert_eq!(failure(read_presence(&fixture.location())), "io-error");
+    assert_eq!(failure(fixture.apply(&add(A, "a"))), "io_error");
+    assert_eq!(failure(read_presence(&fixture.location())), "io_error");
     assert_eq!(fs::read_to_string(&plain).unwrap(), "CANARY");
 }
 
@@ -929,8 +929,8 @@ fn an_unreadable_settings_file_cannot_be_read_or_verified() {
         set_mode(&fixture.settings(), 0o600);
         return;
     }
-    assert_eq!(failure(fixture.apply(&add(D, "e"))), "io-error");
-    assert_eq!(failure(read_presence(&fixture.location())), "io-error");
+    assert_eq!(failure(fixture.apply(&add(D, "e"))), "io_error");
+    assert_eq!(failure(read_presence(&fixture.location())), "io_error");
     set_mode(&fixture.settings(), 0o600);
     assert_eq!(fixture.text(), original);
 }

@@ -215,8 +215,11 @@ fn locate_follows_the_environment() {
             ..Environment::default()
         };
         assert_eq!(
-            ClaudeAdapter.locate(&env, Scope::User).unwrap_err().code(),
-            "harness-path-not-utf8"
+            ClaudeAdapter
+                .locate(&env, Scope::User)
+                .unwrap_err()
+                .reason(),
+            "harness_path_not_utf8"
         );
     }
 }

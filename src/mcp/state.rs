@@ -26,7 +26,7 @@ use crate::mcp::adapter::codex::ownership::{CONNECTION_DOMAIN, PolicyOwnership};
 use crate::mcp::adapter::{Scope, WriteKind};
 use crate::mcp::canonical::is_digest;
 use crate::mcp::config::Harness;
-use crate::mcp::error::{Error, Result};
+use crate::mcp::error::{Error, Result, TargetError};
 use crate::mcp::spanned::{self, Corrupt, Entry, Node, NodeKind, Parse, corrupt, find};
 use crate::mcp::store::{self, StoreLock, StorePaths, StoreWarning};
 
@@ -824,9 +824,7 @@ pub fn save(paths: &StorePaths, _lock: &StoreLock, state: &State) -> Result<Opti
             .any(|key| key.harness != target.harness)
             || (!state.rules.is_empty() && target.harness != Harness::Claude)
     }) {
-        return Err(Error::TargetInvalid {
-            code: "target-harness-mismatch",
-        });
+        return Err(Error::Target(TargetError::HarnessMismatch));
     }
     let mut full = crate::mcp::target::TargetState::load(paths, &registry)?;
     full.update(paths.target.as_ref().map(|t| t.id.as_str()), state);
@@ -1004,7 +1002,7 @@ mod tests {
                 matches!(error, Error::StateCorrupt { .. }),
                 "{text}: {error:?}"
             );
-            assert_eq!(error.exit_code(), 3);
+            assert_eq!(error.exit_code(), 1);
         }
         let mut missing_time = good.clone();
         missing_time = missing_time.replacen("time = ", "times = ", 1);
@@ -1181,7 +1179,7 @@ mod tests {
                 ),
             );
             let error = save(&paths, &lock, &lossy).unwrap_err();
-            assert_eq!(error.code(), "harness-path-not-utf8");
+            assert_eq!(error.reason(), "harness_path_not_utf8");
             assert_eq!(error.exit_code(), 4);
             assert_eq!(load(&paths).unwrap(), sample());
             let mut lossy_root = sample();
@@ -1197,8 +1195,8 @@ mod tests {
                 Record::owned_with(PathBuf::from("/c"), hashes('a'), meta),
             );
             assert_eq!(
-                save(&paths, &lock, &lossy_root).unwrap_err().code(),
-                "harness-path-not-utf8"
+                save(&paths, &lock, &lossy_root).unwrap_err().reason(),
+                "harness_path_not_utf8"
             );
         }
         std::fs::write(&paths.state, b"\xff").unwrap();

@@ -100,7 +100,7 @@ fn adopt(env: &TestEnv, args: &[&str]) -> (i32, Value) {
 fn adopt_apply(env: &TestEnv, args: &[&str]) -> Value {
     let (code, preview) = adopt(env, args);
     assert_eq!(code, 0, "{preview:#}");
-    let expects: Vec<String> = preview["data"]["servers"]
+    let expects: Vec<String> = preview["servers"]
         .as_array()
         .unwrap()
         .iter()
@@ -124,7 +124,7 @@ fn adopt_apply(env: &TestEnv, args: &[&str]) -> Value {
 fn sync_operations(env: &TestEnv) -> Vec<(String, String, String)> {
     let (code, value, _) = env.json(&["sync"]);
     assert_eq!(code, 0, "{value:#}");
-    value["data"]["harnesses"]
+    value["harnesses"]
         .as_array()
         .unwrap()
         .iter()
@@ -153,7 +153,7 @@ fn inventory_accepts_valid_policies_and_refuses_the_rest_without_echo() {
     assert_eq!(code, 0, "{value:#}");
     assert!(!stderr.contains("CANARY"), "{stderr}");
     assert!(!value.to_string().contains("CANARY"), "{value:#}");
-    let codex = codex_scope(&value["data"]);
+    let codex = codex_scope(&value);
     for name in ["pol", "remote", "dup"] {
         assert_eq!(entry(codex, name)["import"]["ok"], true, "{name}");
     }
@@ -307,7 +307,7 @@ fn a_same_name_claude_entry_keeps_the_codex_policy_and_gets_a_note_gap() {
     let claude_before = fs::read_to_string(env.claude_config()).unwrap();
     let (code, preview) = adopt(&env, &["claude:user:dup", "codex:user:dup"]);
     assert_eq!(code, 0, "{preview:#}");
-    let server = &preview["data"]["servers"][0];
+    let server = &preview["servers"][0];
     assert_eq!(server["verdict"], "duplicate", "{preview:#}");
     let value = adopt_apply(&env, &["claude:user:dup", "codex:user:dup"]);
     let dup = definition(&env, "dup");
@@ -329,7 +329,7 @@ fn a_same_name_claude_entry_keeps_the_codex_policy_and_gets_a_note_gap() {
         !text.contains("approval") && !text.contains("deploy"),
         "{text}"
     );
-    let claude_entry = value["data"]["sync"]["harnesses"]
+    let claude_entry = value["sync"]["harnesses"]
         .as_array()
         .unwrap()
         .iter()
@@ -372,7 +372,7 @@ fn view<'a>(scope: &'a Value, name: &str) -> &'a Value {
 }
 
 fn refusals(value: &Value) -> Vec<String> {
-    value["data"]["servers"]
+    value["servers"]
         .as_array()
         .unwrap()
         .iter()
@@ -396,7 +396,7 @@ fn previews_show_the_complete_policy_and_never_echo_invalid_parts() {
     let (code, value, stderr) = env.json(&["inventory"]);
     assert_eq!(code, 0, "{value:#}");
     assert!(!format!("{value}{stderr}").contains("CANARY"));
-    let codex = codex_scope(&value["data"]);
+    let codex = codex_scope(&value);
     let pol = view(codex, "pol");
     assert_eq!(
         pol["approval_policy"],
@@ -453,7 +453,7 @@ fn previews_show_the_complete_policy_and_never_echo_invalid_parts() {
         );
     }
     // Claude Code entries carry no policy.
-    let claude = value["data"]["harnesses"]
+    let claude = value["harnesses"]
         .as_array()
         .unwrap()
         .iter()
@@ -510,7 +510,7 @@ fn the_adopt_preview_shows_the_policy_and_is_bound_to_it() {
         before,
         "the preview is read-only"
     );
-    let server = &preview["data"]["servers"][0];
+    let server = &preview["servers"][0];
     let policy = json!({"default_mode": "prompt", "tools": [
         {"tool": "a.b", "mode": "approve"}, {"tool": "web", "mode": "auto"}
     ], "hidden": []});
@@ -550,8 +550,8 @@ fn the_adopt_preview_shows_the_policy_and_is_bound_to_it() {
     fs::write(env.codex_config(), &changed).unwrap();
     let (code, value) = adopt(&env, &["codex:user:pol", "--apply", &expect]);
     assert_eq!(code, 3, "{value:#}");
-    assert_eq!(value["error"]["code"], "adopt-entry-changed");
-    assert_eq!(value["data"]["written"], Value::Null);
+    assert_eq!(common::error_code(&value), "adopt_entry_changed");
+    assert_eq!(value["written"], Value::Null);
     assert!(!env.default_store().join("local/servers/pol.toml").exists());
     assert_eq!(fs::read_to_string(env.codex_config()).unwrap(), changed);
 }
@@ -597,7 +597,7 @@ fn a_conflict_carries_the_policy_only_from_the_codex_origin() {
     let mut args = origins.to_vec();
     args.extend(["--from", "codex:user"]);
     let value = adopt_apply(&env, &args);
-    assert_eq!(value["data"]["servers"][0]["verdict"], "conflict");
+    assert_eq!(value["servers"][0]["verdict"], "conflict");
     let conf = definition(&env, "conf");
     assert!(
         conf.contains("command = \"codex-conf\"")
@@ -695,7 +695,7 @@ fn adopting_a_policy_entry_keeps_unmanaged_entries_and_the_selection() {
     let claude_before = fs::read_to_string(env.claude_config()).unwrap();
     let value = adopt_apply(&env, &["codex:user:dup"]);
     assert_eq!(
-        value["data"]["servers"][0]["harnesses"],
+        value["servers"][0]["harnesses"],
         json!(["codex"]),
         "{value:#}"
     );
@@ -711,7 +711,7 @@ fn adopting_a_policy_entry_keeps_unmanaged_entries_and_the_selection() {
     assert!(!config.contains("\"default-claude\""), "{config}");
     // A plain sync leaves the Claude Code entry unmanaged and unchanged.
     let (_, value, _) = env.json(&["sync"]);
-    let claude = value["data"]["harnesses"]
+    let claude = value["harnesses"]
         .as_array()
         .unwrap()
         .iter()

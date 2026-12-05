@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 fn adopt_apply(env: &TestEnv, origin: &str) -> Value {
     let (code, preview, _) = env.json(&["adopt", origin]);
     assert_eq!(code, 0, "{preview:#}");
-    let hash = preview["data"]["servers"][0]["entries"][0]["display_hash"]
+    let hash = preview["servers"][0]["entries"][0]["display_hash"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -36,7 +36,7 @@ fn adopt_apply(env: &TestEnv, origin: &str) -> Value {
 fn operations(env: &TestEnv) -> Vec<(String, String)> {
     let (code, value, _) = env.json(&["sync"]);
     assert_eq!(code, 0, "{value:#}");
-    value["data"]["harnesses"]
+    value["harnesses"]
         .as_array()
         .unwrap()
         .iter()
@@ -67,7 +67,7 @@ fn a_policy_for_a_disabled_tool_is_kept_independently_of_the_tool_filters() {
     .unwrap();
     let (code, inventory, _) = env.json(&["inventory"]);
     assert_eq!(code, 0, "{inventory:#}");
-    let codex = inventory["data"]["harnesses"]
+    let codex = inventory["harnesses"]
         .as_array()
         .unwrap()
         .iter()
@@ -146,12 +146,12 @@ fn explicit_auto_differs_from_an_absent_default_through_a_full_round_trip() {
     .unwrap();
     let (_, preview, _) = env.json(&["adopt", "codex:user:explicit"]);
     assert_eq!(
-        preview["data"]["servers"][0]["definition"]["approval_policy"],
+        preview["servers"][0]["definition"]["approval_policy"],
         json!({"default_mode": "auto", "tools": [], "hidden": []})
     );
     let (_, preview, _) = env.json(&["adopt", "codex:user:absent"]);
     assert_eq!(
-        preview["data"]["servers"][0]["definition"]["approval_policy"],
+        preview["servers"][0]["definition"]["approval_policy"],
         json!({"default_mode": null, "tools": [{"tool": "web", "mode": "auto"}], "hidden": []})
     );
     let (_, text, _) = env.text(&["adopt", "codex:user:explicit"]);

@@ -107,7 +107,7 @@ pub(super) fn git_check(config: &Config, env: &Environment) -> Check {
                 format!("`git` is not on PATH, but the store has the inherited Dalo sources {ids}"),
             )
             .hint("inherited Dalo sources are read from their checkouts with `git` and stay unavailable without it, so install git or put it on PATH");
-            check.code = Some(error.code());
+            check.code = Some(error.reason());
             check
         }
     }

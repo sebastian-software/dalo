@@ -14,14 +14,11 @@ fn rule_state(settings: &Path) -> String {
     )
 }
 
+/// Runs a refused command: an expected failure with the reason `expected`.
 fn refused(env: &TestEnv, args: &[&str], expected: &str) {
     let (code, value, err) = env.json(args);
-    assert_eq!(code, 3, "{value:#}\n{err}");
-    assert_eq!(value["error"]["code"], "target-invalid", "{value:#}");
-    assert!(
-        value.to_string().contains(expected) || err.contains(expected),
-        "{value:#}\n{err}"
-    );
+    assert_eq!(code, 1, "{value:#}\n{err}");
+    assert_eq!(crate::common::error_code(&value), expected, "{value:#}");
 }
 
 #[test]
@@ -49,15 +46,15 @@ fn a_target_holding_only_rule_records_is_not_empty() {
     // `records` counts entry records; the rule records are counted apart.
     let (code, value, err) = env.json(&["target", "show", "work"]);
     assert_eq!(code, 0, "{value:#}\n{err}");
-    assert_eq!(value["data"]["targets"][0]["records"], 0, "{value:#}");
-    assert_eq!(value["data"]["targets"][0]["rule_records"], 1, "{value:#}");
+    assert_eq!(value["targets"][0]["records"], 0, "{value:#}");
+    assert_eq!(value["targets"][0]["rule_records"], 1, "{value:#}");
 
     let before = snapshot(env.root());
-    refused(&env, &["target", "remove", "work"], "target-not-empty");
+    refused(&env, &["target", "remove", "work"], "target_not_empty");
     refused(
         &env,
         &["uninstall", "--purge", "--apply"],
-        "target-purge-blocked",
+        "target_purge_blocked",
     );
     assert_eq!(before, snapshot(env.root()));
 
@@ -69,7 +66,7 @@ fn a_target_holding_only_rule_records_is_not_empty() {
         .assert()
         .success();
     assert_eq!(fs::read_to_string(&state).unwrap(), text);
-    refused(&env, &["target", "remove", "work"], "target-not-empty");
+    refused(&env, &["target", "remove", "work"], "target_not_empty");
 }
 
 #[test]
@@ -99,11 +96,11 @@ fn rule_records_in_a_default_target_block_the_purge_of_a_v2_store() {
     fs::write(&state, &text).unwrap();
 
     let before = snapshot(env.root());
-    refused(&env, &["uninstall", "--purge"], "target-purge-blocked");
+    refused(&env, &["uninstall", "--purge"], "target_purge_blocked");
     refused(
         &env,
         &["uninstall", "--purge", "--apply"],
-        "target-purge-blocked",
+        "target_purge_blocked",
     );
     assert_eq!(before, snapshot(env.root()));
     assert_eq!(fs::read_to_string(&state).unwrap(), text);
@@ -136,13 +133,17 @@ fn the_purge_guard_runs_under_the_store_lock() {
     lock.lock().unwrap();
     let (code, value, err) = env.json(&["uninstall", "--purge", "--apply"]);
     assert_eq!(code, 3, "{value:#}\n{err}");
-    assert_eq!(value["error"]["code"], "store-locked", "{value:#}\n{err}");
+    assert_eq!(
+        crate::common::error_code(&value),
+        "store_locked",
+        "{value:#}\n{err}"
+    );
     assert_eq!(fs::read_to_string(&state).unwrap(), text);
     drop(lock);
     refused(
         &env,
         &["uninstall", "--purge", "--apply"],
-        "target-purge-blocked",
+        "target_purge_blocked",
     );
     assert_eq!(fs::read_to_string(&state).unwrap(), text);
 }

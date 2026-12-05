@@ -33,7 +33,7 @@ fn registry_previews_and_invalid_selectors_are_non_mutating() {
             "x",
         ],
     ] {
-        env.cmd().args(args).assert().code(3);
+        env.cmd().args(args).assert().code(1);
         assert_eq!(before, snapshot(env.root()));
     }
     add(&env, "work", "codex");
@@ -43,10 +43,10 @@ fn registry_previews_and_invalid_selectors_are_non_mutating() {
         vec!["source", "list", "--target", "work"],
         vec!["uninstall", "--target", "work", "--purge", "--apply"],
     ] {
-        env.cmd().args(args).assert().code(3);
+        env.cmd().args(args).assert().code(1);
         assert_eq!(before, snapshot(env.root()));
     }
     json_ok(&env, &["target", "list"]);
     let value = json_ok(&env, &["target", "show", "work"]);
-    assert_eq!(value["data"]["targets"][0]["target"], "work");
+    assert_eq!(value["targets"][0]["target"], "work");
 }

@@ -185,8 +185,8 @@ impl Check {
     }
 
     fn error(check: CheckId, error: &Error) -> Self {
-        let mut check = Self::new(check, Severity::Error, error.hint());
-        check.code = Some(error.code());
+        let mut check = Self::new(check, Severity::Error, error.message());
+        check.code = Some(error.reason());
         check
     }
 
@@ -516,7 +516,8 @@ fn inventory_findings(inventory: &Inventory, state: Option<&State>) -> Vec<Check
                 let user = scope.scope == adapter::DiscoveredScope::User;
                 let mut check =
                     Check::error(CheckId::HarnessConfig, error).harness(harness.harness);
-                check.message = format!("{name} {} scope: {}", scope.scope.as_str(), error.hint());
+                check.message =
+                    format!("{name} {} scope: {}", scope.scope.as_str(), error.message());
                 if user {
                     check = check.hint("fix the file by hand; sync, status and uninstall cannot plan this harness until then");
                 } else {
@@ -941,7 +942,7 @@ mod tests {
             .find(|check| check.check == CheckId::Discovery)
             .unwrap();
         assert_eq!(discovery.severity, Severity::Error);
-        assert_eq!(discovery.code, Some("cwd-unavailable"));
+        assert_eq!(discovery.code, Some("cwd_unavailable"));
         assert!(discovery.hint.is_some());
         let login = doctor
             .checks
@@ -989,7 +990,7 @@ mod tests {
             .find(|check| check.check == CheckId::Store)
             .unwrap();
         assert_eq!(store.severity, Severity::Error);
-        assert_eq!(store.code, Some("inherited-source-unavailable"));
+        assert_eq!(store.code, Some("inherited_source_unavailable"));
         let hint = store.hint.as_deref().unwrap();
         assert!(
             hint.starts_with(&format!(

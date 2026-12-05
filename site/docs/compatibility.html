@@ -164,6 +164,13 @@ New codes above <code>4</code> would be a breaking change and are reserved for a
 documented field names, their types, and the <code>snake_case</code> enum spellings in the
 &quot;Common status values&quot; table. Errors keep the documented
 <code>{&quot;error&quot;:{&quot;code&quot;:&quot;...&quot;,&quot;message&quot;:&quot;...&quot;}}</code> envelope on stderr.</p>
+<p>The error object may carry an optional <code>reason</code> field. Today only
+<code>dalo mcp</code> errors set it, with a snake_case reason listed under
+<a href="/docs/reference.html#mcp-errors-and-json-output">MCP errors and JSON output</a>. The
+presence of <code>reason</code> and its values are
+<a href="#tier-2-experimental">Tier 2</a>, like the rest of the MCP interface: script
+against <code>code</code> and the exit code, and treat <code>reason</code> as a refinement that may
+be missing or new.</p>
 <p>Within 1.x, fields are added but never removed or retyped, and no existing enum
 value is renamed. <strong>Consumers must ignore unknown fields and tolerate unknown
 enum values</strong>; that is the price of additive evolution. New enum values may be

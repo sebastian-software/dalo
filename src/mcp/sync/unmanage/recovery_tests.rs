@@ -43,9 +43,8 @@ fn setup() -> (tempfile::TempDir, StorePaths) {
 }
 
 fn fail(_: ReleaseBoundary) -> Result<()> {
-    Err(Error::TargetInvalid {
-        code: "injected-save-failure",
-    })
+    // Any error stands in for a failed save.
+    Err(Error::HashKeyUnavailable)
 }
 
 #[test]
@@ -71,12 +70,12 @@ fn each_save_boundary_recovers_without_native_writes() {
         )
         .unwrap_err();
         let expected = match stop {
-            ReleaseBoundary::State => "release-state-save-failed",
-            ReleaseBoundary::Config => "release-config-incomplete",
-            ReleaseBoundary::Cleanup => "release-cleanup-incomplete",
+            ReleaseBoundary::State => "release_state_save_failed",
+            ReleaseBoundary::Config => "release_config_incomplete",
+            ReleaseBoundary::Cleanup => "release_cleanup_incomplete",
         };
-        assert_eq!(error.code(), expected);
-        assert!(error.hint().contains("--target default-codex"));
+        assert_eq!(error.reason(), expected);
+        assert!(error.message().contains("--target default-codex"));
         assert_ne!(error.exit_code(), 0);
         if stop == ReleaseBoundary::State {
             assert_eq!(fs::read(&paths.state).unwrap(), before_state);
@@ -127,8 +126,8 @@ fn each_save_boundary_recovers_without_native_writes() {
                 &mut Vec::new()
             )
             .unwrap_err()
-            .code(),
-            "not-managed"
+            .reason(),
+            "not_managed"
         );
         assert_eq!(
             fs::read(root.path().join("native.toml")).unwrap(),
@@ -162,8 +161,8 @@ fn different_request_keeps_intent() {
     assert_eq!(
         unmanage(&paths, "x", &BTreeSet::new(), false, &mut Vec::new())
             .unwrap_err()
-            .code(),
-        "release-conflict"
+            .reason(),
+        "release_conflict"
     );
     assert!(
         super::super::release::guard(&paths, &["other".into()].into(), &BTreeSet::new()).is_ok()
@@ -214,8 +213,8 @@ fn partially_changed_affected_selection_keeps_intent() {
     assert_eq!(
         unmanage(&paths, "x", &BTreeSet::new(), false, &mut Vec::new())
             .unwrap_err()
-            .code(),
-        "release-conflict"
+            .reason(),
+        "release_conflict"
     );
     assert_eq!(fs::read(&paths.state).unwrap(), before);
 }
@@ -300,8 +299,8 @@ fn multi_target_retry_skips_completed_targets_and_survives_peer_saves() {
             &mut Vec::new()
         )
         .unwrap_err()
-        .code(),
-        "not-managed"
+        .reason(),
+        "not_managed"
     );
     assert_eq!(fs::read(&paths.state).unwrap(), snapshot);
     unmanage(
@@ -318,8 +317,8 @@ fn multi_target_retry_skips_completed_targets_and_survives_peer_saves() {
     assert_eq!(
         unmanage(&narrower, "x", &BTreeSet::new(), false, &mut Vec::new())
             .unwrap_err()
-            .code(),
-        "release-conflict"
+            .reason(),
+        "release_conflict"
     );
     unmanage(
         &scoped("two"),
@@ -339,8 +338,8 @@ fn multi_target_retry_skips_completed_targets_and_survives_peer_saves() {
             &mut Vec::new()
         )
         .unwrap_err()
-        .code(),
-        "not-managed"
+        .reason(),
+        "not_managed"
     );
     assert_eq!(state::load(&paths).unwrap().records.len(), 2);
     assert!(state::load(&scoped("one")).unwrap().records.is_empty());
@@ -449,8 +448,8 @@ fn sync_takeover_is_blocked_before_native_work_and_clean_after_recovery() {
     assert_eq!(
         sync(&paths, &env, &options, &mut Vec::new())
             .unwrap_err()
-            .code(),
-        "release-conflict"
+            .reason(),
+        "release_conflict"
     );
     assert_eq!(fs::read(&native).unwrap(), before);
     // Equivalent explicit compatibility target scope resumes the omitted target filter.

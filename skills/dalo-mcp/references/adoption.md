@@ -15,7 +15,7 @@ exactly the harnesses whose entries are adopted.
 - `harnesses[].scopes[].scope`: `user`, `project`, `local`
 - `harnesses[].scopes[].path`
 - `harnesses[].scopes[].trust`: `trusted`, `untrusted`, `unknown-trust`
-- `harnesses[].scopes[].error.code`
+- `harnesses[].scopes[].error.reason`
 - `harnesses[].scopes[].entries[].name`
 - `harnesses[].scopes[].entries[].class`: `managed`, `drifted`, `unmanaged`, `vanished`, `pending`, `location-changed`, `local`
 - `harnesses[].scopes[].entries[].approval`: `approved`, `disabled`, `pending`, `unknown`
@@ -80,7 +80,7 @@ fallback. Project layers may still contribute to Codex's effective policy.
 Show the user, per server: the definition dalo mcp would write, whether each entry is rewritten
 (`write`, and the `changed` field names) or taken over as it is (`none`), which literal becomes
 which variable (`replaced`), the variable check (`variables`), the notices and every refusal. Any
-refusal blocks the whole run (`adopt-refused`, exit 1): nothing is adopted and no definitions,
+refusal blocks the whole run (`adopt_refused`, exit 1): nothing is adopted and no definitions,
 selections, or harness entries change. A changed entry (exit 3) or missing required CLI (exit 4)
 retains its error precedence. Refused apply can still initialize `.hash-key`.
 
@@ -125,7 +125,7 @@ After the user confirms, pass one `--expect` per entry with the `display_hash` o
 - Ownership is bound to the preview. To change between managed and local policy, release or adjust
   the existing local/effective source definition first and make a fresh preview. `unmanage` alone
   is insufficient because an existing entry still blocks adoption; never silently change ownership.
-- `adopt-entry-changed` (exit 3): an entry changed after the preview. Stop, preview again, ask
+- `adopt_entry_changed` (exit 3): an entry changed after the preview. Stop, preview again, ask
   again.
 - The result adds `written` and a scoped `sync` document. An entry `outcome` of `lost` means a
   Claude Code entry was removed and could not be added again: the next sync re-adds it in

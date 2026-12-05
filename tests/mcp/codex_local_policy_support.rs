@@ -30,7 +30,7 @@ pub fn adopt(env: &TestEnv, name: &str, local: bool) -> Value {
     let preview = ok(env, &args);
     let expected = format!(
         "--expect={origin}={}",
-        preview["data"]["servers"][0]["entries"][0]["display_hash"]
+        preview["servers"][0]["entries"][0]["display_hash"]
             .as_str()
             .unwrap()
     );

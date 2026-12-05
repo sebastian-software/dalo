@@ -51,7 +51,7 @@ fn sync(env: &TestEnv, args: &[&str]) -> (i32, Value) {
 }
 
 fn harness(value: &Value) -> &Value {
-    &value["data"]["harnesses"][0]
+    &value["harnesses"][0]
 }
 
 fn entry(value: &Value) -> &Value {
@@ -190,7 +190,7 @@ fn every_other_difference_stays_drift() {
         let edited = config(&env);
         let (code, value) = sync(&env, &[]);
         assert_eq!(code, 1, "{to}: {value:#}");
-        assert_eq!(value["error"]["code"], "sync-blocked");
+        assert_eq!(common::error_code(&value), "sync_blocked");
         assert_eq!(entry(&value)["operation"], "drift", "{to}");
         assert_eq!(config(&env), edited, "{to}");
         let notice = notice(&value);

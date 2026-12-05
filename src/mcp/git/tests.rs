@@ -37,22 +37,22 @@ fn failures_map_to_a_stable_code() {
         stdout: Vec::new(),
         truncated: false,
     };
-    assert_eq!(failure("ls-tree", &output()).code(), "git-failed");
+    assert_eq!(failure("ls-tree", &output()).reason(), "git_failed");
     let error = failure("ls-tree", &output());
     assert_eq!(
-        error.hint(),
+        error.message(),
         "`git ls-tree` failed (exit status 128); its output is not shown"
     );
     let signal = Output {
         exit: Exit::Signal(9),
         ..output()
     };
-    assert!(failure("x", &signal).hint().contains("signal 9"));
+    assert!(failure("x", &signal).message().contains("signal 9"));
     let unknown = Output {
         exit: Exit::Unknown,
         ..output()
     };
-    assert!(failure("x", &unknown).hint().contains("unknown status"));
+    assert!(failure("x", &unknown).message().contains("unknown status"));
     assert!(checked_oid("HEAD", "cat-file").is_err());
 }
 

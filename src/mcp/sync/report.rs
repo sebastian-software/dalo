@@ -214,7 +214,11 @@ impl HarnessReport {
             out.push_str(" (file created)");
         }
         if let Some(error) = &self.error {
-            out.push_str(&format!("\n  error: {} [{}]", error.hint(), error.code()));
+            out.push_str(&format!(
+                "\n  error: {} [{}]",
+                error.message(),
+                error.reason()
+            ));
         }
         for notice in &self.notices {
             out.push_str(&format!("\n  notice: {notice}"));
@@ -242,7 +246,11 @@ impl HarnessReport {
                 out.push_str(&format!("\n    {}", widening.text()));
             }
             if let Some(error) = &entry.error {
-                out.push_str(&format!("\n    error: {} [{}]", error.hint(), error.code()));
+                out.push_str(&format!(
+                    "\n    error: {} [{}]",
+                    error.message(),
+                    error.reason()
+                ));
             }
             for gap in &entry.gaps {
                 let severity = match gap.severity {
@@ -573,7 +581,7 @@ mod tests {
         let failed = HarnessReport::new(Harness::Codex, Scope::User).failed(Error::HomeUnset);
         assert_eq!(failed.status, HarnessStatus::Failed);
         let error = aggregate_error(&[unsupported, failed]).unwrap();
-        assert_eq!(error.code(), "home-unset");
+        assert_eq!(error.reason(), "home_unset");
         assert!(aggregate_error(&[HarnessReport::new(Harness::Codex, Scope::User)]).is_none());
     }
 }

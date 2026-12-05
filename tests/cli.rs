@@ -7715,6 +7715,21 @@ fn json_errors_should_render_machine_readable_stderr() {
 }
 
 #[test]
+fn core_json_errors_should_keep_the_exact_envelope_without_a_reason() {
+    let output = dalo_command()
+        .arg("--json")
+        .output()
+        .expect("bare JSON command should run");
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "{\n  \"error\": {\n    \"code\": \"expected_failure\",\n    \"message\": \"a command is required when using --json; run `dalo --help` to list commands\"\n  }\n}\n"
+    );
+}
+
+#[test]
 fn bare_json_should_return_a_machine_readable_error_without_help_on_stdout() {
     let output = dalo_command()
         .arg("--json")

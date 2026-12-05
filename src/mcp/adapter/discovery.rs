@@ -911,22 +911,22 @@ mod tests {
         assert!(
             read_repository_file(&path)
                 .unwrap_err()
-                .hint()
+                .message()
                 .contains("is larger than 1 MiB")
         );
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         assert_eq!(
-            read_repository_file(&path).unwrap_err().code(),
-            "harness-config-invalid"
+            read_repository_file(&path).unwrap_err().reason(),
+            "harness_config_invalid"
         );
         {
             let link = temp.path().join("link.json");
             std::fs::write(temp.path().join("target.json"), "{}").unwrap();
             std::os::unix::fs::symlink(temp.path().join("target.json"), &link).unwrap();
             assert_eq!(
-                read_repository_file(&link).unwrap_err().code(),
-                "harness-config-invalid"
+                read_repository_file(&link).unwrap_err().reason(),
+                "harness_config_invalid"
             );
         }
     }

@@ -46,7 +46,7 @@ pub(crate) struct SettingsView {
 fn reason(error: &PermissionsError) -> &'static str {
     match error {
         PermissionsError::Refused(refusal) => refusal.code(),
-        PermissionsError::Failed(error) => error.code(),
+        PermissionsError::Failed(error) => error.reason(),
         // Only a write verifies a read-back; kept total for the type.
         PermissionsError::NotVerified { .. } => "not-verified",
     }
@@ -172,9 +172,9 @@ mod tests {
         let settings = root.join("claude").join("settings.json");
         let view = SettingsView::new(&env(root));
         let rules = [(settings.as_path(), RuleArray::Deny, "mcp__s__b")];
-        assert_eq!(view.check(rules), RuleCheck::CannotVerify("io-error"));
+        assert_eq!(view.check(rules), RuleCheck::CannotVerify("io_error"));
         // The first result is kept for later checks of the same view.
-        assert_eq!(view.check(rules), RuleCheck::CannotVerify("io-error"));
+        assert_eq!(view.check(rules), RuleCheck::CannotVerify("io_error"));
         assert_eq!(
             reason(&PermissionsError::NotVerified { restored: true }),
             "not-verified"

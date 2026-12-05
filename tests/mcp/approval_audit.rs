@@ -14,7 +14,7 @@ use common::{Team, TestEnv, snapshot, stdio};
 use serde_json::Value;
 
 fn server<'v>(value: &'v Value, name: &str) -> &'v Value {
-    value["data"]["servers"]
+    value["servers"]
         .as_array()
         .unwrap()
         .iter()
@@ -42,7 +42,7 @@ fn state(env: &TestEnv, name: &str) -> (String, Value) {
 }
 
 fn sync_entry<'v>(value: &'v Value, name: &str) -> &'v Value {
-    value["data"]["harnesses"][0]["entries"]
+    value["harnesses"][0]["entries"]
         .as_array()
         .unwrap()
         .iter()
@@ -71,35 +71,32 @@ fn pending_until_approved_then_updated() {
     let hash = server["definition_hash"].as_str().unwrap().to_owned();
     // Nothing is planned or written for a pending server dalo mcp does not own.
     let value = sync_codex(&env, &[]);
-    assert_eq!(
-        value["data"]["harnesses"][0]["entries"],
-        serde_json::json!([])
-    );
+    assert_eq!(value["harnesses"][0]["entries"], serde_json::json!([]));
     assert_eq!(codex_config(&env), "");
 
     // `--expect` is required, and must match.
     let (code, value, _) = env.json(&["approve", "github"]);
-    assert_eq!((code, error_code(&value)), (1, "expect-required"));
+    assert_eq!((code, error_code(&value)), (1, "expect_required"));
     let (code, value, _) = env.json(&["approve", "github", "--expect", &"0".repeat(64)]);
-    assert_eq!((code, error_code(&value)), (3, "approval-changed"));
+    assert_eq!((code, error_code(&value)), (3, "approval_changed"));
     let preview = assert_store_unchanged(&env, &["--dry-run", "approve", "github"], 0);
-    assert_eq!(preview["data"]["definition_hash"], hash.as_str());
-    assert_eq!(preview["data"]["view"]["command"], "npx");
+    assert_eq!(preview["definition_hash"], hash.as_str());
+    assert_eq!(preview["view"]["command"], "npx");
     assert_eq!(
-        preview["data"]["view"]["args"],
+        preview["view"]["args"],
         serde_json::json!(["-y", "github-mcp@1.0.0"])
     );
-    assert_eq!(preview["data"]["newly_approved"], true);
-    assert_eq!(preview["data"]["approved"], false);
+    assert_eq!(preview["newly_approved"], true);
+    assert_eq!(preview["approved"], false);
     let (code, value, _) = env.json(&["approve", "github", "--expect", &hash]);
     assert_eq!(code, 0, "{value}");
-    assert_eq!(value["data"]["approved"], true);
+    assert_eq!(value["approved"], true);
     assert_eq!(state(&env, "github"), ("resolved".to_owned(), Value::Null));
     assert_audit(&resolved(&env, "github"), true, serde_json::json!([]));
     // Approving again is a no-op.
     let (code, value, _) = env.json(&["approve", "github", "--expect", &hash]);
     assert_eq!(code, 0);
-    assert_eq!(value["data"]["newly_approved"], false);
+    assert_eq!(value["newly_approved"], false);
     let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value, "github")["operation"], "add");
     let synced = codex_config(&env);
@@ -110,7 +107,7 @@ fn pending_until_approved_then_updated() {
     team.commit("bump");
     let preview = assert_store_unchanged(&env, &["--dry-run", "approve", "github"], 0);
     assert_eq!(
-        preview["data"]["view"]["args"],
+        preview["view"]["args"],
         serde_json::json!(["-y", "github-mcp@1.1.0"])
     );
     assert_eq!(
@@ -126,7 +123,7 @@ fn pending_until_approved_then_updated() {
     assert_eq!(codex_config(&env), synced);
     // A commit between preview and approve: the old hash is stale.
     let (code, value, _) = env.json(&["approve", "github", "--expect", &hash]);
-    assert_eq!((code, error_code(&value)), (3, "approval-changed"));
+    assert_eq!((code, error_code(&value)), (3, "approval_changed"));
     approve(&env, "github");
     let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value, "github")["operation"], "update");
@@ -136,7 +133,7 @@ fn pending_until_approved_then_updated() {
     assert_store_unchanged(&env, &["--dry-run", "source", "refresh", &team.id], 0);
     let (code, value, err) = env.json(&["source", "refresh", &team.id]);
     assert_eq!(code, 0, "{value} {err}");
-    assert_eq!(value["data"]["source"]["commit"], team.head().as_str());
+    assert_eq!(value["source"]["commit"], team.head().as_str());
 }
 
 #[test]
@@ -160,8 +157,8 @@ fn revoke_removes_without_fall_through() {
     assert!(codex_config(&env).contains("[mcp_servers.github]"));
 
     let preview = assert_store_unchanged(&env, &["--dry-run", "revoke", "github"], 0);
-    assert_eq!(preview["data"]["had_approval"], true);
-    assert_eq!(preview["data"]["source"], team.id.as_str());
+    assert_eq!(preview["had_approval"], true);
+    assert_eq!(preview["source"], team.id.as_str());
     let (code, value, _) = env.json(&["revoke", "github"]);
     assert_eq!(code, 0, "{value}");
     let server = resolved(&env, "github");
@@ -178,7 +175,7 @@ fn revoke_removes_without_fall_through() {
     // The local definition does not take its place.
     let value = sync_codex(&env, &[]);
     assert!(
-        value["data"]["harnesses"][0]["entries"]
+        value["harnesses"][0]["entries"]
             .as_array()
             .unwrap()
             .iter()
@@ -188,7 +185,7 @@ fn revoke_removes_without_fall_through() {
     // Revoking again changes nothing; a later approval clears the marker.
     let (code, value, _) = env.json(&["revoke", "github", "--source", &team.id]);
     assert_eq!(code, 0);
-    assert_eq!(value["data"]["had_approval"], false);
+    assert_eq!(value["had_approval"], false);
     approve(&env, "github");
     assert_eq!(state(&env, "github"), ("resolved".to_owned(), Value::Null));
     sync_codex(&env, &[]);
@@ -227,10 +224,10 @@ fn risk_acceptance_is_bound_to_the_findings() {
 
     // Findings block the approval until they are accepted.
     let value = assert_store_unchanged(&env, &["approve", "fetch", "--expect", &hash], 1);
-    assert_eq!(error_code(&value), "approval-blocked");
-    assert_eq!(value["data"]["blocked"], "risk-not-accepted");
+    assert_eq!(error_code(&value), "approval_blocked");
+    assert_eq!(value["blocked"], "risk-not-accepted");
     let (code, value, _) = env.json(&["accept-risk", "fetch", "--reason", "upstream is ours"]);
-    assert_eq!((code, error_code(&value)), (1, "expect-required"));
+    assert_eq!((code, error_code(&value)), (1, "expect_required"));
     let (code, value, _) = env.json(&[
         "accept-risk",
         "fetch",
@@ -239,7 +236,7 @@ fn risk_acceptance_is_bound_to_the_findings() {
         "--expect",
         &"1".repeat(64),
     ]);
-    assert_eq!((code, error_code(&value)), (3, "approval-changed"));
+    assert_eq!((code, error_code(&value)), (3, "approval_changed"));
     let secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
     let long = "x".repeat(501);
     for reason in [secret, long.as_str(), "", "two\nlines"] {
@@ -252,7 +249,8 @@ fn risk_acceptance_is_bound_to_the_findings() {
             &hash,
         ]);
         assert_eq!(code, 1, "{stderr}");
-        assert!(stderr.contains("[reason-invalid]"), "{stderr}");
+        assert!(stderr.starts_with("error: "), "{stderr}");
+        assert!(!stderr.contains("[reason_invalid]"), "{stderr}");
         if !reason.is_empty() {
             assert!(!stdout.contains(reason) && !stderr.contains(reason));
         }
@@ -277,7 +275,7 @@ fn risk_acceptance_is_bound_to_the_findings() {
         &hash,
     ]);
     assert_eq!(code, 0, "{value}");
-    assert_eq!(value["data"]["approved"], false);
+    assert_eq!(value["approved"], false);
     // Acceptance does not approve.
     assert_eq!(
         state(&env, "fetch"),
@@ -325,7 +323,7 @@ fn risk_acceptance_is_bound_to_the_findings() {
     assert_eq!(state(&env, "fetch"), ("resolved".to_owned(), Value::Null));
     // A server without findings has nothing to accept.
     let (code, value, _) = env.json(&["accept-risk", "github", "--reason", "x", "--expect", &hash]);
-    assert_eq!((code, error_code(&value)), (1, "approval-not-needed"));
+    assert_eq!((code, error_code(&value)), (1, "approval_not_needed"));
     env.cmd().args(["revoke", "fetch"]).assert().success();
     let server = resolved(&env, "fetch");
     assert_eq!(server["status"], "revoked");
@@ -342,20 +340,14 @@ fn select_all_from_selects_every_offered_server() {
     assert_store_unchanged(&env, &["--dry-run", "select", "--all-from", &team.id], 0);
     let (code, value, _) = env.json(&["select", "--all-from", &team.id]);
     assert_eq!(code, 0, "{value}");
-    assert_eq!(
-        value["data"]["selected"],
-        serde_json::json!(["broken", "github"])
-    );
-    assert_eq!(
-        value["data"]["already_selected"],
-        serde_json::json!(["fetch"])
-    );
+    assert_eq!(value["selected"], serde_json::json!(["broken", "github"]));
+    assert_eq!(value["already_selected"], serde_json::json!(["fetch"]));
     let config = fs::read_to_string(store(&env).join("config.toml")).unwrap();
     // The existing codex-only selection is kept.
     assert!(config.contains("targets = [\"default-codex\"]"), "{config}");
     let (code, value, _) = env.json(&["select", "--all-from", &team.id]);
     assert_eq!(code, 0);
-    assert_eq!(value["data"]["selected"], serde_json::json!([]));
+    assert_eq!(value["selected"], serde_json::json!([]));
     // Selecting approves nothing.
     assert_eq!(
         state(&env, "github"),
@@ -364,7 +356,7 @@ fn select_all_from_selects_every_offered_server() {
     approve(&env, "github");
     assert_eq!(state(&env, "github"), ("resolved".to_owned(), Value::Null));
     let (code, value, _) = env.json(&["select", "--all-from", "nope"]);
-    assert_eq!((code, error_code(&value)), (1, "source-not-found"));
+    assert_eq!((code, error_code(&value)), (1, "source_not_found"));
 }
 
 #[test]
@@ -401,12 +393,12 @@ fn directory_sources_need_no_approval_and_findings_only_warn() {
         let (code, value, _) = env.json(args);
         assert_eq!(
             (code, error_code(&value)),
-            (1, "approval-not-needed"),
+            (1, "approval_not_needed"),
             "{args:?}"
         );
     }
     let (code, value, _) = env.json(&["approve", "x", "--source", "nope", "--expect", "x"]);
-    assert_eq!((code, error_code(&value)), (1, "source-not-found"));
+    assert_eq!((code, error_code(&value)), (1, "source_not_found"));
     // Refresh has no effect on a directory source.
     let team = env.source_dir("team");
     env.cmd()
@@ -423,12 +415,20 @@ fn directory_sources_need_no_approval_and_findings_only_warn() {
         .success();
     let (code, value, err) = env.json(&["source", "refresh", "team"]);
     assert_eq!(code, 0);
-    assert_eq!(value["data"]["source"]["id"], "team");
-    assert_eq!(value["data"]["source"]["commit"], Value::Null);
-    assert!(err.contains("nothing to refresh"), "{err}");
-    let (code, _, err) = env.json(&["source", "refresh", "local"]);
+    assert_eq!(value["source"]["id"], "team");
+    assert_eq!(value["source"]["commit"], Value::Null);
+    assert!(err.is_empty(), "{err}");
+    assert!(
+        value["problems"].to_string().contains("nothing to refresh"),
+        "{value:#}"
+    );
+    let (code, value, err) = env.json(&["source", "refresh", "local"]);
     assert_eq!(code, 0);
-    assert!(err.contains("nothing to refresh"), "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(
+        value["problems"].to_string().contains("nothing to refresh"),
+        "{value:#}"
+    );
 }
 
 #[test]
@@ -515,7 +515,7 @@ fn resolve_status_inventory_and_sync_agree() {
     assert_eq!(code, 0);
     let dry = sync_codex(&env, &["--dry-run"]);
     let status_entry = |name: &str| {
-        status["data"]["harnesses"][0]["entries"]
+        status["harnesses"][0]["entries"]
             .as_array()
             .unwrap()
             .iter()
@@ -524,7 +524,7 @@ fn resolve_status_inventory_and_sync_agree() {
             .clone()
     };
     let inventory_entry = |name: &str| {
-        inventory["data"]["harnesses"][0]["scopes"][0]["entries"]
+        inventory["harnesses"][0]["scopes"][0]["entries"]
             .as_array()
             .unwrap()
             .iter()
@@ -562,7 +562,7 @@ fn resolve_status_inventory_and_sync_agree() {
     assert_eq!(notion["source"], team.id.as_str(), "{notion}");
     assert_eq!(notion["operation"], Value::Null, "{notion}");
     assert!(
-        dry["data"]["harnesses"][0]["entries"]
+        dry["harnesses"][0]["entries"]
             .as_array()
             .unwrap()
             .iter()
@@ -702,10 +702,10 @@ fn a_policy_change_in_a_git_source_is_held_until_reapproved() {
     env.cmd().args(["select", "web"]).assert().success();
     let value = approve_report(&env, "web");
     assert_eq!(
-        value["data"]["view"]["approval_policy"],
+        value["view"]["approval_policy"],
         serde_json::json!({"default_mode": "prompt", "tools": [], "hidden": []})
     );
-    assert_eq!(value["data"]["dropped_hashes"], serde_json::json!([]));
+    assert_eq!(value["dropped_hashes"], serde_json::json!([]));
     let (code, value, err) = env.json(&["sync"]);
     assert_eq!(code, 0, "{value} {err}");
     let codex = codex_config(&env);
@@ -739,27 +739,27 @@ fn a_policy_change_in_a_git_source_is_held_until_reapproved() {
     let claude = fs::read_to_string(env.claude_config()).unwrap();
     let (code, value, err) = env.json(&["sync"]);
     assert_eq!(code, 0, "{value} {err}");
-    for harness in value["data"]["harnesses"].as_array().unwrap() {
+    for harness in value["harnesses"].as_array().unwrap() {
         let entry = &harness["entries"][0];
         assert_eq!(entry["name"], "web", "{value:#}");
         assert_eq!(entry["operation"], "held", "{value:#}");
         assert_eq!(entry["reason"], "pending-approval", "{value:#}");
     }
-    assert_eq!(value["data"]["harnesses"].as_array().unwrap().len(), 2);
+    assert_eq!(value["harnesses"].as_array().unwrap().len(), 2);
     assert_eq!(codex_config(&env), codex);
     assert_eq!(fs::read_to_string(env.claude_config()).unwrap(), claude);
 
     // `approve` shows the complete policy, and in text the warning.
     let preview = assert_store_unchanged(&env, &["--dry-run", "approve", "web"], 0);
     assert_eq!(
-        preview["data"]["view"]["approval_policy"],
+        preview["view"]["approval_policy"],
         serde_json::json!({
             "default_mode": "prompt",
             "tools": [{"tool": "web_fetch", "mode": "approve"}],
             "hidden": [],
         })
     );
-    assert_eq!(preview["data"]["dropped_hashes"], serde_json::json!([]));
+    assert_eq!(preview["dropped_hashes"], serde_json::json!([]));
     let (code, text, _) = env.text(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0);
     assert!(
@@ -771,8 +771,8 @@ fn a_policy_change_in_a_git_source_is_held_until_reapproved() {
     assert!(text.contains(&format!("\n  {APPROVE_WARNING}")), "{text}");
     // Broadening drops nothing: the earlier hash stays approved.
     let value = approve_report(&env, "web");
-    assert_eq!(value["data"]["newly_approved"], true);
-    assert_eq!(value["data"]["dropped_hashes"], serde_json::json!([]));
+    assert_eq!(value["newly_approved"], true);
+    assert_eq!(value["dropped_hashes"], serde_json::json!([]));
     let approvals = fs::read_to_string(store(&env).join("approvals.toml")).unwrap();
     assert!(approvals.contains(&first), "{approvals}");
     let (code, value, err) = env.json(&["sync"]);
@@ -808,7 +808,7 @@ fn approve_warns_about_an_unchanged_approve_policy_of_a_changed_server() {
     // JSON stays structured: the policy, no warning text.
     let value = assert_store_unchanged(&env, &["--dry-run", "approve", "web"], 0);
     assert_eq!(
-        value["data"]["view"]["approval_policy"]["tools"],
+        value["view"]["approval_policy"]["tools"],
         serde_json::json!([{"tool": "web_fetch", "mode": "approve"}])
     );
     assert!(!value.to_string().contains("without asking"), "{value}");
@@ -840,7 +840,7 @@ fn narrowing_approve_drops_broader_earlier_hashes() {
         "definition_hash": broad_hash.as_str(),
         "reason": "broader-approve",
     }]);
-    assert_eq!(preview["data"]["dropped_hashes"], dropped);
+    assert_eq!(preview["dropped_hashes"], dropped);
     let (_, text, _) = env.text(&["--dry-run", "approve", "web"]);
     assert!(
         text.contains(&format!("would drop earlier approved hash {broad_hash}")),
@@ -894,7 +894,7 @@ fn rollbacks_between_other_modes_stay_free() {
     team.write("servers/web.toml", &writes);
     team.commit("writes");
     let value = approve_report(&env, "web");
-    assert_eq!(value["data"]["dropped_hashes"], serde_json::json!([]));
+    assert_eq!(value["dropped_hashes"], serde_json::json!([]));
     team.write("servers/web.toml", &prompt);
     team.commit("rollback");
     assert_eq!(state(&env, "web"), ("resolved".to_owned(), Value::Null));
@@ -922,7 +922,7 @@ fn an_earlier_hash_that_cannot_be_resolved_is_dropped() {
     }
     let value = approve_report(&env, "web");
     assert_eq!(
-        value["data"]["dropped_hashes"],
+        value["dropped_hashes"],
         serde_json::json!([{"definition_hash": first.as_str(), "reason": "unresolved"}])
     );
     let approvals = fs::read_to_string(store(&env).join("approvals.toml")).unwrap();
@@ -944,8 +944,8 @@ fn accept_risk_shows_the_policy_and_the_warning() {
     // `approve` is blocked until the risk is accepted, and shows the policy.
     let fetch = hash_of(&env, "fetch");
     let value = assert_store_unchanged(&env, &["approve", "fetch", "--expect", &fetch], 1);
-    assert_eq!(error_code(&value), "approval-blocked");
-    assert_eq!(value["data"]["view"]["approval_policy"], fetch_policy);
+    assert_eq!(error_code(&value), "approval_blocked");
+    assert_eq!(value["view"]["approval_policy"], fetch_policy);
 
     // `accept-risk` shows the complete policy and the warning.
     let preview = assert_store_unchanged(
@@ -953,7 +953,7 @@ fn accept_risk_shows_the_policy_and_the_warning() {
         &["--dry-run", "accept-risk", "fetch", "--reason", "ours"],
         0,
     );
-    assert_eq!(preview["data"]["view"]["approval_policy"], fetch_policy);
+    assert_eq!(preview["view"]["approval_policy"], fetch_policy);
     let (code, text, _) = env.text(&["--dry-run", "accept-risk", "fetch", "--reason", "ours"]);
     assert_eq!(code, 0);
     assert!(
@@ -970,7 +970,7 @@ fn accept_risk_shows_the_policy_and_the_warning() {
         &fetch,
     ]);
     assert_eq!(code, 0, "{value}");
-    assert_eq!(value["data"]["view"]["approval_policy"], fetch_policy);
+    assert_eq!(value["view"]["approval_policy"], fetch_policy);
     approve(&env, "fetch");
     assert_eq!(state(&env, "fetch"), ("resolved".to_owned(), Value::Null));
 }
