@@ -186,7 +186,11 @@ fn an_interrupted_skill_removal_should_be_reported_then_finished_by_install() {
     let (ok, report) = assistant(home.path(), "status");
     assert!(ok, "{report:#}");
     assert_eq!(report["state"], "missing");
-    assert_eq!(report["pending_removal"], removal.display().to_string());
+    let canonical_removal = removal.canonicalize().unwrap();
+    assert_eq!(
+        report["pending_removal"],
+        canonical_removal.display().to_string()
+    );
     let output = command(home.path())
         .args(["mcp", "assistant", "install", "--dry-run"])
         .output()
@@ -339,12 +343,13 @@ fn doctor_should_report_a_corrupt_config_or_state_with_its_file() {
         // The file is reported once, under its own check; the other store
         // check does not repeat it.
         let checks = report["checks"].as_array().unwrap();
+        let canonical_path = path.canonicalize().unwrap().display().to_string();
         let naming = checks
             .iter()
             .filter(|entry| {
                 entry["message"]
                     .as_str()
-                    .is_some_and(|message| message.contains(&path.display().to_string()))
+                    .is_some_and(|message| message.contains(&canonical_path))
             })
             .count();
         assert_eq!(naming, 1, "{file}: {report:#}");
