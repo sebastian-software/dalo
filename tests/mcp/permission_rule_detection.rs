@@ -1,5 +1,5 @@
 //! Read-only detection of missing owned permission rules: `status` reports `permission_rules` per Claude Code entry and
-//! `doctor` a `permission-rules` check, from rule records in `state.toml`
+//! `doctor` a `permission_rules` check, from rule records in `state.toml`
 //! and the target's user `settings.json`. Sync cannot write rules yet, so
 //! the tests write both files directly. Nothing is ever written to the
 //! settings file, and none of its foreign elements, keys or values (all
@@ -53,7 +53,7 @@ fn rule_state(settings: &Path, records: &[(&str, &str, &str)]) -> String {
     let mut text = "schema_version = 2\n".to_owned();
     for (array, rule, status) in records {
         text.push_str(&format!(
-            "\n[[records]]\nkind = \"permission-rule\"\ntarget = \"default-claude\"\nharness = \"claude\"\n\
+            "\n[[records]]\nkind = \"permission_rule\"\ntarget = \"default-claude\"\nharness = \"claude\"\n\
              settings = \"{}\"\narray = \"{array}\"\nrule = \"{rule}\"\nstatus = \"{status}\"\n",
             settings.display()
         ));
@@ -112,7 +112,7 @@ fn rule_checks(value: &Value) -> Vec<&Value> {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|check| check["check"] == "permission-rules")
+        .filter(|check| check["check"] == "permission_rules")
         .collect()
 }
 
@@ -195,7 +195,7 @@ fn a_missing_owned_deny_is_reported_also_through_a_symlink() {
             text.contains("permission rules missing: deny mcp__one__delete"),
             "{text}"
         );
-        assert!(text.contains("warn\tpermission-rules\tclaude"), "{text}");
+        assert!(text.contains("warn\tpermission_rules\tclaude"), "{text}");
     }
 }
 
@@ -242,21 +242,21 @@ fn present_rules_are_ok_and_a_missing_file_misses_them() {
 fn a_refused_settings_file_cannot_be_verified_and_is_never_missing() {
     let cases: &[(&str, Option<&str>)] = &[
         (
-            "invalid-json",
+            "invalid_json",
             Some("{ \"CANARY_KEY\": 1, \"permissions\": { \"deny\": [] }, }\n"),
         ),
         (
-            "duplicate-key",
+            "duplicate_key",
             Some(
                 "{ \"permissions\": { \"deny\": [\"mcp__one__delete\"] },\n  \
                  \"permissions\": { \"ask\": [\"CANARY_ASK\"] } }\n",
             ),
         ),
         (
-            "permissions-not-an-object",
+            "permissions_not_an_object",
             Some("{ \"permissions\": [\"CANARY_ARRAY\"] }\n"),
         ),
-        ("dangling-symlink", None),
+        ("dangling_symlink", None),
     ];
     for (reason, contents) in cases {
         let env = TestEnv::new();
@@ -271,7 +271,7 @@ fn a_refused_settings_file_cannot_be_verified_and_is_never_missing() {
         let (status, doctor, text) = observe(&env);
         assert_eq!(
             entry(&status, "claude", "one")["permission_rules"],
-            json!({ "state": "cannot-verify", "missing": [], "reason": reason }),
+            json!({ "state": "cannot_verify", "missing": [], "reason": reason }),
         );
         let checks = rule_checks(&doctor);
         assert_eq!(checks.len(), 1, "{doctor:#}");
@@ -302,10 +302,10 @@ fn rules_recorded_for_another_settings_file_cannot_be_verified() {
     let (status, doctor, _) = observe(&env);
     assert_eq!(
         entry(&status, "claude", "one")["permission_rules"],
-        json!({ "state": "cannot-verify", "missing": [], "reason": "location-changed" }),
+        json!({ "state": "cannot_verify", "missing": [], "reason": "location_changed" }),
     );
     let checks = rule_checks(&doctor);
-    assert_eq!(checks[0]["code"], "location-changed");
+    assert_eq!(checks[0]["code"], "location_changed");
     assert_eq!(checks[0]["severity"], "warn");
 }
 
@@ -330,7 +330,7 @@ fn without_owned_deny_or_ask_records_nothing_is_reported() {
         }
         assert!(rule_checks(&doctor).is_empty(), "{doctor:#}");
         assert!(
-            !text.contains("permission rules") && !text.contains("permission-rules"),
+            !text.contains("permission rules") && !text.contains("permission_rules"),
             "{text}"
         );
     }

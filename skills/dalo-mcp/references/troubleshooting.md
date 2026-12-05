@@ -31,11 +31,11 @@ Relay `error.message` in plain words, then take the next step:
 | `doctor_failed` | Read the checks at `error` (below). |
 | `not_selected`, `not_managed`, `unknown_take_over` | The server is not selected, not managed, or unknown: check `dalo mcp status --json`. The message may name a similar name ("did you mean"); confirm it with the user. |
 | `harness_cli_not_found` | Claude Code is written only through `claude`, which is not on `PATH` for dalo mcp; the user installs it or fixes `PATH`. |
-| `harness_cli_failed` | The harness CLI rejected a write. Run `dalo mcp doctor --json` and check `harness-version`. |
+| `harness_cli_failed` | The harness CLI rejected a write. Run `dalo mcp doctor --json` and check `harness_version`. |
 | `harness_cli_timeout` | The write took too long; dalo mcp settled it from the file. Preview and sync again. |
 | `harness_file_changed` | Something changed the harness file during the write (often a running session). Preview again. |
 | `harness_config_invalid` | The harness file is broken (the message gives the position). A running Claude Code session may be writing it: preview again and ask again, never retry on your own; if it stays broken, the user repairs it. |
-| `harness_verify_failed`, `harness_edit_failed` | Stop. Run `dalo mcp doctor --json`, check `harness-version`, and report it to the user. |
+| `harness_verify_failed`, `harness_edit_failed` | Stop. Run `dalo mcp doctor --json`, check `harness_version`, and report it to the user. |
 | `harness_no_neutral_dir` | No neutral working directory for `claude`: follow the message. |
 | `claude_settings_refused` | The user's Claude Code settings file cannot be edited safely, so a server with Claude Code permission rules stays as it is (exit 3). See the refused settings file in [conflicts and drift](conflicts-and-drift.md#claude-code-permission-rules). |
 | `harness_path_not_utf8`, `home_unset`, `cwd_unavailable` | The environment is broken (`HOME`, the working directory or a harness path); the user fixes it. |
@@ -79,19 +79,19 @@ is at `error`, still with the document):
 <!-- json-values: doctor checks[].check -->
 | Check | What it means |
 |---|---|
-| `harness-version` | The installed Claude Code or Codex is not a version this dalo mcp was verified with (`verified` is `false`), or its CLI is missing. Present a `warn` as a warning. An `ok` with `verified: false` is a newer patch release of the newest verified version, not verified yet: present it as a note. Neither is a failure: preview with `dalo mcp sync --dry-run --json` before writing. |
+| `harness_version` | The installed Claude Code or Codex is not a version this dalo mcp was verified with (`verified` is `false`), or its CLI is missing. Present a `warn` as a warning. An `ok` with `verified: false` is a newer patch release of the newest verified version, not verified yet: present it as a note. Neither is a failure: preview with `dalo mcp sync --dry-run --json` before writing. |
 | `store`, `state`, `approvals` | A store file is corrupt (see the error codes above); `approvals` also warns about orphaned approvals of removed sources. |
-| `hash-key` | Without `.hash-key` there are no display hashes; `dalo mcp init --json` creates it. |
+| `hash_key` | Without `.hash-key` there are no display hashes; `dalo mcp init --json` creates it. |
 | `git` | An inherited team source is registered but `git` is not on `PATH`; dalo mcp needs it to read that checkout. |
-| `discovery`, `harness-config` | A harness file could not be found or read. |
-| `drift`, `location-changed`, `pending` | See [conflicts and drift](conflicts-and-drift.md); `pending` is settled by the next sync. |
-| `recurring-vanish` | A running Claude Code session keeps undoing dalo mcp's changes; close other sessions before syncing. |
+| `discovery`, `harness_config` | A harness file could not be found or read. |
+| `drift`, `location_changed`, `pending` | See [conflicts and drift](conflicts-and-drift.md); `pending` is settled by the next sync. |
+| `recurring_vanish` | A running Claude Code session keeps undoing dalo mcp's changes; close other sessions before syncing. |
 | `shadowing` | A project or local entry wins over a managed entry in that project. |
-| `static-token` | A static token where OAuth is possible ([auth and logins](auth-and-logins.md)). |
-| `pending-approval` | A selected server from an inherited source waits for approval or risk acceptance. |
-| `name-length` | An entry name is longer than 32 characters; dalo mcp cannot manage it. |
-| `permission-rules` | An owned Claude Code `deny` or `ask` rule is missing from the user settings, or the file cannot be verified (`code`). The next sync re-adds a missing rule; a running Claude Code session may have dropped it, so suggest restarting running sessions. Never open the settings file to check; see [conflicts and drift](conflicts-and-drift.md#claude-code-permission-rules). The hint points the user to the `Invalid settings` section of `claude doctor`: Claude Code ignores the whole settings file when a key fails its schema. |
-| `credential-names`, `managed-policy` | Informational limits of what dalo mcp can see. |
+| `static_token` | A static token where OAuth is possible ([auth and logins](auth-and-logins.md)). |
+| `pending_approval` | A selected server from an inherited source waits for approval or risk acceptance. |
+| `name_length` | An entry name is longer than 32 characters; dalo mcp cannot manage it. |
+| `permission_rules` | An owned Claude Code `deny` or `ask` rule is missing from the user settings, or the file cannot be verified (`code`). The next sync re-adds a missing rule; a running Claude Code session may have dropped it, so suggest restarting running sessions. Never open the settings file to check; see [conflicts and drift](conflicts-and-drift.md#claude-code-permission-rules). The hint points the user to the `Invalid settings` section of `claude doctor`: Claude Code ignores the whole settings file when a key fails its schema. |
+| `credential_names`, `managed_policy` | Informational limits of what dalo mcp can see. |
 | `login` | Only with `--auth`: a managed entry needs a login, or its state is unknown. |
 
 ## Variables the harness does not see

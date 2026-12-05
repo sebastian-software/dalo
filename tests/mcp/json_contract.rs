@@ -33,6 +33,34 @@ fn allowed(name: &str) -> Vec<&'static str> {
         .collect()
 }
 
+#[test]
+fn contract_values_should_be_snake_case() {
+    let mut values: Vec<&str> = Vec::new();
+    for list in CONTRACT["allowed_values"].as_object().unwrap().values() {
+        values.extend(list.as_array().unwrap().iter().map(|v| v.as_str().unwrap()));
+    }
+    values.extend(
+        CONTRACT["audit_rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap()),
+    );
+    values.extend(
+        CONTRACT["error_exits"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str),
+    );
+    assert!(values.len() > 100, "{values:?}");
+    let offending: Vec<&str> = values
+        .into_iter()
+        .filter(|value| !common::is_snake_case(value))
+        .collect();
+    assert!(offending.is_empty(), "not snake_case: {offending:?}");
+}
+
 fn check_error_exit(error: &str, exit: i32) {
     assert_eq!(CONTRACT["error_exits"][error], exit, "exit for `{error}`");
 }
@@ -184,10 +212,10 @@ fn every_command_matches_the_contract() {
         .map(|problem| problem["code"].as_str().unwrap())
         .collect();
     let documented_codes: BTreeSet<&str> = [
-        "invalid-definition",
-        "invalid-winner",
-        "not-offered",
-        "source-unavailable",
+        "invalid_definition",
+        "invalid_winner",
+        "not_offered",
+        "source_unavailable",
         "shadowed",
         "notice",
     ]
@@ -307,7 +335,7 @@ fn source_unavailable_problem_and_hold_match_the_contract() {
         .iter()
         .map(|problem| problem["code"].as_str().unwrap())
         .collect();
-    assert!(codes.contains(&"source-unavailable"), "{codes:?}");
+    assert!(codes.contains(&"source_unavailable"), "{codes:?}");
     success(&env, &["source", "list"], "source list");
 }
 
@@ -389,7 +417,7 @@ fn sync_and_unmanage_documents_match_the_contract() {
     env.write_local("github", &github);
     env.json(&["select", "github"]);
     let value = success(&env, &["sync"], "sync");
-    assert_eq!(value["harnesses"][0]["status"], "not-present");
+    assert_eq!(value["harnesses"][0]["status"], "not_present");
 
     fs::create_dir_all(env.codex_home()).unwrap();
     fs::write(env.codex_config(), "").unwrap();
@@ -620,12 +648,12 @@ fn claude_tool_policy_sync_matches_the_contract() {
     assert_eq!(entry["error"]["reason"], "claude_settings_refused");
     let hint = entry["error"]["message"].as_str().unwrap();
     assert!(
-        hint.contains("settings.json") && hint.contains("invalid-json"),
+        hint.contains("settings.json") && hint.contains("invalid_json"),
         "{hint}"
     );
     let changes = &entry["permission_rule_changes"];
     assert_shape(example(rules), changes, "permission_rule_changes");
-    assert_eq!(changes["refused"], "invalid-json");
+    assert_eq!(changes["refused"], "invalid_json");
     for rule in changes["rules"].as_array().unwrap() {
         assert_eq!(rule["outcome"], "blocked");
     }
@@ -661,7 +689,7 @@ fn claude_tool_policy_sync_matches_the_contract() {
 }
 
 /// The tool-policy fields of `approve`: `dropped_hashes` (with
-/// `lost-deny`), `new_allows` and `permission_rule_conflicts`, against the
+/// `lost_deny`), `new_allows` and `permission_rule_conflicts`, against the
 /// documented shapes and value lists.
 #[test]
 fn tool_policy_approval_documents_match_the_contract() {
@@ -736,16 +764,16 @@ fn tool_policy_approval_documents_match_the_contract() {
     );
     assert_eq!(
         conflicts["conflicts"],
-        json!([{ "kind": "contradicting", "source": "user-settings", "array": "deny", "rule": "mcp__web__read" }])
+        json!([{ "kind": "contradicting", "source": "user_settings", "array": "deny", "rule": "mcp__web__read" }])
     );
     let stripped = data;
     check_success(&without_view_policy(&stripped, "view"), "approve");
-    // The earlier hash lacks the new `deny`: `lost-deny`, a documented
+    // The earlier hash lacks the new `deny`: `lost_deny`, a documented
     // reason.
     let dropped = &value["dropped_hashes"];
     assert_eq!(
         dropped,
-        &json!([{ "definition_hash": first, "reason": "lost-deny" }])
+        &json!([{ "definition_hash": first, "reason": "lost_deny" }])
     );
     let reasons = allowed("approval.dropped_hash_reason");
     for item in dropped.as_array().unwrap() {
@@ -999,7 +1027,7 @@ fn status_matches_the_contract() {
     );
 }
 
-/// `permission_rules` of `status` and the `permission-rules` check of
+/// `permission_rules` of `status` and the `permission_rules` check of
 /// `doctor`, from owned rule records whose `deny` is missing from the user
 /// settings file.
 #[test]
@@ -1011,7 +1039,7 @@ fn permission_rules_match_the_contract() {
     let settings = env.claude_dir().join("settings.json");
     let record = |array: &str, rule: &str| {
         format!(
-            "\n[[records]]\nkind = \"permission-rule\"\ntarget = \"default-claude\"\nharness = \"claude\"\n\
+            "\n[[records]]\nkind = \"permission_rule\"\ntarget = \"default-claude\"\nharness = \"claude\"\n\
              settings = \"{}\"\narray = \"{array}\"\nrule = \"{rule}\"\n\
              status = \"owned\"\ntime = 7\nversion = \"0.1.0\"\n",
             settings.display()
@@ -1029,7 +1057,7 @@ fn permission_rules_match_the_contract() {
     fs::write(&settings, r#"{"permissions":{"ask":["mcp__one__write"]}}"#).unwrap();
     let name = "status";
     let states = allowed("status.state");
-    assert_eq!(states, ["ok", "missing", "cannot-verify"]);
+    assert_eq!(states, ["ok", "missing", "cannot_verify"]);
     let arrays = allowed("status.array");
     let value = success(&env, &["status"], name);
     let mut seen = 0;
@@ -1070,16 +1098,16 @@ fn permission_rules_match_the_contract() {
     assert_eq!(seen, 1, "{value:#}");
     let value = success(&env, &["doctor"], "doctor");
     let checks = allowed("doctor.check");
-    assert!(checks.contains(&"permission-rules"));
+    assert!(checks.contains(&"permission_rules"));
     let found: Vec<&Value> = value["checks"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|check| check["check"] == "permission-rules")
+        .filter(|check| check["check"] == "permission_rules")
         .collect();
     assert_eq!(found.len(), 1, "{value:#}");
     assert_eq!(found[0]["severity"], "warn");
-    // In the documented order: after `name-length`, before `credential-names`.
+    // In the documented order: after `name_length`, before `credential_names`.
     let order: Vec<&str> = value["checks"]
         .as_array()
         .unwrap()
@@ -1087,10 +1115,10 @@ fn permission_rules_match_the_contract() {
         .map(|check| check["check"].as_str().unwrap())
         .collect();
     let position = |id: &str| order.iter().position(|check| *check == id).unwrap();
-    assert!(position("name-length") < position("permission-rules"));
-    assert!(position("permission-rules") < position("credential-names"));
-    // `approvals` precedes `harness-version`.
-    assert!(position("approvals") < position("harness-version"));
+    assert!(position("name_length") < position("permission_rules"));
+    assert!(position("permission_rules") < position("credential_names"));
+    // `approvals` precedes `harness_version`.
+    assert!(position("approvals") < position("harness_version"));
 }
 
 #[test]
@@ -1131,7 +1159,7 @@ fn next_matches_the_contract() {
     let env = TestEnv::new();
     check(&env, "init");
     env.init();
-    check(&env, "add-source");
+    check(&env, "add_source");
     let team = env.source_dir("team");
     fs::write(team.join("servers/github.toml"), stdio("github", "npx")).unwrap();
     env.json(&[
@@ -1148,7 +1176,7 @@ fn next_matches_the_contract() {
     env.json(&["select", "github"]);
     check(&env, "sync");
     env.json(&["select", "githb"]);
-    check(&env, "check-name");
+    check(&env, "check_name");
 }
 
 #[test]
@@ -1257,7 +1285,7 @@ fn inherited_source_documents_match_the_contract() {
         check_success(&value, "source refresh");
         assert_eq!(
             value["invalid_definitions"],
-            serde_json::json!([{"file": "servers/broken.toml", "rule": "toml-syntax"}]),
+            serde_json::json!([{"file": "servers/broken.toml", "rule": "toml_syntax"}]),
             "{value:#}"
         );
         assert!(err.is_empty(), "{err}");
@@ -1305,7 +1333,7 @@ fn approval_documents_match_the_contract() {
     team.commit("first");
     success(&env, &["select", "github"], "select");
     let value = success(&env, &["resolve"], "resolve");
-    assert_eq!(value["servers"][0]["reason"], "pending-approval");
+    assert_eq!(value["servers"][0]["reason"], "pending_approval");
 
     let value = success(&env, &["--dry-run", "approve", "github"], "approve");
     let hash = value["definition_hash"].as_str().unwrap().to_owned();
@@ -1381,7 +1409,7 @@ fn approval_documents_match_the_contract() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|problem| problem["code"] == "orphaned-approval")
+        .filter(|problem| problem["code"] == "orphaned_approval")
         .collect();
     // `revoke fetch` dropped its approval and risk, but its revoked marker
     // is orphaned too (and still blocks); `github`'s approval stays.
@@ -1407,7 +1435,7 @@ fn approval_documents_match_the_contract() {
     assert!(
         approvals
             .iter()
-            .all(|check| check["code"] == "orphaned-approval"),
+            .all(|check| check["code"] == "orphaned_approval"),
         "{approvals:?}"
     );
     assert_eq!(approvals.len(), 2, "{approvals:?}");
@@ -1443,5 +1471,5 @@ fn approval_policy_documents_match_the_contract() {
     assert!(value["dropped_hashes"][0].is_object());
     let hash = value["definition_hash"].as_str().unwrap().to_owned();
     let value = success(&env, &["approve", "web", "--expect", &hash], "approve");
-    assert_eq!(value["dropped_hashes"][0]["reason"], "broader-approve");
+    assert_eq!(value["dropped_hashes"][0]["reason"], "broader_approve");
 }

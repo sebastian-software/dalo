@@ -34,13 +34,13 @@ pub(super) fn guard(
     {
         return Some(blocked(
             name,
-            "policy-ownership-change: in-place changes are refused; explicitly unmanage, resolve existing definitions and source precedence, then preview and re-adopt with the intended ownership",
+            "policy_ownership_change: in-place changes are refused; explicitly unmanage, resolve existing definitions and source precedence, then preview and re-adopt with the intended ownership",
         ));
     }
     if record.meta.revocation_blocked && matches!(desired, Some(Desired::Render { .. })) {
         return Some(blocked(
             name,
-            "revocation-blocked: security revocation blocks reactivation; sync and --take-over cannot reactivate this entry; explicitly unmanage and perform a fresh, source-aware adoption to authorize reactivation",
+            "revocation_blocked: security revocation blocks reactivation; sync and --take-over cannot reactivate this entry; explicitly unmanage and perform a fresh, source-aware adoption to authorize reactivation",
         ));
     }
     None
@@ -55,7 +55,7 @@ pub(super) fn project(actual: &ActualEntry) -> Option<ActualEntry> {
 pub(super) fn invalid(name: &str, actual: Option<&ActualEntry>) -> PlannedEntry {
     let mut entry = blocked(
         name,
-        "local-policy-invalid: native approval settings failed the shared Codex validator; no fields are excluded from drift and no native fields are written",
+        "local_policy_invalid: native approval settings failed the shared Codex validator; no fields are excluded from drift and no native fields are written",
     );
     if let Some(object) = actual
         .and_then(|entry| entry.value.as_ref())
@@ -68,7 +68,7 @@ pub(super) fn invalid(name: &str, actual: Option<&ActualEntry>) -> PlannedEntry 
                 .map(|problem| {
                     Gap::important(
                         problem.field(""),
-                        format!("local-policy-invalid: {:?}", problem.kind),
+                        format!("local_policy_invalid: {:?}", problem.kind),
                     )
                 }),
         );
@@ -102,7 +102,7 @@ pub(super) fn lifecycle(
         {
             return Some(blocked(
                 name,
-                "local-policy-removal-blocked: removal would discard harness-local approvals; the native entry and management record are unchanged; use `dalo mcp unmanage` to retain the complete configured server",
+                "local_policy_removal_blocked: removal would discard harness-local approvals; the native entry and management record are unchanged; use `dalo mcp unmanage` to retain the complete configured server",
             ));
         }
         return None;
@@ -116,13 +116,13 @@ pub(super) fn lifecycle(
         if actual.hash != hashes.readback {
             return Some(blocked(
                 name,
-                "revocation-blocked: connection drift prevents configuration disablement; preview the connection and use an explicit --take-over before retrying; no running process or session has been terminated",
+                "revocation_blocked: connection drift prevents configuration disablement; preview the connection and use an explicit --take-over before retrying; no running process or session has been terminated",
             ));
         }
         if !actual.supported_style {
             return Some(blocked(
                 name,
-                "revocation-blocked: unsupported entry style prevents configuration disablement; no running process or session has been terminated",
+                "revocation_blocked: unsupported entry style prevents configuration disablement; no running process or session has been terminated",
             ));
         }
         let mut connection = ownership::connection(actual.value.as_ref()?.value())?;

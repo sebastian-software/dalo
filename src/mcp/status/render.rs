@@ -136,7 +136,7 @@ fn entry_line(entry: &EntryStatus) -> String {
         line.push_str(&format!("\t{}", escape_field(&local.text())));
     }
     if entry.revocation_blocked {
-        line.push_str("\trevocation-blocked: sync cannot reactivate; see the planned operation and notices for configuration disablement; no process or session termination is claimed");
+        line.push_str("\trevocation_blocked: sync cannot reactivate; see the planned operation and notices for configuration disablement; no process or session termination is claimed");
     }
     for notice in &entry.management_notices {
         line.push_str(&format!("\t{}", escape_field(notice)));

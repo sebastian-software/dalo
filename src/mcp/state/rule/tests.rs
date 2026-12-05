@@ -131,13 +131,13 @@ fn rule_records_round_trip_after_the_entry_records_in_canonical_order() {
     );
     assert_eq!(
         blocks[3],
-        "kind = \"permission-rule\"\nharness = \"claude\"\nsettings = \"/a/settings.json\"\n\
+        "kind = \"permission_rule\"\nharness = \"claude\"\nsettings = \"/a/settings.json\"\n\
          array = \"deny\"\nrule = \"mcp__gh__delete_repo\"\nstatus = \"owned\"\n\
          inserted_array = true\ntime = 7\nversion = \"0.1.0\"\n"
     );
     assert_eq!(
         blocks[5],
-        "kind = \"permission-rule\"\nharness = \"claude\"\nsettings = \"/b/settings.json\"\n\
+        "kind = \"permission_rule\"\nharness = \"claude\"\nsettings = \"/b/settings.json\"\n\
          array = \"ask\"\nrule = \"mcp__gh__write\"\nstatus = \"pending\"\nop = \"remove\"\n\
          prior_count = 1\ntime = 7\nversion = \"0.1.0\"\n"
     );
@@ -152,8 +152,20 @@ fn rule_records_round_trip_after_the_entry_records_in_canonical_order() {
     let mut rules_only = state;
     rules_only.records.clear();
     let text = rules_only.render();
-    assert!(text.starts_with("schema_version = 2\n\n[[records]]\nkind = \"permission-rule\""));
+    assert!(text.starts_with("schema_version = 2\n\n[[records]]\nkind = \"permission_rule\""));
     assert_eq!(State::parse(&text, Path::new("/s")).unwrap(), rules_only);
+}
+
+#[test]
+fn rule_record_kind_should_read_the_legacy_kebab_spelling_and_write_snake_case() {
+    let state = mixed();
+    let current = state.render();
+    assert!(!current.contains("permission-rule"), "{current}");
+    let legacy = current.replace("kind = \"permission_rule\"", "kind = \"permission-rule\"");
+    assert_ne!(legacy, current);
+    let parsed = State::parse(&legacy, Path::new("/s")).unwrap();
+    assert_eq!(parsed, state);
+    assert_eq!(parsed.render(), current);
 }
 
 #[test]
@@ -200,11 +212,11 @@ fn every_deviation_of_a_rule_record_is_corrupt() {
     let cases = [
         (edit(2, "status = ", "extra = 1\nstatus = "), "records[2]"),
         (
-            edit(2, "kind = \"permission-rule\"", "kind = \"rule\""),
+            edit(2, "kind = \"permission_rule\"", "kind = \"rule\""),
             "records[2].kind",
         ),
         (
-            edit(2, "kind = \"permission-rule\"", "kind = 1"),
+            edit(2, "kind = \"permission_rule\"", "kind = 1"),
             "records[2].kind",
         ),
         (

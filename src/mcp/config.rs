@@ -38,7 +38,7 @@ pub struct Config {
 
 /// The kind of a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum SourceKind {
     /// A local directory, read as it is; no approval.
     Directory,
@@ -122,7 +122,7 @@ impl SourceEntry {
 
 /// A harness dalo mcp can target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, clap::ValueEnum)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum Harness {
     /// Claude Code.
     Claude,

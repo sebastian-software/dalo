@@ -9,16 +9,16 @@ Preview: `dalo mcp uninstall --json`.
 
 <!-- json-fields: uninstall -->
 - `harnesses[].harness`
-- `harnesses[].status`: `ready`, `not-present`, `failed`, `location-changed`, `unsupported`
+- `harnesses[].status`: `ready`, `not_present`, `failed`, `location_changed`, `unsupported`
 - `harnesses[].entries[].name`
-- `harnesses[].entries[].action`: `remove`, `release`, `forget`, `drifted`, `location-changed`, `unsupported`
+- `harnesses[].entries[].action`: `remove`, `release`, `forget`, `drifted`, `location_changed`, `unsupported`
 - `harnesses[].entries[].outcome`: `planned`, `applied`, `failed`, `left`
 - `harnesses[].entries[].adopted_from`
 - `harnesses[].entries[].replaced_fields[].var`
 - `harnesses[].entries[].notice`
 - `purge.entries`
 - `purge.local_is_git`
-- `purge.blocked[].reason`: `location-changed`, `harness-cli-not-found`, `harness-failed`, `local-is-git`
+- `purge.blocked[].reason`: `location_changed`, `harness_cli_not_found`, `harness_failed`, `local_is_git`
 
 Explain each action:
 
@@ -31,7 +31,7 @@ Explain each action:
   callable. This is not server removal or security revocation. The user keeps the variables set,
   or enters the values in the harness by hand.
 - `forget`: the entry is already gone; only the record is dropped.
-- `drifted`, `location-changed`, `unsupported`: the entry is left as it is, and the run exits 1
+- `drifted`, `location_changed`, `unsupported`: the entry is left as it is, and the run exits 1
   (`uninstall_incomplete`). Resolve them first ([conflicts and drift](conflicts-and-drift.md)), or
   accept leaving them.
 
@@ -73,10 +73,10 @@ takes target flags (`target_filtered_purge`); it always covers the whole store.
 
 `purge.blocked` stops the purge:
 
-- `local-is-git`: the store's `local/` is a Git repository that may hold unpushed work.
+- `local_is_git`: the store's `local/` is a Git repository that may hold unpushed work.
   (ask first) The user pushes it with `git push` first. (ask first) Only if the user wants it
   deleted anyway: add `--include-local-repo`.
-- `location-changed`, `harness-cli-not-found`, `harness-failed`: resolve the harness problem first,
+- `location_changed`, `harness_cli_not_found`, `harness_failed`: resolve the harness problem first,
   then preview again.
 
 ## 3. Remove this skill

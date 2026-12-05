@@ -4,11 +4,11 @@
 //! login state. Read-only: no lock, no writes, no `.hash-key`.
 //!
 //! - **Desired** comes from the shared resolution: `resolved`, `held` with
-//!   its reason (also `pending-approval` and `risk-not-accepted` for a
+//!   its reason (also `pending_approval` and `risk_not_accepted` for a
 //!   Git-source winner), `revoked` (selected, but its approval revoked; the
 //!   next sync removes a normally managed entry, or disables a Codex
 //!   user-scope local-policy entry while retaining its complete connection
-//!   and machine-local approvals) or `not-selected`.
+//!   and machine-local approvals) or `not_selected`.
 //! - **Operation** comes from the read-only plan of `sync::plan_location`, the
 //!   one a dry-run sync makes (pending records settled in memory), not from
 //!   a second classifier.
@@ -79,7 +79,7 @@ impl DesiredState {
             DesiredState::Resolved => "resolved",
             DesiredState::Held => "held",
             DesiredState::Revoked => "revoked",
-            DesiredState::NotSelected => "not-selected",
+            DesiredState::NotSelected => "not_selected",
         }
     }
 }
@@ -148,9 +148,9 @@ impl LocationState {
     pub fn as_str(self) -> &'static str {
         match self {
             LocationState::Read => "read",
-            LocationState::NotPresent => "not-present",
+            LocationState::NotPresent => "not_present",
             LocationState::Failed => "failed",
-            LocationState::LocationChanged => "location-changed",
+            LocationState::LocationChanged => "location_changed",
             LocationState::Unsupported => "unsupported",
         }
     }
@@ -174,7 +174,7 @@ pub enum PermissionRules {
     /// These are missing, sorted by array and rule.
     Missing(Vec<MissingRule>),
     /// The file could not be verified; the stable reason code (such as
-    /// `invalid-json`, `duplicate-key` or `location-changed`).
+    /// `invalid_json`, `duplicate_key` or `location_changed`).
     CannotVerify(&'static str),
 }
 
@@ -184,7 +184,7 @@ impl PermissionRules {
         match self {
             PermissionRules::Ok => "ok",
             PermissionRules::Missing(_) => "missing",
-            PermissionRules::CannotVerify(_) => "cannot-verify",
+            PermissionRules::CannotVerify(_) => "cannot_verify",
         }
     }
 
@@ -607,7 +607,7 @@ pub(crate) fn build_from(
                 .as_deref()
                 .and_then(|source| resolution.held_hint(source))
         {
-            notices.push(format!("`{}` is held (source-held): {hint}", server.name));
+            notices.push(format!("`{}` is held (source_held): {hint}", server.name));
         }
         let findings = server
             .definition
@@ -718,10 +718,10 @@ mod tests {
         };
         assert_eq!(missing_variables(&definition, &lookup), ["B", "C"]);
 
-        assert_eq!(DesiredState::NotSelected.as_str(), "not-selected");
+        assert_eq!(DesiredState::NotSelected.as_str(), "not_selected");
         assert_eq!(RecordedState::Pending.as_str(), "pending");
         assert_eq!(ActualState::Unknown.as_str(), "unknown");
-        assert_eq!(LocationState::LocationChanged.as_str(), "location-changed");
-        assert_eq!(LoginState::NeedsLogin.as_str(), "needs-login");
+        assert_eq!(LocationState::LocationChanged.as_str(), "location_changed");
+        assert_eq!(LoginState::NeedsLogin.as_str(), "needs_login");
     }
 }

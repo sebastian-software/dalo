@@ -48,9 +48,9 @@ fn adoption_keeps_all_modes_exact_names_empty_tables_and_both_transports_local()
             assert_eq!(
                 empty["inherited_from"],
                 if default.is_some() {
-                    "server-default"
+                    "server_default"
                 } else {
-                    "codex-default"
+                    "codex_default"
                 }
             );
             assert_eq!(
@@ -314,7 +314,7 @@ fn local_project_adoption_refuses_restrictive_and_permissive_policy_without_prom
                     r["reason"]
                         .as_str()
                         .unwrap_or_default()
-                        .contains("local-policy-user-scope-only")
+                        .contains("local_policy_user_scope_only")
                 })
                 .unwrap_or_else(|| panic!("{value:#}"));
             assert_eq!(refusal["entry"], "codex:project:proj");
@@ -399,7 +399,7 @@ fn inventory_status_and_sync_observe_user_layer_inheritance_without_global_claim
             .unwrap();
         assert_eq!(inherited["explicit_mode"], Value::Null);
         assert_eq!(inherited["layer_mode"], "prompt");
-        assert_eq!(inherited["inherited_from"], "server-default");
+        assert_eq!(inherited["inherited_from"], "server_default");
         let (code, text, _) = env.text(&[command, "--harness", "codex"]);
         assert_eq!(code, 0, "{text}");
         for disclosure in [

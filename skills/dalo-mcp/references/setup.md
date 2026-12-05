@@ -54,8 +54,8 @@ decides.
 
 <!-- json-fields: resolve -->
 - `servers[].name`
-- `servers[].status`: `resolved`, `hold`, `revoked`, `not-offered`
-- `servers[].reason`: `pending-approval`, `risk-not-accepted`, `invalid-winner`, `source-unavailable`, `source-held`
+- `servers[].status`: `resolved`, `hold`, `revoked`, `not_offered`
+- `servers[].reason`: `pending_approval`, `risk_not_accepted`, `invalid_winner`, `source_unavailable`, `source_held`
 - `servers[].source`
 - `servers[].findings[].rule`
 
@@ -78,7 +78,7 @@ git remote add origin <remote-url> && git push -u origin main   # (ask first)
 
 To add servers later, adopt them into `local`; then the user commits, and (ask first) runs
 `git push` again. While `local/.git` exists, the store cannot be purged: (ask first) the preview
-`dalo mcp uninstall --purge --json` reports `local-is-git`.
+`dalo mcp uninstall --purge --json` reports `local_is_git`.
 
 **Every other machine.** Register the repository with core Dalo, for example
 `dalo source add personal <remote-url>` (see the `dalo` skill for its preview). Then one setup run,
@@ -102,5 +102,5 @@ dalo mcp sync --json
 - After the sync, run the after-sync check in `SKILL.md`. Name the variables in
   `missing_variables` of `dalo mcp status --json` for the user to set on this machine, and run the
   login flow for OAuth servers ([auth and logins](auth-and-logins.md)).
-- On this machine, `adopt` of a name the personal source offers is refused (`not-winning`):
+- On this machine, `adopt` of a name the personal source offers is refused (`not_winning`):
   change that definition in the repository instead.

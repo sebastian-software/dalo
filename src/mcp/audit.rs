@@ -14,7 +14,7 @@
 //!   runners behind a subcommand (`npm exec`, `docker run`), on the
 //!   subcommand after the global options. When a global option the table
 //!   does not know may have taken the next word as its value and the
-//!   subcommand follows later, the launcher is `unparsed-launcher`.
+//!   subcommand follows later, the launcher is `unparsed_launcher`.
 //! - **Options** before the package spec are parsed against the runner
 //!   family's lists: flags, options that take a value, options that name
 //!   the package (`npx -p`, `uvx --from`, `pipx run --spec`: their value is
@@ -23,7 +23,7 @@
 //!   and shell modes (`npx -c`, opaque). An option the lists do not know,
 //!   and a short option cluster with a letter that takes a value
 //!   (`docker run -dp 80:80 img`), leave the spec unknown: the launcher is
-//!   `unparsed-launcher` (fail closed, never skipped).
+//!   `unparsed_launcher` (fail closed, never skipped).
 //! - **Exact version:** an npm spec needs a full SemVer version
 //!   (`pkg@1.2.3`, `@scope/pkg@1.2.3`); a Python spec an exact PEP 440
 //!   version (`pkg==1.2.3`, `pkg===1.2.3` or uv's `pkg@1.2.3`). Ranges and
@@ -60,7 +60,7 @@
 //! - **Execution environment:** a literal `env` value (or an `env`
 //!   wrapper assignment) for a name on the deny-list (`NODE_OPTIONS`,
 //!   `LD_PRELOAD`, `DYLD_*`, `PYTHONPATH`, `NPM_CONFIG_*`, package index
-//!   variables, ...) is `execution-env`. So is a runner option that
+//!   variables, ...) is `execution_env`. So is a runner option that
 //!   redirects the same way (`--registry`, `--userconfig`, `--index-url`,
 //!   `--find-links`, `--config-file`, `docker --host`, `--context`, ...), in
 //!   its `--opt value` and `--opt=value` spelling. The finding names the
@@ -94,11 +94,11 @@ use self::wrapper::Unwrapped;
 pub const FINDINGS_DOMAIN_TAG: &str = "dalo-mcp-findings-v1";
 
 /// Stable warning text for an opted-in non-loopback cleartext HTTP transport.
-pub const INSECURE_HTTP_WARNING: &str = "insecure-http: non-loopback HTTP is cleartext; traffic can be intercepted or tampered with and credentials exposed; prefer HTTPS via a TLS reverse proxy; this opt-in does not accept risk or approve a Git definition";
+pub const INSECURE_HTTP_WARNING: &str = "insecure_http: non-loopback HTTP is cleartext; traffic can be intercepted or tampered with and credentials exposed; prefer HTTPS via a TLS reverse proxy; this opt-in does not accept risk or approve a Git definition";
 
 /// An audit rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum AuditRule {
     /// A non-loopback HTTP transport explicitly opted into cleartext traffic.
     InsecureHttp,
@@ -143,14 +143,14 @@ impl AuditRule {
     /// The stable rule id.
     pub fn as_str(self) -> &'static str {
         match self {
-            AuditRule::InsecureHttp => "insecure-http",
-            AuditRule::UnpinnedNpmPackage => "unpinned-npm-package",
-            AuditRule::UnpinnedPythonPackage => "unpinned-python-package",
-            AuditRule::UnpinnedVcsSpec => "unpinned-vcs-spec",
-            AuditRule::UnpinnedContainerImage => "unpinned-container-image",
-            AuditRule::OpaqueCommand => "opaque-command",
-            AuditRule::UnparsedLauncher => "unparsed-launcher",
-            AuditRule::ExecutionEnv => "execution-env",
+            AuditRule::InsecureHttp => "insecure_http",
+            AuditRule::UnpinnedNpmPackage => "unpinned_npm_package",
+            AuditRule::UnpinnedPythonPackage => "unpinned_python_package",
+            AuditRule::UnpinnedVcsSpec => "unpinned_vcs_spec",
+            AuditRule::UnpinnedContainerImage => "unpinned_container_image",
+            AuditRule::OpaqueCommand => "opaque_command",
+            AuditRule::UnparsedLauncher => "unparsed_launcher",
+            AuditRule::ExecutionEnv => "execution_env",
         }
     }
 }
@@ -217,7 +217,7 @@ pub fn audit_command(command: &str, args: &[String]) -> Vec<Finding> {
     findings
 }
 
-/// The `execution-env` findings of the literal values of an env table; a
+/// The `execution_env` findings of the literal values of an env table; a
 /// forwarded variable carries the user's own value and is not a finding.
 fn audit_env(env: &BTreeMap<String, EnvValue>, findings: &mut Vec<Finding>) {
     for (name, value) in env {

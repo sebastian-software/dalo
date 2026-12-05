@@ -1,8 +1,8 @@
 //! The neutral `tool_policy` in the approval flow of an inherited source: a
-//! policy change is a hash change (`hold(pending-approval)` until `approve
+//! policy change is a hash change (`hold(pending_approval)` until `approve
 //! --expect <new hash>`), `approve` warns about every new neutral `allow`
 //! (`new_allows`), the rollback guard drops an earlier hash that lacks a new
-//! `deny` (`lost-deny`, a native `enabled_tools` or `disabled_tools`
+//! `deny` (`lost_deny`, a native `enabled_tools` or `disabled_tools`
 //! included) or allows a tool on Claude Code beyond it (also when the new
 //! hash approves every Codex tool), and `approve` shows the conflicting
 //! manual permission rules.
@@ -63,7 +63,7 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
     let second = hash_of(&env, "web");
     assert_ne!(first, second);
     assert_eq!(resolved(&env, "web")["status"], "hold");
-    assert_eq!(resolved(&env, "web")["reason"], "pending-approval");
+    assert_eq!(resolved(&env, "web")["reason"], "pending_approval");
     // Held: sync leaves the entry as it is.
     let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value)["operation"], "held");
@@ -74,7 +74,7 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
     let (code, preview, _) = env.json(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0, "{preview}");
     assert_eq!(preview["new_allows"], json!(["read"]));
-    let dropped = json!([{"definition_hash": first, "reason": "lost-deny"}]);
+    let dropped = json!([{"definition_hash": first, "reason": "lost_deny"}]);
     assert_eq!(preview["dropped_hashes"], dropped);
     let (_, text, _) = env.text(&["--dry-run", "approve", "web"]);
     assert!(text.contains(ALLOW_WARNING), "{text}");
@@ -109,7 +109,7 @@ fn a_policy_change_holds_the_server_until_the_new_hash_is_approved() {
     );
     team.commit("rollback");
     assert_eq!(hash_of(&env, "web"), first);
-    assert_eq!(resolved(&env, "web")["reason"], "pending-approval");
+    assert_eq!(resolved(&env, "web")["reason"], "pending_approval");
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn native_denies_drop_an_earlier_policy_without_them() {
     let value = approve(&env, "web");
     assert_eq!(
         value["dropped_hashes"],
-        json!([{"definition_hash": first, "reason": "lost-deny"}])
+        json!([{"definition_hash": first, "reason": "lost_deny"}])
     );
     // Without `tool_policy`, no `new_allows` key.
     assert!(value.get("new_allows").is_none(), "{value}");
@@ -145,7 +145,7 @@ fn native_denies_drop_an_earlier_policy_without_them() {
     let dropped = value["dropped_hashes"].as_array().unwrap();
     assert_eq!(dropped.len(), 1, "{value}");
     assert_eq!(dropped[0]["definition_hash"], first.as_str());
-    assert_eq!(dropped[0]["reason"], "broader-approve");
+    assert_eq!(dropped[0]["reason"], "broader_approve");
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn approving_every_codex_tool_drops_an_earlier_claude_code_allow() {
         web("[harness.codex]\ndefault_tools_approval_mode = \"approve\"\n"),
     );
     team.commit("approve every tool");
-    let dropped = json!([{"definition_hash": first, "reason": "broader-approve"}]);
+    let dropped = json!([{"definition_hash": first, "reason": "broader_approve"}]);
     let (code, preview, _) = env.json(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0, "{preview}");
     assert_eq!(preview["dropped_hashes"], dropped);
@@ -174,7 +174,7 @@ fn approving_every_codex_tool_drops_an_earlier_claude_code_allow() {
     // never silently restores the Claude Code `allow`.
     team.write("servers/web.toml", neutral("x = \"allow\"\n"));
     team.commit("rollback");
-    assert_eq!(resolved(&env, "web")["reason"], "pending-approval");
+    assert_eq!(resolved(&env, "web")["reason"], "pending_approval");
     assert_eq!(hash_of(&env, "web"), first);
 }
 
@@ -199,13 +199,13 @@ fn approve_shows_new_allows_and_permission_rule_conflicts() {
     );
     assert_eq!(
         conflicts["conflicts"],
-        json!([{"kind": "contradicting", "source": "user-settings", "array": "deny", "rule": "mcp__web__read"}])
+        json!([{"kind": "contradicting", "source": "user_settings", "array": "deny", "rule": "mcp__web__read"}])
     );
     let (_, text, _) = env.text(&["--dry-run", "approve", "web"]);
     assert!(text.contains(ALLOW_WARNING), "{text}");
     assert!(
         text.contains(
-            "permission rule conflict (contradicting, user-settings): deny mcp__web__read"
+            "permission rule conflict (contradicting, user_settings): deny mcp__web__read"
         ),
         "{text}"
     );

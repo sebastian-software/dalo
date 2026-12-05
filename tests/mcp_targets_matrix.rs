@@ -717,7 +717,7 @@ fn joint_adoption_shared_local_definition_refuses_before_other_candidate_writes(
     let before = snapshot(env.root());
     let (code, preview, _) = env.json(&args);
     assert_eq!(code, 1, "{preview:#}");
-    assert!(preview.to_string().contains("local-exists"));
+    assert!(preview.to_string().contains("local_exists"));
     env.cmd()
         .args(adoption_apply_args(&args, &preview))
         .assert()

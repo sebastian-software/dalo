@@ -14,10 +14,10 @@ exactly the harnesses whose entries are adopted.
 - `harnesses[].harness`
 - `harnesses[].scopes[].scope`: `user`, `project`, `local`
 - `harnesses[].scopes[].path`
-- `harnesses[].scopes[].trust`: `trusted`, `untrusted`, `unknown-trust`
+- `harnesses[].scopes[].trust`: `trusted`, `untrusted`, `unknown_trust`
 - `harnesses[].scopes[].error.reason`
 - `harnesses[].scopes[].entries[].name`
-- `harnesses[].scopes[].entries[].class`: `managed`, `drifted`, `unmanaged`, `vanished`, `pending`, `location-changed`, `local`
+- `harnesses[].scopes[].entries[].class`: `managed`, `drifted`, `unmanaged`, `vanished`, `pending`, `location_changed`, `local`
 - `harnesses[].scopes[].entries[].approval`: `approved`, `disabled`, `pending`, `unknown`
 - `harnesses[].scopes[].entries[].shadowed_in[].scope`
 - `harnesses[].scopes[].entries[].import.ok`
@@ -28,7 +28,7 @@ exactly the harnesses whose entries are adopted.
 - `same_name[].places[].harness`
 
 - `unmanaged` entries in the `user` or `project` scope are the candidates. `managed` ones already
-  belong to dalo mcp; `drifted`, `vanished` and `location-changed` ones are covered in
+  belong to dalo mcp; `drifted`, `vanished` and `location_changed` ones are covered in
   [conflicts and drift](conflicts-and-drift.md). A `local` entry (Claude Code's local scope) is
   never adopted.
 - `import.ok` false: `import.gaps` say why the entry cannot be adopted as it is (see the refusal
@@ -52,7 +52,7 @@ place of a name together:
 For a Codex user entry whose approval rules must remain machine-local, preview with
 `dalo mcp adopt codex:user:<name> --local-policy --json`. This manages only the connection and
 records `approval_policy = "local"`; it does not copy approvals to Claude Code. Project-scope
-Codex adoption is refused before writes with `local-policy-user-scope-only`, with no managed-policy
+Codex adoption is refused before writes with `local_policy_user_scope_only`, with no managed-policy
 fallback. Project layers may still contribute to Codex's effective policy.
 
 <!-- json-fields: adopt -->
@@ -142,53 +142,53 @@ After the user confirms, pass one `--expect` per entry with the `display_hash` o
 | `--allow-insecure-http` | a non-loopback plain HTTP URL is refused | explicitly set `transport.allow_insecure_http = true`; this is metadata and a cleartext warning, not risk acceptance or approval |
 | `--to-user-scope` | adopting a `project` entry | a user entry is added; the project entry keeps its literals and still wins in that project |
 | `--from <harness>:<scope>` | the verdict is `conflict` | that origin's content wins; the other harness's entry is rewritten to it, and literals only the other origin had are lost |
-| `--oauth-supported` | a static token for a server that also offers OAuth | keeps the token and records OAuth support; doctor then warns `static-token` |
+| `--oauth-supported` | a static token for a server that also offers OAuth | keeps the token and records OAuth support; doctor then warns `static_token` |
 | `--prefer-oauth` (ask first) | the server offers OAuth | the static header and its variable are dropped; the user logs in afterwards |
-| `--accept-relogin` (ask first) | refusal `relogin-required` | the Claude Code entry is removed and added again, which clears its tokens and client secret; the user logs in again |
-| `--client-secret-env <NAME>` | refusal `client-secret-env-required` | dalo mcp passes the client secret from that variable to Claude Code; the variable must be set |
+| `--accept-relogin` (ask first) | refusal `relogin_required` | the Claude Code entry is removed and added again, which clears its tokens and client secret; the user logs in again |
+| `--client-secret-env <NAME>` | refusal `client_secret_env_required` | dalo mcp passes the client secret from that variable to Claude Code; the variable must be set |
 | `--local-policy` | adopting a Codex user entry while preserving its machine-local approvals | the connection is managed with `approval_policy = "local"`; project-scope origins are refused before writes |
-| `--allow-missing-env` (ask first) | refusal `variable-missing`, neither a restart nor the user's terminal works, and the user chooses it | the literal is lost for good; the server reads an unset variable until the user sets it |
-| `--allow-env-mismatch` (ask first) | refusal `variable-mismatch`, neither a restart nor the user's terminal works (or the token was rotated), and the user chooses it | the literal is lost for good; the server reads the variable's current value |
+| `--allow-missing-env` (ask first) | refusal `variable_missing`, neither a restart nor the user's terminal works, and the user chooses it | the literal is lost for good; the server reads an unset variable until the user sets it |
+| `--allow-env-mismatch` (ask first) | refusal `variable_mismatch`, neither a restart nor the user's terminal works (or the token was rotated), and the user chooses it | the literal is lost for good; the server reads the variable's current value |
 
 ## Refusal and next step
 
 <!-- json-values: adopt servers[].refusals[].reason -->
 | Refusal | Next step |
 |---|---|
-| `variable-missing`, `variable-mismatch` | The variable is unset or differs in your shell: follow the [environment gap](#environment-gap) below. |
-| `relogin-required` | Explain the token loss and offer `--accept-relogin` (ask first). |
-| `client-secret-env-required` | Ask which variable holds the client secret (its name, never its value), then add `--client-secret-env <NAME>`. |
-| `client-secret-env-invalid` | The name is not a valid variable, or the definition has no OAuth client id. |
+| `variable_missing`, `variable_mismatch` | The variable is unset or differs in your shell: follow the [environment gap](#environment-gap) below. |
+| `relogin_required` | Explain the token loss and offer `--accept-relogin` (ask first). |
+| `client_secret_env_required` | Ask which variable holds the client secret (its name, never its value), then add `--client-secret-env <NAME>`. |
+| `client_secret_env_invalid` | The name is not a valid variable, or the definition has no OAuth client id. |
 | `conflict` | Show both places and let the user pick `--from <harness>:<scope>`. |
-| `policy-origin` | A Codex approval policy would be dropped or widened: with a `conflict`, use `--from` on the Codex origin to keep the policy; a project-scope policy with `approve` is not copied into the user scope with `--to-user-scope`: the user decides whether that policy belongs in every project, or keeps the entry unmanaged. |
-| `from-unknown`, `duplicate-origin` | Name each harness at most once, and `--from` must name an adopted place. |
-| `project-origin` | Offer `--to-user-scope`. |
-| `user-entry-exists` | Adopt the user entry of that harness instead. |
-| `relative-path` | The project entry uses relative paths; the user makes them absolute first. |
-| `harness-not-present` | That harness has no user scope to add the entry to. |
-| `not-winning` | Another source wins the name (or holds it): change the definition there. |
-| `local-exists` | A `local` definition of that name exists: select it and sync instead. |
-| `already-managed` | dalo mcp already manages the entry. |
-| `selection-differs` | The server is selected for other harnesses: adopt the matching entries, or change the selection first with `dalo mcp select <server> --harness <harness> --dry-run --json`. |
-| `local-unavailable` | The store's `local/` source is unreadable: run `dalo mcp doctor --json`. |
-| `local-scope` | Claude Code local-scope entries cannot be adopted; the user moves the server to the user scope in Claude Code first. |
-| `unsupported-style` | A Codex entry written as an inline or dotted table: the user rewrites it as a standard table. |
-| `unknown-key`, `excluded-key` | The entry uses a key dalo mcp does not manage (such as a header helper, or `output_token_limit` in a tool table): the user removes it, or keeps the entry unmanaged. |
-| `unsafe-tool-name`, `override-tool-name` | A tool name in the approval policy has characters outside `A-Z a-z 0-9 _ . -`, is longer than 128 characters or looks like a secret; dalo mcp does not show it. The user renames or removes that tool table, or keeps the entry unmanaged. |
-| `sse-transport` | SSE servers are not supported: keep the entry unmanaged, or switch to HTTP if the server offers it. |
-| `multiple-headers`, `header-with-oauth` | Keep the entry unmanaged. |
-| `renamed-forward`, `forward-default`, `embedded-variable` | The user rewrites the entry to forward a variable under its own name, or keeps it unmanaged. |
-| `name-rule` | The name cannot be a dalo mcp name (there is no renaming): keep it unmanaged. |
-| `round-trip`, `render-gap` | The entry cannot be adopted without loss: keep it unmanaged. |
-| `secret-name`, `secret-prefix`, `secret-entropy`, `url-userinfo`, `variable-syntax` | A literal secret or variable sits where no variable can replace it (arguments, URL): the user moves it into an env variable or header, then adopts. |
-| `keep-literal-secret`, `keep-literal-unknown` | Drop that `--keep-literal`. |
-| `proposal-invalid`, `proposal-credential-name`, `credential-name`, `variable-name` | Choose a variable with `--var <field>=<NAME>`. |
-| `prefer-oauth-invalid`, `oauth-supported-invalid` | The flag fits only a static token. |
-| `expect-missing`, `expect-unknown` | Pass exactly one `--expect` per entry, from the preview. |
-| `not-found` | The entry is not in that harness and scope: check the name with `dalo mcp inventory --json`. |
-| `var-unknown-field` | `--var` names a field no adopted entry reads a variable from: use a field from `replaced` in the preview. |
-| `url-scheme`, `url-query` | The URL is not `https` (or opted-in `http` to any host), or carries a query: prefer HTTPS or a TLS reverse proxy; otherwise use `--allow-insecure-http` only after accepting its cleartext warning, or keep the entry unmanaged. |
-| `command-rule` | The command is a relative path or starts with `~`: the user makes it a program name or an absolute path, or keeps the entry unmanaged. |
+| `policy_origin` | A Codex approval policy would be dropped or widened: with a `conflict`, use `--from` on the Codex origin to keep the policy; a project-scope policy with `approve` is not copied into the user scope with `--to-user-scope`: the user decides whether that policy belongs in every project, or keeps the entry unmanaged. |
+| `from_unknown`, `duplicate_origin` | Name each harness at most once, and `--from` must name an adopted place. |
+| `project_origin` | Offer `--to-user-scope`. |
+| `user_entry_exists` | Adopt the user entry of that harness instead. |
+| `relative_path` | The project entry uses relative paths; the user makes them absolute first. |
+| `harness_not_present` | That harness has no user scope to add the entry to. |
+| `not_winning` | Another source wins the name (or holds it): change the definition there. |
+| `local_exists` | A `local` definition of that name exists: select it and sync instead. |
+| `already_managed` | dalo mcp already manages the entry. |
+| `selection_differs` | The server is selected for other harnesses: adopt the matching entries, or change the selection first with `dalo mcp select <server> --harness <harness> --dry-run --json`. |
+| `local_unavailable` | The store's `local/` source is unreadable: run `dalo mcp doctor --json`. |
+| `local_scope` | Claude Code local-scope entries cannot be adopted; the user moves the server to the user scope in Claude Code first. |
+| `unsupported_style` | A Codex entry written as an inline or dotted table: the user rewrites it as a standard table. |
+| `unknown_key`, `excluded_key` | The entry uses a key dalo mcp does not manage (such as a header helper, or `output_token_limit` in a tool table): the user removes it, or keeps the entry unmanaged. |
+| `unsafe_tool_name`, `override_tool_name` | A tool name in the approval policy has characters outside `A-Z a-z 0-9 _ . -`, is longer than 128 characters or looks like a secret; dalo mcp does not show it. The user renames or removes that tool table, or keeps the entry unmanaged. |
+| `sse_transport` | SSE servers are not supported: keep the entry unmanaged, or switch to HTTP if the server offers it. |
+| `multiple_headers`, `header_with_oauth` | Keep the entry unmanaged. |
+| `renamed_forward`, `forward_default`, `embedded_variable` | The user rewrites the entry to forward a variable under its own name, or keeps it unmanaged. |
+| `name_rule` | The name cannot be a dalo mcp name (there is no renaming): keep it unmanaged. |
+| `round_trip`, `render_gap` | The entry cannot be adopted without loss: keep it unmanaged. |
+| `secret_name`, `secret_prefix`, `secret_entropy`, `url_userinfo`, `variable_syntax` | A literal secret or variable sits where no variable can replace it (arguments, URL): the user moves it into an env variable or header, then adopts. |
+| `keep_literal_secret`, `keep_literal_unknown` | Drop that `--keep-literal`. |
+| `proposal_invalid`, `proposal_credential_name`, `credential_name`, `variable_name` | Choose a variable with `--var <field>=<NAME>`. |
+| `prefer_oauth_invalid`, `oauth_supported_invalid` | The flag fits only a static token. |
+| `expect_missing`, `expect_unknown` | Pass exactly one `--expect` per entry, from the preview. |
+| `not_found` | The entry is not in that harness and scope: check the name with `dalo mcp inventory --json`. |
+| `var_unknown_field` | `--var` names a field no adopted entry reads a variable from: use a field from `replaced` in the preview. |
+| `url_scheme`, `url_query` | The URL is not `https` (or opted-in `http` to any host), or carries a query: prefer HTTPS or a TLS reverse proxy; otherwise use `--allow-insecure-http` only after accepting its cleartext warning, or keep the entry unmanaged. |
+| `command_rule` | The command is a relative path or starts with `~`: the user makes it a program name or an absolute path, or keeps the entry unmanaged. |
 
 Any other reason: the entry cannot be adopted as it is. Show the user the reason and the `field`
 of the refusal, and offer to keep the entry unmanaged.

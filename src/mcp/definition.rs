@@ -257,8 +257,8 @@ pub struct DefinitionError {
     pub column: usize,
     /// How an accepted tool name maps to its Claude Code rule, for the
     /// `tool_policy` rules whose remedy needs it
-    /// (`tool-policy-full-name-too-long`, `tool-policy-tool-name-ambiguous`,
-    /// `tool-policy-dotted-allow`); `None` for every other rule. It holds
+    /// (`tool_policy_full_name_too_long`, `tool_policy_tool_name_ambiguous`,
+    /// `tool_policy_dotted_allow`); `None` for every other rule. It holds
     /// only names that passed `is_accepted_tool_name`, never a value. It is
     /// part of the message text only, never a JSON key.
     pub detail: Option<String>,
@@ -405,7 +405,7 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            "line 3, column 9: field `transport.args[0]` breaks rule `secret-prefix`"
+            "line 3, column 9: field `transport.args[0]` breaks rule `secret_prefix`"
         );
         let error = DefinitionError {
             field: String::new(),
@@ -413,7 +413,7 @@ mod tests {
         };
         assert_eq!(
             error.to_string(),
-            "line 3, column 9: breaks rule `secret-prefix`"
+            "line 3, column 9: breaks rule `secret_prefix`"
         );
     }
 

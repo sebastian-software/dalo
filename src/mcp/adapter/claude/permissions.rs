@@ -163,19 +163,19 @@ impl Refusal {
     /// The stable code of the refusal.
     pub(crate) fn code(self) -> &'static str {
         match self {
-            Refusal::UnknownLocation => "unknown-location",
-            Refusal::DanglingSymlink => "dangling-symlink",
-            Refusal::SymlinkChain => "symlink-chain",
-            Refusal::LocalSettingsTarget => "local-settings-target",
-            Refusal::ForeignClaudeDirectory => "foreign-claude-directory",
-            Refusal::ConfigRootParentMissing => "config-root-parent-missing",
-            Refusal::NotRegularFile => "not-a-regular-file",
-            Refusal::TooLarge => "too-large",
-            Refusal::InvalidJson => "invalid-json",
-            Refusal::NotAnObject => "not-an-object",
-            Refusal::PermissionsNotAnObject => "permissions-not-an-object",
-            Refusal::RuleListNotAnArray(_) => "rule-list-not-an-array",
-            Refusal::DuplicateKey => "duplicate-key",
+            Refusal::UnknownLocation => "unknown_location",
+            Refusal::DanglingSymlink => "dangling_symlink",
+            Refusal::SymlinkChain => "symlink_chain",
+            Refusal::LocalSettingsTarget => "local_settings_target",
+            Refusal::ForeignClaudeDirectory => "foreign_claude_directory",
+            Refusal::ConfigRootParentMissing => "config_root_parent_missing",
+            Refusal::NotRegularFile => "not_a_regular_file",
+            Refusal::TooLarge => "too_large",
+            Refusal::InvalidJson => "invalid_json",
+            Refusal::NotAnObject => "not_an_object",
+            Refusal::PermissionsNotAnObject => "permissions_not_an_object",
+            Refusal::RuleListNotAnArray(_) => "rule_list_not_an_array",
+            Refusal::DuplicateKey => "duplicate_key",
             Refusal::Stale => "stale",
         }
     }

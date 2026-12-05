@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 fn rule_state(settings: &Path) -> String {
     format!(
-        "schema_version = 2\n\n[[records]]\nkind = \"permission-rule\"\nharness = \"claude\"\n\
+        "schema_version = 2\n\n[[records]]\nkind = \"permission_rule\"\nharness = \"claude\"\n\
          settings = \"{}\"\narray = \"deny\"\nrule = \"mcp__one__delete_repo\"\n\
          status = \"owned\"\ninserted_array = true\ntime = 7\nversion = \"0.1.0\"\n\
          target = \"work\"\n",

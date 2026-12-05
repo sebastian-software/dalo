@@ -16,13 +16,13 @@ const SHA40: &str = "4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39";
 const GITHUB_COMMIT: &str = "github:org/repo#4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39";
 const GIT_COMMIT: &str = "git+https://h/org/repo@4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39";
 
-const NPM: &str = "unpinned-npm-package";
-const PYTHON: &str = "unpinned-python-package";
-const VCS: &str = "unpinned-vcs-spec";
-const IMAGE: &str = "unpinned-container-image";
-const OPAQUE: &str = "opaque-command";
-const UNPARSED: &str = "unparsed-launcher";
-const ENV: &str = "execution-env";
+const NPM: &str = "unpinned_npm_package";
+const PYTHON: &str = "unpinned_python_package";
+const VCS: &str = "unpinned_vcs_spec";
+const IMAGE: &str = "unpinned_container_image";
+const OPAQUE: &str = "opaque_command";
+const UNPARSED: &str = "unparsed_launcher";
+const ENV: &str = "execution_env";
 const PINNED_IMAGE: &str =
     "img:1.2@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PINNED_REGISTRY_IMAGE: &str =
@@ -181,7 +181,7 @@ fn findings_name_the_launcher_and_the_matched_arguments() {
     assert_eq!(findings[0].launcher, "env");
     assert_eq!(findings[0].args, ["-S"]);
     let json = serde_json::to_value(&findings[0]).unwrap();
-    assert_eq!(json["rule"], "opaque-command");
+    assert_eq!(json["rule"], "opaque_command");
 }
 
 #[test]
@@ -247,90 +247,90 @@ const LAUNCHERS: &[(&str, &str, &[&str])] = &[
     ("", "uvx", &["--with", "dep==1.0,rich[cli]==2.0", "tool==1.0"]),
     ("", "uvx", &["mcp-server-fetch==2025.4.7"]),
     ("", "yarn", &["dlx", "-p", "mcp-server@1.2.3", "mcp-server"]),
-    ("execution-env", "env", &["--", "LD_PRELOAD=/tmp/hook.so", "npx", "-y", "pkg@1.2.3"]),
-    ("execution-env", "env", &["NODE_OPTIONS=--require=./hook.js", "npx", "-y", "pkg@1.2.3"]),
-    ("execution-env", "npx", &["-y", "--registry=https://registry.example.test", "pkg@1.2.3"]),
-    ("execution-env", "uvx", &["--index-url", "https://index.example.test/simple", "pkg==1.2.3"]),
-    ("opaque-command", "/bin/bash", &["-lc", "exec mcp-server"]),
-    ("opaque-command", "bash", &["-o", "pipefail", "-c", "npx evil"]),
-    ("opaque-command", "bash", &["+x", "-c", "npx evil"]),
-    ("opaque-command", "bash", &["--rcfile", "rc", "-c", "npx evil"]),
-    ("opaque-command", "bash", &["--frobnicate", "value", "-c", "mcp-server"]),
-    ("opaque-command", "dash", &["-c", "npx evil"]),
-    ("opaque-command", "deno", &["eval", "import './server.ts'"]),
-    ("opaque-command", "env", &["FOO=1", "env", "npx", "mcp-server@1.2.3"]),
-    ("opaque-command", "/usr/bin/env", &["-i", "LANG=C", "sh", "-c", "mcp-server"]),
-    ("opaque-command", "env", &["-S", "npx mcp-server"]),
-    ("opaque-command", "env", &["--frobnicate", "npx", "pkg@1.0.0"]),
-    ("opaque-command", "fish", &["--command=npx evil"]),
-    ("opaque-command", "ksh", &["-c", "npx evil"]),
-    ("opaque-command", "mksh", &["-c", "npx evil"]),
-    ("opaque-command", "node", &["--eval", "require('./server')"]),
-    ("opaque-command", "npx", &["-c", "mcp-server --stdio"]),
-    ("opaque-command", "python3", &["-c", "import runpy; runpy.run_module('server')"]),
-    ("opaque-command", "sh", &["-c", "npx -y mcp-server@1.2.3"]),
-    ("opaque-command", "timeout", &["5", "env", "npx", "pkg@1.0.0"]),
-    ("opaque-command", "zsh", &["-c", "mcp-server"]),
-    ("opaque-command", "zsh", &["--emulate", "sh", "-c", "mcp-server"]),
-    ("unparsed-launcher", "docker", &["run", "-dp", "127.0.0.1:3000:3000", "evil"]),
-    ("unparsed-launcher", "docker", &["run", "-ip", "127.0.0.1:3000:3000", "evil"]),
-    ("unparsed-launcher", "docker", &["run", "--frobnicate", "x:1", "evil"]),
-    ("unparsed-launcher", "npm", &["--frobnicate", "x", "exec", "evil"]),
-    ("unparsed-launcher", "npx", &["--frobnicate", "x@1.0.0", "evil"]),
-    ("unparsed-launcher", "uvx", &["-qp", "3.12", "evil"]),
-    ("unpinned-container-image", "docker", &["run", "--blkio-weight-device", "/dev/sda:200", "evil"]),
-    ("unpinned-container-image", "docker", &["container", "run", "-i", "mcp/fetch"]),
-    ("unpinned-container-image", "docker", &["run", "--device-read-bps", "/dev/sda:1mb", "evil"]),
-    ("unpinned-container-image", "docker", &["run", "-i", "mcp/fetch:latest"]),
-    ("unpinned-container-image", "docker", &["run", "localhost:5000/mcp/fetch"]),
-    ("unpinned-container-image", "docker", &["run", "-i", "--rm", "-e", "GITHUB_TOKEN", "ghcr.io/github/github-mcp-server"]),
-    ("unpinned-container-image", "docker", &["run", "-i", "--rm", "ghcr.io/github/github-mcp-server:0.4.0"]),
-    ("unpinned-container-image", "nerdctl", &["container", "run", "-i", "evil"]),
-    ("unpinned-container-image", "nerdctl", &["run", "-i", "mcp/fetch:latest"]),
-    ("unpinned-container-image", "podman", &["container", "run", "-i", "evil"]),
-    ("unpinned-container-image", "podman", &["run", "-i", "--rm", "mcp/fetch"]),
-    ("unpinned-container-image", "podman", &["run", "--uidmap", "0:1:1", "evil"]),
-    ("unpinned-npm-package", "bun", &["x", "mcp-server@>=1.0.0"]),
-    ("unpinned-npm-package", "bunx", &["@scope/mcp-server"]),
-    ("unpinned-npm-package", "corepack", &["pnpm@9.1.0", "dlx", "evil"]),
-    ("unpinned-npm-package", "env", &["-P", "/opt/bin", "npx", "evil"]),
-    ("unpinned-npm-package", "env", &["--", "LANG=C", "npx", "-y", "evil"]),
-    ("unpinned-npm-package", "env", &["-iu", "X", "npx", "evil"]),
-    ("unpinned-npm-package", "nice", &["-n", "5", "npx", "evil"]),
-    ("unpinned-npm-package", "nohup", &["npx", "evil"]),
-    ("unpinned-npm-package", "npm", &["exec", "--", "mcp-server@next"]),
-    ("unpinned-npm-package", "npm", &["x", "mcp-server@~1.2"]),
-    ("unpinned-npm-package", "npx", &["mcp-server@latest"]),
-    ("unpinned-npm-package", "npx", &["mcp-server@1"]),
-    ("unpinned-npm-package", "npx", &["--package=mcp-remote", "mcp-remote"]),
-    ("unpinned-npm-package", "npx", &["mcp-server@^1.2.3"]),
-    ("unpinned-npm-package", "npx", &["--tag", "x@1.0.0", "evil"]),
-    ("unpinned-npm-package", "npx", &["-y", "@modelcontextprotocol/server-github"]),
-    ("unpinned-npm-package", "pnpm", &["dlx", "mcp-server"]),
-    ("unpinned-npm-package", "pnpx", &["mcp-server@1.2"]),
-    ("unpinned-npm-package", "setsid", &["-f", "npx", "evil"]),
-    ("unpinned-npm-package", "stdbuf", &["-o", "L", "npx", "evil"]),
-    ("unpinned-npm-package", "timeout", &["-k", "5", "30", "npx", "evil"]),
-    ("unpinned-npm-package", "yarn", &["dlx", "mcp-server"]),
-    ("unpinned-python-package", "pipx", &["run", "mcp-proxy"]),
-    ("unpinned-python-package", "pipx", &["run", "--spec", "mcp-proxy==0.8.*", "mcp-proxy"]),
-    ("unpinned-python-package", "uv", &["tool", "run", "mcp-server-fetch~=2025.4"]),
-    ("unpinned-python-package", "uvx", &["--exclude-newer-package", "x=2024-01-01", "evil"]),
-    ("unpinned-python-package", "uvx", &["--from", "evil,dep==1.0", "tool"]),
-    ("unpinned-python-package", "uvx", &["--from", "mcp-server-git>=0.6", "mcp-server-git"]),
-    ("unpinned-python-package", "uvx", &["mcp-server-time@latest"]),
-    ("unpinned-python-package", "uvx", &["--no-build-package", "x==1.0", "evil"]),
-    ("unpinned-python-package", "uvx", &["--with", "evil,dep==1.0", "tool==1.0"]),
-    ("unpinned-python-package", "uvx", &["--with", "extra-plugin", "mcp-server-fetch==2025.4.7"]),
-    ("unpinned-python-package", "uvx", &["mcp-server-fetch"]),
-    ("unpinned-vcs-spec", "npx", &["git+https://github.com/org/mcp-server.git#main"]),
-    ("unpinned-vcs-spec", "npx", &["github:org/mcp-server"]),
-    ("unpinned-vcs-spec", "npx", &["org/mcp-server"]),
-    ("unpinned-vcs-spec", "npx", &["https://registry.example.test/pkg.tgz@4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39"]),
-    ("unpinned-vcs-spec", "npx", &["https://registry.example.test/mcp-server-1.2.3.tgz"]),
-    ("unpinned-vcs-spec", "uvx", &["--from", "https://files.example.test/pkg-1.0.tar.gz@4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39", "pkg"]),
-    ("unpinned-vcs-spec", "uvx", &["--from", "git+https://github.com/org/mcp-server", "mcp-server"]),
-    ("unpinned-vcs-spec", "pipx", &["run", "--spec", "git+https://github.com/org/mcp-server@v1.2.3", "mcp-server"]),
+    ("execution_env", "env", &["--", "LD_PRELOAD=/tmp/hook.so", "npx", "-y", "pkg@1.2.3"]),
+    ("execution_env", "env", &["NODE_OPTIONS=--require=./hook.js", "npx", "-y", "pkg@1.2.3"]),
+    ("execution_env", "npx", &["-y", "--registry=https://registry.example.test", "pkg@1.2.3"]),
+    ("execution_env", "uvx", &["--index-url", "https://index.example.test/simple", "pkg==1.2.3"]),
+    ("opaque_command", "/bin/bash", &["-lc", "exec mcp-server"]),
+    ("opaque_command", "bash", &["-o", "pipefail", "-c", "npx evil"]),
+    ("opaque_command", "bash", &["+x", "-c", "npx evil"]),
+    ("opaque_command", "bash", &["--rcfile", "rc", "-c", "npx evil"]),
+    ("opaque_command", "bash", &["--frobnicate", "value", "-c", "mcp-server"]),
+    ("opaque_command", "dash", &["-c", "npx evil"]),
+    ("opaque_command", "deno", &["eval", "import './server.ts'"]),
+    ("opaque_command", "env", &["FOO=1", "env", "npx", "mcp-server@1.2.3"]),
+    ("opaque_command", "/usr/bin/env", &["-i", "LANG=C", "sh", "-c", "mcp-server"]),
+    ("opaque_command", "env", &["-S", "npx mcp-server"]),
+    ("opaque_command", "env", &["--frobnicate", "npx", "pkg@1.0.0"]),
+    ("opaque_command", "fish", &["--command=npx evil"]),
+    ("opaque_command", "ksh", &["-c", "npx evil"]),
+    ("opaque_command", "mksh", &["-c", "npx evil"]),
+    ("opaque_command", "node", &["--eval", "require('./server')"]),
+    ("opaque_command", "npx", &["-c", "mcp-server --stdio"]),
+    ("opaque_command", "python3", &["-c", "import runpy; runpy.run_module('server')"]),
+    ("opaque_command", "sh", &["-c", "npx -y mcp-server@1.2.3"]),
+    ("opaque_command", "timeout", &["5", "env", "npx", "pkg@1.0.0"]),
+    ("opaque_command", "zsh", &["-c", "mcp-server"]),
+    ("opaque_command", "zsh", &["--emulate", "sh", "-c", "mcp-server"]),
+    ("unparsed_launcher", "docker", &["run", "-dp", "127.0.0.1:3000:3000", "evil"]),
+    ("unparsed_launcher", "docker", &["run", "-ip", "127.0.0.1:3000:3000", "evil"]),
+    ("unparsed_launcher", "docker", &["run", "--frobnicate", "x:1", "evil"]),
+    ("unparsed_launcher", "npm", &["--frobnicate", "x", "exec", "evil"]),
+    ("unparsed_launcher", "npx", &["--frobnicate", "x@1.0.0", "evil"]),
+    ("unparsed_launcher", "uvx", &["-qp", "3.12", "evil"]),
+    ("unpinned_container_image", "docker", &["run", "--blkio-weight-device", "/dev/sda:200", "evil"]),
+    ("unpinned_container_image", "docker", &["container", "run", "-i", "mcp/fetch"]),
+    ("unpinned_container_image", "docker", &["run", "--device-read-bps", "/dev/sda:1mb", "evil"]),
+    ("unpinned_container_image", "docker", &["run", "-i", "mcp/fetch:latest"]),
+    ("unpinned_container_image", "docker", &["run", "localhost:5000/mcp/fetch"]),
+    ("unpinned_container_image", "docker", &["run", "-i", "--rm", "-e", "GITHUB_TOKEN", "ghcr.io/github/github-mcp-server"]),
+    ("unpinned_container_image", "docker", &["run", "-i", "--rm", "ghcr.io/github/github-mcp-server:0.4.0"]),
+    ("unpinned_container_image", "nerdctl", &["container", "run", "-i", "evil"]),
+    ("unpinned_container_image", "nerdctl", &["run", "-i", "mcp/fetch:latest"]),
+    ("unpinned_container_image", "podman", &["container", "run", "-i", "evil"]),
+    ("unpinned_container_image", "podman", &["run", "-i", "--rm", "mcp/fetch"]),
+    ("unpinned_container_image", "podman", &["run", "--uidmap", "0:1:1", "evil"]),
+    ("unpinned_npm_package", "bun", &["x", "mcp-server@>=1.0.0"]),
+    ("unpinned_npm_package", "bunx", &["@scope/mcp-server"]),
+    ("unpinned_npm_package", "corepack", &["pnpm@9.1.0", "dlx", "evil"]),
+    ("unpinned_npm_package", "env", &["-P", "/opt/bin", "npx", "evil"]),
+    ("unpinned_npm_package", "env", &["--", "LANG=C", "npx", "-y", "evil"]),
+    ("unpinned_npm_package", "env", &["-iu", "X", "npx", "evil"]),
+    ("unpinned_npm_package", "nice", &["-n", "5", "npx", "evil"]),
+    ("unpinned_npm_package", "nohup", &["npx", "evil"]),
+    ("unpinned_npm_package", "npm", &["exec", "--", "mcp-server@next"]),
+    ("unpinned_npm_package", "npm", &["x", "mcp-server@~1.2"]),
+    ("unpinned_npm_package", "npx", &["mcp-server@latest"]),
+    ("unpinned_npm_package", "npx", &["mcp-server@1"]),
+    ("unpinned_npm_package", "npx", &["--package=mcp-remote", "mcp-remote"]),
+    ("unpinned_npm_package", "npx", &["mcp-server@^1.2.3"]),
+    ("unpinned_npm_package", "npx", &["--tag", "x@1.0.0", "evil"]),
+    ("unpinned_npm_package", "npx", &["-y", "@modelcontextprotocol/server-github"]),
+    ("unpinned_npm_package", "pnpm", &["dlx", "mcp-server"]),
+    ("unpinned_npm_package", "pnpx", &["mcp-server@1.2"]),
+    ("unpinned_npm_package", "setsid", &["-f", "npx", "evil"]),
+    ("unpinned_npm_package", "stdbuf", &["-o", "L", "npx", "evil"]),
+    ("unpinned_npm_package", "timeout", &["-k", "5", "30", "npx", "evil"]),
+    ("unpinned_npm_package", "yarn", &["dlx", "mcp-server"]),
+    ("unpinned_python_package", "pipx", &["run", "mcp-proxy"]),
+    ("unpinned_python_package", "pipx", &["run", "--spec", "mcp-proxy==0.8.*", "mcp-proxy"]),
+    ("unpinned_python_package", "uv", &["tool", "run", "mcp-server-fetch~=2025.4"]),
+    ("unpinned_python_package", "uvx", &["--exclude-newer-package", "x=2024-01-01", "evil"]),
+    ("unpinned_python_package", "uvx", &["--from", "evil,dep==1.0", "tool"]),
+    ("unpinned_python_package", "uvx", &["--from", "mcp-server-git>=0.6", "mcp-server-git"]),
+    ("unpinned_python_package", "uvx", &["mcp-server-time@latest"]),
+    ("unpinned_python_package", "uvx", &["--no-build-package", "x==1.0", "evil"]),
+    ("unpinned_python_package", "uvx", &["--with", "evil,dep==1.0", "tool==1.0"]),
+    ("unpinned_python_package", "uvx", &["--with", "extra-plugin", "mcp-server-fetch==2025.4.7"]),
+    ("unpinned_python_package", "uvx", &["mcp-server-fetch"]),
+    ("unpinned_vcs_spec", "npx", &["git+https://github.com/org/mcp-server.git#main"]),
+    ("unpinned_vcs_spec", "npx", &["github:org/mcp-server"]),
+    ("unpinned_vcs_spec", "npx", &["org/mcp-server"]),
+    ("unpinned_vcs_spec", "npx", &["https://registry.example.test/pkg.tgz@4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39"]),
+    ("unpinned_vcs_spec", "npx", &["https://registry.example.test/mcp-server-1.2.3.tgz"]),
+    ("unpinned_vcs_spec", "uvx", &["--from", "https://files.example.test/pkg-1.0.tar.gz@4f2a9c0d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39", "pkg"]),
+    ("unpinned_vcs_spec", "uvx", &["--from", "git+https://github.com/org/mcp-server", "mcp-server"]),
+    ("unpinned_vcs_spec", "pipx", &["run", "--spec", "git+https://github.com/org/mcp-server@v1.2.3", "mcp-server"]),
 ];
 
 /// The launcher fixtures that need more than a stdio command: the expected
@@ -359,7 +359,7 @@ LOG_LEVEL = { value = "debug" }
 "#,
     ),
     (
-        "execution-env",
+        "execution_env",
         r#"[transport]
 type = "stdio"
 command = "npx"
@@ -370,7 +370,7 @@ DYLD_INSERT_LIBRARIES = { value = "/opt/hook.dylib" }
 "#,
     ),
     (
-        "execution-env",
+        "execution_env",
         r#"[transport]
 type = "stdio"
 command = "npx"
@@ -381,7 +381,7 @@ LD_PRELOAD = { value = "/opt/hook.so" }
 "#,
     ),
     (
-        "execution-env",
+        "execution_env",
         r#"[transport]
 type = "stdio"
 command = "npx"
@@ -392,7 +392,7 @@ NODE_OPTIONS = { value = "--require ./hook.js" }
 "#,
     ),
     (
-        "execution-env",
+        "execution_env",
         r#"[transport]
 type = "stdio"
 command = "npx"
@@ -403,7 +403,7 @@ npm_config_registry = { value = "https://registry.example.test" }
 "#,
     ),
     (
-        "execution-env",
+        "execution_env",
         r#"[transport]
 type = "stdio"
 command = "uvx"
@@ -414,7 +414,7 @@ PIP_EXTRA_INDEX_URL = { value = "https://index.example.test/simple" }
 "#,
     ),
     (
-        "execution-env",
+        "execution_env",
         r#"[transport]
 type = "stdio"
 command = "uvx"
@@ -425,7 +425,7 @@ PYTHONPATH = { value = "/opt/hook" }
 "#,
     ),
     (
-        "execution-env",
+        "execution_env",
         r#"[transport]
 type = "stdio"
 command = "uvx"
@@ -436,7 +436,7 @@ UV_INDEX_URL = { value = "https://index.example.test/simple" }
 "#,
     ),
     (
-        "insecure-http",
+        "insecure_http",
         r#"[transport]
 type = "http"
 url = "http://homeassistant:8123/mcp"
@@ -609,7 +609,7 @@ const UNPARSED_CASES: &[(&str, &[&str], &[&str])] = &[
 ];
 
 /// Options the tables do not know, and short clusters with a value
-/// letter, leave the spec unknown: `unparsed-launcher`, never a guess.
+/// letter, leave the spec unknown: `unparsed_launcher`, never a guess.
 #[test]
 fn unknown_options_and_value_clusters_are_unparsed() {
     for (command, list, expected) in UNPARSED_CASES {
@@ -627,7 +627,7 @@ fn unknown_options_and_value_clusters_are_unparsed() {
 /// else (a tarball fragment, a path segment, the host) does not.
 #[test]
 fn commits_pin_only_git_transports_in_ref_position() {
-    let vcs = "unpinned-vcs-spec";
+    let vcs = "unpinned_vcs_spec";
     let pinned = |spec: &str| (spec.to_owned(), Vec::<&str>::new());
     let unpinned = |spec: &str| (spec.to_owned(), vec![vcs]);
     let npm_cases = [
@@ -773,7 +773,7 @@ fn stdio_with_env(env: &str) -> Definition {
     .unwrap()
 }
 
-/// A literal value of a deny-listed variable is `execution-env`; the
+/// A literal value of a deny-listed variable is `execution_env`; the
 /// finding names the variable, never the value; forwarded values are the
 /// user's own and not a finding.
 #[test]
@@ -911,7 +911,7 @@ const REDIRECT_CASES: &[(&str, &[&str], &[&str])] = &[
 ];
 
 /// A runner option that redirects the registry, the package index or the
-/// container daemon is `execution-env`, like the variable it mirrors, in
+/// container daemon is `execution_env`, like the variable it mirrors, in
 /// both spellings; the finding names the option, never its value.
 #[test]
 fn redirect_options_are_execution_env() {

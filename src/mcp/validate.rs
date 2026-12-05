@@ -3,10 +3,10 @@
 //!
 //! `parse_definition` stays adapter-agnostic. This step walks the adapter
 //! registry and turns a valid definition whose `harness.<id>` table breaks
-//! that adapter's allow-list (`override-key`), a per-key type or range
-//! (`override-type`) or a per-key transport restriction
-//! (`override-transport`) into a per-file problem. The resolver then reports
-//! it as `invalid-definition`, and as `invalid-winner` for a selected server,
+//! that adapter's allow-list (`override_key`), a per-key type or range
+//! (`override_type`) or a per-key transport restriction
+//! (`override_transport`) into a per-file problem. The resolver then reports
+//! it as `invalid_definition`, and as `invalid_winner` for a selected server,
 //! which holds the server for every harness (fail closed). Because `resolve`
 //! and `sync` both run this step, they always agree, and a value the harness
 //! would refuse to load is never written.
@@ -18,9 +18,9 @@
 //! The Codex tool approval policy (`default_tools_approval_mode`, `tools`)
 //! goes through the shared policy validator
 //! ([`crate::mcp::adapter::codex::policy`]): an unsafe tool name is
-//! `override-tool-name` (field `harness.codex.tools`, the name is never
-//! shown), a nested key other than `approval_mode` is `override-key`, and a
-//! wrong shape or mode, or an empty table, is `override-type`. The position
+//! `override_tool_name` (field `harness.codex.tools`, the name is never
+//! shown), a nested key other than `approval_mode` is `override_key`, and a
+//! wrong shape or mode, or an empty table, is `override_type`. The position
 //! is the top-level `tools` or `default_tools_approval_mode` site.
 
 use crate::mcp::adapter::codex::policy::{self, PolicyProblemKind};

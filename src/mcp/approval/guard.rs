@@ -17,8 +17,8 @@
 //! Every tool the policies do not name shares one grant (the server default,
 //! or the `deny` of an `enabled_tools`), compared like a named tool.
 //!
-//! An earlier hash is dropped as `broader-approve` when it grants `allow` to
-//! a tool, on either client, that the new hash does not, and as `lost-deny`
+//! An earlier hash is dropped as `broader_approve` when it grants `allow` to
+//! a tool, on either client, that the new hash does not, and as `lost_deny`
 //! when the new hash denies a tool, on either client, that it does not deny.
 //! On the Codex side both are compared only when the new hash *uses
 //! denies*: it has `tool_policy`, a non-empty native `disabled_tools` or a
@@ -236,7 +236,7 @@ impl GuardPolicy {
     }
 
     /// Why the guard drops this earlier policy when `new` is approved, or
-    /// `None` when it keeps it: `broader-approve` before `lost-deny`.
+    /// `None` when it keeps it: `broader_approve` before `lost_deny`.
     pub fn drop_reason(&self, new: &GuardPolicy) -> Option<DropReason> {
         let (codex_broader, codex_lost) = if new.uses_denies {
             self.codex.compare(&new.codex)

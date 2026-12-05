@@ -7,7 +7,7 @@
 //! owned hashes, so a crash between the harness write and the state write
 //! never loses ownership. The next sync promotes or reverts it.
 //!
-//! Permission-rule records (`kind = "permission-rule"`, see [`rule`]) share
+//! Permission-rule records (`kind = "permission_rule"`, see [`rule`]) share
 //! the `[[records]]` array: they follow every entry record and record which
 //! Claude Code permission rules dalo mcp owns.
 //!

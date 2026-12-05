@@ -7,10 +7,10 @@ question.
 
 <!-- json-fields: sync --dry-run -->
 - `harnesses[].harness`
-- `harnesses[].status`: `synced`, `not-present`, `location-changed`, `unsupported`, `failed`
+- `harnesses[].status`: `synced`, `not_present`, `location_changed`, `unsupported`, `failed`
 - `harnesses[].entries[].name`
-- `harnesses[].entries[].operation`: `drift`, `collision`, `identical-collision`, `vanished`, `held`, `location-changed`, `blocked`, `unsupported`, `orphaned`
-- `harnesses[].entries[].reason`: `invalid-winner`, `source-unavailable`, `source-held`, `not-offered`
+- `harnesses[].entries[].operation`: `drift`, `collision`, `identical_collision`, `vanished`, `held`, `location_changed`, `blocked`, `unsupported`, `orphaned`
+- `harnesses[].entries[].reason`: `invalid_winner`, `source_unavailable`, `source_held`, `not_offered`
 - `harnesses[].entries[].notice`
 - `harnesses[].entries[].approval_policy_changes`
 - `harnesses[].entries[].gaps[].field`
@@ -51,7 +51,7 @@ policy only", the tool/mode pairs it names differ from the definition. This is o
   then without `--dry-run` (ask first).
 
 When the definition has a `tool_policy`, the remedy is to change `tool_policy`, never to add a
-Codex override: dalo mcp rejects a native approval key next to it (`tool-policy-native-conflict`). To
+Codex override: dalo mcp rejects a native approval key next to it (`tool_policy_native_conflict`). To
 keep an "always allow", the user sets that tool to `allow` in `tool_policy` at the definition's
 source (an inherited definition changes upstream and needs a new approval). Then preview with
 `dalo mcp sync --harness codex --take-over <server> --dry-run --json` and apply with
@@ -84,7 +84,7 @@ manage.
 - The existing entry should stay: limit the server to the other harness with
   `dalo mcp select <server> --harness <harness> --dry-run --json`, or unselect it.
 
-`identical-collision`: the entry already equals the definition. (ask first) A take-over records it
+`identical_collision`: the entry already equals the definition. (ask first) A take-over records it
 without a write: preview with `dalo mcp sync --take-over <server> --dry-run --json`, then
 `dalo mcp sync --take-over <server> --json` (ask first).
 
@@ -92,7 +92,7 @@ without a write: preview with `dalo mcp sync --take-over <server> --dry-run --js
 
 `vanished`: a managed entry is missing from the harness file; sync adds it again. A running Claude
 Code session can rewrite its configuration from memory and undo dalo mcp's change. Sync once more
-(preview first). If it keeps happening, `dalo mcp doctor --json` reports `recurring-vanish`: ask the
+(preview first). If it keeps happening, `dalo mcp doctor --json` reports `recurring_vanish`: ask the
 user to close other Claude Code sessions before syncing. To keep the entry removed instead:
 (ask first) preview with `dalo mcp unmanage <server> --harness <harness> --dry-run --json`, then the
 same without `--dry-run` (ask first).
@@ -104,18 +104,18 @@ why:
 
 | Reason | Next step |
 |---|---|
-| `pending-approval` | Approve the inherited definition ([sources and approval](sources-and-approval.md)). |
-| `risk-not-accepted` | Accept the audit findings, then approve ([sources and approval](sources-and-approval.md)). |
-| `invalid-winner` | The winning definition is invalid; the `problems` of `dalo mcp resolve --json` name the file, position and rule. Fix it at its source; a lower copy is never used instead. |
-| `source-unavailable` | A source is missing or unreadable: `dalo mcp source list --json` shows `available`. |
-| `source-held` | An inherited source is held: its checkout no longer descends from the commit dalo mcp last saw, or its record is unreadable (the `problems` name the file). Release it with `dalo mcp source refresh <id>` after the user reviewed the checkout (ask first; [sources and approval](sources-and-approval.md#refresh)). |
-| `not-offered` | No source offers the name any more, or the name is mistyped (the `select` warning and `dalo mcp next` name a similar offered name): add a source, fix the name, or unselect it with `dalo mcp unselect <server> --dry-run --json`. |
+| `pending_approval` | Approve the inherited definition ([sources and approval](sources-and-approval.md)). |
+| `risk_not_accepted` | Accept the audit findings, then approve ([sources and approval](sources-and-approval.md)). |
+| `invalid_winner` | The winning definition is invalid; the `problems` of `dalo mcp resolve --json` name the file, position and rule. Fix it at its source; a lower copy is never used instead. |
+| `source_unavailable` | A source is missing or unreadable: `dalo mcp source list --json` shows `available`. |
+| `source_held` | An inherited source is held: its checkout no longer descends from the commit dalo mcp last saw, or its record is unreadable (the `problems` name the file). Release it with `dalo mcp source refresh <id>` after the user reviewed the checkout (ask first; [sources and approval](sources-and-approval.md#refresh)). |
+| `not_offered` | No source offers the name any more, or the name is mistyped (the `select` warning and `dalo mcp next` name a similar offered name): add a source, fix the name, or unselect it with `dalo mcp unselect <server> --dry-run --json`. |
 
 `revoked` (in `status`): the server's approval was revoked; the next sync removes its entries.
 
 ## Location changed
 
-`location-changed`: dalo mcp recorded the entries in another harness file, because `CODEX_HOME` or
+`location_changed`: dalo mcp recorded the entries in another harness file, because `CODEX_HOME` or
 `CLAUDE_CONFIG_DIR` changed. If the change was not intended, the user restores the variable. If it
 was: (ask first) `dalo mcp sync --relocate --dry-run --json`, then `dalo mcp sync --relocate --json`
 (ask first). The old file keeps its entries, no longer managed.
@@ -142,7 +142,7 @@ other entry): `settings`, every rule with its `array`, `rule`, `change`, `phase`
 the manual `conflicts`, the count `other_rules` and `refused`. Show these changes in the preview
 before the sync is applied. An `allow` means Claude Code calls that tool without asking.
 
-- A `deny` or `ask` with the change `re-add`: the rule was removed outside dalo mcp and is written
+- A `deny` or `ask` with the change `re_add`: the rule was removed outside dalo mcp and is written
   again (fail closed). To stop managing the server's rules: (ask first)
   `dalo mcp unmanage <server> --harness claude --dry-run --json`, then the same without `--dry-run`
   (ask first).
@@ -176,14 +176,14 @@ the next sync, the rules may not hold. Recommend the same after every `tool_poli
 
 **Refused settings file.** A Claude Code entry `blocked` with the error `claude_settings_refused`
 (exit 3) means the user's Claude Code settings file cannot be edited safely; `refused` names the
-reason (such as `invalid-json`, `duplicate-key` or `stale`). Its entry and rules stay as they are,
+reason (such as `invalid_json`, `duplicate_key` or `stale`). Its entry and rules stay as they are,
 also after `source remove` or a dropped `tool_policy`. The user fixes the file in their own editor;
 you never open or edit it. With `stale`, a running session changed the file during the write:
 preview and sync again.
 
 **Check the rules only through dalo mcp.** Read `permission_rules` of each Claude Code entry in
 `dalo mcp status --json` (`state` `ok`, `missing` with the missing `deny` and `ask` rules, or
-`cannot-verify` with a `reason`) and the `permission-rules` check of `dalo mcp doctor --json`. Never
+`cannot_verify` with a `reason`) and the `permission_rules` check of `dalo mcp doctor --json`. Never
 open the settings file to look. The next sync re-adds a missing `deny` or `ask`.
 
 **Unmanage leaves rules behind.** (ask first) The preview

@@ -98,7 +98,7 @@ fn entry_line(entry: &EntryInventory) -> String {
         ));
     }
     if entry.revocation_blocked {
-        line.push_str("\trevocation-blocked: sync cannot reactivate this entry");
+        line.push_str("\trevocation_blocked: sync cannot reactivate this entry");
     }
     if let Some(hash) = &entry.hash {
         line.push_str(&format!("\thash={}", escape_field(hash)));

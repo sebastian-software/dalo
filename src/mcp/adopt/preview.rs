@@ -41,7 +41,7 @@ pub(super) fn plan(
         adoption.refusals.push(super::Refusal::new(
             None,
             "--local-policy",
-            "local-policy-requires-codex",
+            "local_policy_requires_codex",
         ));
     }
     let mut groups: BTreeMap<&str, Vec<&super::EntryRef>> = BTreeMap::new();

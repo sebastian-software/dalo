@@ -65,7 +65,7 @@ fn pending_until_approved_then_updated() {
     select_codex(&env, "github");
     let server = resolved(&env, "github");
     assert_eq!(server["status"], "hold");
-    assert_eq!(server["reason"], "pending-approval");
+    assert_eq!(server["reason"], "pending_approval");
     assert_eq!(server["source"], team.id.as_str());
     assert_audit(&server, true, serde_json::json!([]));
     let hash = server["definition_hash"].as_str().unwrap().to_owned();
@@ -112,14 +112,14 @@ fn pending_until_approved_then_updated() {
     );
     assert_eq!(
         state(&env, "github"),
-        ("hold".to_owned(), "pending-approval".into())
+        ("hold".to_owned(), "pending_approval".into())
     );
     let new_hash = hash_of(&env, "github");
     assert_ne!(new_hash, hash);
     // Sync holds the existing entry byte-identical until approval.
     let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value, "github")["operation"], "held");
-    assert_eq!(sync_entry(&value, "github")["reason"], "pending-approval");
+    assert_eq!(sync_entry(&value, "github")["reason"], "pending_approval");
     assert_eq!(codex_config(&env), synced);
     // A commit between preview and approve: the old hash is stale.
     let (code, value, _) = env.json(&["approve", "github", "--expect", &hash]);
@@ -199,14 +199,14 @@ fn risk_acceptance_is_bound_to_the_findings() {
     let (env, _team) = setup();
     select_codex(&env, "fetch");
     let server = resolved(&env, "fetch");
-    assert_eq!(server["reason"], "pending-approval");
+    assert_eq!(server["reason"], "pending_approval");
     let findings = serde_json::json!([{
-        "rule": "unpinned-python-package",
+        "rule": "unpinned_python_package",
         "launcher": "uvx",
         "args": ["fetch-mcp"]
     }]);
     assert_audit(&server, true, findings.clone());
-    assert_eq!(server["findings"][0]["rule"], "unpinned-python-package");
+    assert_eq!(server["findings"][0]["rule"], "unpinned_python_package");
     assert_eq!(server["findings"][0]["launcher"], "uvx");
     assert_eq!(
         server["findings"][0]["args"],
@@ -219,13 +219,13 @@ fn risk_acceptance_is_bound_to_the_findings() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|problem| problem["code"] == "audit-finding" && problem["server"] == "fetch")
+            .any(|problem| problem["code"] == "audit_finding" && problem["server"] == "fetch")
     );
 
     // Findings block the approval until they are accepted.
     let value = assert_store_unchanged(&env, &["approve", "fetch", "--expect", &hash], 1);
     assert_eq!(error_code(&value), "approval_blocked");
-    assert_eq!(value["blocked"], "risk-not-accepted");
+    assert_eq!(value["blocked"], "risk_not_accepted");
     let (code, value, _) = env.json(&["accept-risk", "fetch", "--reason", "upstream is ours"]);
     assert_eq!((code, error_code(&value)), (1, "expect_required"));
     let (code, value, _) = env.json(&[
@@ -279,7 +279,7 @@ fn risk_acceptance_is_bound_to_the_findings() {
     // Acceptance does not approve.
     assert_eq!(
         state(&env, "fetch"),
-        ("hold".to_owned(), "pending-approval".into())
+        ("hold".to_owned(), "pending_approval".into())
     );
     let approvals = fs::read_to_string(store(&env).join("approvals.toml")).unwrap();
     assert!(approvals.contains("reason = \"upstream is ours\""));
@@ -304,11 +304,11 @@ fn risk_acceptance_is_bound_to_the_findings() {
     fs::write(&path, changed).unwrap();
     assert_eq!(
         state(&env, "fetch"),
-        ("hold".to_owned(), "risk-not-accepted".into())
+        ("hold".to_owned(), "risk_not_accepted".into())
     );
     assert_audit(&resolved(&env, "fetch"), true, findings.clone());
     let value = sync_codex(&env, &[]);
-    assert_eq!(sync_entry(&value, "fetch")["reason"], "risk-not-accepted");
+    assert_eq!(sync_entry(&value, "fetch")["reason"], "risk_not_accepted");
     assert_eq!(codex_config(&env), synced);
     // Re-accepting the current findings restores it.
     let (code, _, _) = env.json(&[
@@ -328,6 +328,65 @@ fn risk_acceptance_is_bound_to_the_findings() {
     let server = resolved(&env, "fetch");
     assert_eq!(server["status"], "revoked");
     assert_audit(&server, true, findings);
+}
+
+#[test]
+fn risk_accepted_under_a_kebab_rule_id_should_block_again_until_re_accepted() {
+    let (env, _team) = setup();
+    select_codex(&env, "fetch");
+    let hash = hash_of(&env, "fetch");
+    let (code, value, _) = env.json(&[
+        "accept-risk",
+        "fetch",
+        "--reason",
+        "upstream is ours",
+        "--expect",
+        &hash,
+    ]);
+    assert_eq!(code, 0, "{value}");
+    approve(&env, "fetch");
+    assert_eq!(state(&env, "fetch"), ("resolved".to_owned(), Value::Null));
+
+    sync_codex(&env, &[]);
+    let original_config = codex_config(&env);
+    assert!(original_config.contains("[mcp_servers.fetch]"));
+
+    // The stored acceptance is bound to the snake_case rule ID.
+    let path = store(&env).join("approvals.toml");
+    let text = fs::read_to_string(&path).unwrap();
+    let current = "ebc83eec9097df0e0d5444206006e6383bd85d4da80faf0418c691f8b3c81646";
+    let legacy = "b0039fd480362fcfefa300b3df6a43a6a5c2602f432a505c76d5b23e8406a4cc";
+    assert!(
+        text.contains(&format!("findings_hash = \"{current}\"")),
+        "{text}"
+    );
+
+    // An acceptance recorded by an earlier beta build under the kebab rule
+    // ID no longer matches: the server is held again (fail closed).
+    fs::write(&path, text.replace(current, legacy)).unwrap();
+    assert_eq!(
+        state(&env, "fetch"),
+        ("hold".to_owned(), "risk_not_accepted".into())
+    );
+    let value = sync_codex(&env, &[]);
+    assert_eq!(sync_entry(&value, "fetch")["reason"], "risk_not_accepted");
+    assert_eq!(codex_config(&env), original_config);
+    let (code, value, _) = env.json(&["next"]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value["action"], "accept_risk", "{value:#}");
+    assert_eq!(value["server"], "fetch", "{value:#}");
+
+    // Accepting the risk again restores the server.
+    let (code, value, _) = env.json(&[
+        "accept-risk",
+        "fetch",
+        "--reason",
+        "re-checked",
+        "--expect",
+        &hash,
+    ]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(state(&env, "fetch"), ("resolved".to_owned(), Value::Null));
 }
 
 #[test]
@@ -351,7 +410,7 @@ fn select_all_from_selects_every_offered_server() {
     // Selecting approves nothing.
     assert_eq!(
         state(&env, "github"),
-        ("hold".to_owned(), "pending-approval".into())
+        ("hold".to_owned(), "pending_approval".into())
     );
     approve(&env, "github");
     assert_eq!(state(&env, "github"), ("resolved".to_owned(), Value::Null));
@@ -374,14 +433,14 @@ fn directory_sources_need_no_approval_and_findings_only_warn() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|problem| problem["code"] == "audit-finding")
+        .find(|problem| problem["code"] == "audit_finding")
         .expect("an audit warning");
     assert_eq!(problem["source"], "local");
     assert!(
         problem["message"]
             .as_str()
             .unwrap()
-            .contains("unpinned-python-package")
+            .contains("unpinned_python_package")
     );
     for args in [
         &["approve", "local-fetch", "--expect", "x"][..],
@@ -504,8 +563,8 @@ fn resolve_status_inventory_and_sync_agree() {
     env.cmd().args(["revoke", "notion"]).assert().success();
 
     let expected = [
-        ("github", "hold", Some("pending-approval"), "held"),
-        ("fetch", "hold", Some("risk-not-accepted"), "held"),
+        ("github", "hold", Some("pending_approval"), "held"),
+        ("fetch", "hold", Some("risk_not_accepted"), "held"),
         ("linear", "revoked", None, "remove"),
     ];
     let (_, resolve, _) = env.json(&["resolve"]);
@@ -587,12 +646,12 @@ fn a_definition_removed_upstream_is_held_and_the_owned_entry_is_kept() {
     // stays unchanged.
     let server = resolved(&env, "github");
     assert_eq!(server["status"], "hold", "{server}");
-    assert_eq!(server["reason"], "source-unavailable", "{server}");
+    assert_eq!(server["reason"], "source_unavailable", "{server}");
     assert_eq!(server["source"], team.id.as_str());
     assert_audit(&server, false, serde_json::json!([]));
     let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value, "github")["operation"], "held");
-    assert_eq!(sync_entry(&value, "github")["reason"], "source-unavailable");
+    assert_eq!(sync_entry(&value, "github")["reason"], "source_unavailable");
     assert_eq!(codex_config(&env), synced);
 }
 
@@ -604,7 +663,7 @@ fn resolve_audit_is_absent_for_invalid_and_missing_revoked_git_winners() {
     team.commit("invalidate github");
     let server = resolved(&env, "github");
     assert_eq!(server["status"], "hold");
-    assert_eq!(server["reason"], "invalid-winner");
+    assert_eq!(server["reason"], "invalid_winner");
     assert_eq!(server["source"], team.id.as_str());
     assert_audit(&server, false, serde_json::json!([]));
 
@@ -650,7 +709,7 @@ fn an_unavailable_source_reports_no_audit() {
     team.write("README", "uncommitted change\n");
     let server = resolved(&env, "fetch");
     assert_eq!(server["status"], "hold");
-    assert_eq!(server["reason"], "source-unavailable");
+    assert_eq!(server["reason"], "source_unavailable");
     assert_eq!(server["source"], team.id.as_str());
     assert_audit(&server, false, serde_json::json!([]));
 }
@@ -733,7 +792,7 @@ fn a_policy_change_in_a_git_source_is_held_until_reapproved() {
     assert_ne!(hash_of(&env, "web"), first);
     assert_eq!(
         state(&env, "web"),
-        ("hold".to_owned(), "pending-approval".into())
+        ("hold".to_owned(), "pending_approval".into())
     );
     // Nothing is written for either harness until it is approved again.
     let claude = fs::read_to_string(env.claude_config()).unwrap();
@@ -743,7 +802,7 @@ fn a_policy_change_in_a_git_source_is_held_until_reapproved() {
         let entry = &harness["entries"][0];
         assert_eq!(entry["name"], "web", "{value:#}");
         assert_eq!(entry["operation"], "held", "{value:#}");
-        assert_eq!(entry["reason"], "pending-approval", "{value:#}");
+        assert_eq!(entry["reason"], "pending_approval", "{value:#}");
     }
     assert_eq!(value["harnesses"].as_array().unwrap().len(), 2);
     assert_eq!(codex_config(&env), codex);
@@ -795,7 +854,7 @@ fn approve_warns_about_an_unchanged_approve_policy_of_a_changed_server() {
     team.commit("bump web");
     assert_eq!(
         state(&env, "web"),
-        ("hold".to_owned(), "pending-approval".into())
+        ("hold".to_owned(), "pending_approval".into())
     );
     let (code, text, _) = env.text(&["--dry-run", "approve", "web"]);
     assert_eq!(code, 0, "{text}");
@@ -838,7 +897,7 @@ fn narrowing_approve_drops_broader_earlier_hashes() {
     let preview = assert_store_unchanged(&env, &["--dry-run", "approve", "web"], 0);
     let dropped = serde_json::json!([{
         "definition_hash": broad_hash.as_str(),
-        "reason": "broader-approve",
+        "reason": "broader_approve",
     }]);
     assert_eq!(preview["dropped_hashes"], dropped);
     let (_, text, _) = env.text(&["--dry-run", "approve", "web"]);
@@ -866,7 +925,7 @@ fn narrowing_approve_drops_broader_earlier_hashes() {
     assert_eq!(hash_of(&env, "web"), broad_hash);
     assert_eq!(
         state(&env, "web"),
-        ("hold".to_owned(), "pending-approval".into())
+        ("hold".to_owned(), "pending_approval".into())
     );
     let value = sync_codex(&env, &[]);
     assert_eq!(sync_entry(&value, "web")["operation"], "held");

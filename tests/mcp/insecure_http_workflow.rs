@@ -34,7 +34,7 @@ fn warnings_survive_sync(env: &TestEnv) {
             .as_array()
             .unwrap()
             .iter()
-            .any(|notice| notice.as_str().unwrap().contains("insecure-http"))
+            .any(|notice| notice.as_str().unwrap().contains("insecure_http"))
     );
     let doctor = ok(env, &["doctor"]);
     assert!(
@@ -42,14 +42,14 @@ fn warnings_survive_sync(env: &TestEnv) {
             .as_array()
             .unwrap()
             .iter()
-            .any(|check| check["check"] == "insecure-http"
+            .any(|check| check["check"] == "insecure_http"
                 && check["severity"] == "warn"
                 && check["server"] == "clear")
     );
     for command in ["status", "doctor"] {
         let (code, text, stderr) = env.text(&[command]);
         assert_eq!(code, 0, "{text} {stderr}");
-        assert!(text.contains("insecure-http") && text.contains("cleartext"));
+        assert!(text.contains("insecure_http") && text.contains("cleartext"));
         assert!(!text.contains("private-path"));
         assert!(!text.contains(CANARY) && !stderr.contains(CANARY));
     }
@@ -73,7 +73,7 @@ fn directory_cleartext_warning_is_nonfatal_and_opt_out_holds_owned_entry() {
         let sync = ok(&env, &["sync", "--harness", "codex"]);
         let entry = &sync["harnesses"][0]["entries"][0];
         assert_eq!(entry["operation"], "held");
-        assert_eq!(entry["reason"], "invalid-winner");
+        assert_eq!(entry["reason"], "invalid_winner");
         assert_eq!(fs::read(env.codex_config()).unwrap(), native);
         ok(&env, &["unselect", "clear"]);
         ok(&env, &["sync", "--harness", "codex"]);
@@ -104,7 +104,7 @@ fn approved_git_cleartext_warning_remains_after_risk_acceptance_and_sync() {
     let hash = server["definition_hash"].as_str().unwrap();
     let (code, blocked, _) = env.json(&["approve", "clear", "--expect", hash]);
     assert_eq!(code, 1);
-    assert_eq!(blocked["blocked"], "risk-not-accepted");
+    assert_eq!(blocked["blocked"], "risk_not_accepted");
     ok(
         &env,
         &[
@@ -138,7 +138,7 @@ fn adopt_opt_in_is_explicit_and_present_in_preview_and_apply_reports() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|refusal| refusal["reason"] == "url-scheme")
+            .any(|refusal| refusal["reason"] == "url_scheme")
     );
     let args = ["adopt", "codex:user:clear", "--allow-insecure-http"];
     let preview = ok(&env, &args);
@@ -211,7 +211,7 @@ fn insecure_http_adoption_refusal_preserves_unmanaged_entries_and_store() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|refusal| refusal["reason"] == "url-scheme")
+            .any(|refusal| refusal["reason"] == "url_scheme")
     );
     assert_eq!(fs::read(env.codex_config()).unwrap(), before_config);
     assert_eq!(snapshot(&env.default_store()), before_store);
@@ -255,7 +255,7 @@ fn approved_git_cleartext_change_needs_new_approval_then_revoke_removes_entry() 
     team.commit("change cleartext definition");
     let changed = ok(&env, &["resolve"]);
     assert_eq!(changed["servers"][0]["status"], "hold");
-    assert_eq!(changed["servers"][0]["reason"], "pending-approval");
+    assert_eq!(changed["servers"][0]["reason"], "pending_approval");
     let sync = ok(&env, &["sync", "--harness", "codex"]);
     assert_eq!(sync["harnesses"][0]["entries"][0]["operation"], "held");
     assert_eq!(fs::read(env.codex_config()).unwrap(), synced);
@@ -307,7 +307,7 @@ fn text_apply_reports_cleartext_and_does_not_opt_in_unrelated_candidates() {
     let (code, text, stderr) = env.text(&args);
     assert_eq!(code, 0, "{text} {stderr}");
     assert!(text.contains("allow_insecure_http=true"));
-    assert!(text.contains("insecure-http") && text.contains("cleartext"));
+    assert!(text.contains("insecure_http") && text.contains("cleartext"));
     assert!(!text.contains("private-path") && !text.contains(CANARY));
     assert!(
         !fs::read_to_string(env.default_store().join("local/servers/secure.toml"))

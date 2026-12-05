@@ -159,27 +159,27 @@ fn inventory_accepts_valid_policies_and_refuses_the_rest_without_echo() {
     }
     assert_eq!(
         entry(codex, "pol")["import"]["normalizations"],
-        json!([{"field": "tools.empty", "kind": "approval-policy-empty"}])
+        json!([{"field": "tools.empty", "kind": "approval_policy_empty"}])
     );
     // A valid policy is no longer an excluded key; the other refused keys
     // still are.
     assert_eq!(
         gaps(entry(codex, "helper")),
-        ["http_headers_helper excluded-key"]
+        ["http_headers_helper excluded_key"]
     );
     assert_eq!(
         gaps(entry(codex, "environment")),
-        ["experimental_environment excluded-key"]
+        ["experimental_environment excluded_key"]
     );
-    assert_eq!(gaps(entry(codex, "badname")), ["tools unsafe-tool-name"]);
+    assert_eq!(gaps(entry(codex, "badname")), ["tools unsafe_tool_name"]);
     assert_eq!(
         gaps(entry(codex, "limit")),
-        ["tools.web.output_token_limit unknown-key"]
+        ["tools.web.output_token_limit unknown_key"]
     );
-    assert_eq!(gaps(entry(codex, "nested")), ["tools.web unknown-key"]);
+    assert_eq!(gaps(entry(codex, "nested")), ["tools.web unknown_key"]);
     assert_eq!(
         gaps(entry(codex, "badmode")),
-        ["default_tools_approval_mode invalid-value"]
+        ["default_tools_approval_mode invalid_value"]
     );
 }
 
@@ -189,17 +189,17 @@ fn adopted_policies_round_trip_and_removing_an_override_restores_inheritance() {
     // Invalid policies are refused, never echoed, and write nothing.
     let before = fs::read_to_string(env.codex_config()).unwrap();
     for (origin, field, reason) in [
-        ("codex:user:badname", "tools", "unsafe-tool-name"),
+        ("codex:user:badname", "tools", "unsafe_tool_name"),
         (
             "codex:user:limit",
             "tools.web.output_token_limit",
-            "unknown-key",
+            "unknown_key",
         ),
-        ("codex:user:nested", "tools.web", "unknown-key"),
+        ("codex:user:nested", "tools.web", "unknown_key"),
         (
             "codex:user:badmode",
             "default_tools_approval_mode",
-            "invalid-value",
+            "invalid_value",
         ),
     ] {
         let (code, value) = adopt(&env, &[origin, "--apply"]);
@@ -592,7 +592,7 @@ fn a_conflict_carries_the_policy_only_from_the_codex_origin() {
     assert_eq!(code, 1, "{value:#}");
     assert_eq!(
         refusals(&value),
-        ["codex:user:conf tools.deploy.approval_mode policy-origin"]
+        ["codex:user:conf tools.deploy.approval_mode policy_origin"]
     );
     let mut args = origins.to_vec();
     args.extend(["--from", "codex:user"]);
@@ -653,7 +653,7 @@ fn widening_a_project_approve_policy_to_the_user_scope_is_refused() {
         assert_eq!(code, 1, "{value:#}");
         assert_eq!(
             refusals(&value),
-            [format!("codex:project:proj {field} policy-origin")]
+            [format!("codex:project:proj {field} policy_origin")]
         );
         let mut apply = args.to_vec();
         apply.push("--apply");
@@ -686,7 +686,7 @@ fn adopting_a_policy_entry_keeps_unmanaged_entries_and_the_selection() {
     assert_ne!(code, 0, "{value:#}");
     let (code, value) = adopt(&env, &["codex:project:proj", "--to-user-scope"]);
     assert_eq!(code, 1);
-    assert_eq!(refusals(&value), ["codex:project:proj  user-entry-exists"]);
+    assert_eq!(refusals(&value), ["codex:project:proj  user_entry_exists"]);
     assert_eq!(common::snapshot(env.root()), before);
 
     // Adopting the Codex entry selects Codex only; the unmanaged Claude Code

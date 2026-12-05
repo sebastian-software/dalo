@@ -95,7 +95,10 @@ fn v2_rule_records_load_view_update_and_render_by_target() {
     let text = fs::read_to_string(&fixture.paths.state).unwrap();
     let registry = Registry::load(&fixture.paths).unwrap();
     let mut state = TargetState::load(&fixture.paths, &registry).unwrap();
-    assert_eq!(state.render(), text);
+    assert_eq!(
+        state.render(),
+        text.replace("permission-rule", "permission_rule")
+    );
     let work = state.view(Some("work"));
     assert!(work.records.is_empty() && !work.is_empty());
     assert_eq!(
@@ -111,9 +114,15 @@ fn v2_rule_records_load_view_update_and_render_by_target() {
     // A scoped write of another target keeps the rule records.
     state.update(Some("play"), &State::default());
     state.update(None, &State::default());
-    assert_eq!(state.render(), text);
+    assert_eq!(
+        state.render(),
+        text.replace("permission-rule", "permission_rule")
+    );
     state.update(Some("work"), &work);
-    assert_eq!(state.render(), text);
+    assert_eq!(
+        state.render(),
+        text.replace("permission-rule", "permission_rule")
+    );
     // A rule record of a Codex target is refused like an entry record.
     fs::write(
         &fixture.paths.state,

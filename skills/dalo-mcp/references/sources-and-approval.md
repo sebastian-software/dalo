@@ -11,7 +11,7 @@ dalo mcp reads definitions (`servers/<name>.toml`, one per server) from two kind
   read-only here: dalo mcp never fetches, writes or removes them. Core Dalo updates their checkout.
 
 Every definition from an inherited source must be approved before it syncs. A selected server
-that is not approved is held (`pending-approval`): sync leaves its existing entry unchanged.
+that is not approved is held (`pending_approval`): sync leaves its existing entry unchanged.
 
 ## Approve one server
 
@@ -38,7 +38,7 @@ that is not approved is held (`pending-approval`): sync leaves its existing entr
 - `findings[].rule`
 - `findings[].launcher`
 - `findings[].args`
-- `blocked`: `risk-not-accepted`, `invalid-definition`
+- `blocked`: `risk_not_accepted`, `invalid_definition`
 - `problem`
 
 2. Show the user: the source id and URL; what runs (`view.command` and `view.args`) or where it
@@ -54,8 +54,8 @@ that is not approved is held (`pending-approval`): sync leaves its existing entr
      unknown key): say that part of the policy is not visible and that the user should read the
      definition in the repository.
    - `dropped_hashes` lists earlier approved versions that this approval would drop, because they
-     granted `approve` or a neutral `allow` where this one does not (`broader-approve`), lacked a
-     `deny` this one has (`lost-deny`), or could not be read from the source's history
+     granted `approve` or a neutral `allow` where this one does not (`broader_approve`), lacked a
+     `deny` this one has (`lost_deny`), or could not be read from the source's history
      (`unresolved`): tell the user that restoring one of them later needs a new approval.
    - A definition with a `tool_policy` (the neutral per-tool policy for Codex and Claude Code)
      shows it in `view.tool_policy`: every tool with its permission (`allow`, `ask`, `deny`),
@@ -94,14 +94,14 @@ The launcher audit checks `command`, `args` and the names of literal env values.
 <!-- json-values: approve --dry-run findings[].rule -->
 | Rule | What to tell the user |
 |---|---|
-| `insecure-http` | The definition opts into non-loopback cleartext HTTP. Traffic can be intercepted or tampered with and credentials exposed; prefer HTTPS through a TLS reverse proxy. This finding does not accept risk or approve the definition. |
-| `unpinned-npm-package` | The npm package runs without an exact version; what runs can change upstream at any time. |
-| `unpinned-python-package` | The same for `uvx`, `uv tool run` or `pipx run` without an exact version. |
-| `unpinned-vcs-spec` | A Git or URL package spec without a commit, or a plain archive URL. |
-| `unpinned-container-image` | A container image without a digest (`@sha256:...`); a tag alone, `latest` or a version, can be moved upstream at any time. |
-| `opaque-command` | A shell `-c` script, inline interpreter code (such as `python -c`, `node -e` or `deno eval`), a nested wrapper or an unknown wrapper option: dalo mcp cannot tell what runs; read the arguments with the user. |
-| `unparsed-launcher` | The audit could not find the package, because of an option it does not know; the definition can be rewritten with known options, or the risk accepted. |
-| `execution-env` | A literal env value sets a variable that changes what runs (such as `PATH` or `NODE_OPTIONS`), or a launcher option redirects the same way (such as `--registry`, `--index-url` or `docker --host`). dalo mcp names the variable or option and hides an env value: ask the user to inspect the definition at the source's `commit` in the team repository themselves. Do not open the definition yourself. |
+| `insecure_http` | The definition opts into non-loopback cleartext HTTP. Traffic can be intercepted or tampered with and credentials exposed; prefer HTTPS through a TLS reverse proxy. This finding does not accept risk or approve the definition. |
+| `unpinned_npm_package` | The npm package runs without an exact version; what runs can change upstream at any time. |
+| `unpinned_python_package` | The same for `uvx`, `uv tool run` or `pipx run` without an exact version. |
+| `unpinned_vcs_spec` | A Git or URL package spec without a commit, or a plain archive URL. |
+| `unpinned_container_image` | A container image without a digest (`@sha256:...`); a tag alone, `latest` or a version, can be moved upstream at any time. |
+| `opaque_command` | A shell `-c` script, inline interpreter code (such as `python -c`, `node -e` or `deno eval`), a nested wrapper or an unknown wrapper option: dalo mcp cannot tell what runs; read the arguments with the user. |
+| `unparsed_launcher` | The audit could not find the package, because of an option it does not know; the definition can be rewritten with known options, or the risk accepted. |
+| `execution_env` | A literal env value sets a variable that changes what runs (such as `PATH` or `NODE_OPTIONS`), or a launcher option redirects the same way (such as `--registry`, `--index-url` or `docker --host`). dalo mcp names the variable or option and hides an env value: ask the user to inspect the definition at the source's `commit` in the team repository themselves. Do not open the definition yourself. |
 
 **Limits.** The audit is a guard against common unpinned launchers, not a sandbox. It does not
 check arbitrary binaries and scripts, what a remote server does (only its URL is shown), what a
@@ -134,9 +134,9 @@ nothing" and name these limits.
 5. Approve as in [Approve one server](#approve-one-server), with its own preview and confirmation.
 
 A changed definition, a new audit rule in a later dalo mcp, or changed arguments make an old
-acceptance stop matching (`risk-not-accepted`); repeat the flow then.
+acceptance stop matching (`risk_not_accepted`); repeat the flow then.
 
-For `insecure-http`, explain that the opt-in is per definition and permits cleartext to any host;
+For `insecure_http`, explain that the opt-in is per definition and permits cleartext to any host;
 dalo mcp does not resolve DNS or classify private networks. The user must still accept the finding
 with `accept-risk`, then approve the definition. Prefer HTTPS through a TLS reverse proxy, or
 leave the entry unmanaged.
@@ -162,8 +162,8 @@ it forward, also when some definitions at that commit are invalid (a refresh lis
 pinned commit. When its HEAD no longer descends from the recorded commit (someone reset it, or
 checked out older or rewritten history), or the record itself is unreadable, the source is held:
 `source list` shows it as unavailable and names the reason, its servers are held with the reason
-`source-held`, a command that needs it fails with `source_held`, and `dalo mcp next --json`
-recommends `refresh-source`. Tell the user what moved and let them check the checkout with core
+`source_held`, a command that needs it fails with `source_held`, and `dalo mcp next --json`
+recommends `refresh_source`. Tell the user what moved and let them check the checkout with core
 Dalo. Only after they confirm, `dalo mcp source refresh <id> --json` (ask first) accepts the
 current HEAD and rewrites the record; the preview warns about it first. For `local` and directory
 sources there is nothing to refresh.
@@ -190,7 +190,7 @@ source; any other name is `server_not_offered`, so a mistyped name never records
 `dalo mcp source remove <id> --dry-run --json` lists in `no_longer_offered` the selected servers no
 other source offers; then `dalo mcp source remove <id> --json`. It removes directory sources only.
 An inherited source goes away when its registration is removed with core Dalo
-(`dalo source remove <id>`). Its approvals stay as orphans (doctor `orphaned-approval`).
+(`dalo source remove <id>`). Its approvals stay as orphans (doctor `orphaned_approval`).
 The source id binds the approvals: it is derived from the parent store, the registration, the URL
 and the subpath, so a registration with another URL or subpath gets a new id that needs fresh
 approvals. (ask first) `dalo mcp revoke <server> --source <old-id> --json` still revokes an orphan,
@@ -198,9 +198,9 @@ but only for an id and server that `approvals.toml` already lists; any other unk
 `source_not_found`. The `url` field of `approve`, `accept-risk`, `revoke` and `source list` is
 display information from the current registration and is `null` once the source is gone.
 
-## A second machine: `not-winning`
+## A second machine: `not_winning`
 
 On a machine whose definitions come from a personal team repository, `adopt` of a name that source
-offers is refused (`not-winning`): the inherited source wins the name. (ask first) Change the
+offers is refused (`not_winning`): the inherited source wins the name. (ask first) Change the
 definition on the first machine and `git push` it, update the source with core Dalo, then approve
 here.

@@ -314,7 +314,7 @@ fn interpreter(program: &str) -> Option<&'static OptionSpec> {
 }
 
 /// Audits an interpreter: inline code (`python -c`, `--import data:`,
-/// `deno eval`, `cmd /c`) is `opaque-command`, a runner module (`python -m
+/// `deno eval`, `cmd /c`) is `opaque_command`, a runner module (`python -m
 /// pipx run ...`) is audited as that runner, and a module specifier
 /// (`deno run npm:pkg`) is checked like a runner's spec. Returns whether
 /// the arguments did any of this; `false` when the interpreter runs a file

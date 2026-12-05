@@ -175,16 +175,16 @@ fn not_offered(loaded: &Loaded, server: &str, what: &'static str) -> Error {
 /// Finds the target: with `source`, that source's file for `server`;
 /// otherwise the highest-priority available file for `server`, which must
 /// come from a Git source. A source that does not offer the server is
-/// refused (`source-held` or `inherited-source-unavailable` when it cannot
-/// be read, `server-not-offered` otherwise), except for `revoke`
+/// refused (`source_held` or `inherited_source_unavailable` when it cannot
+/// be read, `server_not_offered` otherwise), except for `revoke`
 /// (`require_file` false) when `approvals.toml` already holds an entry for
 /// that (source, server); the same holds for a source id that is no longer
-/// configured, refused as `source-not-found`. So a mistyped name or id
+/// configured, refused as `source_not_found`. So a mistyped name or id
 /// never records a permanent marker. When no available source offers the
 /// server and nothing selects a source, the source the server was synced
 /// or approved from is used when it cannot be read
-/// ([`unreadable_sources`]), so the same rules name its `source-held` or
-/// `inherited-source-unavailable`. Several offering sources, or
+/// ([`unreadable_sources`]), so the same rules name its `source_held` or
+/// `inherited_source_unavailable`. Several offering sources, or
 /// conflicting saved affiliations, without `--source` are
 /// `source-selection-required`; `has_source_option` is false for a command
 /// without `--source` (`accept-risk`), whose hint then names `select`.
@@ -452,13 +452,13 @@ fn save(
     Ok(())
 }
 
-/// Why a target cannot be approved: `invalid-definition` or
-/// `risk-not-accepted`.
+/// Why a target cannot be approved: `invalid_definition` or
+/// `risk_not_accepted`.
 fn blocked_reason(target: &Target<'_>, approvals: &Approvals) -> Option<&'static str> {
     let Some(hash) = target.definition_hash() else {
-        return Some("invalid-definition");
+        return Some("invalid_definition");
     };
-    (!approvals.risk_accepted(&target.key, &hash, target.findings())).then_some("risk-not-accepted")
+    (!approvals.risk_accepted(&target.key, &hash, target.findings())).then_some("risk_not_accepted")
 }
 
 /// The policy the rollback guard compares: the valid parts of the
@@ -651,7 +651,7 @@ pub(super) fn approve(
     }
     add_conflicts(paths, env, &target, &mut data, &mut text);
     text.push_str(&dropped_text(&dropped, dry_run, "  "));
-    if blocked == Some("risk-not-accepted") {
+    if blocked == Some("risk_not_accepted") {
         text.push_str(&format!(
             "\n  accept the findings first: dalo mcp accept-risk {server} --reason <text> --expect {}",
             hash.as_deref().unwrap_or_default()

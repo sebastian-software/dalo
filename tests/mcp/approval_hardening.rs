@@ -2,7 +2,7 @@
 //! reach `approvals.toml`, a revoke removes what was revoked in every state
 //! of the source, revoked markers are bound to the source URL for the
 //! orphan report, an approval under a new URL starts from scratch, and the
-//! new audit rules (`execution-env`, `unparsed-launcher`) block an
+//! new audit rules (`execution_env`, `unparsed_launcher`) block an
 //! inherited-source definition until its risk is accepted. Every team
 //! repository is local; no test uses the network.
 
@@ -206,8 +206,8 @@ fn a_revoked_server_is_removed_after_its_source_is_removed() {
     assert_eq!(server["status"], "revoked", "{server}");
     assert_eq!(server["source"], team.id.as_str());
     let (_, value, _) = env.json(&["resolve"]);
-    assert!(problems(&value, "not-offered").is_empty(), "{value:#}");
-    assert_eq!(problems(&value, "orphaned-approval").len(), 1, "{value:#}");
+    assert!(problems(&value, "not_offered").is_empty(), "{value:#}");
+    assert_eq!(problems(&value, "orphaned_approval").len(), 1, "{value:#}");
     let value = sync_codex(&env, &[]);
     assert_eq!(sync_operation(&value, "github"), "remove");
     assert!(!codex_config(&env).contains("github"));
@@ -288,14 +288,14 @@ fn execution_env_and_unparsed_launchers_block_until_accepted() {
     assert_eq!(code, 0);
     assert!(!value.to_string().contains(canary), "{value:#}");
     let hooked = resolved(&env, "hooked");
-    assert_eq!(hooked["findings"][0]["rule"], "execution-env");
+    assert_eq!(hooked["findings"][0]["rule"], "execution_env");
     assert_eq!(hooked["findings"][0]["launcher"], "[env]");
     assert_eq!(
         hooked["findings"][0]["args"],
         serde_json::json!(["NODE_OPTIONS"])
     );
     let published = resolved(&env, "published");
-    assert_eq!(published["findings"][0]["rule"], "unparsed-launcher");
+    assert_eq!(published["findings"][0]["rule"], "unparsed_launcher");
     assert_eq!(published["findings"][0]["args"], serde_json::json!(["-dp"]));
     for name in ["hooked", "published"] {
         let hash = hash_of(&env, name);

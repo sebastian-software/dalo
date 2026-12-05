@@ -330,11 +330,11 @@ fn duplicate_keys_on_the_permissions_path_are_refused() {
         fixture.write(text);
         assert_eq!(
             refusal(fixture.apply(&add(D, "x"))),
-            "duplicate-key",
+            "duplicate_key",
             "{text}"
         );
         assert_eq!(fixture.text(), text);
-        assert_eq!(refusal(read_presence(&fixture.location())), "duplicate-key");
+        assert_eq!(refusal(read_presence(&fixture.location())), "duplicate_key");
     }
     // Duplicates elsewhere are foreign and kept.
     let foreign = "{\"model\": 1, \"model\": 2, \"permissions\": {\"x\": 1, \"x\": 2}}";
@@ -349,33 +349,33 @@ fn duplicate_keys_on_the_permissions_path_are_refused() {
 fn every_refused_shape_leaves_the_file_unchanged() {
     let fixture = Fixture::new();
     let cases: &[(&[u8], &str)] = &[
-        (b"", "invalid-json"),
-        (b"{", "invalid-json"),
-        (b"{// comment\n}", "invalid-json"),
-        (b"{/* c */}", "invalid-json"),
-        (b"{\"a\": 1,}", "invalid-json"),
-        (b"{\"permissions\": {\"allow\": [\"a\",]}}", "invalid-json"),
-        (b"{} {}", "invalid-json"),
-        (b"\xEF\xBB\xBF{}", "invalid-json"),
-        (b"{\"a\": \"\xff\"}", "invalid-json"),
-        (b"[]", "not-an-object"),
-        (b"\"settings\"", "not-an-object"),
-        (b"null", "not-an-object"),
-        (b"{\"permissions\": null}", "permissions-not-an-object"),
-        (b"{\"permissions\": []}", "permissions-not-an-object"),
-        (b"{\"permissions\": \"x\"}", "permissions-not-an-object"),
-        (b"{\"permissions\": 1}", "permissions-not-an-object"),
+        (b"", "invalid_json"),
+        (b"{", "invalid_json"),
+        (b"{// comment\n}", "invalid_json"),
+        (b"{/* c */}", "invalid_json"),
+        (b"{\"a\": 1,}", "invalid_json"),
+        (b"{\"permissions\": {\"allow\": [\"a\",]}}", "invalid_json"),
+        (b"{} {}", "invalid_json"),
+        (b"\xEF\xBB\xBF{}", "invalid_json"),
+        (b"{\"a\": \"\xff\"}", "invalid_json"),
+        (b"[]", "not_an_object"),
+        (b"\"settings\"", "not_an_object"),
+        (b"null", "not_an_object"),
+        (b"{\"permissions\": null}", "permissions_not_an_object"),
+        (b"{\"permissions\": []}", "permissions_not_an_object"),
+        (b"{\"permissions\": \"x\"}", "permissions_not_an_object"),
+        (b"{\"permissions\": 1}", "permissions_not_an_object"),
         (
             b"{\"permissions\": {\"allow\": \"x\"}}",
-            "rule-list-not-an-array",
+            "rule_list_not_an_array",
         ),
         (
             b"{\"permissions\": {\"ask\": {}}}",
-            "rule-list-not-an-array",
+            "rule_list_not_an_array",
         ),
         (
             b"{\"permissions\": {\"deny\": null}}",
-            "rule-list-not-an-array",
+            "rule_list_not_an_array",
         ),
     ];
     for (bytes, code) in cases {
@@ -427,16 +427,16 @@ fn a_file_over_the_cap_is_refused() {
     let filler = "x".repeat(usize::try_from(MAX_REPOSITORY_FILE_BYTES).unwrap());
     let text = format!("{{\"a\": \"{filler}\"}}");
     fixture.write(&text);
-    assert_eq!(refusal(fixture.apply(&add(A, "a"))), "too-large");
+    assert_eq!(refusal(fixture.apply(&add(A, "a"))), "too_large");
     assert_eq!(fixture.text(), text);
-    assert_eq!(refusal(read_presence(&fixture.location())), "too-large");
+    assert_eq!(refusal(read_presence(&fixture.location())), "too_large");
 }
 
 #[test]
 fn a_directory_in_place_of_the_file_is_refused() {
     let fixture = Fixture::new();
     fs::create_dir(fixture.settings()).unwrap();
-    assert_eq!(refusal(fixture.apply(&add(A, "a"))), "not-a-regular-file");
+    assert_eq!(refusal(fixture.apply(&add(A, "a"))), "not_a_regular_file");
 }
 
 #[test]
@@ -447,7 +447,7 @@ fn an_unknown_location_is_refused() {
         SettingsLocation::resolve(&empty),
         Err(Refusal::UnknownLocation)
     );
-    assert_eq!(Refusal::UnknownLocation.code(), "unknown-location");
+    assert_eq!(Refusal::UnknownLocation.code(), "unknown_location");
     let no_home = Environment::default();
     assert_eq!(
         SettingsLocation::resolve(&no_home),
@@ -487,7 +487,7 @@ fn the_default_location_and_a_missing_config_root_are_created_once() {
     let deep = SettingsLocation::resolve(&env).unwrap();
     assert_eq!(
         refusal(apply(&deep, &add(A, "a"), &Hooks::default())),
-        "config-root-parent-missing"
+        "config_root_parent_missing"
     );
     assert!(!fixture.root().join("a").exists());
 }
@@ -742,10 +742,10 @@ mod symlinks {
         }
         symlink(&other, root.join("dotfiles/settings.json")).unwrap();
         let cases = [
-            (root.join("dotfiles/missing.json"), "dangling-symlink"),
-            (root.join("dotfiles/settings.json"), "symlink-chain"),
-            (local.clone(), "local-settings-target"),
-            (project.clone(), "foreign-claude-directory"),
+            (root.join("dotfiles/missing.json"), "dangling_symlink"),
+            (root.join("dotfiles/settings.json"), "symlink_chain"),
+            (local.clone(), "local_settings_target"),
+            (project.clone(), "foreign_claude_directory"),
         ];
         for (destination, code) in cases {
             let _ = fs::remove_file(fixture.settings());
@@ -771,7 +771,7 @@ mod symlinks {
         .unwrap();
         assert_eq!(
             refusal(fixture.apply(&add(A, "a"))),
-            "foreign-claude-directory"
+            "foreign_claude_directory"
         );
         assert_eq!(fs::read_to_string(&project).unwrap(), "{}");
     }
@@ -1250,7 +1250,7 @@ fn the_presence_query_reads_without_writing() {
     assert_eq!(presence.count(D, "f"), 0);
     assert_eq!(presence.count(A, "d"), 0);
     fixture.write("{\"permissions\": {\"deny\": [\"d\"],}}");
-    assert_eq!(refusal(read_presence(&fixture.location())), "invalid-json");
+    assert_eq!(refusal(read_presence(&fixture.location())), "invalid_json");
 }
 
 #[test]

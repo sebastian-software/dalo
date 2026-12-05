@@ -66,7 +66,7 @@ fn detached_revoked(config: &Config, approvals: &Approvals) -> BTreeSet<Approval
 /// source). An orphaned approval or risk stays inactive; an orphaned revoked
 /// marker still blocks its server should a source with that id come back,
 /// and, while it does not, still revokes the server when no source offers
-/// it. Both are reported as `orphaned-approval`.
+/// it. Both are reported as `orphaned_approval`.
 pub fn orphaned_approvals(config: &Config, approvals: &Approvals) -> Vec<Orphan> {
     approvals.orphaned(|id| needs_approval(config, id))
 }

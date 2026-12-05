@@ -124,7 +124,7 @@ pub struct AcceptedRisk {
 
 /// Why the rollback guard dropped an earlier approved hash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum DropReason {
     /// Its definition grants `approve` where the newly approved one does
     /// not.
@@ -348,8 +348,8 @@ impl Approvals {
     }
 
     /// The gate verdict on a definition of a source that needs approval:
-    /// `revoked` first, then `pending-approval` unless the hash is approved,
-    /// then `risk-not-accepted` unless the findings are accepted.
+    /// `revoked` first, then `pending_approval` unless the hash is approved,
+    /// then `risk_not_accepted` unless the findings are accepted.
     pub fn verdict(
         &self,
         key: &ApprovalKey,
@@ -794,15 +794,15 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(DropReason::BroaderApprove).unwrap(),
-            "broader-approve"
+            "broader_approve"
         );
         assert_eq!(
             serde_json::to_value(DropReason::LostDeny).unwrap(),
-            "lost-deny"
+            "lost_deny"
         );
         assert_eq!(
             serde_json::to_value(DropReason::LostDeny).unwrap(),
-            "lost-deny"
+            "lost_deny"
         );
     }
 
@@ -849,8 +849,8 @@ mod tests {
         );
         // With a deny the Codex grants are compared: the unresolved earlier
         // hash is dropped (fail safe), a resolved one that approves the
-        // denied tool as `broader-approve`, one without the deny as
-        // `lost-deny`.
+        // denied tool as `broader_approve`, one without the deny as
+        // `lost_deny`.
         let denies = GuardPolicy::of(&definition(
             "default_tools_approval_mode = \"approve\"\ndisabled_tools = [\"x\"]\n",
         ));

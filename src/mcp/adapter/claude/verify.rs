@@ -22,7 +22,7 @@ use crate::mcp::store::Environment;
 
 /// The reason code when a rule is recorded for another settings file than
 /// the target's current one.
-pub(crate) const LOCATION_CHANGED: &str = "location-changed";
+pub(crate) const LOCATION_CHANGED: &str = "location_changed";
 
 /// The result of checking a set of owned rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,7 +48,7 @@ fn reason(error: &PermissionsError) -> &'static str {
         PermissionsError::Refused(refusal) => refusal.code(),
         PermissionsError::Failed(error) => error.reason(),
         // Only a write verifies a read-back; kept total for the type.
-        PermissionsError::NotVerified { .. } => "not-verified",
+        PermissionsError::NotVerified { .. } => "not_verified",
     }
 }
 
@@ -146,7 +146,7 @@ mod tests {
         fs::write(&settings, "{ // comment\n}").unwrap();
         assert_eq!(
             SettingsView::new(&env(root)).check(rules),
-            RuleCheck::CannotVerify("invalid-json")
+            RuleCheck::CannotVerify("invalid_json")
         );
         let other = root.join("other").join("settings.json");
         assert_eq!(
@@ -159,7 +159,7 @@ mod tests {
         };
         assert_eq!(
             SettingsView::new(&unknown).check(rules),
-            RuleCheck::CannotVerify("unknown-location")
+            RuleCheck::CannotVerify("unknown_location")
         );
     }
 
@@ -177,7 +177,7 @@ mod tests {
         assert_eq!(view.check(rules), RuleCheck::CannotVerify("io_error"));
         assert_eq!(
             reason(&PermissionsError::NotVerified { restored: true }),
-            "not-verified"
+            "not_verified"
         );
     }
 }

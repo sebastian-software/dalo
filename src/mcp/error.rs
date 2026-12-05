@@ -429,7 +429,7 @@ pub enum Error {
     ClaudeSettingsRefused {
         /// The user settings path, as resolved before following a symlink.
         path: PathBuf,
-        /// The refusal code, such as `invalid-json` or `stale`.
+        /// The refusal code, such as `invalid_json` or `stale`.
         refusal: &'static str,
     },
     /// An entry to adopt changed after the preview it was bound to with

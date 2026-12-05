@@ -2,7 +2,7 @@
 //! `permissions.allow` / `ask` / `deny` elements of a user `settings.json`
 //! dalo mcp owns.
 //!
-//! A rule record is a `[[records]]` table with `kind = "permission-rule"`,
+//! A rule record is a `[[records]]` table with `kind = "permission_rule"`,
 //! under the current schema, so `schema_version` is unchanged. It is keyed
 //! by the recorded settings path, the array and the rule string, within one
 //! target (a v1 store implies the compatibility target `default-claude`; a v2
@@ -11,7 +11,7 @@
 //!
 //! ```toml
 //! [[records]]
-//! kind = "permission-rule"
+//! kind = "permission_rule"
 //! harness = "claude"
 //! settings = "/home/user/.claude/settings.json"
 //! array = "deny"
@@ -24,6 +24,9 @@
 //! version = "0.1.0"
 //! ```
 //!
+//! - `kind` is written as `permission_rule`. The kebab spelling
+//!   `permission-rule` of earlier beta builds is still read; the next write
+//!   replaces it.
 //! - `harness` is always `claude`: rule records are Claude Code only.
 //! - `settings` is the absolute user settings path as resolved before
 //!   following a symlink.
@@ -54,7 +57,11 @@ use crate::mcp::definition::tool_policy::MAX_CLAUDE_FULL_NAME;
 use crate::mcp::spanned::{Entry, NodeKind};
 
 /// The value of `kind` that marks a rule record.
-pub(crate) const RULE_KIND: &str = "permission-rule";
+pub(crate) const RULE_KIND: &str = "permission_rule";
+
+/// The kebab spelling of [`RULE_KIND`] that earlier beta builds wrote; read
+/// only, never written.
+const LEGACY_RULE_KIND: &str = "permission-rule";
 
 /// The keys a rule record may have.
 const RULE_KEYS: &[&str] = &[
@@ -196,7 +203,8 @@ pub(super) fn parse_rule(
         return corrupt(field, entry.key_offset());
     }
     let position = |key: &str| find(entries, key).and_then(Entry::value_offset);
-    if string(entries, "kind", &format!("{field}.kind"), offset)? != RULE_KIND {
+    let kind = string(entries, "kind", &format!("{field}.kind"), offset)?;
+    if kind != RULE_KIND && kind != LEGACY_RULE_KIND {
         return corrupt(format!("{field}.kind"), position("kind"));
     }
     if string(entries, "harness", &format!("{field}.harness"), offset)? != "claude" {

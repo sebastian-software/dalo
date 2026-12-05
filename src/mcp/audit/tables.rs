@@ -1,5 +1,5 @@
 //! The runner table and the option lists of each runner family. An option
-//! missing from these lists makes the launcher `unparsed-launcher`, so a
+//! missing from these lists makes the launcher `unparsed_launcher`, so a
 //! list errs on the side of fewer entries, never on a wrong arity.
 
 use super::AuditRule;
@@ -22,7 +22,7 @@ impl Family {
     }
 
     /// Global options (before the subcommand) that change where packages or
-    /// images come from or which daemon runs them, like the `execution-env`
+    /// images come from or which daemon runs them, like the `execution_env`
     /// variables they mirror (`NPM_CONFIG_REGISTRY`, `UV_CONFIG_FILE`,
     /// `DOCKER_HOST`, `DOCKER_CONTEXT`, ...).
     pub(super) fn redirect_globals(self) -> &'static [&'static str] {
@@ -34,7 +34,7 @@ impl Family {
     }
 
     /// Options (after the subcommand) that change where packages come from,
-    /// like the `execution-env` variables they mirror (`NPM_CONFIG_*`,
+    /// like the `execution_env` variables they mirror (`NPM_CONFIG_*`,
     /// `UV_INDEX_URL`, `PIP_FIND_LINKS`, ...). `pipx run --pip-args` passes
     /// arbitrary pip options, an index among them.
     pub(super) fn redirect_options(self) -> &'static [&'static str] {

@@ -2,7 +2,7 @@
 //! managed entries. Read-only: no lock, no writes, no `.hash-key`.
 //!
 //! Every check has a severity, `ok`, `warn` or `error`, a message, a hint
-//! and `verified`: `true` or `false` on a `harness-version` check that read
+//! and `verified`: `true` or `false` on a `harness_version` check that read
 //! a version (a newer patch release of the newest verified version is `ok`
 //! with `verified: false`), `null` on every other check. `doctor` exits 1
 //! when any check is `error` (`doctor-failed`, with the document as
@@ -10,13 +10,13 @@
 //! store is reported as `error` checks instead of aborting, and the checks
 //! that need the store are then left out.
 //!
-//! The checks, in output order: `store`, `state`, `hash-key`, `approvals`,
-//! `harness-version` (per adapter, see `version`), `git`,
-//! `discovery` (only when it fails), `harness-config`,
-//! `drift`, `location-changed`, `pending`, `recurring-vanish`, `shadowing`,
-//! `static-token`, `pending-approval`, `name-length`, `permission-rules`
+//! The checks, in output order: `store`, `state`, `hash_key`, `approvals`,
+//! `harness_version` (per adapter, see `version`), `git`,
+//! `discovery` (only when it fails), `harness_config`,
+//! `drift`, `location_changed`, `pending`, `recurring_vanish`, `shadowing`,
+//! `static_token`, `pending_approval`, `name_length`, `permission_rules`
 //! (only when the store holds owned `deny` or `ask` rule records),
-//! `credential-names`, `managed-policy`, and with `--auth` `login`. A check
+//! `credential_names`, `managed_policy`, and with `--auth` `login`. A check
 //! without findings reports one `ok`. Messages name harnesses, scopes, files, entries and
 //! variables only. A corrupt `approvals.toml` is an `error` check like a
 //! corrupt `config.toml` (see `sources`), and `git` is never run.
@@ -116,24 +116,24 @@ impl CheckId {
         match self {
             CheckId::Store => "store",
             CheckId::State => "state",
-            CheckId::HashKey => "hash-key",
+            CheckId::HashKey => "hash_key",
             CheckId::Approvals => "approvals",
-            CheckId::HarnessVersion => "harness-version",
+            CheckId::HarnessVersion => "harness_version",
             CheckId::Git => "git",
             CheckId::Discovery => "discovery",
-            CheckId::HarnessConfig => "harness-config",
+            CheckId::HarnessConfig => "harness_config",
             CheckId::Drift => "drift",
-            CheckId::LocationChanged => "location-changed",
+            CheckId::LocationChanged => "location_changed",
             CheckId::Pending => "pending",
-            CheckId::RecurringVanish => "recurring-vanish",
+            CheckId::RecurringVanish => "recurring_vanish",
             CheckId::Shadowing => "shadowing",
-            CheckId::StaticToken => "static-token",
-            CheckId::InsecureHttp => "insecure-http",
-            CheckId::PendingApproval => "pending-approval",
-            CheckId::NameLength => "name-length",
-            CheckId::PermissionRules => "permission-rules",
-            CheckId::CredentialNames => "credential-names",
-            CheckId::ManagedPolicy => "managed-policy",
+            CheckId::StaticToken => "static_token",
+            CheckId::InsecureHttp => "insecure_http",
+            CheckId::PendingApproval => "pending_approval",
+            CheckId::NameLength => "name_length",
+            CheckId::PermissionRules => "permission_rules",
+            CheckId::CredentialNames => "credential_names",
+            CheckId::ManagedPolicy => "managed_policy",
             CheckId::Login => "login",
         }
     }
@@ -156,7 +156,7 @@ pub struct Check {
     pub message: String,
     /// What to do; `None` when nothing is to do.
     pub hint: Option<String>,
-    /// For a `harness-version` check that read a version: whether it is one
+    /// For a `harness_version` check that read a version: whether it is one
     /// of the verified versions. `None` for every other check, so a newer,
     /// unverified patch release stays machine-readable while it is `ok`.
     pub verified: Option<bool>,
@@ -650,7 +650,7 @@ const RE_ADD_HINT: &str = "the next `dalo mcp sync` re-adds a missing owned `den
 /// while the entry is frozen, and `sync --relocate` releases them there.
 const LOCATION_CHANGED_HINT: &str = "the rules are recorded for another Claude Code user settings file than the target's current one, which `status` and `doctor` do not read; the next `dalo mcp sync` still re-adds a missing owned `deny` or `ask` rule there, and `dalo mcp sync --relocate` leaves them there unowned and writes the rules at the current file";
 
-/// The `permission-rules` checks of the target's owned `deny` and `ask`
+/// The `permission_rules` checks of the target's owned `deny` and `ask`
 /// rule records, one per server that has a finding, or one `ok`; `None`
 /// when the store holds no such record (the check is left out). Read-only:
 /// the settings file is read through the adapter's check and only owned
@@ -801,7 +801,7 @@ pub fn build(
         (Some(config), Some(approvals)) => Some(load_resolution(paths, config, approvals)),
         _ => None,
     };
-    // The inventory reports its own key warnings; the `hash-key` check
+    // The inventory reports its own key warnings; the `hash_key` check
     // covers them.
     let mut ignored = Vec::new();
     let inventory = if store_ok {
@@ -855,7 +855,7 @@ pub fn build(
     checks.push(
         Check::ok(
             CheckId::ManagedPolicy,
-            "managed-policy deny lists (Claude Code managed settings) can block user servers, and dalo mcp cannot see them",
+            "managed_policy deny lists (Claude Code managed settings) can block user servers, and dalo mcp cannot see them",
         )
         .hint("if a synced server does not show up in Claude Code, ask your administrator about managed MCP policies")
         .harness(Harness::Claude),
@@ -933,9 +933,9 @@ mod tests {
             .iter()
             .map(|check| check.check.as_str())
             .collect();
-        assert!(!ids.contains(&"harness-config"), "{ids:?}");
-        assert!(ids.contains(&"recurring-vanish"), "{ids:?}");
-        assert!(ids.contains(&"static-token"), "{ids:?}");
+        assert!(!ids.contains(&"harness_config"), "{ids:?}");
+        assert!(ids.contains(&"recurring_vanish"), "{ids:?}");
+        assert!(ids.contains(&"static_token"), "{ids:?}");
         let discovery = doctor
             .checks
             .iter()
@@ -957,8 +957,8 @@ mod tests {
         assert_eq!(doctor.count(Severity::Error), 1);
 
         assert_eq!(Severity::Warn.as_str(), "warn");
-        assert_eq!(CheckId::RecurringVanish.as_str(), "recurring-vanish");
-        assert_eq!(CheckId::HashKey.as_str(), "hash-key");
+        assert_eq!(CheckId::RecurringVanish.as_str(), "recurring_vanish");
+        assert_eq!(CheckId::HashKey.as_str(), "hash_key");
         assert!(Severity::Error > Severity::Warn && Severity::Warn > Severity::Ok);
     }
 

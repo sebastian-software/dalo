@@ -1,5 +1,5 @@
 //! The checks of the approval store file and the inherited Dalo sources:
-//! `approvals`, `git` and `pending-approval`. Like every
+//! `approvals`, `git` and `pending_approval`. Like every
 //! doctor check they run nothing: `git` is only looked up on `PATH`, and the
 //! approval state comes from the shared resolution.
 
@@ -19,7 +19,7 @@ pub(super) fn insecure_http_checks(resolution: &Resolution) -> Vec<Check> {
             .unwrap_or_default();
         findings.iter().any(|finding| finding.rule == crate::mcp::audit::AuditRule::InsecureHttp).then(|| {
             Check::warn(CheckId::InsecureHttp, format!("`{}`: {}", server.name, crate::mcp::audit::INSECURE_HTTP_WARNING))
-                .code("insecure-http")
+                .code("insecure_http")
                 .server(&server.name)
                 .hint("use HTTPS via a TLS reverse proxy; opting out does not remove a managed entry: unselect it and sync, or revoke its Git approval and sync")
         })
@@ -64,7 +64,7 @@ pub(super) fn file_checks(
                 };
                 checks.push(
                     Check::warn(CheckId::Approvals, orphan_message(&orphan))
-                        .code("orphaned-approval")
+                        .code("orphaned_approval")
                         .hint(hint)
                         .server(&orphan.key.server),
                 );
@@ -113,8 +113,8 @@ pub(super) fn git_check(config: &Config, env: &Environment) -> Check {
     }
 }
 
-/// The `pending-approval` check: one `warn` per selected server held for
-/// approval (`pending-approval` or `risk-not-accepted`).
+/// The `pending_approval` check: one `warn` per selected server held for
+/// approval (`pending_approval` or `risk_not_accepted`).
 pub(super) fn pending_checks(resolution: &Resolution) -> Vec<Check> {
     resolution
         .servers

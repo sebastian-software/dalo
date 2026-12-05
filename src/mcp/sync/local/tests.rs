@@ -219,7 +219,7 @@ fn ownership_changes_in_both_directions_never_promote_a_takeover() {
             .unwrap();
         assert!(error.is_some());
         assert_eq!(entry(&report)["operation"], "blocked");
-        assert!(report.text.contains("policy-ownership-change"));
+        assert!(report.text.contains("policy_ownership_change"));
         assert_eq!(fs::read(&setup.paths.state).unwrap(), before);
         assert_eq!(setup.native_text(), "[mcp_servers.x]\ncommand = 'first'\n");
     }
@@ -320,7 +320,7 @@ fn deselection_refuses_policy_loss_and_unmanage_discloses_the_retained_server() 
         .unwrap();
     assert!(error.is_some());
     assert_eq!(entry(&report)["operation"], "blocked");
-    assert!(report.text.contains("local-policy-removal-blocked"));
+    assert!(report.text.contains("local_policy_removal_blocked"));
     assert_eq!(setup.native_text(), native);
     assert_eq!(fs::read(&setup.paths.state).unwrap(), before);
     let preview = unmanage(&setup.paths, "x", &BTreeSet::new(), true, &mut Vec::new()).unwrap();
@@ -407,7 +407,7 @@ fn security_revocation_preserves_the_complete_entry_and_blocks_reactivation() {
         .unwrap();
     assert!(error.is_some());
     assert_eq!(entry(&report)["operation"], "blocked");
-    assert!(report.text.contains("revocation-blocked"));
+    assert!(report.text.contains("revocation_blocked"));
     assert_eq!(setup.native(), disabled);
 }
 
@@ -433,7 +433,7 @@ fn unsupported_local_policy_is_validated_before_excluding_it_from_drift() {
             .unwrap();
         assert!(error.is_some());
         assert_eq!(entry(&report)["operation"], "blocked");
-        assert!(report.text.contains("local-policy-invalid"));
+        assert!(report.text.contains("local_policy_invalid"));
         assert!(!report.text.contains("CANARY"));
         assert!(!report.data.to_string().contains("CANARY"));
         assert!(!report.text.contains("invalid/name"));
@@ -485,7 +485,7 @@ fn project_local_adoption_refuses_scope_promotion_before_writes() {
         };
         let (report, error) = adopt(&setup.paths, &setup.env, &options, &mut Vec::new()).unwrap();
         assert!(error.is_some());
-        assert!(report.text.contains("local-policy-user-scope-only"));
+        assert!(report.text.contains("local_policy_user_scope_only"));
         assert_eq!(
             fs::read_to_string(project.join(".codex/config.toml")).unwrap(),
             native

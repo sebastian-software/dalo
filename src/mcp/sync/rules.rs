@@ -12,7 +12,7 @@
 //! | Mode | Entry operations | Rules |
 //! | --- | --- | --- |
 //! | [`RuleMode::Write`] | add, update, unchanged, vanished, remove, orphaned | written or kept; an owned rule no longer wanted is removed |
-//! | [`RuleMode::Waiting`] | collision, identical-collision, blocked | owned rules kept, an owned `allow` no longer wanted removed, a lost `deny` / `ask` re-added, everything else `waiting` |
+//! | [`RuleMode::Waiting`] | collision, identical_collision, blocked | owned rules kept, an owned `allow` no longer wanted removed, a lost `deny` / `ask` re-added, everything else `waiting` |
 //! | [`RuleMode::Frozen`] | drift, held, unsupported, location-changed | owned rules kept, an owned `allow` no longer wanted removed, a lost `deny` / `ask` re-added, everything else `frozen` |
 //!
 //! The managed-rule table: a lost owned `deny` / `ask` (removed, or moved

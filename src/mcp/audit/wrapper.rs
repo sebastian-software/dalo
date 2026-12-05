@@ -196,7 +196,7 @@ pub(super) enum Unwrapped {
 }
 
 /// Skips a wrapper's options (and `env`'s assignments, reporting
-/// `execution-env` for a deny-listed name) up to the command it runs.
+/// `execution_env` for a deny-listed name) up to the command it runs.
 pub(super) fn unwrap(spec: &Wrapper, args: &[String], findings: &mut Vec<Finding>) -> Unwrapped {
     let mut index = 0;
     // `--` ends the options, but not `env`'s assignments:

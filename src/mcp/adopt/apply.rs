@@ -32,7 +32,7 @@ pub(super) fn check_expectations(
             .enumerate()
             .find(|(_, expect)| expect.entry == origin.entry)
         else {
-            refusals.push(Refusal::new(Some(label), "", "expect-missing"));
+            refusals.push(Refusal::new(Some(label), "", "expect_missing"));
             continue;
         };
         matched.insert(index);
@@ -45,7 +45,7 @@ pub(super) fn check_expectations(
             refusals.push(Refusal::new(
                 Some(expect.entry.to_string()),
                 "",
-                "expect-unknown",
+                "expect_unknown",
             ));
         }
     }

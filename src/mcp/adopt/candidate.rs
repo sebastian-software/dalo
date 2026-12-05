@@ -28,7 +28,7 @@ use crate::mcp::validate::validate_definition;
 
 /// How the origins of a server relate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum Verdict {
     /// One origin.
     Single,
@@ -41,7 +41,7 @@ pub enum Verdict {
 
 /// The state of a variable that replaces a literal, in the current shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum VarStatus {
     /// Set, non-empty and equal to the replaced literal (or, for the client
     /// secret, set and non-empty).
@@ -77,7 +77,7 @@ pub struct ReplacedLiteral {
     pub origin: String,
     /// The native field.
     pub field: String,
-    /// `env`, `bearer-header` or `header`.
+    /// `env`, `bearer_header` or `header`.
     pub kind: &'static str,
     /// The variable the definition reads instead, as [`safe_key`] shows it.
     pub var: String,
@@ -211,13 +211,13 @@ pub(super) fn plan_origins(
     let mut server = ServerPlan::new(context, name);
     if !is_valid_name(name) {
         // There is no renaming: the native name must be a neutral name.
-        server.refuse(None, "name", "name-rule");
+        server.refuse(None, "name", "name_rule");
         return server;
     }
     for entry in entries {
         let harness = entry.place.harness;
         if !server.harnesses.insert(harness) {
-            server.refuse(Some(entry.to_string()), "", "duplicate-origin");
+            server.refuse(Some(entry.to_string()), "", "duplicate_origin");
             continue;
         }
         let scopes = reads.get(&harness).map_or(&[][..], Vec::as_slice);
@@ -230,7 +230,7 @@ pub(super) fn plan_origins(
                 && key.name == name
         });
         if managed {
-            server.refuse(Some(plan.label()), "", "already-managed");
+            server.refuse(Some(plan.label()), "", "already_managed");
         }
         server.origins.push(plan);
     }
@@ -250,14 +250,14 @@ pub(super) fn finish(
     };
     server.view = Some(crate::mcp::redact::definition_view(definition));
     if std::fs::symlink_metadata(&server.file).is_ok() {
-        server.refuse(None, "", "local-exists");
+        server.refuse(None, "", "local_exists");
     }
     let wanted = HarnessSet::Only(server.harnesses.clone());
     if config
         .selection(&server.name)
         .is_some_and(|selection| selection.harnesses != wanted)
     {
-        server.refuse(None, "", "selection-differs");
+        server.refuse(None, "", "selection_differs");
     }
     let desired = resolve_with(context, config, server, definition, sites);
     plan_targets(context, reads, server, definition, &desired);
@@ -430,7 +430,7 @@ fn origin_policy(origin: &OriginPlan) -> crate::mcp::adapter::codex::policy::App
     }
 }
 
-/// The native field a `policy-origin` refusal names: the first field of the
+/// The native field a `policy_origin` refusal names: the first field of the
 /// policy that grants `approve` when `approve_only`, else its first field.
 fn policy_field(
     policy: &crate::mcp::adapter::codex::policy::ApprovalPolicy,
@@ -453,7 +453,7 @@ fn policy_field(
         )
 }
 
-/// The policy-origin guard (`policy-origin`): a Codex approval policy is
+/// The policy-origin guard (`policy_origin`): a Codex approval policy is
 /// carried only from where it applies today. In a conflict it is carried
 /// only when `--from` chooses the Codex origin; with `--to-user-scope` a
 /// project-scope policy that grants `approve` is never widened to the user
@@ -469,7 +469,7 @@ fn policy_origin(options: &AdoptOptions<'_>, server: &mut ServerPlan, verdict: V
             refusals.push(Refusal::new(
                 Some(origin.label()),
                 policy_field(&policy, false),
-                "policy-origin",
+                "policy_origin",
             ));
         } else if options.to_user_scope
             && origin.entry.place.scope == ScopeKind::Project
@@ -478,7 +478,7 @@ fn policy_origin(options: &AdoptOptions<'_>, server: &mut ServerPlan, verdict: V
             refusals.push(Refusal::new(
                 Some(origin.label()),
                 policy_field(&policy, true),
-                "policy-origin",
+                "policy_origin",
             ));
         }
     }
@@ -508,9 +508,9 @@ fn is_header(kind: ReplacementKind) -> bool {
 /// [`safe_key`]), and not one Claude Code reads as empty in headers.
 fn header_name_ok(var: &str) -> Option<&'static str> {
     if !is_valid_variable_name(var) || safe_key(var) != var {
-        Some("variable-name")
+        Some("variable_name")
     } else if adapter::claude::is_credential_name(var) {
-        Some("credential-name")
+        Some("credential_name")
     } else {
         None
     }
@@ -569,10 +569,10 @@ fn apply_flags(options: &AdoptOptions<'_>, server: &mut ServerPlan, definition: 
         .collect();
     for (field, var) in proposals {
         if let Some(reason) = header_name_ok(&var) {
-            let reason = if reason == "variable-name" {
-                "proposal-invalid"
+            let reason = if reason == "variable_name" {
+                "proposal_invalid"
             } else {
-                "proposal-credential-name"
+                "proposal_credential_name"
             };
             server.refuse(None, field, reason);
         }
@@ -588,7 +588,7 @@ fn apply_flags(options: &AdoptOptions<'_>, server: &mut ServerPlan, definition: 
         server.used_keep.insert(name.clone());
         let replacement = &server.literals[position];
         if secret_value_heuristic(replacement.literal.expose()).is_some() {
-            server.refuse(None, replacement.field.clone(), "keep-literal-secret");
+            server.refuse(None, replacement.field.clone(), "keep_literal_secret");
             continue;
         }
         if let Transport::Stdio { env, .. } = &mut definition.transport {
@@ -625,8 +625,8 @@ fn apply_flags(options: &AdoptOptions<'_>, server: &mut ServerPlan, definition: 
                 oauth_supported, ..
             }),
         ) => *oauth_supported = true,
-        (true, _, _) => server.refuse(None, "auth", "prefer-oauth-invalid"),
-        (false, true, _) => server.refuse(None, "auth", "oauth-supported-invalid"),
+        (true, _, _) => server.refuse(None, "auth", "prefer_oauth_invalid"),
+        (false, true, _) => server.refuse(None, "auth", "oauth_supported_invalid"),
         (false, false, _) => {}
     }
     if let Some(var) = &options.client_secret_env {
@@ -644,7 +644,7 @@ fn apply_flags(options: &AdoptOptions<'_>, server: &mut ServerPlan, definition: 
                 // not look like a name is never taken over.
                 *client_secret_env = Some(var.clone());
             }
-            _ => server.refuse(None, "auth.client_secret_env", "client-secret-env-invalid"),
+            _ => server.refuse(None, "auth.client_secret_env", "client_secret_env_invalid"),
         }
     }
 }
@@ -665,7 +665,7 @@ fn check_definition(
         }
     };
     if parsed != *definition {
-        server.refuse(None, "", "round-trip");
+        server.refuse(None, "", "round_trip");
         return None;
     }
     if let Err(problem) = validate_definition(&parsed, &sites, adapter::registry()) {
@@ -690,7 +690,7 @@ fn resolve_with(
         .iter_mut()
         .find(|snapshot| snapshot.id == LOCAL_SOURCE_ID && snapshot.available)
     else {
-        server.refuse(None, "", "local-unavailable");
+        server.refuse(None, "", "local_unavailable");
         return BTreeMap::new();
     };
     local
@@ -719,7 +719,7 @@ fn resolve_with(
             && resolved.source.as_deref() == Some(LOCAL_SOURCE_ID)
     });
     if !wins {
-        server.refuse(None, "", "not-winning");
+        server.refuse(None, "", "not_winning");
         return BTreeMap::new();
     }
     server
@@ -768,7 +768,7 @@ fn plan_targets(
         };
         for gap in &rendered.gaps {
             if gap.severity == GapSeverity::Important {
-                refusals.push(Refusal::new(label.clone(), gap.field.clone(), "render-gap"));
+                refusals.push(Refusal::new(label.clone(), gap.field.clone(), "render_gap"));
             }
         }
         origin.gaps = rendered
@@ -794,10 +794,10 @@ fn plan_targets(
             ScopeKind::User => WriteMode::Update,
             _ => {
                 if user_entry.is_some() {
-                    refusals.push(Refusal::new(label.clone(), "", "user-entry-exists"));
+                    refusals.push(Refusal::new(label.clone(), "", "user_entry_exists"));
                 }
                 if !user.is_some_and(|read| read.present) {
-                    refusals.push(Refusal::new(label.clone(), "", "harness-not-present"));
+                    refusals.push(Refusal::new(label.clone(), "", "harness_not_present"));
                 }
                 WriteMode::Add
             }
@@ -838,7 +838,7 @@ fn plan_targets(
                     server.name, server.name
                 ));
             } else {
-                refusals.push(Refusal::new(label.clone(), "oauth", "relogin-required"));
+                refusals.push(Refusal::new(label.clone(), "oauth", "relogin_required"));
             }
             let has_client_id = raw
                 .value()
@@ -860,7 +860,7 @@ fn plan_targets(
                 refusals.push(Refusal::new(
                     label,
                     "oauth.clientId",
-                    "client-secret-env-required",
+                    "client_secret_env_required",
                 ));
             }
         }
@@ -1044,8 +1044,8 @@ fn variable_gate(context: &Context<'_>, server: &mut ServerPlan, definition: &De
     for (mut check, what) in checks {
         let (allowed, reason) = match check.status {
             VarStatus::Ok => (true, None),
-            VarStatus::Missing => (options.allow_missing_env, Some("variable-missing")),
-            VarStatus::Differs => (options.allow_env_mismatch, Some("variable-mismatch")),
+            VarStatus::Missing => (options.allow_missing_env, Some("variable_missing")),
+            VarStatus::Differs => (options.allow_env_mismatch, Some("variable_mismatch")),
         };
         if let Some(reason) = reason {
             if allowed {
@@ -1078,7 +1078,7 @@ pub(super) fn unmatched_flags(options: &AdoptOptions<'_>, servers: &[ServerPlan]
             refusals.push(Refusal::new(
                 None,
                 format!("env.{}", crate::mcp::redact::safe_key(name)),
-                "keep-literal-unknown",
+                "keep_literal_unknown",
             ));
         }
     }
@@ -1090,14 +1090,14 @@ pub(super) fn unmatched_flags(options: &AdoptOptions<'_>, servers: &[ServerPlan]
             refusals.push(Refusal::new(
                 None,
                 crate::mcp::redact::safe_key(&choice.field),
-                "var-unknown-field",
+                "var_unknown_field",
             ));
         }
     }
     if let Some(place) = options.from
         && !servers.iter().any(|server| server.from == Some(place))
     {
-        refusals.push(Refusal::new(None, place.to_string(), "from-unknown"));
+        refusals.push(Refusal::new(None, place.to_string(), "from_unknown"));
     }
     refusals
 }

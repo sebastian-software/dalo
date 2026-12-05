@@ -539,7 +539,7 @@ impl RuleSync {
                 continue;
             }
             // The resolver's wish, also for an entry the planner did not
-            // render (`location-changed`).
+            // render (`location_changed`).
             let wanted = if matches!(desired.get(name), Some(Desired::Render { .. })) {
                 policy.as_ref().unwrap_or(&empty)
             } else {

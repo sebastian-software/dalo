@@ -221,7 +221,7 @@ fn an_identical_collision_is_taken_over_without_a_write() {
         select_codex(&env_case, "github");
         let (code, value, _) = sync_json(&env_case, &[]);
         assert_eq!(code, 1);
-        assert_eq!(op(&value, "github"), "identical-collision");
+        assert_eq!(op(&value, "github"), "identical_collision");
         assert_eq!(entry(&value, "github")["hash"], Value::Null);
         let (code, value, _) = sync_json(&env_case, &["--take-over", "github"]);
         assert_eq!(code, 0, "{value:#}");
@@ -304,25 +304,25 @@ fn held_servers_keep_their_entries_and_resolve_agrees() {
     assert_eq!(code, 0);
     let server = &value["servers"][0];
     assert_eq!(server["status"], "hold");
-    assert_eq!(server["reason"], "invalid-winner");
+    assert_eq!(server["reason"], "invalid_winner");
     let problem = value["problems"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|problem| problem["code"] == "invalid-winner")
+        .find(|problem| problem["code"] == "invalid_winner")
         .unwrap();
-    assert_eq!(problem["rule"], "override-key");
+    assert_eq!(problem["rule"], "override_key");
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 0);
     assert_eq!(op(&value, "github"), "held");
-    assert_eq!(entry(&value, "github")["reason"], "invalid-winner");
+    assert_eq!(entry(&value, "github")["reason"], "invalid_winner");
     assert_eq!(entry(&value, "github")["outcome"], "kept");
     assert!(
         value["problems"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|problem| problem["code"] == "invalid-winner")
+            .any(|problem| problem["code"] == "invalid_winner")
     );
     assert_eq!(config(&env), written);
 
@@ -331,7 +331,7 @@ fn held_servers_keep_their_entries_and_resolve_agrees() {
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 0);
     assert_eq!(op(&value, "github"), "held");
-    assert_eq!(entry(&value, "github")["reason"], "not-offered");
+    assert_eq!(entry(&value, "github")["reason"], "not_offered");
     assert_eq!(config(&env), written);
 
     // A held server without a record plans nothing.
@@ -382,8 +382,8 @@ fn a_changed_codex_home_is_a_location_change_until_relocate() {
     };
     let (code, value) = run(&[]);
     assert_eq!(code, 1);
-    assert_eq!(harness(&value)["status"], "location-changed");
-    assert_eq!(op(&value, "github"), "location-changed");
+    assert_eq!(harness(&value)["status"], "location_changed");
+    assert_eq!(op(&value, "github"), "location_changed");
     assert_eq!(fs::read_to_string(other.join("config.toml")).unwrap(), "");
     let (code, value) = run(&["--relocate"]);
     assert_eq!(code, 0, "{value:#}");
@@ -750,14 +750,14 @@ fn codex_absent_creates_nothing() {
         let before = snapshot(env.root());
         let (code, value, _) = sync_json(&env, &[]);
         assert_eq!(code, 0, "{value:#}");
-        assert_eq!(harness(&value)["status"], "not-present");
+        assert_eq!(harness(&value)["status"], "not_present");
         assert_eq!(harness(&value)["notices"][0], "harness not present");
         assert!(!env.codex_config().exists());
         let after = snapshot(env.root());
         // V2 initialization already created state.toml; an absent harness changes nothing.
         assert_eq!(before, after);
         let (_, text, _) = env.text(&["sync"]);
-        assert!(text.contains("not-present"), "{text}");
+        assert!(text.contains("not_present"), "{text}");
     }
 }
 
@@ -843,7 +843,7 @@ fn dry_runs_leave_every_file_byte_identical() {
     let (_, text, _) = env.text(&["--dry-run", "sync", "--take-over", "github"]);
     // The unpinned `npx` of the local definitions adds audit warnings below.
     assert!(
-        text.contains("Dry run: nothing was written.\nproblems:\n  audit-finding: "),
+        text.contains("Dry run: nothing was written.\nproblems:\n  audit_finding: "),
         "{text}"
     );
     assert_eq!(snapshot(env.root()), before);
@@ -911,7 +911,7 @@ fn unmanage_drops_records_and_harnesses() {
     let (code, value, _) = sync_json(&env, &["--harness", "claude"]);
     assert_eq!(code, 0, "{value:#}");
     assert_eq!(harness(&value)["harness"], "claude");
-    assert_eq!(harness(&value)["status"], "not-present");
+    assert_eq!(harness(&value)["status"], "not_present");
     let output = env
         .cmd()
         .args(["sync", "--harness", "cursor"])

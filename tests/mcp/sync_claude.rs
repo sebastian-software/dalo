@@ -181,7 +181,7 @@ fn a_failed_re_add_of_an_own_entry_is_rolled_back() {
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 4, "{value:#}");
     assert_eq!(op(&value, "github"), "update");
-    assert_eq!(outcome(&value, "github"), "rolled-back");
+    assert_eq!(outcome(&value, "github"), "rolled_back");
     assert_eq!(
         entry(&value, "github")["error"]["reason"],
         "harness_cli_failed"
@@ -495,7 +495,7 @@ fn collisions_and_identical_collisions() {
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 1);
     assert_eq!(op(&value, "github"), "collision");
-    assert_eq!(op(&value, "tools"), "identical-collision");
+    assert_eq!(op(&value, "tools"), "identical_collision");
     assert_eq!(entry(&value, "tools")["hash"], Value::Null);
     let (code, value, _) = sync_json(&env, &["--take-over", "tools"]);
     assert_eq!(code, 1);
@@ -555,7 +555,7 @@ fn a_missing_cli_fails_only_with_operations() {
     let (code, value, _) = sync_json(&env, &["--dry-run"]);
     assert_eq!(code, 0);
     assert_eq!(outcome(&value, "github"), "planned");
-    // With operations: harness-cli-not-found, exit 4; Codex proceeds.
+    // With operations: harness_cli_not_found, exit 4; Codex proceeds.
     let (code, value, _) = sync_json(&env, &[]);
     assert_eq!(code, 4, "{value:#}");
     assert_eq!(common::error_code(&value), "harness_cli_not_found");
@@ -577,7 +577,7 @@ fn neither_file_nor_binary_is_not_present() {
     let before = snapshot(env.root());
     let (code, value, _) = sync_json(&env, &["--harness", "claude"]);
     assert_eq!(code, 0);
-    assert_eq!(claude(&value)["status"], "not-present");
+    assert_eq!(claude(&value)["status"], "not_present");
     let after = snapshot(env.root());
     assert_eq!(after, before);
 }
@@ -819,8 +819,8 @@ fn an_unknown_claude_override_holds_the_server_for_every_harness() {
             .unwrap()
             .is_empty()
     );
-    assert_eq!(value["problems"][0]["code"], "invalid-definition");
-    assert_eq!(value["problems"][0]["rule"], "override-key");
+    assert_eq!(value["problems"][0]["code"], "invalid_definition");
+    assert_eq!(value["problems"][0]["rule"], "override_key");
 }
 
 #[test]
@@ -1196,7 +1196,7 @@ fn a_rolled_back_oauth_entry_reports_the_missing_client_secret_only() {
     env.claude_mode(&["fail-once add-json oauth"]);
     let (code, value) = sync_with_secret(&env, None);
     assert_eq!(code, 4, "{value:#}");
-    assert_eq!(outcome(&value, "oauth"), "rolled-back");
+    assert_eq!(outcome(&value, "oauth"), "rolled_back");
     let reasons = gap_reasons(&value, "oauth");
     assert!(
         !reasons
@@ -1230,7 +1230,7 @@ fn a_rolled_back_oauth_entry_reports_the_missing_client_secret_only() {
     env.claude_mode(&["fail-once add-json oauth"]);
     let (code, value) = sync_with_secret(&env, Some("CANARY_SECRET"));
     assert_eq!(code, 4, "{value:#}");
-    assert_eq!(outcome(&value, "oauth"), "rolled-back");
+    assert_eq!(outcome(&value, "oauth"), "rolled_back");
     let reasons = gap_reasons(&value, "oauth");
     assert!(
         !reasons

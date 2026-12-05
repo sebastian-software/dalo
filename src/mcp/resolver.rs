@@ -6,18 +6,18 @@
 //!
 //! - `resolved`: the winning definition from the highest-priority source that
 //!   offers the name;
-//! - `hold` with reason `source-unavailable`: an unavailable source ranks
+//! - `hold` with reason `source_unavailable`: an unavailable source ranks
 //!   above the current winner, or no winner exists while a source is
 //!   unavailable;
-//! - `hold` with reason `source-held`: as `source-unavailable`, but the
+//! - `hold` with reason `source_held`: as `source_unavailable`, but the
 //!   source is an inherited Dalo source that `source refresh` releases (its
 //!   checkout moved off the commit dalo mcp last saw, or its record is
 //!   unreadable or corrupt);
-//! - `hold` with reason `invalid-winner`: the highest-priority file for the
+//! - `hold` with reason `invalid_winner`: the highest-priority file for the
 //!   name is invalid (fail closed);
-//! - `hold` with reason `pending-approval`: the winner comes from a Git
+//! - `hold` with reason `pending_approval`: the winner comes from a Git
 //!   source and its `definition_hash` is not approved for that source;
-//! - `hold` with reason `risk-not-accepted`: the winner is approved, but has
+//! - `hold` with reason `risk_not_accepted`: the winner is approved, but has
 //!   audit findings without an acceptance of the current findings hash;
 //! - `revoked`: the winner's (source, name) carries a revoked marker, also
 //!   when the winner is invalid; or a revoked marker sits on an unavailable
@@ -27,7 +27,7 @@
 //!   [`resolve_with_detached`]). The revoked definition may be
 //!   the one sync installed, so it is removed even when it is now invalid,
 //!   gone upstream or unreadable;
-//! - `not-offered`: no source offers the name.
+//! - `not_offered`: no source offers the name.
 //!
 //! Sync turns `hold` into its *Held* operation (keep the existing managed entry
 //! unchanged); `revoked` is left out of the desired map, so sync removes an
@@ -131,7 +131,7 @@ pub struct FileEntry {
 
 /// The approval and audit verdict on a Git-source definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum GateVerdict {
     /// Approved, and without findings or with an accepted risk that matches
     /// the current findings hash.
@@ -200,13 +200,13 @@ impl From<DefinitionError> for FileProblem {
 pub struct Notice {
     /// The path relative to the source root.
     pub file: String,
-    /// `hidden-file`, `non-toml-file` or `subdirectory`.
+    /// `hidden_file`, `non_toml_file` or `subdirectory`.
     pub rule: Rule,
 }
 
 /// The status of a selected server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum Status {
     /// A valid winner exists.
     Resolved,
@@ -220,7 +220,7 @@ pub enum Status {
 
 /// Why a server is held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum HoldReason {
     /// The highest-priority definition is invalid.
     InvalidWinner,
@@ -271,7 +271,7 @@ pub struct Gated {
 
 /// The closed list of problem codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum ProblemCode {
     /// A file in an available source is invalid.
     InvalidDefinition,
@@ -344,7 +344,7 @@ pub struct Problem {
     pub source: Option<String>,
     /// The file relative to the source root.
     pub file: Option<String>,
-    /// The rule code, for `invalid-definition`, `invalid-winner` and `notice`.
+    /// The rule code, for `invalid_definition`, `invalid_winner` and `notice`.
     pub rule: Option<Rule>,
     /// The field path inside the file.
     pub field: Option<String>,
@@ -400,7 +400,7 @@ impl Problem {
         self
     }
 
-    /// The `orphaned-approval` problem of an orphaned entry of
+    /// The `orphaned_approval` problem of an orphaned entry of
     /// `approvals.toml`.
     pub fn orphaned_approval(orphan: &Orphan) -> Self {
         let ApprovalKey { source, server } = &orphan.key;
@@ -442,7 +442,7 @@ impl Resolution {
     }
 
     /// The hint of a held source (see [`SourceSnapshot::held_hint`]), from
-    /// its source-level `source-held` problem; `None` when it is not held.
+    /// its source-level `source_held` problem; `None` when it is not held.
     pub fn held_hint(&self, source: &str) -> Option<&str> {
         self.problems
             .iter()
@@ -467,7 +467,7 @@ struct Candidate<'a> {
 /// them. A detached marker makes
 /// its server `revoked` only when no source offers the name, so a server
 /// revoked before its source was removed is still removed by sync instead
-/// of being kept as `not-offered`.
+/// of being kept as `not_offered`.
 pub fn resolve_with_detached(
     sources: &[SourceSnapshot],
     selections: &[Selection],
@@ -737,7 +737,7 @@ fn resolve_one(
     resolution
 }
 
-/// Reports the audit findings of a valid winner as `audit-finding`
+/// Reports the audit findings of a valid winner as `audit_finding`
 /// problems.
 fn report_findings(name: &str, winner: &Candidate<'_>, problems: &mut Vec<Problem>) {
     let source = &winner.source.id;
@@ -948,13 +948,13 @@ mod tests {
         assert_eq!(definition.code, ProblemCode::InvalidDefinition);
         assert_eq!(
             definition.message,
-            "servers/gh.toml in source `local` breaks rule `tool-policy-dotted-allow` \
+            "servers/gh.toml in source `local` breaks rule `tool_policy_dotted_allow` \
              (tool `get.user` becomes Claude Code rule `mcp__gh__get_user`)"
         );
         assert_eq!(
             crate::mcp::output::problem_line(definition),
-            "invalid-definition: servers/gh.toml in source `local` breaks rule \
-             `tool-policy-dotted-allow` (tool `get.user` becomes Claude Code rule \
+            "invalid_definition: servers/gh.toml in source `local` breaks rule \
+             `tool_policy_dotted_allow` (tool `get.user` becomes Claude Code rule \
              `mcp__gh__get_user`) (line 6, column 1, field `tool_policy.tools.\"get.user\"`)"
         );
         let winner = &resolution.problems[1];
@@ -991,7 +991,7 @@ mod tests {
         let resolution = resolve(&[source("local", 0, vec![unsafe_name])], &[select("gh")]);
         assert_eq!(
             resolution.problems[0].message,
-            "servers/gh.toml in source `local` breaks rule `tool-policy-tool-name-invalid`"
+            "servers/gh.toml in source `local` breaks rule `tool_policy_tool_name_invalid`"
         );
         let text = format!("{:?}", resolution.problems);
         assert!(!text.contains("CANARY"), "{text}");
@@ -1382,6 +1382,6 @@ mod tests {
                 "code", "column", "field", "file", "line", "message", "rule", "server", "source"
             ]
         );
-        assert_eq!(json["code"], "not-offered");
+        assert_eq!(json["code"], "not_offered");
     }
 }

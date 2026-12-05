@@ -23,7 +23,7 @@
 //! | Unchanged | nothing to do (a changed definition hash only refreshes the record) |
 //!
 //! The planner never compares a rendered entry with the read-back entry
-//! directly, except for identical-collision detection in adapters that
+//! directly, except for identical_collision detection in adapters that
 //! declare the two hashes comparable.
 //!
 //! Adoption runs the executor as a *scoped sync*: under the caller's
@@ -121,7 +121,7 @@ pub struct BoundTakeOver {
 
 /// Why a server is held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum HeldReason {
     /// The highest-priority definition is invalid.
     InvalidWinner,
@@ -142,12 +142,12 @@ impl HeldReason {
     /// The stable string form.
     pub fn as_str(self) -> &'static str {
         match self {
-            HeldReason::InvalidWinner => "invalid-winner",
-            HeldReason::SourceUnavailable => "source-unavailable",
-            HeldReason::SourceHeld => "source-held",
-            HeldReason::NotOffered => "not-offered",
-            HeldReason::PendingApproval => "pending-approval",
-            HeldReason::RiskNotAccepted => "risk-not-accepted",
+            HeldReason::InvalidWinner => "invalid_winner",
+            HeldReason::SourceUnavailable => "source_unavailable",
+            HeldReason::SourceHeld => "source_held",
+            HeldReason::NotOffered => "not_offered",
+            HeldReason::PendingApproval => "pending_approval",
+            HeldReason::RiskNotAccepted => "risk_not_accepted",
         }
     }
 }
@@ -170,7 +170,7 @@ pub enum Desired {
 
 /// A sync operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum Operation {
     /// Add a new entry.
     Add,
@@ -209,11 +209,11 @@ impl Operation {
             Operation::Remove => "remove",
             Operation::Drift => "drift",
             Operation::Collision => "collision",
-            Operation::IdenticalCollision => "identical-collision",
+            Operation::IdenticalCollision => "identical_collision",
             Operation::Vanished => "vanished",
             Operation::Held => "held",
             Operation::Orphaned => "orphaned",
-            Operation::LocationChanged => "location-changed",
+            Operation::LocationChanged => "location_changed",
             Operation::Unchanged => "unchanged",
             Operation::Blocked => "blocked",
             Operation::Unsupported => "unsupported",

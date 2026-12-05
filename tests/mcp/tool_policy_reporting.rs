@@ -116,9 +116,9 @@ fn conflicts_in_user_and_project_settings_are_reported_and_never_block() {
     assert_eq!(
         changes["conflicts"],
         json!([
-            { "kind": "server-wide", "source": "user-settings", "array": "allow", "rule": "mcp__gh__*" },
-            { "kind": "contradicting", "source": "user-settings", "array": "allow", "rule": "mcp__gh__delete" },
-            { "kind": "server-wide", "source": "user-settings", "array": "deny", "rule": "mcp__gh" }
+            { "kind": "server_wide", "source": "user_settings", "array": "allow", "rule": "mcp__gh__*" },
+            { "kind": "contradicting", "source": "user_settings", "array": "allow", "rule": "mcp__gh__delete" },
+            { "kind": "server_wide", "source": "user_settings", "array": "deny", "rule": "mcp__gh" }
         ]),
         "{value:#}"
     );
@@ -135,12 +135,12 @@ fn conflicts_in_user_and_project_settings_are_reported_and_never_block() {
     assert_eq!(
         changes["conflicts"],
         json!([
-            { "kind": "server-wide", "source": "user-settings", "array": "allow", "rule": "mcp__gh__*" },
-            { "kind": "contradicting", "source": "user-settings", "array": "allow", "rule": "mcp__gh__delete" },
-            { "kind": "server-wide", "source": "user-settings", "array": "deny", "rule": "mcp__gh" },
-            { "kind": "contradicting", "source": "project-settings", "array": "allow", "rule": "mcp__gh__write" },
-            { "kind": "same-rule", "source": "project-settings", "array": "ask", "rule": "mcp__gh__write" },
-            { "kind": "server-wide", "source": "project-settings", "array": "deny", "rule": "mcp__gh__*" }
+            { "kind": "server_wide", "source": "user_settings", "array": "allow", "rule": "mcp__gh__*" },
+            { "kind": "contradicting", "source": "user_settings", "array": "allow", "rule": "mcp__gh__delete" },
+            { "kind": "server_wide", "source": "user_settings", "array": "deny", "rule": "mcp__gh" },
+            { "kind": "contradicting", "source": "project_settings", "array": "allow", "rule": "mcp__gh__write" },
+            { "kind": "same_rule", "source": "project_settings", "array": "ask", "rule": "mcp__gh__write" },
+            { "kind": "server_wide", "source": "project_settings", "array": "deny", "rule": "mcp__gh__*" }
         ]),
         "{value:#}"
     );
@@ -169,7 +169,7 @@ fn conflicts_in_user_and_project_settings_are_reported_and_never_block() {
         "{text}{err}"
     );
     assert!(
-        text.contains("permission rule conflict (same-rule, project-settings): ask mcp__gh__write"),
+        text.contains("permission rule conflict (same_rule, project_settings): ask mcp__gh__write"),
         "{text}"
     );
     assert!(
@@ -595,7 +595,7 @@ fn adopt_never_imports_native_rules_or_a_codex_policy_into_tool_policy() {
     // The native Codex policy stays a native override.
     assert!(written.contains("approval_mode"), "{written}");
     // No rule records: the manual rules stay unmanaged.
-    assert!(!state(&env).contains("permission-rule"), "{}", state(&env));
+    assert!(!state(&env).contains("permission_rule"), "{}", state(&env));
 }
 
 /// The approval preview of a Git-source definition shows its `tool_policy`
@@ -640,8 +640,8 @@ fn the_approval_preview_shows_the_policy_its_notes_and_conflicts() {
         json!({
             "settings": settings(&env).to_string_lossy(),
             "conflicts": [
-                { "kind": "server-wide", "source": "user-settings", "array": "allow", "rule": "mcp__gh" },
-                { "kind": "contradicting", "source": "user-settings", "array": "deny", "rule": "mcp__gh__read" }
+                { "kind": "server_wide", "source": "user_settings", "array": "allow", "rule": "mcp__gh" },
+                { "kind": "contradicting", "source": "user_settings", "array": "deny", "rule": "mcp__gh__read" }
             ],
             "other_rules": 1,
             "refused": null
@@ -655,7 +655,7 @@ fn the_approval_preview_shows_the_policy_its_notes_and_conflicts() {
         "tool_policy=get.user:deny,read:allow",
         "claude=allow:mcp__gh__read,deny:mcp__gh__get_user",
         "note (claude): tool_policy.tools.\"get.user\": Claude Code normalizes the tool name `get.user` to `get_user`",
-        "permission rule conflict (contradicting, user-settings): deny mcp__gh__read",
+        "permission rule conflict (contradicting, user_settings): deny mcp__gh__read",
     ] {
         assert!(text.contains(line), "{line}\n{text}");
     }

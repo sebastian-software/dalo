@@ -490,7 +490,7 @@ pub fn refresh(
 /// checkout's HEAD again; it checks that `scanned` descends from the
 /// record's commit, the check `source refresh` skips. A commit outside the
 /// anchor's history is not published, and the source counts as held
-/// (`source-held`).
+/// (`source_held`).
 pub fn publish(
     paths: &StorePaths,
     spec: &SourceSpec,
@@ -580,8 +580,8 @@ fn ensure_dir(path: &Path) -> Result<()> {
 }
 
 /// The error for a command that needs `snapshot`, an unavailable inherited
-/// source: `source-held` for a held source, otherwise
-/// `inherited-source-unavailable` with the fixed reason its scan found.
+/// source: `source_held` for a held source, otherwise
+/// `inherited_source_unavailable` with the fixed reason its scan found.
 /// `None` when the source is available or a directory source.
 pub fn unavailable_error(snapshot: &SourceSnapshot) -> Option<Error> {
     Some(match snapshot.unavailable.as_ref()? {
@@ -697,7 +697,7 @@ pub fn inspect_provenance(spec: &SourceSpec) -> Option<(bool, serde_json::Value)
     Some((
         current.is_ok(),
         serde_json::json!({
-            "kind": "dalo-team",
+            "kind": "dalo_team",
             "parent_store": r.parent,
             "registration": r.registration,
             "url": r.url,

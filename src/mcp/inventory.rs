@@ -4,11 +4,11 @@
 //! - **Classes** of user-scope entries come from a read-only
 //!   [`plan_harness`] run (the sync planner, no second classifier):
 //!   `managed`, `drifted`, `unmanaged`, `vanished`, `pending` (a write in
-//!   flight) and `location-changed`. Project-scope entries are `unmanaged`
+//!   flight) and `location_changed`. Project-scope entries are `unmanaged`
 //!   (dalo mcp writes user scope only); Claude Code's local-scope entries are
 //!   `local`, by name only, and never hashed, compared or adopted. The
 //!   class is about ownership and content: the owned, unchanged entry of a
-//!   held (`pending-approval`, `risk-not-accepted`, ...) or revoked server
+//!   held (`pending_approval`, `risk_not_accepted`, ...) or revoked server
 //!   stays `managed`; a Codex user-scope local-policy revocation instead
 //!   retains the complete entry and approvals while planning disablement.
 //!   `status` shows why and what the next sync does.
@@ -51,7 +51,7 @@ use crate::mcp::sync::{Desired, Operation, PlanInput, PlanStatus, desired_for, p
 
 /// The class of an inventory entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum Class {
     /// Owned by dalo mcp and unchanged since it was recorded.
     Managed,
@@ -79,7 +79,7 @@ impl Class {
             Class::Unmanaged => "unmanaged",
             Class::Vanished => "vanished",
             Class::Pending => "pending",
-            Class::LocationChanged => "location-changed",
+            Class::LocationChanged => "location_changed",
             Class::Local => "local",
         }
     }
@@ -113,7 +113,7 @@ pub struct ImportSummary {
 pub struct Replaced {
     /// The native field.
     pub field: String,
-    /// `env`, `bearer-header` or `header`.
+    /// `env`, `bearer_header` or `header`.
     pub kind: &'static str,
     /// The variable the candidate reads instead, as
     /// [`crate::mcp::redact::safe_key`] shows it.
@@ -221,7 +221,7 @@ pub struct HarnessInventory {
 
 /// The verdict for a name found in several value-read scopes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum Verdict {
     /// The same server everywhere.
     Duplicate,
@@ -765,7 +765,7 @@ mod tests {
             Some(Class::Vanished)
         );
         assert_eq!(class_of(Operation::Blocked, false, false), None);
-        assert_eq!(Class::LocationChanged.as_str(), "location-changed");
+        assert_eq!(Class::LocationChanged.as_str(), "location_changed");
         assert_eq!(Verdict::Undetermined.as_str(), "undetermined");
     }
 }

@@ -1256,4 +1256,29 @@ printf '%s\n' "$mcp_reasons" | while IFS= read -r line; do
   fi
 done
 
+# Every documented MCP JSON value and audit rule ID in the contract fixture is
+# snake_case, and neither the dalo-mcp skill nor the MCP reference names one in
+# its retired kebab-case spelling. `accept_risk` is exempt: its kebab spelling
+# is the `accept-risk` subcommand, an identifier that keeps its name.
+mcp_values="$(awk '/^  "(allowed_values|audit_rules)": [{[]$/{on=1;next} on && /^  [}\]]/{on=0} on{print}' "$root/tests/mcp/fixtures/json-contract.json" |
+  sed 's/"[a-z0-9_.]*": *\[//' | grep -o '"[^"]*"' | tr -d '"' | sort -u)"
+test -n "$mcp_values"
+mcp_reference_section="$(awk '/^## `dalo mcp` \(beta\)$/{on=1;next} on && /^## /{exit} on{print}' "$root/docs/reference.md")"
+test -n "$mcp_reference_section"
+for value in $mcp_values; do
+  if ! printf '%s\n' "$value" | grep -Eq '^[a-z0-9]+(_[a-z0-9]+)*$'; then
+    echo "the MCP contract fixture lists the value $value, which is not snake_case" >&2
+    exit 1
+  fi
+  kebab="$(printf '%s' "$value" | tr '_' '-')"
+  if [ "$kebab" = "$value" ] || [ "$value" = accept_risk ]; then
+    continue
+  fi
+  if grep -rFq "\`$kebab\`" "$root/skills/dalo-mcp" ||
+    printf '%s\n' "$mcp_reference_section" | grep -Fq "\`$kebab\`"; then
+    echo "the MCP documentation names the value $value as \`$kebab\`" >&2
+    exit 1
+  fi
+done
+
 echo "documentation checks passed"

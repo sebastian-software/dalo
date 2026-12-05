@@ -57,7 +57,7 @@ pub enum ApplyMode {
 
 /// A configuration scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum Scope {
     /// The user's global configuration.
     User,
@@ -79,7 +79,7 @@ impl Scope {
 
 /// How serious a [`Gap`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum GapSeverity {
     /// Informational; the entry is written.
     Note,
@@ -205,7 +205,7 @@ pub struct OverrideKey {
 
 /// The login state of a harness entry, as reported by the harness itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum LoginState {
     /// OAuth tokens are present.
     LoggedIn,
@@ -221,9 +221,9 @@ impl LoginState {
     /// The stable string form.
     pub fn as_str(self) -> &'static str {
         match self {
-            LoginState::LoggedIn => "logged-in",
-            LoginState::NeedsLogin => "needs-login",
-            LoginState::NotApplicable => "not-applicable",
+            LoginState::LoggedIn => "logged_in",
+            LoginState::NeedsLogin => "needs_login",
+            LoginState::NotApplicable => "not_applicable",
             LoginState::Unknown => "unknown",
         }
     }
@@ -315,7 +315,7 @@ impl std::fmt::Debug for PrivateRead {
 
 /// The kind of a write operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum WriteKind {
     /// Add a new entry.
     Add,

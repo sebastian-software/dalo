@@ -164,7 +164,7 @@ fn corrupt_config_hint_names_position_and_rule() {
     };
     assert_eq!(
         error.message(),
-        "/s/config.toml is corrupt at line 3, column 7 (rule `toml-syntax`); fix it by hand, dalo mcp will not rewrite it"
+        "/s/config.toml is corrupt at line 3, column 7 (rule `toml_syntax`); fix it by hand, dalo mcp will not rewrite it"
     );
 }
 
@@ -363,7 +363,7 @@ fn samples() -> Vec<Error> {
         },
         Error::ClaudeSettingsRefused {
             path: path.clone(),
-            refusal: "invalid-json",
+            refusal: "invalid_json",
         },
         Error::DoctorFailed { count: 1 },
         Error::UninstallIncomplete { count: 2 },

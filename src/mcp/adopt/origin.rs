@@ -19,7 +19,7 @@ use crate::mcp::suggest::suggest;
 
 /// What adopting an entry writes to its harness's user scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum WriteMode {
     /// The rendering equals the entry: it is taken over without a write.
     None,
@@ -138,7 +138,7 @@ fn locate<'r>(reads: &'r [ScopeRead], entry: &EntryRef) -> Option<&'r ScopeRead>
 }
 
 /// Plans one origin: locates and imports it and checks the round trip.
-/// Refusals go to `refusals`; a `not-found` refusal names the similar
+/// Refusals go to `refusals`; a `not_found` refusal names the similar
 /// entries of the same harness and scope.
 pub(super) fn plan_origin(
     context: &Context<'_>,
@@ -149,7 +149,7 @@ pub(super) fn plan_origin(
     let start = refusals.len();
     let plan = locate_and_import(context, reads, entry, refusals);
     for refusal in &mut refusals[start..] {
-        if refusal.reason == "not-found" {
+        if refusal.reason == "not_found" {
             refusal.suggestions = similar_entries(reads, entry);
         }
     }
@@ -199,22 +199,22 @@ fn locate_and_import(
         && entry.place.harness == crate::mcp::config::Harness::Codex
         && entry.place.scope != ScopeKind::User
     {
-        refusals.push(Refusal::new(label, "harness.codex.approval_policy", "local-policy-user-scope-only: project-to-user adoption is refused before writes; project-local approvals are neither lost nor promoted; no managed-policy fallback"));
+        refusals.push(Refusal::new(label, "harness.codex.approval_policy", "local_policy_user_scope_only: project-to-user adoption is refused before writes; project-local approvals are neither lost nor promoted; no managed_policy fallback"));
         return plan;
     }
     if entry.place.scope == ScopeKind::Local {
         // Local-scope values are never read: they stay harness-local.
-        refusals.push(Refusal::new(label, "", "local-scope"));
+        refusals.push(Refusal::new(label, "", "local_scope"));
         return plan;
     }
     let Some(read) = locate(reads, entry) else {
-        refusals.push(Refusal::new(label, "", "not-found"));
+        refusals.push(Refusal::new(label, "", "not_found"));
         return plan;
     };
     plan.file = Some(read.file.clone());
     plan.path = read.scope.path().map(PathBuf::from);
     if entry.place.scope == ScopeKind::Project && !context.options.to_user_scope {
-        refusals.push(Refusal::new(label.clone(), "", "project-origin"));
+        refusals.push(Refusal::new(label.clone(), "", "project_origin"));
     }
     let adapter = plan.adapter();
     let mut imported = match adapter.import(read, &entry.name) {
@@ -229,7 +229,7 @@ fn locate_and_import(
     };
     // The import succeeded, so the entry has a value and a hash.
     let Some(discovered) = read.entries.get(&entry.name) else {
-        refusals.push(Refusal::new(label, "", "not-found"));
+        refusals.push(Refusal::new(label, "", "not_found"));
         return plan;
     };
     plan.hash.clone_from(&discovered.hash);
@@ -238,7 +238,7 @@ fn locate_and_import(
             match key.origin_hash(hash, &plan.label(), &read.file) {
                 Ok(hash) => hash,
                 Err(_) => {
-                    refusals.push(Refusal::new(label, "", "origin-identity-unavailable"));
+                    refusals.push(Refusal::new(label, "", "origin_identity_unavailable"));
                     return plan;
                 }
             }
@@ -247,7 +247,7 @@ fn locate_and_import(
         });
     }
     let Some(raw) = discovered.raw.clone() else {
-        refusals.push(Refusal::new(label, "", "not-an-object"));
+        refusals.push(Refusal::new(label, "", "not_an_object"));
         return plan;
     };
     if entry.place.scope == ScopeKind::Project {
@@ -283,7 +283,7 @@ fn locate_and_import(
         Some(adapter.entry_hash(&normalized))
     };
     if normalized_hash.as_deref() != Some(adapter.render(&imported.definition).sent_hash.as_str()) {
-        refusals.push(Refusal::new(label, "", "round-trip"));
+        refusals.push(Refusal::new(label, "", "round_trip"));
     } else {
         plan.imported = Some(imported);
     }
@@ -303,7 +303,7 @@ fn relative_paths(raw: &RawEntry, label: &Option<String>, refusals: &mut Vec<Ref
             refusals.push(Refusal::new(
                 label.clone(),
                 format!("args[{index}]"),
-                "relative-path",
+                "relative_path",
             ));
         }
     }

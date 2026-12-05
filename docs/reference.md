@@ -1726,14 +1726,14 @@ only that a `git` process failed.
 `mcp/sources/<id>/inherited.json`. That commit is the hold anchor: every
 `dalo mcp source refresh <id>` and every `dalo mcp sync` (not their dry runs)
 advances it, also when some definitions at the commit are invalid; such a
-definition holds a selected server as `invalid-winner`, and `source refresh`
+definition holds a selected server as `invalid_winner`, and `source refresh`
 lists it in `invalid_definitions`. Dalo fast-forwards a tracking checkout or detaches a
 pinned one at its commit. When the checkout's HEAD no longer descends from
 the anchor, because someone reset it or checked out older or rewritten
 history, or when the record is unreadable or corrupt, the source is held:
-its servers report the hold reason `source-held`, a command that needs the
+its servers report the hold reason `source_held`, a command that needs the
 source fails with `source_held`, and `dalo mcp next` recommends the action
-`refresh-source`. Review the checkout, then run `dalo mcp source refresh
+`refresh_source`. Review the checkout, then run `dalo mcp source refresh
 <id>` to accept its current HEAD and rewrite the record; its dry run reports
 the same without writing. The hold needs a record to compare with: a source
 seen for the first time, a source whose record was deleted, and every source
@@ -1814,6 +1814,21 @@ print their report when they fail. The report then names each failed entry
 and holds one problem with `code: "error"` and the `reason`, and the error
 document follows on stderr. Every other failing MCP command prints nothing to
 stdout. When stdout cannot be written, the command fails with exit `1`.
+
+Every multi-word value that Dalo defines in MCP JSON output is snake_case:
+statuses, hold reasons, operations, problem codes, refusal reasons, doctor
+checks, and audit rule IDs such as `unpinned_npm_package`. Action codes are
+values, not commands. `next` reports the action `accept_risk` for the
+`dalo mcp accept-risk` command, and `refresh_source` for `dalo mcp source
+refresh`. Identifiers keep their spelling: target names such as
+`default-claude`, server and source IDs, subcommands, and flags. Values that
+belong to a native Claude Code or Codex file keep the spelling that file uses.
+The MCP state files under `mcp/` also write snake_case, for example
+`kind = "permission_rule"` in `state.toml`, and still read the kebab-case
+spelling of earlier beta builds. An accepted risk is bound to a hash of the
+audit rule IDs, so a risk accepted before the rule IDs became snake_case no
+longer matches. The server is held as `risk_not_accepted` until the user runs
+`dalo mcp accept-risk` again.
 
 ## Exit Codes
 

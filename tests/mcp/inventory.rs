@@ -194,8 +194,8 @@ fn every_fixture_entry_is_classified() {
         serde_json::json!({"scheme": "https", "host": "search.example.test", "port": null,
                            "hidden": ["path", "query"]})
     );
-    assert_eq!(gap_reasons(entry(codex, "helper")), ["excluded-key"]);
-    assert_eq!(gap_reasons(entry(codex, "inline")), ["unsupported-style"]);
+    assert_eq!(gap_reasons(entry(codex, "helper")), ["excluded_key"]);
+    assert_eq!(gap_reasons(entry(codex, "inline")), ["unsupported_style"]);
 
     let layer = scope(&data, "codex", "project", Some(&setup.repo));
     assert_eq!(layer["trust"], "trusted");
@@ -215,8 +215,8 @@ fn every_fixture_entry_is_classified() {
     for name in ["github", "linear", "docs", "multi", "notes"] {
         assert_eq!(entry(claude, name)["class"], "unmanaged", "{name}");
     }
-    assert_eq!(gap_reasons(entry(claude, "docs")), ["sse-transport"]);
-    assert_eq!(gap_reasons(entry(claude, "multi")), ["multiple-headers"]);
+    assert_eq!(gap_reasons(entry(claude, "docs")), ["sse_transport"]);
+    assert_eq!(gap_reasons(entry(claude, "multi")), ["multiple_headers"]);
     assert_eq!(entry(claude, "linear")["view"]["oauth_client_id"], true);
     assert_eq!(
         entry(claude, "notes")["shadowed_in"],
@@ -292,7 +292,7 @@ fn the_text_form_lists_scopes_and_redacts_content() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("not importable: type (sse-transport)"),
+        stdout.contains("not importable: type (sse_transport)"),
         "{stdout}"
     );
     assert!(
@@ -350,8 +350,8 @@ fn drift_vanish_and_location_changes_are_classes() {
     assert!(output.status.success());
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     let user = scope(&value, "codex", "user", None);
-    assert_eq!(entry(user, "fetch")["class"], "location-changed");
-    assert_eq!(entry(user, "time")["class"], "location-changed");
+    assert_eq!(entry(user, "fetch")["class"], "location_changed");
+    assert_eq!(entry(user, "time")["class"], "location_changed");
 }
 
 #[test]
@@ -462,7 +462,7 @@ fn an_unparsable_file_does_not_abort_the_inventory() {
     );
     // The project scope is still read, with an unknown trust.
     let project = scope(&data, "claude", "project", None);
-    assert_eq!(project["trust"], "unknown-trust");
+    assert_eq!(project["trust"], "unknown_trust");
     assert_eq!(entry(project, "review")["approval"], "unknown");
     // Codex is unaffected.
     let codex = scope(&data, "codex", "user", None);
@@ -535,7 +535,7 @@ fn no_read_only_command_creates_the_key() {
     let (code, value, _) = env.json_in(&setup.cwd, &["doctor"]);
     assert_eq!(code, 0, "{value:#}");
     let checks = value["checks"].as_array().unwrap();
-    let hash_key = checks.iter().find(|c| c["check"] == "hash-key").unwrap();
+    let hash_key = checks.iter().find(|c| c["check"] == "hash_key").unwrap();
     assert_eq!(hash_key["severity"], "warn", "{value:#}");
     assert!(hash_key.to_string().contains("dalo mcp init"), "{hash_key}");
     assert!(!key.exists());

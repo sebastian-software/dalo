@@ -74,7 +74,7 @@ impl DiscoveredScope {
 
 /// Whether a harness loads a project scope at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 // Preserve upstream MCP terminology and its matching diagnostics.
 #[allow(clippy::enum_variant_names)]
 pub enum Trust {
@@ -92,14 +92,14 @@ impl Trust {
         match self {
             Trust::Trusted => "trusted",
             Trust::Untrusted => "untrusted",
-            Trust::UnknownTrust => "unknown-trust",
+            Trust::UnknownTrust => "unknown_trust",
         }
     }
 }
 
 /// The approval of a Claude Code project-scope (`.mcp.json`) entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum Approval {
     /// Enabled by name or by `enableAllProjectMcpServers`.
     Approved,
@@ -260,7 +260,7 @@ impl fmt::Debug for Literal {
 
 /// What kind of literal a [`Replacement`] replaced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum ReplacementKind {
     /// An env literal; it becomes a forward of the same key name.
     Env,
@@ -276,7 +276,7 @@ impl ReplacementKind {
     pub fn as_str(self) -> &'static str {
         match self {
             ReplacementKind::Env => "env",
-            ReplacementKind::BearerHeader => "bearer-header",
+            ReplacementKind::BearerHeader => "bearer_header",
             ReplacementKind::Header => "header",
         }
     }
@@ -300,7 +300,7 @@ pub struct Replacement {
 /// A difference between the native entry and the rendering of the candidate
 /// that adoption declares instead of treating it as a loss.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum NormalizationKind {
     /// A Claude Code forward `${VAR}` is rendered as `${VAR:-}`.
     EmptyDefault,
@@ -319,11 +319,11 @@ impl NormalizationKind {
     /// The stable string form.
     pub fn as_str(self) -> &'static str {
         match self {
-            NormalizationKind::EmptyDefault => "empty-default",
-            NormalizationKind::DefaultDropped => "default-dropped",
-            NormalizationKind::ScopesSorted => "scopes-sorted",
-            NormalizationKind::EnvVarsSorted => "env-vars-sorted",
-            NormalizationKind::ApprovalPolicyEmpty => "approval-policy-empty",
+            NormalizationKind::EmptyDefault => "empty_default",
+            NormalizationKind::DefaultDropped => "default_dropped",
+            NormalizationKind::ScopesSorted => "scopes_sorted",
+            NormalizationKind::EnvVarsSorted => "env_vars_sorted",
+            NormalizationKind::ApprovalPolicyEmpty => "approval_policy_empty",
         }
     }
 }
@@ -395,7 +395,7 @@ impl Imported {
 
 /// Why a native entry cannot be imported losslessly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum ImportGapReason {
     /// A Claude Code local-scope entry: dalo mcp reads names only.
     LocalScope,
@@ -448,24 +448,24 @@ impl ImportGapReason {
     /// The stable string form.
     pub fn as_str(self) -> &'static str {
         match self {
-            ImportGapReason::LocalScope => "local-scope",
-            ImportGapReason::ScopeUnreadable => "scope-unreadable",
-            ImportGapReason::NotFound => "not-found",
-            ImportGapReason::NotAnObject => "not-an-object",
-            ImportGapReason::UnsupportedStyle => "unsupported-style",
-            ImportGapReason::UnknownKey => "unknown-key",
-            ImportGapReason::ExcludedKey => "excluded-key",
-            ImportGapReason::InvalidValue => "invalid-value",
-            ImportGapReason::MissingTransport => "missing-transport",
-            ImportGapReason::SseTransport => "sse-transport",
-            ImportGapReason::MultipleHeaders => "multiple-headers",
-            ImportGapReason::HeaderWithOauth => "header-with-oauth",
-            ImportGapReason::RenamedForward => "renamed-forward",
-            ImportGapReason::ForwardDefault => "forward-default",
-            ImportGapReason::EmbeddedVariable => "embedded-variable",
-            ImportGapReason::EnvSource => "env-source",
-            ImportGapReason::InvalidName => "invalid-name",
-            ImportGapReason::UnsafeToolName => "unsafe-tool-name",
+            ImportGapReason::LocalScope => "local_scope",
+            ImportGapReason::ScopeUnreadable => "scope_unreadable",
+            ImportGapReason::NotFound => "not_found",
+            ImportGapReason::NotAnObject => "not_an_object",
+            ImportGapReason::UnsupportedStyle => "unsupported_style",
+            ImportGapReason::UnknownKey => "unknown_key",
+            ImportGapReason::ExcludedKey => "excluded_key",
+            ImportGapReason::InvalidValue => "invalid_value",
+            ImportGapReason::MissingTransport => "missing_transport",
+            ImportGapReason::SseTransport => "sse_transport",
+            ImportGapReason::MultipleHeaders => "multiple_headers",
+            ImportGapReason::HeaderWithOauth => "header_with_oauth",
+            ImportGapReason::RenamedForward => "renamed_forward",
+            ImportGapReason::ForwardDefault => "forward_default",
+            ImportGapReason::EmbeddedVariable => "embedded_variable",
+            ImportGapReason::EnvSource => "env_source",
+            ImportGapReason::InvalidName => "invalid_name",
+            ImportGapReason::UnsafeToolName => "unsafe_tool_name",
         }
     }
 }
@@ -649,7 +649,7 @@ pub(crate) fn carried_name(
 /// A header name that is not shown as it is ([`crate::mcp::redact::safe_key`])
 /// is the [`ImportGapReason::InvalidName`] gap on `field`: the definition
 /// would carry it. A proposed variable that looks like a secret is kept;
-/// adoption refuses it (`proposal-invalid`, `--var` chooses another) and
+/// adoption refuses it (`proposal_invalid`, `--var` chooses another) and
 /// every output shows it as [`crate::mcp::redact::REDACTED_KEY`].
 pub(crate) fn literal_header(
     server: &str,
@@ -866,7 +866,7 @@ mod tests {
             gap,
             ImportGap::new("headers.<redacted-key>", ImportGapReason::InvalidName)
         );
-        assert_eq!(ImportGapReason::InvalidName.as_str(), "invalid-name");
+        assert_eq!(ImportGapReason::InvalidName.as_str(), "invalid_name");
         assert!(carried_name("env.A_B", "A_B", NameKind::Variable).is_ok());
         for key in [secret, "my-key", "1A"] {
             assert_eq!(

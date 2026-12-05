@@ -103,7 +103,7 @@ pub(super) fn run(
         let report = install_mcp(&parent, dry_run).map_err(blocked)?;
         let (state, action) = match report.action {
             AssistantInstallAction::Install => ("missing", "install"),
-            AssistantInstallAction::Update => ("update-available", "update"),
+            AssistantInstallAction::Update => ("update_available", "update"),
             AssistantInstallAction::Existing => ("current", "none"),
         };
         let action = if command == AssistantSubcommand::Status {
@@ -125,7 +125,7 @@ pub(super) fn run(
     let skill_path = display(&parent.local_skills_dir.join(MCP_SLOT));
     let next = match (command, action, dry_run) {
         (AssistantSubcommand::Status, ..) => {
-            matches!(state, "missing" | "update-available").then_some("dalo mcp assistant install")
+            matches!(state, "missing" | "update_available").then_some("dalo mcp assistant install")
         }
         (_, "none", _) => None,
         (AssistantSubcommand::Install, _, true) => Some("dalo mcp assistant install"),

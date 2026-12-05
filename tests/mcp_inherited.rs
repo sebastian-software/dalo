@@ -209,7 +209,7 @@ fn discovery_selection_snapshot_and_source_loss() {
         .stderr(predicates::str::contains("1 invalid definition"));
     assert_eq!(fs::read(&snapshot).unwrap(), before);
     let refreshed = ok(&env, &["mcp", "source", "refresh", &id])
-        .stderr(predicates::str::contains("servers/demo.toml (toml-syntax)"));
+        .stderr(predicates::str::contains("servers/demo.toml (toml_syntax)"));
     let refreshed = String::from_utf8_lossy(&refreshed.get_output().stdout).into_owned();
     assert!(!refreshed.contains("Validated"), "{refreshed}");
     let after: serde_json::Value = serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
@@ -917,12 +917,12 @@ fn a_held_source_names_source_held_and_its_release_command() {
     assert_eq!(code, 0, "{value:#}");
     let demo = &value["servers"][0];
     assert_eq!(demo["status"], "hold", "{value:#}");
-    assert_eq!(demo["reason"], "source-held", "{value:#}");
+    assert_eq!(demo["reason"], "source_held", "{value:#}");
     let held: Vec<&serde_json::Value> = value["problems"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|problem| problem["code"] == "source-held")
+        .filter(|problem| problem["code"] == "source_held")
         .collect();
     assert!(!held.is_empty(), "{value:#}");
     for problem in held {
@@ -931,14 +931,14 @@ fn a_held_source_names_source_held_and_its_release_command() {
         assert!(message.contains(&release), "{message}");
     }
     let resolved = text(&env, &["mcp", "resolve"]);
-    assert!(resolved.contains("source-held"), "{resolved}");
+    assert!(resolved.contains("source_held"), "{resolved}");
     assert!(resolved.contains(&release), "{resolved}");
 
     let (code, value, _) = json(&env, &["mcp", "status", "--harness", "codex"]);
     assert_eq!(code, 0, "{value:#}");
     let entry = &value["harnesses"][0]["entries"][0];
     assert_eq!(entry["name"], "demo", "{value:#}");
-    assert_eq!(entry["reason"], "source-held", "{value:#}");
+    assert_eq!(entry["reason"], "source_held", "{value:#}");
     assert!(
         value["notices"]
             .as_array()
@@ -948,30 +948,30 @@ fn a_held_source_names_source_held_and_its_release_command() {
         "{value:#}"
     );
     let status = text(&env, &["mcp", "status", "--harness", "codex"]);
-    assert!(status.contains("(source-held)"), "{status}");
+    assert!(status.contains("(source_held)"), "{status}");
     assert!(status.contains(&release), "{status}");
 
     let (code, value, _) = json(&env, &["mcp", "sync", "--harness", "codex"]);
     assert_eq!(code, 0, "{value:#}");
     let entry = &value["harnesses"][0]["entries"][0];
     assert_eq!(entry["operation"], "held", "{value:#}");
-    assert_eq!(entry["reason"], "source-held", "{value:#}");
+    assert_eq!(entry["reason"], "source_held", "{value:#}");
     let problems = value["problems"].as_array().unwrap();
     assert!(
         problems
             .iter()
-            .any(|problem| problem["code"] == "source-held"
+            .any(|problem| problem["code"] == "source_held"
                 && problem["server"] == "demo"
                 && problem["message"].as_str().unwrap().contains(&release)),
         "{value:#}"
     );
     let synced = text(&env, &["mcp", "sync", "--harness", "codex", "--dry-run"]);
-    assert!(synced.contains("(source-held)"), "{synced}");
+    assert!(synced.contains("(source_held)"), "{synced}");
     assert!(synced.contains(&release), "{synced}");
 
     let (code, value, _) = json(&env, &["mcp", "next"]);
     assert_eq!(code, 0, "{value:#}");
-    assert_eq!(value["action"], "refresh-source", "{value:#}");
+    assert_eq!(value["action"], "refresh_source", "{value:#}");
     let command = value["command"].as_str().unwrap();
     assert!(command.starts_with("dalo mcp "), "{command}");
     assert!(
@@ -989,7 +989,7 @@ fn a_held_source_names_source_held_and_its_release_command() {
     );
     assert!(next.contains(&release), "{next}");
 
-    // A command that needs the held source returns `source-held`.
+    // A command that needs the held source returns `source_held`.
     for args in [
         vec!["mcp", "select", "demo", "--source", id.as_str()],
         vec!["mcp", "approve", "demo", "--dry-run"],
@@ -1020,7 +1020,7 @@ fn a_held_source_names_source_held_and_its_release_command() {
 
     ok(&env, &["mcp", "source", "refresh", &id]);
     let (_, value, _) = json(&env, &["mcp", "resolve"]);
-    assert_ne!(value["servers"][0]["reason"], "source-held");
+    assert_ne!(value["servers"][0]["reason"], "source_held");
 }
 
 #[test]
@@ -1095,13 +1095,13 @@ fn a_corrupt_record_holds_the_source_until_a_refresh_rewrites_it() {
     let listed = source(&env, &id);
     assert_eq!(listed["available"], false, "{listed:#}");
     let (_, value, _) = json(&env, &["mcp", "next"]);
-    assert_eq!(value["action"], "refresh-source", "{value:#}");
+    assert_eq!(value["action"], "refresh_source", "{value:#}");
     assert!(
         value["reason"].as_str().unwrap().contains(&shown),
         "{value:#}"
     );
     let (_, value, _) = json(&env, &["mcp", "resolve"]);
-    assert_eq!(value["servers"][0]["reason"], "source-held");
+    assert_eq!(value["servers"][0]["reason"], "source_held");
     // `sync` keeps holding it and leaves the record alone.
     fs::create_dir_all(root.join(".codex")).unwrap();
     ok(&env, &["mcp", "sync", "--harness", "codex"]);

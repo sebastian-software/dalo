@@ -63,7 +63,7 @@ impl Outcome {
             Outcome::Unchanged => "unchanged",
             Outcome::Blocked => "blocked",
             Outcome::Kept => "kept",
-            Outcome::RolledBack => "rolled-back",
+            Outcome::RolledBack => "rolled_back",
             Outcome::Lost => "lost",
         }
     }
@@ -88,9 +88,9 @@ impl HarnessStatus {
     fn as_str(self) -> &'static str {
         match self {
             HarnessStatus::Synced => "synced",
-            HarnessStatus::NotPresent => "not-present",
+            HarnessStatus::NotPresent => "not_present",
             HarnessStatus::Failed => "failed",
-            HarnessStatus::LocationChanged => "location-changed",
+            HarnessStatus::LocationChanged => "location_changed",
             HarnessStatus::Unsupported => "unsupported",
         }
     }
@@ -496,7 +496,7 @@ mod tests {
         )
         .unwrap();
         assert!(odd.starts_with("not a JSON object"), "{odd}");
-        assert_eq!(Outcome::RolledBack.as_str(), "rolled-back");
+        assert_eq!(Outcome::RolledBack.as_str(), "rolled_back");
         assert_eq!(Outcome::Lost.as_str(), "lost");
     }
 
@@ -572,8 +572,8 @@ mod tests {
 
     #[test]
     fn statuses_and_the_aggregate_error() {
-        assert_eq!(HarnessStatus::NotPresent.as_str(), "not-present");
-        assert_eq!(HarnessStatus::LocationChanged.as_str(), "location-changed");
+        assert_eq!(HarnessStatus::NotPresent.as_str(), "not_present");
+        assert_eq!(HarnessStatus::LocationChanged.as_str(), "location_changed");
         let mut unsupported = HarnessReport::new(Harness::Codex, Scope::User);
         unsupported.status = HarnessStatus::Unsupported;
         assert_eq!(unsupported.blocked(), 1);

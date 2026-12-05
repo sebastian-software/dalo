@@ -13,13 +13,13 @@
 //! | `release` | the entry was adopted, or taken over without a write | ownership dropped as by `unmanage`; nothing is written |
 //! | `forget` | the entry is gone | the record is dropped |
 //! | `drifted` | changed outside dalo mcp | left; the record is kept unless `--purge` |
-//! | `location-changed` | recorded for another file | left; blocks `--purge` |
+//! | `location_changed` | recorded for another file | left; blocks `--purge` |
 //! | `unsupported` | written in a style dalo mcp does not edit | left; the record is kept unless `--purge` |
 //!
 //! Selections lose the harnesses of removed, released and forgotten
 //! entries; selections of entries left behind are kept. A Claude Code
 //! harness with removals and no `claude` on `PATH` fails with
-//! `harness-cli-not-found` (exit 4), removes nothing and blocks `--purge`.
+//! `harness_cli_not_found` (exit 4), removes nothing and blocks `--purge`.
 //!
 //! **Permission rules**. The owned Claude Code permission rules
 //! of every server whose Claude Code entry is removed, released or
@@ -46,7 +46,7 @@
 //! refuses a symlinked store root before any command runs. `sources/` (the
 //! per-source records of inherited sources, which also hold their hold
 //! anchors) is deleted with the store; a `local/` that is a Git repository blocks the purge
-//! (`local-is-git`) unless `--include-local-repo` is given. The error
+//! (`local_is_git`) unless `--include-local-repo` is given. The error
 //! precedence is 3, 4, 1, 0, as for `sync`.
 
 mod purge;
@@ -96,7 +96,7 @@ impl Action {
             Action::Release => "release",
             Action::Forget => "forget",
             Action::Drifted => "drifted",
-            Action::LocationChanged => "location-changed",
+            Action::LocationChanged => "location_changed",
             Action::Unsupported => "unsupported",
         }
     }
@@ -175,9 +175,9 @@ impl LocationState {
     pub fn as_str(self) -> &'static str {
         match self {
             LocationState::Ready => "ready",
-            LocationState::NotPresent => "not-present",
+            LocationState::NotPresent => "not_present",
             LocationState::Failed => "failed",
-            LocationState::LocationChanged => "location-changed",
+            LocationState::LocationChanged => "location_changed",
             LocationState::Unsupported => "unsupported",
         }
     }
@@ -219,10 +219,10 @@ impl BlockReason {
     /// The stable string form.
     pub fn as_str(self) -> &'static str {
         match self {
-            BlockReason::LocationChanged => "location-changed",
-            BlockReason::HarnessCliNotFound => "harness-cli-not-found",
-            BlockReason::HarnessFailed => "harness-failed",
-            BlockReason::LocalIsGit => "local-is-git",
+            BlockReason::LocationChanged => "location_changed",
+            BlockReason::HarnessCliNotFound => "harness_cli_not_found",
+            BlockReason::HarnessFailed => "harness_failed",
+            BlockReason::LocalIsGit => "local_is_git",
         }
     }
 }

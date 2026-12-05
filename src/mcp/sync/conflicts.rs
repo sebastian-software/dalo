@@ -13,10 +13,10 @@
 //! - `contradicting`: a policy rule's identifier in another array; in the
 //!   user settings one dalo mcp owns there (a rule moving arrays) is not a
 //!   conflict.
-//! - `same-rule`: a policy rule in its own array of the project settings.
+//! - `same_rule`: a policy rule in its own array of the project settings.
 //!   In the user settings an identical manual rule is the rule-level
 //!   `collision` of the plan instead.
-//! - `server-wide`: `mcp__<server>` or `mcp__<server>__*` in any array.
+//! - `server_wide`: `mcp__<server>` or `mcp__<server>__*` in any array.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

@@ -14,7 +14,7 @@ pub const CONNECTION_DOMAIN: &str = "codex-connection-v1";
 
 /// Who owns a Codex entry's tool approval rules.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum PolicyOwnership {
     /// The definition owns approval rules, including their absence.
     #[default]

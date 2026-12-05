@@ -1,4 +1,4 @@
-//! The `execution-env` deny-list: environment variables whose literal value
+//! The `execution_env` deny-list: environment variables whose literal value
 //! changes what runs (a preloaded library, interpreter options, a module
 //! path, a package index or registry, the container daemon, Git's SSH
 //! command). Env values stay redacted in every view, the approval view

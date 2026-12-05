@@ -6,11 +6,11 @@
 //!   (`${NAME}` is declared as rendered `${NAME:-}`); any other env value
 //!   without variable syntax is a literal and becomes a forward of the same
 //!   key name (a [`Replacement`]), when that key is a valid variable name
-//!   shown as it is (an `invalid-name` gap otherwise).
+//!   shown as it is (an `invalid_name` gap otherwise).
 //! - Every name the definition would carry (an env key, forwarded or
 //!   replaced, a header name, and the variable a header reads) passes the
 //!   one shared name check, [`carried_name`]: a name that is not shown as it
-//!   is is an `invalid-name` gap.
+//!   is is an `invalid_name` gap.
 //! - `type = "http"` and `url` make an http server. One header
 //!   `Authorization: Bearer ${VAR}` is `bearer_env`, one other header
 //!   `${VAR}` is `header_env`; a literal header becomes either with a

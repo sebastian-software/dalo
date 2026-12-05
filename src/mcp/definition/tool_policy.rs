@@ -590,7 +590,7 @@ mod tests {
         assert!(
             shown.starts_with(
                 "line 6, column 1: field `tool_policy.tools.\"get.user\"` breaks rule \
-                 `tool-policy-dotted-allow` (tool `get.user` becomes Claude Code rule \
+                 `tool_policy_dotted_allow` (tool `get.user` becomes Claude Code rule \
                  `mcp__gh__get_user`): Claude Code rewrites"
             ),
             "{shown}"

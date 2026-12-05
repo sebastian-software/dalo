@@ -9,7 +9,7 @@
 //! records each source's current commit again, but until then no source
 //! has a hold anchor, so a checkout moved meanwhile is not held. A `local/`
 //! that is a Git repository (`local/.git` exists) may hold unpushed work, so it
-//! blocks the purge (`local-is-git`) unless `--include-local-repo` is given.
+//! blocks the purge (`local_is_git`) unless `--include-local-repo` is given.
 //! A `local` that is a symlink is only unlinked, its target (a Git
 //! repository or not) is left as it is: it never blocks the purge, and a
 //! warning names the target that stays.

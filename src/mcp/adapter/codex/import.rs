@@ -4,7 +4,7 @@
 //! - `command`, `args` and `cwd` (into `harness.codex`) make a stdio server;
 //!   `env_vars` are forwards, and every `env` literal becomes a forward of
 //!   the same key name (a [`Replacement`]), when that key is a valid
-//!   variable name shown as it is (an `invalid-name` gap otherwise).
+//!   variable name shown as it is (an `invalid_name` gap otherwise).
 //! - `url` makes an http server: `bearer_token_env_var` is `bearer_env`, one
 //!   `env_http_headers` entry is `header_env`, one literal `http_headers`
 //!   entry becomes `bearer_env` or `header_env` with a proposed variable (a
@@ -13,22 +13,22 @@
 //! - Every name the definition would carry (an `env_vars` name, an `env`
 //!   key, a header name, and the variable a header or bearer token reads)
 //!   passes the one shared name check, [`carried_name`]: a name that is not
-//!   shown as it is is an `invalid-name` gap.
+//!   shown as it is is an `invalid_name` gap.
 //! - The allowed `harness.codex` keys are copied into the override table;
 //!   `startup_timeout_ms` becomes `startup_timeout_sec`.
 //! - The tool approval policy (`default_tools_approval_mode`, `tools`) goes
 //!   through the shared policy validator ([`super::policy`]): a nested key
 //!   other than `approval_mode` (`output_token_limit` included) is an
-//!   `unknown-key` gap, a wrong shape or mode an `invalid-value` gap, and a
-//!   tool name a policy cannot carry an `unsafe-tool-name` gap on `tools`.
+//!   `unknown_key` gap, a wrong shape or mode an `invalid_value` gap, and a
+//!   tool name a policy cannot carry an `unsafe_tool_name` gap on `tools`.
 //!   Tool names are matched exactly (a quoted TOML key with dots is one
 //!   name) and never normalized. Empty `tools.<name>` and `tools` tables are
-//!   dropped as the declared `approval-policy-empty` normalization.
+//!   dropped as the declared `approval_policy_empty` normalization.
 //! - The preserved keys (`oauth.client_secret`, `oauth.callback_url`,
 //!   `oauth.callback_port`) never reach the entry value; they are not
 //!   literals to replace and stay harness-local.
 //!
-//! Unsorted or duplicate `env_vars` are declared as the `env-vars-sorted`
+//! Unsorted or duplicate `env_vars` are declared as the `env_vars_sorted`
 //! normalization, because the rendering lists forwards sorted by name.
 //!
 //! Any other key, an excluded key, a value of the wrong shape, more than one
@@ -868,10 +868,10 @@ mod tests {
             assert_eq!(gaps, expected, "{name}");
             assert!(!format!("{gaps:?}").contains("CANARY"), "{name}");
         }
-        assert_eq!(ImportGapReason::UnsafeToolName.as_str(), "unsafe-tool-name");
+        assert_eq!(ImportGapReason::UnsafeToolName.as_str(), "unsafe_tool_name");
         assert_eq!(
             NormalizationKind::ApprovalPolicyEmpty.as_str(),
-            "approval-policy-empty"
+            "approval_policy_empty"
         );
     }
 }

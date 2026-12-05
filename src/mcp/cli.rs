@@ -1239,7 +1239,7 @@ mod tests {
         assert!(out.contains("Selected `nothing` for all"));
         assert!(err.contains("no source offers `nothing`"));
         let (_, out, _) = f.run(&["resolve"]);
-        assert!(out.contains("nothing\tnot-offered\tsource=-\tharnesses=all"));
+        assert!(out.contains("nothing\tnot_offered\tsource=-\tharnesses=all"));
 
         let (code, out, _) = f.run(&["--dry-run", "unselect", "nothing"]);
         assert_eq!(code, 0);

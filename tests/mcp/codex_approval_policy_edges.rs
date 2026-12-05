@@ -252,7 +252,7 @@ fn invalid_definition_policies_are_refused_without_an_echo() {
         // The refusal is real: the sync reports the invalid definition.
         let (_, value, _) = env.json(&["sync"]);
         assert!(
-            value.to_string().contains("invalid-winner"),
+            value.to_string().contains("invalid_winner"),
             "{label}: {value:#}"
         );
         for json in [false, true] {
@@ -306,7 +306,7 @@ fn helper_and_environment_stay_refused_next_to_a_policy() {
         assert_ne!(code, 0, "{value:#}");
         let text = format!("{value}{stderr}");
         assert!(
-            text.contains(field) && text.contains("excluded-key"),
+            text.contains(field) && text.contains("excluded_key"),
             "{text}"
         );
         assert!(!text.contains("CANARY"), "{text}");

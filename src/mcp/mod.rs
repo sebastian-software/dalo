@@ -34,9 +34,9 @@
 //! holds the approvals file, and [`audit`] is the pure, table-driven launcher
 //! audit. Every command resolves through [`source::load_resolution`], whose
 //! gate gives each inherited-source definition its approval verdict, which
-//! the pure [`resolver`] turns into `hold(pending-approval)`,
-//! `hold(risk-not-accepted)` or `revoked`, and which reports approvals of
-//! sources that are gone as `orphaned-approval`. `doctor` checks
+//! the pure [`resolver`] turns into `hold(pending_approval)`,
+//! `hold(risk_not_accepted)` or `revoked`, and which reports approvals of
+//! sources that are gone as `orphaned_approval`. `doctor` checks
 //! `approvals.toml`, `git` on `PATH` and the servers waiting for approval.
 
 pub mod adapter;

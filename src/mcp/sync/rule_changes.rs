@@ -16,7 +16,7 @@
 //! { "settings": "/home/me/.claude/settings.json",
 //!   "rules": [ { "array": "deny", "rule": "mcp__github__delete_repo",
 //!                "change": "add", "phase": "tightening", "outcome": "applied" } ],
-//!   "conflicts": [ { "kind": "contradicting", "source": "user-settings",
+//!   "conflicts": [ { "kind": "contradicting", "source": "user_settings",
 //!                    "array": "allow", "rule": "mcp__github__delete_repo" } ],
 //!   "other_rules": 0,
 //!   "refused": null }
@@ -36,7 +36,7 @@ use crate::mcp::config::Harness;
 
 /// What dalo mcp does, or would do, with one rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub(super) enum RuleChangeKind {
     /// A rule of the definition that dalo mcp writes and then owns.
     Add,
@@ -55,7 +55,7 @@ pub(super) enum RuleChangeKind {
 
 /// The write phase of a change, in the order sync writes them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub(super) enum RulePhase {
     /// Before the entry step: an added `deny` / `ask`, a removed `allow`.
     Tightening,
@@ -66,7 +66,7 @@ pub(super) enum RulePhase {
 
 /// The write phase of a change to a rule of `array`: an added or re-added
 /// `deny` / `ask` and a removed `allow` tighten, a removed `deny` / `ask`
-/// and an added or re-added `allow` loosen; `keep` and `take-over` write
+/// and an added or re-added `allow` loosen; `keep` and `take_over` write
 /// nothing.
 pub(super) fn phase(array: RuleArray, change: RuleChangeKind) -> Option<RulePhase> {
     let allow = array == RuleArray::Allow;
@@ -81,7 +81,7 @@ pub(super) fn phase(array: RuleArray, change: RuleChangeKind) -> Option<RulePhas
 
 /// What happened to one rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub(super) enum RuleOutcome {
     /// A dry run would write it (or record a take-over).
     Planned,
@@ -106,10 +106,10 @@ pub(super) enum RuleOutcome {
     /// `sync --harness claude --take-over <server>`.
     Collision,
     /// Not written: the entry is frozen (`drift`, `held`, `unsupported`,
-    /// `location-changed` without `--relocate`).
+    /// `location_changed` without `--relocate`).
     Frozen,
     /// Not written: the entry waits for `--take-over` (`collision`,
-    /// `identical-collision`) or for the cause of a `blocked` to be fixed.
+    /// `identical_collision`) or for the cause of a `blocked` to be fixed.
     Waiting,
 }
 
@@ -167,7 +167,7 @@ impl RuleChange {
 
 /// The kind of a conflicting manual rule. Conflicts never block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub(super) enum ConflictKind {
     /// The identifier of a policy rule in another array.
     Contradicting,
@@ -180,7 +180,7 @@ pub(super) enum ConflictKind {
 
 /// The settings file a conflicting rule was read from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub(super) enum RuleSource {
     /// The target's user `settings.json`.
     UserSettings,
@@ -438,11 +438,11 @@ mod tests {
                       "phase": "loosening", "outcome": "skipped" },
                     { "array": "ask", "rule": "mcp__gh__write", "change": "keep",
                       "phase": null, "outcome": "unchanged" },
-                    { "array": "deny", "rule": "mcp__gh__delete", "change": "re-add",
+                    { "array": "deny", "rule": "mcp__gh__delete", "change": "re_add",
                       "phase": "tightening", "outcome": "applied" }
                 ],
                 "conflicts": [
-                    { "kind": "server-wide", "source": "project-settings",
+                    { "kind": "server_wide", "source": "project_settings",
                       "array": "allow", "rule": "mcp__gh__*" }
                 ],
                 "other_rules": 2,
@@ -458,7 +458,7 @@ mod tests {
             json!({ "harness": "claude", "target": "default-claude" })
         );
         for (kind, text) in [
-            (RuleChangeKind::TakeOver, "take-over"),
+            (RuleChangeKind::TakeOver, "take_over"),
             (RuleChangeKind::Remove, "remove"),
         ] {
             assert_eq!(as_str(&kind), text);
@@ -474,8 +474,8 @@ mod tests {
             assert_eq!(as_str(&outcome), text);
         }
         assert_eq!(as_str(&ConflictKind::Contradicting), "contradicting");
-        assert_eq!(as_str(&ConflictKind::SameRule), "same-rule");
-        assert_eq!(as_str(&RuleSource::UserSettings), "user-settings");
+        assert_eq!(as_str(&ConflictKind::SameRule), "same_rule");
+        assert_eq!(as_str(&RuleSource::UserSettings), "user_settings");
     }
 
     #[test]
@@ -484,8 +484,8 @@ mod tests {
             sample().text(),
             [
                 "permission rule: add allow mcp__gh__read (skipped)",
-                "permission rule: re-add deny mcp__gh__delete (applied)",
-                "permission rule conflict (server-wide, project-settings): allow mcp__gh__*",
+                "permission rule: re_add deny mcp__gh__delete (applied)",
+                "permission rule conflict (server_wide, project_settings): allow mcp__gh__*",
                 "permission rules: 2 other rule(s) for this server not shown",
             ]
         );
@@ -498,14 +498,14 @@ mod tests {
             )],
             conflicts: Vec::new(),
             other_rules: 0,
-            refused: Some("invalid-json"),
+            refused: Some("invalid_json"),
             ..sample()
         };
         assert_eq!(
             refused.text(),
             [
                 "permission rule: add deny mcp__gh__delete (blocked)",
-                "permission rules: /home/me/.claude/settings.json refused (invalid-json)",
+                "permission rules: /home/me/.claude/settings.json refused (invalid_json)",
             ]
         );
         let widening = Widening {

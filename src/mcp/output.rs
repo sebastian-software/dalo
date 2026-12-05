@@ -306,7 +306,7 @@ mod tests {
             field: Some("env.X.value".into()),
             line: Some(3),
             column: Some(5),
-            message: "servers/a.toml in source `local` breaks rule `secret-hex`".into(),
+            message: "servers/a.toml in source `local` breaks rule `secret_hex`".into(),
             reason: None,
         }
     }
@@ -350,7 +350,7 @@ mod tests {
         let parsed: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(parsed["a"], 1);
         assert_eq!(parsed["schema_version"], 1);
-        assert_eq!(parsed["problems"][0]["code"], "invalid-definition");
+        assert_eq!(parsed["problems"][0]["code"], "invalid_definition");
         assert_eq!(parsed["problems"][1]["code"], "warning");
         assert_eq!(parsed["problems"][1]["message"], "careful");
         assert!(parsed.get("data").is_none() && parsed.get("ok").is_none());
@@ -362,7 +362,7 @@ mod tests {
         report.problems.push(problem());
         let (result, out, err) = finish(false, &report, &["careful"], None);
         assert!(result.is_ok());
-        assert!(out.starts_with("done\nproblems:\n  invalid-definition: "));
+        assert!(out.starts_with("done\nproblems:\n  invalid_definition: "));
         assert!(out.contains("(line 3, column 5, field `env.X.value`)"));
         assert_eq!(err, "warning: careful\n");
     }
@@ -420,7 +420,7 @@ mod tests {
     fn control_characters_are_escaped_in_text_output() {
         let mut p = problem();
         p.file = Some("servers/\u{1b}[31mred.toml".into());
-        p.message = "servers/\u{1b}[31mred.toml in source `local` breaks rule `secret-hex`".into();
+        p.message = "servers/\u{1b}[31mred.toml in source `local` breaks rule `secret_hex`".into();
         let line = problem_line(&p);
         assert!(!line.contains('\u{1b}'), "{line}");
         assert!(line.contains("servers/\\u{1b}[31mred.toml"), "{line}");

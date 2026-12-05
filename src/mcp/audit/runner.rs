@@ -124,7 +124,7 @@ fn known_option(family: Family, arg: &str) -> Option<usize> {
     .then_some(1)
 }
 
-/// An `execution-env` finding for a registry, index or daemon redirect
+/// An `execution_env` finding for a registry, index or daemon redirect
 /// option among `names`, in its `--opt value` or `--opt=value` spelling.
 /// Like the variable it mirrors, the finding names the option, never its
 /// value (a registry URL may carry credentials).
@@ -139,7 +139,7 @@ fn push_redirect(names: &[&str], launcher: &str, arg: &str, findings: &mut Vec<F
     }
 }
 
-/// The `execution-env` findings of the redirect options among a runner's
+/// The `execution_env` findings of the redirect options among a runner's
 /// global options (the arguments before its subcommand).
 pub(super) fn audit_globals(
     family: Family,

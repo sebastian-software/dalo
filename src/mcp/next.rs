@@ -17,28 +17,28 @@
 //! 3. a harness location failed, changed or is unsupported, or an entry
 //!    drifted: `doctor`;
 //! 4. an entry would be a collision, an identical collision, blocked or
-//!    unsupported: `inspect-sync`;
-//! 5. a selection is held as `invalid-winner`, `source-unavailable` or
-//!    `source-held`: `resolve`, or for `source-held` `refresh-source`, which
+//!    unsupported: `inspect_sync`;
+//! 5. a selection is held as `invalid_winner`, `source_unavailable` or
+//!    `source_held`: `resolve`, or for `source_held` `refresh_source`, which
 //!    previews `source refresh` of the held source (its checkout moved off
 //!    the commit dalo mcp last saw, or its record is unreadable);
 //! 6. a selection is not offered and looks like a typo of an offered name
 //!    ([`crate::mcp::suggest::likely_typo`]: an edit within the limit, not a
-//!    name that only extends or shortens it): `check-name`;
+//!    name that only extends or shortens it): `check_name`;
 //! 7. a selected server waits for approval: `approve`;
-//! 8. a selected server's audit findings are not accepted: `accept-risk`
+//! 8. a selected server's audit findings are not accepted: `accept_risk`
 //!    (no command; the reason holds a template, the reason is the user's);
 //! 9. the next sync would add, update, remove, re-add a vanished entry,
 //!    drop an orphaned record, or re-add a missing owned `deny` or `ask`
 //!    permission rule of a Claude Code entry: `sync`;
-//! 10. a selected server misses variables in this shell: `set-variables`
+//! 10. a selected server misses variables in this shell: `set_variables`
 //!     (no command; names only, never values);
 //! 11. a selection is not offered and is no likely typo (a deliberate
-//!     early selection, such as `linear2` next to `linear`): `not-offered`;
+//!     early selection, such as `linear2` next to `linear`): `not_offered`;
 //! 12. nothing is selected, but a source offers servers: `select`;
 //! 13. nothing is selected or offered, and the inventory has an unmanaged
 //!     user-scope entry whose name passes the name rule: `adopt`;
-//! 14. nothing is selected, offered or adoptable: `add-source` (no command);
+//! 14. nothing is selected, offered or adoptable: `add_source` (no command);
 //! 15. something is selected, and every harness the selected servers target
 //!     is not present: `doctor`;
 //! 16. otherwise `none`.
@@ -109,23 +109,24 @@ pub enum Action {
 }
 
 impl Action {
-    /// The stable kebab-case code.
+    /// The stable snake_case code. It is a value, not a command:
+    /// `accept_risk` names the `dalo mcp accept-risk` subcommand.
     pub fn as_str(self) -> &'static str {
         match self {
             Action::Init => "init",
             Action::Sync => "sync",
             Action::Doctor => "doctor",
-            Action::InspectSync => "inspect-sync",
+            Action::InspectSync => "inspect_sync",
             Action::Resolve => "resolve",
-            Action::RefreshSource => "refresh-source",
-            Action::CheckName => "check-name",
+            Action::RefreshSource => "refresh_source",
+            Action::CheckName => "check_name",
             Action::Approve => "approve",
-            Action::AcceptRisk => "accept-risk",
-            Action::SetVariables => "set-variables",
-            Action::NotOffered => "not-offered",
+            Action::AcceptRisk => "accept_risk",
+            Action::SetVariables => "set_variables",
+            Action::NotOffered => "not_offered",
             Action::Select => "select",
             Action::Adopt => "adopt",
-            Action::AddSource => "add-source",
+            Action::AddSource => "add_source",
             Action::None => "none",
         }
     }
@@ -158,7 +159,7 @@ pub struct LocationIssue {
     pub harness: Harness,
     /// The harness file, when it was resolved.
     pub file: Option<String>,
-    /// `failed`, `location-changed` or `unsupported`.
+    /// `failed`, `location_changed` or `unsupported`.
     pub state: LocationState,
     /// The error code of a failed location.
     pub code: Option<&'static str>,
@@ -173,7 +174,7 @@ pub struct Held {
     pub reason: HoldReason,
     /// The source that causes the hold.
     pub source: Option<String>,
-    /// For `source-held`, why the source is held, naming the command that
+    /// For `source_held`, why the source is held, naming the command that
     /// releases it.
     pub detail: Option<String>,
 }
@@ -214,8 +215,8 @@ pub struct Summary {
     /// Entries the next sync would report as a collision, an identical
     /// collision, blocked or unsupported.
     pub inspect: Vec<Operated>,
-    /// Selections held as `invalid-winner`, `source-unavailable` or
-    /// `source-held`.
+    /// Selections held as `invalid_winner`, `source_unavailable` or
+    /// `source_held`.
     pub held: Vec<Held>,
     /// Selections no source offers.
     pub not_offered: Vec<Unoffered>,
@@ -427,7 +428,7 @@ pub fn decide(
                 Action::RefreshSource,
                 commands.named("source refresh {} --dry-run", &[source]),
                 format!(
-                    "`{}` is held (source-held): {why}; preview the refresh after reviewing the checkout",
+                    "`{}` is held (source_held): {why}; preview the refresh after reviewing the checkout",
                     item.server
                 ),
             )
@@ -435,12 +436,12 @@ pub fn decide(
         }
         let why = match (item.reason, item.source.as_deref()) {
             (HoldReason::SourceUnavailable, Some(source)) => format!(
-                "source `{source}` is unavailable and could change the result (source-unavailable)"
+                "source `{source}` is unavailable and could change the result (source_unavailable)"
             ),
             (HoldReason::SourceUnavailable, None) => {
-                "an unavailable source could change the result (source-unavailable)".to_owned()
+                "an unavailable source could change the result (source_unavailable)".to_owned()
             }
-            _ => "its highest-priority definition is invalid (invalid-winner)".to_owned(),
+            _ => "its highest-priority definition is invalid (invalid_winner)".to_owned(),
         };
         return Advice::new(
             Action::Resolve,
@@ -954,7 +955,7 @@ mod tests {
         Summary {
             initialized: true,
             pending: vec![located("p", Harness::Claude)],
-            locations: vec![issue(LocationState::Failed, Some("harness-config-invalid"))],
+            locations: vec![issue(LocationState::Failed, Some("harness_config_invalid"))],
             drift: vec![located("d", Harness::Codex)],
             inspect: vec![operated("c", Harness::Claude, Operation::Collision)],
             held: vec![held("h", HoldReason::InvalidWinner, Some("team"))],
@@ -1045,8 +1046,8 @@ mod tests {
         for (state, code, text) in [
             (
                 LocationState::Failed,
-                Some("harness-config-invalid"),
-                "could not be read (harness-config-invalid)",
+                Some("harness_config_invalid"),
+                "could not be read (harness_config_invalid)",
             ),
             (LocationState::Failed, None, "could not be read;"),
             (
@@ -1111,7 +1112,7 @@ mod tests {
     #[test]
     fn resolve_names_the_hold() {
         for (reason, source, text) in [
-            (HoldReason::InvalidWinner, Some("team"), "invalid-winner"),
+            (HoldReason::InvalidWinner, Some("team"), "invalid_winner"),
             (
                 HoldReason::SourceUnavailable,
                 Some("team"),
@@ -1141,12 +1142,12 @@ mod tests {
         };
         let advice = run(&summary);
         assert_eq!(advice.action, Action::RefreshSource);
-        assert_eq!(advice.action.as_str(), "refresh-source");
+        assert_eq!(advice.action.as_str(), "refresh_source");
         assert_eq!(
             advice.command.as_deref(),
             Some("dalo mcp source refresh dalo-team --dry-run")
         );
-        assert!(advice.reason.contains("(source-held)"), "{}", advice.reason);
+        assert!(advice.reason.contains("(source_held)"), "{}", advice.reason);
         assert!(advice.reason.contains(hint), "{}", advice.reason);
         assert_eq!(advice.server.as_deref(), Some("demo"));
     }
@@ -1542,7 +1543,7 @@ mod tests {
                 operation("i", Operation::IdenticalCollision),
                 Vec::new(),
                 Action::InspectSync,
-                "as `identical-collision`",
+                "as `identical_collision`",
             ),
             (
                 "blocked",
@@ -1782,13 +1783,14 @@ mod tests {
     }
 
     #[test]
-    fn action_codes_are_kebab_case() {
+    fn action_codes_should_be_snake_case() {
         let actions = [
             Action::Init,
             Action::Sync,
             Action::Doctor,
             Action::InspectSync,
             Action::Resolve,
+            Action::RefreshSource,
             Action::CheckName,
             Action::Approve,
             Action::AcceptRisk,
@@ -1802,8 +1804,12 @@ mod tests {
         let codes: BTreeSet<&str> = actions.iter().map(|action| action.as_str()).collect();
         assert_eq!(codes.len(), actions.len());
         assert!(codes.iter().all(|code| {
-            code.bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+            !code.starts_with('_')
+                && !code.ends_with('_')
+                && !code.contains("__")
+                && code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
         }));
     }
 }

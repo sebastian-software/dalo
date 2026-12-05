@@ -13,7 +13,7 @@
 //! **Child output is never printed.** stdout is returned in memory for
 //! parsing only, and stderr is drained and dropped, because a harness CLI can
 //! echo foreign secrets from a broken config line. Errors name only the
-//! program, the exit status or signal, and `timeout` or `not-found`.
+//! program, the exit status or signal, and `timeout` or `not_found`.
 //!
 //! Git runs in a separate process group, which is terminated on timeout.
 //! Other invocations terminate only the direct child on a process timeout;

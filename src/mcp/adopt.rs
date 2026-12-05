@@ -246,7 +246,7 @@ pub struct Refusal {
     /// The reason code: an import gap reason, a definition rule code, or an
     /// adoption reason (see `docs/reference.md`).
     pub reason: String,
-    /// For `not-found`: up to three similar entry references of the same
+    /// For `not_found`: up to three similar entry references of the same
     /// harness and scope that pass the name rule; empty otherwise.
     pub suggestions: Vec<String>,
 }

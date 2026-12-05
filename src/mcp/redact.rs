@@ -26,7 +26,7 @@
 //!
 //! **The approval view** ([`approval_view`]) is the one documented exception:
 //! for a definition from a Git source, `approve`, `accept-risk` and the
-//! pending-approval detail additionally
+//! pending_approval detail additionally
 //! show `command`, `args`, the URL path and the `harness.codex.cwd`
 //! override, so an approval is never blind. These have already passed the
 //! secret rules. The Codex approval policy is part of every view and is

@@ -15,7 +15,7 @@ pub struct LocalToolObservation {
     pub explicit_mode: Option<ApprovalMode>,
     /// The mode after inheritance within this observed layer only.
     pub layer_mode: ApprovalMode,
-    /// `tool`, `server-default`, or `codex-default`.
+    /// `tool`, `server_default`, or `codex_default`.
     pub inherited_from: &'static str,
 }
 
@@ -63,9 +63,9 @@ impl LocalPolicyObservation {
                         inherited_from: if explicit_mode.is_some() {
                             "tool"
                         } else if check.policy.default_mode.is_some() {
-                            "server-default"
+                            "server_default"
                         } else {
-                            "codex-default"
+                            "codex_default"
                         },
                     }
                 })

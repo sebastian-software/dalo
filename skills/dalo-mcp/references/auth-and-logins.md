@@ -16,14 +16,14 @@ First tell the user that checking logins makes Claude Code connect to each OAuth
 <!-- json-fields: status --auth -->
 - `harnesses[].harness`: `claude`, `codex`
 - `harnesses[].entries[].name`
-- `harnesses[].entries[].login`: `logged-in`, `needs-login`, `not-applicable`, `unknown`
+- `harnesses[].entries[].login`: `logged_in`, `needs_login`, `not_applicable`, `unknown`
 
 | `login` | What you do |
 |---|---|
-| `logged-in` | Nothing. |
-| `needs-login` | Run the guided login below for that harness and server. |
+| `logged_in` | Nothing. |
+| `needs_login` | Run the guided login below for that harness and server. |
 | `unknown` | Run `dalo mcp doctor --auth --json` and explain the reason from its `login` check (harness CLI missing, server unreachable, an unexpected answer); offer the login anyway. |
-| `not-applicable` | Say nothing (stdio servers and static tokens). |
+| `not_applicable` | Say nothing (stdio servers and static tokens). |
 
 <!-- json-fields: doctor --auth -->
 - `checks[].check`: `login`
@@ -93,4 +93,4 @@ A server without OAuth reads its token from a variable (`bearer_env` or `header_
 variable, never ask for its value, and recommend a secret manager or an untracked env file with
 mode 0600 sourced by the shell profile. `dalo mcp status --json` lists unset variables in
 `missing_variables`. A definition that keeps a static token but marks OAuth support makes
-`dalo mcp doctor --json` warn `static-token`: suggest switching to OAuth when the user is ready.
+`dalo mcp doctor --json` warn `static_token`: suggest switching to OAuth when the user is ready.

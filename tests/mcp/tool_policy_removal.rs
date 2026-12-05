@@ -31,7 +31,7 @@ fn settings_json(env: &TestEnv) -> Value {
 }
 
 fn rule_records(env: &TestEnv) -> usize {
-    state(env).matches("kind = \"permission-rule\"").count()
+    state(env).matches("kind = \"permission_rule\"").count()
 }
 
 /// Runs a command with `--json`; no canary of the settings file reaches
@@ -387,13 +387,13 @@ fn uninstall_removes_the_rules_of_a_released_entry_and_unmanage_names_them_first
     select(&env, "gh");
     let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 1, "{value:#}");
-    assert_eq!(entry(&value, "gh")["operation"], "identical-collision");
+    assert_eq!(entry(&value, "gh")["operation"], "identical_collision");
     let (code, value) = sync_json(&env, &["--take-over", "gh"]);
     assert_eq!(code, 0, "{value:#}");
     assert!(
         rules(&value, "gh")
             .iter()
-            .all(|(_, _, change, outcome)| change == "take-over" && outcome == "recorded"),
+            .all(|(_, _, change, outcome)| change == "take_over" && outcome == "recorded"),
         "{value:#}"
     );
     assert_eq!(settings_text(&env), written);
@@ -517,7 +517,7 @@ fn unmanage_releases_rule_records_without_an_entry_record() {
     let text = state(&env);
     let start = text.find("[[records]]").unwrap();
     let end = text
-        .find("[[records]]\nkind = \"permission-rule\"")
+        .find("[[records]]\nkind = \"permission_rule\"")
         .unwrap();
     fs::write(
         env.default_store().join("state.toml"),

@@ -83,7 +83,7 @@ fn assert_converged(env: &TestEnv) {
     assert_eq!(array(env, "deny"), [DELETE]);
     let state = state(env);
     assert!(!state.contains("status = \"pending\""), "{state}");
-    assert_eq!(state.matches("kind = \"permission-rule\"").count(), 3);
+    assert_eq!(state.matches("kind = \"permission_rule\"").count(), 3);
 }
 
 #[test]
@@ -132,7 +132,7 @@ fn add_writes_every_rule_and_owns_it_and_a_repeated_sync_is_a_no_op() {
         assert_eq!(mode, 0o600);
     }
     let state_text = state(&env);
-    assert_eq!(state_text.matches("kind = \"permission-rule\"").count(), 3);
+    assert_eq!(state_text.matches("kind = \"permission_rule\"").count(), 3);
     assert_eq!(state_text.matches("status = \"owned\"").count(), 4);
     assert_eq!(state_text.matches("inserted_array = true").count(), 3);
 
@@ -165,7 +165,7 @@ fn a_setup_without_a_policy_reads_and_writes_no_settings() {
     );
     assert_eq!(entry(&value, "plain")["widening"], Value::Null);
     assert!(notices(&value).is_empty(), "{value:#}");
-    assert!(!state(&env).contains("permission-rule"));
+    assert!(!state(&env).contains("permission_rule"));
     assert_eq!(settings_text(&env).unwrap(), "{ CANARY not json");
 }
 
@@ -255,7 +255,7 @@ fn dropping_the_policy_removes_owned_rules_and_inserted_arrays() {
     );
     // The file and the `permissions` object stay.
     assert_eq!(settings_json(&env), json!({ "permissions": {} }));
-    assert!(!state(&env).contains("permission-rule"));
+    assert!(!state(&env).contains("permission_rule"));
     // Without records and without a policy the field is null again.
     let (_, value) = sync_json(&env, &[]);
     assert_eq!(entry(&value, "gh")["permission_rule_changes"], Value::Null);
@@ -303,7 +303,7 @@ fn remove_takes_the_allow_first_and_the_deny_after_the_entry() {
     );
     assert!(!servers(&env).contains_key("gh"));
     assert_eq!(settings_json(&env), json!({ "permissions": {} }));
-    assert!(!state(&env).contains("permission-rule"));
+    assert!(!state(&env).contains("permission_rule"));
 }
 
 #[test]
@@ -328,7 +328,7 @@ fn orphaned_rules_are_removed_without_a_cli_call() {
         .filter(|call| call["args"][1] == "remove")
         .count();
     assert_eq!(removes, 0);
-    assert!(!state(&env).contains("permission-rule"));
+    assert!(!state(&env).contains("permission_rule"));
 }
 
 #[test]
@@ -399,7 +399,7 @@ fn identical_collisions_wait_for_take_over() {
     .unwrap();
     let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 1, "{value:#}");
-    assert_eq!(entry(&value, "gh")["operation"], "identical-collision");
+    assert_eq!(entry(&value, "gh")["operation"], "identical_collision");
     assert!(
         rules(&value, "gh")
             .iter()
@@ -430,7 +430,7 @@ fn assert_frozen(value: &Value, env: &TestEnv, outcome: &str) {
             row("allow", "mcp__gh__list", "add", outcome),
             row("allow", READ, "keep", "unchanged"),
             row("ask", WRITE, "keep", "unchanged"),
-            row("deny", DELETE, "re-add", "applied"),
+            row("deny", DELETE, "re_add", "applied"),
         ],
         "{value:#}"
     );
@@ -484,8 +484,8 @@ fn held_freezes_the_rules_but_re_adds_a_lost_deny() {
         rules(&value, "gh"),
         [
             row("allow", READ, "keep", "unchanged"),
-            row("ask", WRITE, "re-add", "applied"),
-            row("deny", DELETE, "re-add", "applied"),
+            row("ask", WRITE, "re_add", "applied"),
+            row("deny", DELETE, "re_add", "applied"),
         ]
     );
     assert!(has(&env, "deny", DELETE) && has(&env, "ask", WRITE));
@@ -512,7 +512,7 @@ fn blocked_owned_entries_drop_unwanted_allows_and_re_add_a_lost_deny() {
         [
             row("allow", READ, "remove", "applied"),
             row("ask", WRITE, "remove", "waiting"),
-            row("deny", DELETE, "re-add", "applied"),
+            row("deny", DELETE, "re_add", "applied"),
         ]
     );
     // An allow the dropped policy no longer grants never outlives it, even
@@ -532,7 +532,7 @@ fn doctor_promises_the_re_add_that_sync_delivers() {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|check| check["check"] == "permission-rules")
+            .filter(|check| check["check"] == "permission_rules")
             .cloned()
             .collect()
     };
@@ -549,7 +549,7 @@ fn doctor_promises_the_re_add_that_sync_delivers() {
     let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
     assert!(
-        rules(&value, "gh").contains(&row("deny", DELETE, "re-add", "applied")),
+        rules(&value, "gh").contains(&row("deny", DELETE, "re_add", "applied")),
         "{value:#}"
     );
     let after = checks(&env);
@@ -576,8 +576,8 @@ fn a_removed_or_moved_deny_or_ask_is_re_added_with_an_unmanage_hint() {
         rules(&value, "gh"),
         [
             row("allow", READ, "keep", "unchanged"),
-            row("ask", WRITE, "re-add", "applied"),
-            row("deny", DELETE, "re-add", "applied"),
+            row("ask", WRITE, "re_add", "applied"),
+            row("deny", DELETE, "re_add", "applied"),
         ]
     );
     assert!(notice(&value, "gh").contains("run `dalo mcp unmanage gh --harness claude`"));
@@ -596,7 +596,7 @@ fn a_removed_allow_is_per_rule_drift_restored_only_by_take_over() {
     assert_eq!(entry(&value, "gh")["operation"], "unchanged");
     assert_eq!(
         rules(&value, "gh")[0],
-        row("allow", READ, "re-add", "drift")
+        row("allow", READ, "re_add", "drift")
     );
     assert!(notice(&value, "gh").contains("dalo mcp sync --harness claude --take-over gh"));
     assert!(!has(&env, "allow", READ));
@@ -605,13 +605,13 @@ fn a_removed_allow_is_per_rule_drift_restored_only_by_take_over() {
     assert_eq!(code, 0);
     assert_eq!(
         rules(&value, "gh")[0],
-        row("allow", READ, "re-add", "drift")
+        row("allow", READ, "re_add", "drift")
     );
     let (code, value) = sync_json(&env, &["--harness", "claude", "--take-over", "gh"]);
     assert_eq!(code, 0, "{value:#}");
     assert_eq!(
         rules(&value, "gh")[0],
-        row("allow", READ, "re-add", "applied")
+        row("allow", READ, "re_add", "applied")
     );
     assert!(has(&env, "allow", READ));
 }
@@ -657,22 +657,22 @@ fn an_identical_manual_rule_is_a_collision_adopted_by_take_over() {
     );
     assert!(notice(&value, "gh").contains("an identical permission rule exists"));
     let state_text = state(&env);
-    assert_eq!(state_text.matches("kind = \"permission-rule\"").count(), 1);
+    assert_eq!(state_text.matches("kind = \"permission_rule\"").count(), 1);
     let before = settings_text(&env);
     let (code, value) = sync_json(&env, &["--harness", "claude", "--take-over", "gh"]);
     assert_eq!(code, 0, "{value:#}");
     assert_eq!(
         entry(&value, "gh")["permission_rule_changes"]["rules"],
         json!([
-            { "array": "allow", "rule": READ, "change": "take-over", "phase": null, "outcome": "recorded" },
+            { "array": "allow", "rule": READ, "change": "take_over", "phase": null, "outcome": "recorded" },
             { "array": "ask", "rule": WRITE, "change": "keep", "phase": null, "outcome": "unchanged" },
-            { "array": "deny", "rule": DELETE, "change": "take-over", "phase": null, "outcome": "recorded" },
+            { "array": "deny", "rule": DELETE, "change": "take_over", "phase": null, "outcome": "recorded" },
         ])
     );
     // Adopted without a write; no pending record was left.
     assert_eq!(settings_text(&env), before);
     let state_text = state(&env);
-    assert_eq!(state_text.matches("kind = \"permission-rule\"").count(), 3);
+    assert_eq!(state_text.matches("kind = \"permission_rule\"").count(), 3);
     assert!(!state_text.contains("pending"));
     // The adopted manual arrays were not inserted by dalo-mcp.
     assert_eq!(state_text.matches("inserted_array = true").count(), 1);
@@ -702,9 +702,9 @@ fn a_running_session_that_drops_rules_gets_its_deny_back_and_drift_for_its_allow
     assert_eq!(
         rules(&value, "gh"),
         [
-            row("allow", READ, "re-add", "drift"),
+            row("allow", READ, "re_add", "drift"),
             row("ask", WRITE, "keep", "unchanged"),
-            row("deny", DELETE, "re-add", "applied"),
+            row("deny", DELETE, "re_add", "applied"),
         ]
     );
     assert!(notices(&value).iter().any(|n| n.starts_with(RESTART)));
@@ -756,8 +756,8 @@ fn a_refused_settings_file_blocks_only_opted_in_entries() {
     assert_eq!(gh["outcome"], "blocked");
     assert_eq!(gh["error"]["reason"], "claude_settings_refused");
     let hint = gh["error"]["message"].as_str().unwrap();
-    assert!(hint.contains(&*settings(&env).to_string_lossy()) && hint.contains("invalid-json"));
-    assert_eq!(gh["permission_rule_changes"]["refused"], "invalid-json");
+    assert!(hint.contains(&*settings(&env).to_string_lossy()) && hint.contains("invalid_json"));
+    assert_eq!(gh["permission_rule_changes"]["refused"], "invalid_json");
     assert!(
         rules(&value, "gh")
             .iter()
@@ -780,12 +780,12 @@ fn a_refused_file_keeps_the_entry_of_a_removed_opted_in_server() {
     assert_eq!(entry(&value, "gh")["operation"], "blocked");
     assert_eq!(
         entry(&value, "gh")["permission_rule_changes"]["refused"],
-        "not-an-object"
+        "not_an_object"
     );
     // The entry and every record stay.
     assert!(servers(&env).contains_key("gh"));
     assert!(state(&env).contains("name = \"gh\""));
-    assert_eq!(state(&env).matches("kind = \"permission-rule\"").count(), 3);
+    assert_eq!(state(&env).matches("kind = \"permission_rule\"").count(), 3);
 }
 
 #[test]
@@ -832,7 +832,7 @@ fn a_failed_cli_remove_keeps_the_entry_its_deny_and_retries() {
     let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
     assert!(!servers(&env).contains_key("gh"));
-    assert!(!state(&env).contains("permission-rule"));
+    assert!(!state(&env).contains("permission_rule"));
 }
 
 #[test]
@@ -863,10 +863,10 @@ fn a_refused_file_keeps_the_entry_after_source_remove() {
     );
     assert_eq!(
         entry(&value, "gh")["permission_rule_changes"]["refused"],
-        "rule-list-not-an-array"
+        "rule_list_not_an_array"
     );
     assert!(servers(&env).contains_key("gh"));
-    assert_eq!(state(&env).matches("kind = \"permission-rule\"").count(), 3);
+    assert_eq!(state(&env).matches("kind = \"permission_rule\"").count(), 3);
 }
 
 /// The definition hash `resolve` shows for a server.
@@ -914,13 +914,13 @@ fn hold_pending_approval_keeps_the_rules_as_last_approved() {
     let (code, value) = sync_json(&env, &[]);
     assert_eq!(code, 0, "{value:#}");
     assert_eq!(entry(&value, "gh")["operation"], "held");
-    assert_eq!(entry(&value, "gh")["reason"], "pending-approval");
+    assert_eq!(entry(&value, "gh")["reason"], "pending_approval");
     assert_eq!(
         rules(&value, "gh"),
         [
             row("allow", READ, "keep", "unchanged"),
             row("ask", WRITE, "keep", "unchanged"),
-            row("deny", DELETE, "re-add", "applied"),
+            row("deny", DELETE, "re_add", "applied"),
         ]
     );
     assert_eq!(array(&env, "allow"), [READ]);

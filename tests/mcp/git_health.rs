@@ -1,6 +1,6 @@
 //! Inherited Dalo sources in the read-only health views: the doctor checks
-//! `approvals` (orphaned approvals), `git` and `pending-approval`; the
-//! `orphaned-approval` problem of `resolve` and `sync`; and how `status` and
+//! `approvals` (orphaned approvals), `git` and `pending_approval`; the
+//! `orphaned_approval` problem of `resolve` and `sync`; and how `status` and
 //! `inventory` show held and revoked servers in text form. Every team source
 //! is a local repository; no test uses the network.
 
@@ -81,7 +81,7 @@ fn problems(env: &TestEnv) -> Vec<(String, Value, Value)> {
 fn orphaned(env: &TestEnv) -> Vec<String> {
     problems(env)
         .into_iter()
-        .filter(|(code, _, _)| code == "orphaned-approval")
+        .filter(|(code, _, _)| code == "orphaned_approval")
         .map(|(_, server, source)| {
             format!("{}/{}", source.as_str().unwrap(), server.as_str().unwrap())
         })
@@ -99,7 +99,7 @@ fn doctor_reports_git_approvals_and_pending_approval() {
     let id = format!("`{}`", team.id);
     assert!(git["message"].as_str().unwrap().contains(&id), "{git}");
     // Both selected servers wait for approval; one `warn` each.
-    let pending = checks(&value, "pending-approval");
+    let pending = checks(&value, "pending_approval");
     let servers: Vec<&str> = pending
         .iter()
         .map(|check| check["server"].as_str().unwrap())
@@ -117,7 +117,7 @@ fn doctor_reports_git_approvals_and_pending_approval() {
     approve(&env, "github");
     accept_and_approve_fetch(&env);
     let (_, value) = doctor(&env);
-    let pending = check(&value, "pending-approval");
+    let pending = check(&value, "pending_approval");
     assert_eq!(pending["severity"], "ok");
 
     // An acceptance whose findings hash no longer matches: risk not accepted.
@@ -136,7 +136,7 @@ fn doctor_reports_git_approvals_and_pending_approval() {
     .unwrap();
     let (code, value) = doctor(&env);
     assert_eq!(code, 0);
-    let pending = check(&value, "pending-approval");
+    let pending = check(&value, "pending_approval");
     assert_eq!(pending["severity"], "warn");
     assert_eq!(pending["server"], "fetch");
     assert!(
@@ -155,7 +155,7 @@ fn doctor_reports_git_approvals_and_pending_approval() {
     // A revoked server is the user's decision, not a pending approval.
     ok(&env, &["revoke", "fetch"]);
     let (_, value) = doctor(&env);
-    assert_eq!(check(&value, "pending-approval")["severity"], "ok");
+    assert_eq!(check(&value, "pending_approval")["severity"], "ok");
 }
 
 #[test]
@@ -193,7 +193,7 @@ fn doctor_warns_when_git_is_missing_and_never_runs_it() {
     assert_eq!(git["severity"], "ok");
     assert!(git["message"].as_str().unwrap().contains("not needed"));
     assert_eq!(check(&value, "approvals")["severity"], "ok");
-    assert_eq!(check(&value, "pending-approval")["severity"], "ok");
+    assert_eq!(check(&value, "pending_approval")["severity"], "ok");
 }
 
 #[test]
@@ -272,14 +272,14 @@ fn orphaned_approvals_are_reported_when_the_source_is_removed() {
         .iter()
         .map(|problem| problem["code"].as_str().unwrap())
         .collect();
-    assert!(codes.contains(&"orphaned-approval"), "{codes:?}");
+    assert!(codes.contains(&"orphaned_approval"), "{codes:?}");
     let (code, value) = doctor(&env);
     assert_eq!(code, 0, "{value:#}");
     let found = checks(&value, "approvals");
     assert_eq!(found.len(), 2, "{value:#}");
     for check in found {
         assert_eq!(check["severity"], "warn");
-        assert_eq!(check["code"], "orphaned-approval");
+        assert_eq!(check["code"], "orphaned_approval");
         let quoted = format!("`{id}`");
         assert!(
             check["message"].as_str().unwrap().contains(&quoted),
@@ -322,7 +322,7 @@ fn status_and_inventory_show_held_and_revoked_servers_in_text() {
         columns("github"),
         [
             "github",
-            "desired=held (pending-approval)",
+            "desired=held (pending_approval)",
             "recorded=owned",
             "actual=present",
             "next sync: held"
