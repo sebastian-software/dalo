@@ -113,6 +113,13 @@ Load only the additional guidance needed:
   note, when a command the skill declares in `metadata.dalo.requires-commands`
   is absent from `PATH`. Treat both as install hints for the user, not as
   blockers, and never run a command to check it.
+- A source on an unencrypted `git://` URL makes Dalo print
+  `warning: insecure Git transport:` on stderr whenever it clones, fetches, or
+  pulls it, and `doctor` reports it as `insecure_git_transport`. Read stderr as
+  well as the JSON report. Each time it appears, tell the user that this source
+  is fetched without encryption or authentication, so its skills can be altered
+  in transit, and recommend switching it to an `https://` or `ssh://` URL. Never
+  suppress or summarize the warning away, and do not switch the URL yourself.
 - A skill can declare release binaries (`binaries` in its frontmatter).
   `dalo binary list|show` and `doctor` report them read-only with states such
   as `pending_approval`, `hash_drift`, `blocked`, and `ready`. Approving the

@@ -382,6 +382,13 @@ its own:
   user-approved. Clone arguments are separated with `--`, so a URL starting
   with `-` cannot become an option. Submodules are never requested, so no
   submodule content is fetched or executed.
+- **Unencrypted `git://` is allowed, never silent.** The `git` transport has no
+  encryption or authentication, so anyone on the network path can alter what
+  Dalo fetches, and a trusted source would activate the altered skills without
+  review. Dalo still accepts it for compatibility, but every clone, fetch, or
+  pull over `git://` prints `warning: insecure Git transport:` on stderr, also
+  next to `--json` output, and `doctor` reports each such source as
+  `insecure_git_transport`. Use an `https://` or `ssh://` URL instead.
 - **Bounded scanning.** Files above 1 MiB are not content-scanned and the
   reviewer snapshot is capped at 512 KiB — both produce a visible finding or
   marker rather than silence. Evidence snippets in a report are truncated, so
