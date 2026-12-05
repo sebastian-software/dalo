@@ -199,7 +199,10 @@ mod tests {
         let a = HashKey::from_bytes([1; KEY_LEN]);
         let b = HashKey::from_bytes([2; KEY_LEN]);
         let entry = "0".repeat(64);
-        assert_eq!(a.display_hash(&entry), a.display_hash(&entry));
+        assert_eq!(
+            a.display_hash(&entry),
+            "516646827ba5bf5acc7768afeb8e37d6e8b9e8b209c3d0328cc471372309494d"
+        );
         assert_ne!(a.display_hash(&entry), b.display_hash(&entry));
         assert_ne!(a.display_hash(&entry), a.display_hash(&"1".repeat(64)));
         assert_eq!(a.display_hash(&entry).len(), 64);
@@ -232,7 +235,7 @@ mod tests {
         let (_temp, paths) = paths();
         assert_eq!(load(&paths).unwrap(), None);
         assert!(!paths.hash_key.exists());
-        let lock = StoreLock::acquire(&paths).unwrap();
+        let lock = paths.acquire_lock().unwrap();
         let (key, created, _) = ensure(&paths, &lock).unwrap();
         assert!(created);
         let (again, created, _) = ensure(&paths, &lock).unwrap();
@@ -251,7 +254,7 @@ mod tests {
         let (_temp, paths) = paths();
         fs::write(&paths.hash_key, "not a key").unwrap();
         assert_eq!(load(&paths).unwrap_err().reason(), "hash_key_corrupt");
-        let lock = StoreLock::acquire(&paths).unwrap();
+        let lock = paths.acquire_lock().unwrap();
         assert_eq!(
             ensure(&paths, &lock).unwrap_err().reason(),
             "hash_key_corrupt"

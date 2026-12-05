@@ -433,11 +433,12 @@ fn run_mcp(cli: &Cli, mut mcp: crate::mcp::Cli) -> DaloResult<()> {
             }
         }
     })?;
-    mcp.store = Some(parent_store.join("mcp"));
-    let parent = crate::mcp::target::identity(&parent_store)?;
-    if crate::mcp::target::identity(&parent_store.join("mcp"))? != parent.join("mcp") {
+    let paths = store::StorePaths::new(parent_store);
+    let parent = store::StorePaths::new(crate::mcp::target::identity(&paths.root)?);
+    if crate::mcp::target::identity(&paths.mcp.root)? != parent.mcp.root {
         return Err(Error::Target(TargetError::StoreRedirected).into());
     }
+    mcp.store = Some(paths.mcp.root);
     let env = crate::mcp::store::Environment::from_process();
     crate::mcp::cli::execute(
         &mcp,
@@ -4187,7 +4188,7 @@ fn status_review_reason(report: &status::StatusReport) -> Option<String> {
     }
     if report.autosync.installed
         && report.autosync.last_run.as_ref().is_some_and(|run| {
-            autosync::running_run_is_stale(run, report.autosync.schedule, autosync::now_unix())
+            autosync::running_run_is_stale(run, report.autosync.schedule, crate::store::now_unix())
         })
     {
         reasons.push("latest autosync run started but never finished".to_owned());

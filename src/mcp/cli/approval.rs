@@ -433,7 +433,7 @@ fn add_conflicts(
 
 /// Takes the lock, creates a missing `.hash-key`, and reports its warning.
 fn lock(paths: &StorePaths, ui: &mut Ui<'_>) -> Result<StoreLock> {
-    let lock = StoreLock::acquire(paths)?;
+    let lock = paths.acquire_lock()?;
     if let Some(warning) = hashkey::ensure_under_lock(paths, &lock)? {
         ui.warn(&warning.to_string());
     }

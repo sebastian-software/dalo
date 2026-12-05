@@ -197,6 +197,10 @@ fn findings_hash_covers_rules_and_arguments_only() {
     assert_eq!(findings_hash(&a), findings_hash(&relabeled));
     let mut both = [a.clone(), c].concat();
     let forward = findings_hash(&both);
+    assert_eq!(
+        forward,
+        "9b07a67b14f9f3a19303931cec865a58ed982615245a7c7531e5d2968eaabbcf"
+    );
     both.reverse();
     assert_eq!(forward, findings_hash(&both));
     assert!(crate::mcp::canonical::is_digest(&findings_hash(&[])));

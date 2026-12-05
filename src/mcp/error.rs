@@ -185,6 +185,14 @@ pub enum Error {
         /// The lock file.
         path: PathBuf,
     },
+    /// The store lock is not a regular file owned by the current user.
+    #[error("unsafe store lock `{path}`: {reason}")]
+    UnsafeStoreLock {
+        /// Lock file path.
+        path: PathBuf,
+        /// Why the file cannot be locked.
+        reason: &'static str,
+    },
     /// A command needs an inherited Dalo source that is held: its checkout
     /// no longer descends from the commit dalo mcp last saw, or its record
     /// `inherited.json` is unreadable or corrupt. `source refresh` releases
@@ -667,6 +675,7 @@ impl Error {
             Error::ConfigCorrupt { .. } => ("config_corrupt", EXIT_FAILURE),
             Error::SchemaUnsupported { .. } => ("schema_unsupported", EXIT_FAILURE),
             Error::StoreLocked { .. } => ("store_locked", EXIT_UNSAFE),
+            Error::UnsafeStoreLock { .. } => ("unsafe_store_lock", EXIT_UNSAFE),
             Error::SourceHeld { .. } => ("source_held", EXIT_UNSAFE),
             Error::SourceSelectionRequired { .. } => ("source_selection_required", EXIT_FAILURE),
             Error::ServerNotOffered { .. } => ("server_not_offered", EXIT_FAILURE),

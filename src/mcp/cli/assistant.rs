@@ -75,6 +75,9 @@ pub(super) fn run(
         Some(
             crate::store::StoreLock::acquire(&parent).map_err(|error| match error {
                 DaloError::StoreLocked { path } => Error::StoreLocked { path },
+                DaloError::UnsafeStoreLock { path, reason } => {
+                    Error::UnsafeStoreLock { path, reason }
+                }
                 error => blocked(error),
             })?,
         )

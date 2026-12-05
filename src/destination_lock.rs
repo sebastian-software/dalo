@@ -24,7 +24,7 @@
 //!
 //! **Contention.** A busy lock, and a restart after a changed directory (one
 //! removed or replaced between resolving and locking it), is retried along
-//! the delay ladder of the MCP store lock ([`LOCK_RETRY_DELAYS`]). A lock
+//! the destination lock's short retry ladder. A lock
 //! still busy, or a directory still changing, after the ladder does not fail
 //! the write: the guard holds no lock and carries a [`LockWarning`] naming
 //! the destination and the cause. The holder cannot be identified (a
@@ -47,8 +47,19 @@ use std::path::{Path, PathBuf};
 
 use rustix::io::Errno;
 
-use crate::mcp::store::LOCK_RETRY_DELAYS;
 use crate::store_io;
+use std::time::Duration;
+
+/// Retry delays for a short native settings transaction.
+const DESTINATION_LOCK_RETRY_DELAYS: [Duration; 7] = [
+    Duration::ZERO,
+    Duration::from_millis(25),
+    Duration::from_millis(50),
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+    Duration::from_millis(800),
+];
 
 /// Why a guard holds no lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,7 +245,7 @@ fn lock_with_retries(destination: &Path, parent: &Path, parent_only: bool) -> io
     // The cause of the last unsuccessful attempt names the warning when the
     // ladder runs out.
     let mut last = Unlocked::Busy;
-    let outcome = store_io::retry_lock(&LOCK_RETRY_DELAYS, || -> io::Result<_> {
+    let outcome = store_io::retry_lock(&DESTINATION_LOCK_RETRY_DELAYS, || -> io::Result<_> {
         Ok(match attempt(destination, parent, parent_only)? {
             Attempt::Locked(held) => Some(Outcome::Locked(held)),
             Attempt::Unsupported => Some(Outcome::Unlocked(Unlocked::Unsupported)),

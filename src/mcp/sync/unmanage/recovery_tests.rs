@@ -8,7 +8,7 @@ fn setup() -> (tempfile::TempDir, StorePaths) {
     let root = tempfile::tempdir().unwrap();
     let paths = StorePaths::new(root.path().join("store"));
     store::init(&paths, false).unwrap();
-    let lock = StoreLock::acquire(&paths).unwrap();
+    let lock = paths.acquire_lock().unwrap();
     let mut config = paths.load_config().unwrap();
     config.select(Selection {
         native_source: None,
@@ -200,7 +200,7 @@ fn partially_changed_affected_selection_keeps_intent() {
     )
     .unwrap_err();
     let before = fs::read(&paths.state).unwrap();
-    let lock = StoreLock::acquire(&paths).unwrap();
+    let lock = paths.acquire_lock().unwrap();
     let mut config = paths.load_config().unwrap();
     config.select(Selection {
         native_source: None,
@@ -222,7 +222,7 @@ fn partially_changed_affected_selection_keeps_intent() {
 #[test]
 fn multi_target_retry_skips_completed_targets_and_survives_peer_saves() {
     let (root, paths) = setup();
-    let lock = StoreLock::acquire(&paths).unwrap();
+    let lock = paths.acquire_lock().unwrap();
     let mut registry = crate::mcp::target::Registry::load(&paths).unwrap();
     for id in ["empty", "one", "two"] {
         registry.targets.insert(
@@ -283,7 +283,7 @@ fn multi_target_retry_skips_completed_targets_and_survives_peer_saves() {
         },
     )
     .unwrap_err();
-    let lock = StoreLock::acquire(&paths).unwrap();
+    let lock = paths.acquire_lock().unwrap();
     let peer = state::load(&paths).unwrap();
     state::save(&paths, &lock, &peer).unwrap();
     crate::mcp::target::validate(&paths).unwrap();
@@ -351,7 +351,7 @@ fn retry_keeps_local_policy_and_permission_rule_disclosures() {
     use crate::mcp::adapter::claude::RuleArray;
     use crate::mcp::state::rule::{RuleKey, RuleRecord, RuleState};
     let (_root, paths) = setup();
-    let lock = StoreLock::acquire(&paths).unwrap();
+    let lock = paths.acquire_lock().unwrap();
     let mut state = state::load(&paths).unwrap();
     state.records.values_mut().for_each(|r| {
         r.meta.policy_ownership = crate::mcp::adapter::codex::ownership::PolicyOwnership::Local
@@ -473,7 +473,7 @@ fn sync_takeover_is_blocked_before_native_work_and_clean_after_recovery() {
 #[test]
 fn no_selection_change_needs_only_the_ownership_save() {
     let (_root, paths) = setup();
-    let lock = StoreLock::acquire(&paths).unwrap();
+    let lock = paths.acquire_lock().unwrap();
     let mut config = paths.load_config().unwrap();
     config.unselect("x");
     paths.save_config(&lock, &config).unwrap();
@@ -519,7 +519,7 @@ fn legacy_pending_release_survives_target_migration() {
         },
     )
     .unwrap_err();
-    let lock = StoreLock::acquire(&paths).unwrap();
+    let lock = paths.acquire_lock().unwrap();
     let mut registry = crate::mcp::target::Registry::load(&paths).unwrap();
     registry.targets.insert(
         "peer".into(),

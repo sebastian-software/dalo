@@ -801,6 +801,10 @@ mod tests {
             entry_hash(&with_defaults),
             entry_hash(&json!({"command": "x"}))
         );
+        assert_eq!(
+            entry_hash(&with_defaults),
+            "70d00952788462cbe213e3866ed1bb0825820f4b6b50309ed3b729ca0b9c8cdc"
+        );
         // Non-default values count.
         for changed in [
             json!({"command": "x", "enabled": false}),

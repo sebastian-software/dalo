@@ -23,6 +23,8 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use crate::digest::hex as hex_digest;
 use tempfile::NamedTempFile;
 use ureq::ResponseExt;
 use ureq::http::Uri;
@@ -334,10 +336,7 @@ fn hash_binary_contract(binary: &BinaryRecord) -> String {
         plugin::hash_contract_value(&mut hash, &format!("asset:{}", asset.asset));
         plugin::hash_contract_value(&mut hash, &format!("sha256:{}", asset.sha256));
     }
-    hash.finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex_digest(&hash.finalize())
 }
 
 /// Complete read-only inventory and state report.
@@ -824,14 +823,6 @@ fn validate_identity_shape(value: &str) -> DaloResult<()> {
     }
 }
 
-fn hex_digest(digest: impl AsRef<[u8]>) -> String {
-    digest
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
 /// SHA-256 of everything `reader` yields, read in fixed-size chunks.
 fn hash_reader(reader: &mut impl Read) -> io::Result<String> {
     let mut hasher = Sha256::new();
@@ -844,7 +835,7 @@ fn hash_reader(reader: &mut impl Read) -> io::Result<String> {
             Err(error) => return Err(error),
         }
     }
-    Ok(hex_digest(hasher.finalize()))
+    Ok(hex_digest(&hasher.finalize()))
 }
 
 /// Result of granting, planning, or revoking one exact release binary approval.
@@ -1404,7 +1395,7 @@ fn stream_and_hash(
         hasher.update(&buffer[..read]);
         writer.write_all(&buffer[..read])?;
     }
-    Ok(hex_digest(hasher.finalize()))
+    Ok(hex_digest(&hasher.finalize()))
 }
 
 /// Send the asset request, following at most [`MAX_REDIRECTS`] redirects.
@@ -2040,7 +2031,7 @@ binaries:
     }
 
     fn sha256_hex(bytes: &[u8]) -> String {
-        hex_digest(Sha256::digest(bytes))
+        hex_digest(&Sha256::digest(bytes))
     }
 
     /// A plain-HTTP fixture on `127.0.0.1` that answers each accepted connection
@@ -2164,17 +2155,17 @@ binaries:
     #[test]
     fn fetch_should_stage_a_matching_asset_read_only_at_its_digest_path() {
         let bytes = b"verified release bytes";
-        let digest = sha256_hex(bytes);
+        let digest = "783559651bb22d0eda76ae7f87c7a7d3f91264cf5d8f20c4bb5238bce5d20234";
         let server = Loopback::serve(|_| vec![ok_with(bytes)]);
         let store = TestStore::new();
-        let record = downloadable(&server.url("/impeccino-linux-x64"), &digest);
+        let record = downloadable(&server.url("/impeccino-linux-x64"), digest);
 
         let staged = with_loopback_policy(true, || fetch(&store, &record)).unwrap();
 
-        assert_eq!(staged, staged_root(&store.paths, &digest).join("impeccino"));
+        assert_eq!(staged, staged_root(&store.paths, digest).join("impeccino"));
         assert_eq!(fs::read(&staged).unwrap(), bytes);
         assert_eq!(mode(&staged), 0o555);
-        assert_eq!(mode(&staged_root(&store.paths, &digest)), 0o555);
+        assert_eq!(mode(&staged_root(&store.paths, digest)), 0o555);
         assert_eq!(server.connections(), 1);
         assert_eq!(store.leftover_entries(), 1, "only the digest directory");
     }

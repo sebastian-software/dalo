@@ -40,7 +40,7 @@ use crate::mcp::source::{
     source_specs, user_spec,
 };
 use crate::mcp::status::{StatusOptions, status};
-use crate::mcp::store::{self, Environment, StoreLock, StorePaths};
+use crate::mcp::store::{self, Environment, StorePaths};
 use crate::mcp::suggest::{did_you_mean, suggest};
 use crate::mcp::sync::{SyncOptions, sync, unmanage};
 use crate::mcp::uninstall::{UninstallOptions, uninstall};
@@ -597,7 +597,7 @@ fn mutate<T>(
     let lock = if dry_run {
         None
     } else {
-        Some(StoreLock::acquire(paths)?)
+        Some(paths.acquire_lock()?)
     };
     let mut config = paths.load_config()?;
     // Every mutating command creates a missing display-hash key.
@@ -862,7 +862,7 @@ fn source_refresh(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) 
         let _lock = if dry_run {
             None
         } else {
-            Some(StoreLock::acquire(paths)?)
+            Some(paths.acquire_lock()?)
         };
         let published = inherited::refresh(paths, &spec, &config, dry_run)?;
         let accept = if dry_run { "would accept" } else { "accepts" };

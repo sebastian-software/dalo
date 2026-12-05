@@ -1,7 +1,7 @@
 //! Read-only projection of registered Dalo team checkouts into MCP sources.
 //! IDs bind the canonical parent store, registration, remote and scoped root.
 use std::collections::BTreeSet;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, TryLockError};
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -100,17 +100,15 @@ fn unavailable(id: &str, reason: &'static str) -> Error {
 /// The same kernel lock as ordinary Dalo writers, taken shared. It never
 /// creates a parent store or lock file in a read-only flow. A core Dalo
 /// command that holds it is waited for with the core retry ladder (about
-/// four seconds), then the command fails with `store-locked`.
+/// four seconds), then the command fails with `store_locked`.
 pub fn parent_lock(paths: &StorePaths) -> Result<Option<File>> {
     let Some(parent) = paths.parent_dalo_root() else {
         return Ok(None);
     };
     let parent_paths = crate::store::StorePaths::new(parent.to_owned());
     let lock = &parent_paths.lock_guard_file;
-    let file = OpenOptions::new()
-        .read(true)
-        .open(lock)
-        .map_err(|e| Error::io("open parent lock", lock, &e))?;
+    let file = crate::store_io::open_store_lock(lock, false)
+        .map_err(|error| crate::mcp::store::map_lock_error(lock, error))?;
     let locked =
         crate::store_io::retry_lock(&crate::store::STORE_LOCK_RETRY_DELAYS, || {
             match file.try_lock_shared() {
@@ -752,7 +750,11 @@ mod tests {
         let parent = Path::new("/dalo");
         let url = Some("/srv/team repo");
         let id = stable_id(parent, "team", url, "team").unwrap();
-        assert!(id.starts_with("dalo-") && id.len() == 32, "{id}");
+        assert_eq!(id, "dalo-c4089f239e66a28ae4cbffbc425");
+        assert_eq!(
+            stable_id(parent, "team", None, "team").unwrap(),
+            "dalo-07681c5bfc6b3da024d802e4300"
+        );
         for other in [
             stable_id(Path::new("/other"), "team", url, "team"),
             stable_id(parent, "other", url, "team"),

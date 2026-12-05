@@ -1372,7 +1372,7 @@ mod tests {
         };
         let paths = StorePaths::new(root.path().join("store"));
         crate::mcp::store::init(&paths, false).unwrap();
-        let lock = StoreLock::acquire(&paths).unwrap();
+        let lock = paths.acquire_lock().unwrap();
         let mut state = state::load(&paths).unwrap();
         let location = SettingsLocation::resolve(&env).unwrap();
         let read = read_presence(&location);

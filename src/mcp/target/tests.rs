@@ -194,7 +194,7 @@ fn saving_rule_records_into_a_codex_target_is_refused() {
             inserted_array: false,
         },
     );
-    let lock = crate::mcp::store::StoreLock::acquire(&paths).unwrap();
+    let lock = paths.acquire_lock().unwrap();
     assert_eq!(
         code(crate::mcp::state::save(&paths, &lock, &state).map(|_| ())),
         "target_harness_mismatch"
@@ -228,7 +228,7 @@ fn saving_a_v2_state_that_load_would_reject_is_refused_without_a_write() {
             },
         );
     }
-    let lock = crate::mcp::store::StoreLock::acquire(&paths).unwrap();
+    let lock = paths.acquire_lock().unwrap();
     let error = crate::mcp::state::save(&paths, &lock, &state).unwrap_err();
     assert_eq!(error.reason(), "state_corrupt");
     assert_eq!(fs::read(&fixture.paths.state).unwrap(), before);

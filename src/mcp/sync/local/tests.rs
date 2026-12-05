@@ -11,7 +11,7 @@ use crate::mcp::adopt::{AdoptOptions, Expect, adopt};
 use crate::mcp::error::Error;
 use crate::mcp::output::Report;
 use crate::mcp::state::{self, RecordKey, RecordState};
-use crate::mcp::store::{self, Environment, StoreLock, StorePaths};
+use crate::mcp::store::{self, Environment, StorePaths};
 use crate::mcp::sync::{SyncHooks, SyncOptions, sync, unmanage};
 
 struct Setup {
@@ -307,7 +307,7 @@ fn deselection_refuses_policy_loss_and_unmanage_discloses_the_retained_server() 
     setup.adopt(true);
     let before = fs::read(&setup.paths.state).unwrap();
     let native = setup.native_text();
-    let lock = StoreLock::acquire(&setup.paths).unwrap();
+    let lock = setup.paths.acquire_lock().unwrap();
     let mut config = setup.paths.load_config().unwrap();
     config.selections.clear();
     setup.paths.save_config(&lock, &config).unwrap();
@@ -346,7 +346,7 @@ fn security_revocation_preserves_the_complete_entry_and_blocks_reactivation() {
         "removed-source",
         "x",
     ));
-    let lock = StoreLock::acquire(&setup.paths).unwrap();
+    let lock = setup.paths.acquire_lock().unwrap();
     crate::mcp::approval::save(&setup.paths, &lock, &approvals).unwrap();
     drop(lock);
     let before = setup.native();

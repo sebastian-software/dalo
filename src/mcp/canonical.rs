@@ -7,8 +7,8 @@
 //! enabled somewhere in the dependency graph. Strings and numbers use
 //! `serde_json`'s encoding; floats use the shortest round-trip form.
 
+pub(crate) use crate::digest::{hex, tagged_sha256};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 /// Writes a JSON value without whitespace and with every object's keys
 /// sorted byte-wise.
@@ -49,24 +49,9 @@ pub fn canonical_string(value: &Value) -> String {
     out
 }
 
-/// SHA-256 over the domain tag, a newline and the body, as 64 lowercase hex
-/// characters.
-pub fn tagged_sha256(tag: &str, body: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(tag.as_bytes());
-    hasher.update(b"\n");
-    hasher.update(body.as_bytes());
-    hex(&hasher.finalize())
-}
-
 /// [`tagged_sha256`] over the canonical JSON of a value.
 pub fn tagged_hash(tag: &str, value: &Value) -> String {
     tagged_sha256(tag, &canonical_string(value))
-}
-
-/// Lowercase hex of a byte slice.
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Whether a text is a 64-character lowercase hex digest.

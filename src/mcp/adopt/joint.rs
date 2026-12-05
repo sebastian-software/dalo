@@ -10,7 +10,7 @@ use crate::mcp::approval;
 use crate::mcp::error::{Error, Result, TargetError};
 use crate::mcp::hashkey;
 use crate::mcp::output::Report;
-use crate::mcp::store::{Environment, StoreLock, StorePaths};
+use crate::mcp::store::{Environment, StorePaths};
 use crate::mcp::target::{Registry, Target};
 
 pub(crate) struct TargetAdoption {
@@ -54,7 +54,7 @@ pub(crate) fn adopt_targets(
 ) -> Result<(Report, Option<Error>)> {
     paths.require_initialized()?;
     let applying = options.apply && !options.dry_run;
-    let lock = applying.then(|| StoreLock::acquire(paths)).transpose()?;
+    let lock = applying.then(|| paths.acquire_lock()).transpose()?;
     let registry = Registry::load(paths)?;
     for binding in bindings {
         if registry.targets.get(&binding.target.id) != Some(&binding.target) {

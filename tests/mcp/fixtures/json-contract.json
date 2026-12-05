@@ -341,6 +341,7 @@
     "source_selection_required": 1,
     "state_corrupt": 1,
     "store_locked": 3,
+    "unsafe_store_lock": 3,
     "store_not_initialized": 1,
     "store_path_invalid": 1,
     "sync_blocked": 1,

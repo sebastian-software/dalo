@@ -1,5 +1,6 @@
 //! Installable scheduled synchronization and durable run diagnostics.
 
+use crate::store::now_unix;
 #[cfg(test)]
 use std::cell::RefCell;
 use std::env;
@@ -9,7 +10,6 @@ use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
@@ -1573,13 +1573,6 @@ fn user_home() -> DaloResult<PathBuf> {
         .ok_or_else(|| DaloError::StorePath {
             reason: "HOME is not set; cannot locate the user scheduler directory".to_owned(),
         })
-}
-
-pub(crate) fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }
 
 #[cfg(test)]

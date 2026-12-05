@@ -1001,7 +1001,7 @@ pub fn sync(
     let lock = if options.dry_run {
         None
     } else {
-        Some(StoreLock::acquire(paths)?)
+        Some(paths.acquire_lock()?)
     };
     run(paths, env, lock.as_ref(), options, warnings)
 }

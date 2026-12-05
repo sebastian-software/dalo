@@ -16,9 +16,9 @@
 //! This module reads `state.toml` itself and writes it only through
 //! [`crate::mcp::store`] (atomic, under the store lock).
 
+pub(crate) use crate::store::now_unix as now;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use toml_edit::{Array, ArrayOfTables, InlineTable, Table, value};
 
@@ -193,13 +193,6 @@ impl Record {
             RecordState::Pending { .. } => None,
         }
     }
-}
-
-/// The current time in Unix epoch seconds.
-pub fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs())
 }
 
 /// The write state.
@@ -1165,7 +1158,7 @@ mod tests {
         let paths = StorePaths::new(temp.path().to_path_buf());
         crate::mcp::store::init(&paths, false).unwrap();
         assert_eq!(load(&paths).unwrap(), State::default());
-        let lock = StoreLock::acquire(&paths).unwrap();
+        let lock = paths.acquire_lock().unwrap();
         save(&paths, &lock, &sample()).unwrap();
         assert_eq!(load(&paths).unwrap(), sample());
         {

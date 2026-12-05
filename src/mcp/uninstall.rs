@@ -816,7 +816,7 @@ pub fn uninstall(
     let lock = if preview {
         None
     } else {
-        Some(StoreLock::acquire(paths)?)
+        Some(paths.acquire_lock()?)
     };
     if options.purge {
         purge::guard(paths)?;

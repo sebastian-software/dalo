@@ -203,7 +203,7 @@ pub fn unmanage_with(
     let lock = if dry_run {
         None
     } else {
-        Some(StoreLock::acquire(paths)?)
+        Some(paths.acquire_lock()?)
     };
     let mut config = paths.load_config()?;
     let mut state = state::load(paths)?;

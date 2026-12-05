@@ -150,5 +150,17 @@ mod tests {
         assert_eq!(connection_hash(&prompt), connection_hash(&approve));
         assert_ne!(observation_hash(&absent), observation_hash(&empty_tools));
         assert_ne!(observation_hash(&prompt), observation_hash(&approve));
+        assert_eq!(
+            connection_hash(&prompt).as_deref(),
+            Some("07bcbe7b6124052d0a3e1068947d22c83b8708403ca198d557fea366c60d9c3f")
+        );
+        assert_eq!(
+            observation_hash(&absent).as_deref(),
+            Some("0a39e55bf9d3fb219eaf466b439e4edf0b4773c26250367023b8fe2b0261fd2c")
+        );
+        assert_eq!(
+            observation_hash(&empty_tools).as_deref(),
+            Some("47a480b77c77278df9d3995dd3a705c7a1748deeaeae164bb5a4d77f028b9faa")
+        );
     }
 }

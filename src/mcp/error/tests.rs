@@ -294,6 +294,10 @@ fn samples() -> Vec<Error> {
             found: 2,
         },
         Error::StoreLocked { path: path.clone() },
+        Error::UnsafeStoreLock {
+            path: path.clone(),
+            reason: "expected a regular file",
+        },
         Error::SourceHeld {
             id: "dalo-team".into(),
             record: None,
@@ -435,6 +439,7 @@ fn samples() -> Vec<Error> {
             | Error::ConfigCorrupt { .. }
             | Error::SchemaUnsupported { .. }
             | Error::StoreLocked { .. }
+            | Error::UnsafeStoreLock { .. }
             | Error::SourceHeld { .. }
             | Error::SourceSelectionRequired { .. }
             | Error::ServerNotOffered { .. }

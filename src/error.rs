@@ -221,6 +221,15 @@ pub enum DaloError {
         path: PathBuf,
     },
 
+    /// The store's lock path is not a regular file owned by the current user.
+    #[error("unsafe store lock `{path}`: {reason}")]
+    UnsafeStoreLock {
+        /// Lock file path.
+        path: PathBuf,
+        /// Why the file cannot be locked.
+        reason: &'static str,
+    },
+
     /// A persisted store file uses an unsupported schema version.
     #[error(
         "unsupported schema version {version} in `{path}`; this dalo supports version {supported}; upgrade dalo"
@@ -484,6 +493,7 @@ impl DaloError {
             | Self::LocalSourcePriorityFixed { .. } => DaloExitCode::ExpectedFailure,
             Self::DirtySource { .. }
             | Self::StoreLocked { .. }
+            | Self::UnsafeStoreLock { .. }
             | Self::StateMetadataConflict { .. }
             | Self::MalformedInstructionBlock { .. }
             | Self::InstructionTargetChanged { .. } => DaloExitCode::UnsafeState,

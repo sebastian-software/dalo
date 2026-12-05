@@ -7,9 +7,12 @@
 //! nothing.
 
 use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
+use std::fs;
+#[cfg(test)]
+use std::fs::File;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+#[cfg(test)]
 use std::time::Duration;
 
 use serde::Serialize;
@@ -18,21 +21,11 @@ use crate::mcp::config::Config;
 use crate::mcp::error::{Error, Result};
 use crate::store_io::{self, Persist};
 
-/// Directory mode of every store directory.
-pub const DIR_MODE: u32 = 0o700;
-/// File mode of every store file.
-pub const FILE_MODE: u32 = 0o600;
-
-/// Retry delays of [`StoreLock::acquire`]: about 1.6 seconds in total.
-pub const LOCK_RETRY_DELAYS: [Duration; 7] = [
-    Duration::ZERO,
-    Duration::from_millis(25),
-    Duration::from_millis(50),
-    Duration::from_millis(100),
-    Duration::from_millis(200),
-    Duration::from_millis(400),
-    Duration::from_millis(800),
-];
+pub use crate::store::StoreLock;
+#[cfg(test)]
+use crate::store_io::DIR_MODE;
+use crate::store_io::FILE_MODE;
+pub(crate) use crate::store_io::{CappedReadError, no_follow, read_regular_capped};
 
 /// Store entries that may exist in a (possibly partial) store directory.
 /// `state.toml` is written by `sync`; `.hash-key` by `init` and by any
@@ -200,20 +193,14 @@ impl Environment {
 
     /// The `HOME` directory.
     pub fn home(&self) -> Result<PathBuf> {
-        match &self.home {
-            Some(home) if !home.is_empty() => Ok(PathBuf::from(home)),
-            _ => Err(Error::HomeUnset),
-        }
+        crate::store::home_dir_from(self.home.as_deref()).map_err(|_| Error::HomeUnset)
     }
 
     /// Expands a leading `~` and resolves a relative path against the current
     /// directory. The result is absolute and lexically normalized, but not
     /// canonicalized: the path may not exist yet.
     pub fn absolute(&self, path: &Path) -> Result<PathBuf> {
-        let expanded = match path.strip_prefix("~") {
-            Ok(rest) => self.home()?.join(rest),
-            Err(_) => path.to_path_buf(),
-        };
+        let expanded = crate::store::expand_home(path, || self.home())?;
         let absolute = if expanded.is_absolute() {
             expanded
         } else {
@@ -232,7 +219,11 @@ impl Environment {
         if let Some(flag) = flag {
             return self.absolute(flag);
         }
-        Ok(self.home()?.join(".dalo/mcp"))
+        Ok(
+            crate::store::StorePaths::new(self.home()?.join(crate::store::DEFAULT_STORE_DIR))
+                .mcp
+                .root,
+        )
     }
 }
 
@@ -260,24 +251,15 @@ pub struct StorePaths {
     pub target: Option<crate::mcp::target::Target>,
     /// Original environment for registry-wide destination validation.
     pub target_environment: Option<Environment>,
-    /// The store root.
-    pub root: PathBuf,
-    /// `config.toml`.
-    pub config: PathBuf,
-    /// `local/`, the root of the built-in local source.
-    pub local_root: PathBuf,
-    /// `local/servers/`.
-    pub local_servers: PathBuf,
-    /// `.lock`, the advisory lock file.
-    pub lock: PathBuf,
-    /// `state.toml`, the write state of `sync`.
-    pub state: PathBuf,
-    /// `.hash-key`, the key of the display hashes (see [`crate::mcp::hashkey`]).
-    pub hash_key: PathBuf,
-    /// `approvals.toml`: approvals, revoked markers and accepted risks.
-    pub approvals: PathBuf,
-    /// `sources/`, one directory per inherited source (`inherited.json`).
-    pub sources: PathBuf,
+    layout: crate::store::McpStorePaths,
+}
+
+impl std::ops::Deref for StorePaths {
+    type Target = crate::store::McpStorePaths;
+
+    fn deref(&self) -> &Self::Target {
+        &self.layout
+    }
 }
 
 impl StorePaths {
@@ -287,16 +269,18 @@ impl StorePaths {
             target: None,
             release_targets: Vec::new(),
             target_environment: None,
-            config: root.join("config.toml"),
-            local_root: root.join("local"),
-            local_servers: root.join("local").join("servers"),
-            lock: root.join(".lock"),
-            state: root.join("state.toml"),
-            hash_key: root.join(".hash-key"),
-            approvals: root.join("approvals.toml"),
-            sources: root.join("sources"),
-            root,
+            layout: crate::store::McpStorePaths::new(root),
         }
+    }
+
+    /// Locks this MCP store's own guard file.
+    pub fn acquire_lock(&self) -> Result<StoreLock> {
+        acquire_lock(&self.lock, &crate::store::STORE_LOCK_RETRY_DELAYS)
+    }
+
+    #[cfg(test)]
+    fn acquire_lock_with_delays(&self, delays: &[Duration]) -> Result<StoreLock> {
+        acquire_lock(&self.lock, delays)
     }
 
     /// The initialized Dalo store that contains this MCP store, if present.
@@ -364,122 +348,26 @@ impl StorePaths {
     }
 }
 
-/// The held advisory store lock. Dropping it releases the lock.
-#[derive(Debug)]
-pub struct StoreLock {
-    _file: File,
+fn acquire_lock(path: &Path, delays: &[std::time::Duration]) -> Result<StoreLock> {
+    // Applying a change that is refused or already in effect leaves the
+    // MCP store byte-identical. Only the core displays holder metadata.
+    StoreLock::acquire_path(path, delays, crate::store::LockHolder::KernelOnly)
+        .map_err(|error| map_lock_error(path, error))
 }
 
-impl StoreLock {
-    /// Takes the lock with the default retry delays.
-    pub fn acquire(paths: &StorePaths) -> Result<Self> {
-        Self::acquire_with_delays(paths, &LOCK_RETRY_DELAYS)
+pub(crate) fn map_lock_error(path: &Path, error: crate::error::DaloError) -> Error {
+    use crate::error::DaloError;
+    match error {
+        DaloError::StoreLocked { path } => Error::StoreLocked { path },
+        DaloError::UnsafeStoreLock { path, reason } => Error::UnsafeStoreLock { path, reason },
+        DaloError::Io(error) => Error::io("use lock", path, &error),
+        unexpected => unreachable!("unexpected store lock error: {unexpected}"),
     }
-
-    /// Takes the lock, sleeping for each delay before the next attempt.
-    pub fn acquire_with_delays(paths: &StorePaths, delays: &[Duration]) -> Result<Self> {
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true).truncate(false);
-        set_file_mode(&mut options);
-        // A `.lock` symlink is refused rather than followed out of the store.
-        no_follow(&mut options, false);
-        let file = options
-            .open(&paths.lock)
-            .map_err(|error| Error::io("open", &paths.lock, &error))?;
-        let acquired = store_io::retry_lock(delays, || {
-            store_io::try_lock(&file)
-                .map(|acquired| acquired.then_some(()))
-                .map_err(|error| Error::io("lock", &paths.lock, &error))
-        })?;
-        acquired
-            .map(|()| Self { _file: file })
-            .ok_or_else(|| Error::StoreLocked {
-                path: paths.lock.clone(),
-            })
-    }
-}
-
-fn set_file_mode(options: &mut OpenOptions) {
-    use std::os::unix::fs::OpenOptionsExt;
-    options.mode(FILE_MODE);
-}
-
-/// Makes an open fail on a symlink in the last path component
-/// (`O_NOFOLLOW`) and, with `nonblocking`, return at once on a FIFO instead
-/// of waiting for a writer (`O_NONBLOCK`). Regular files ignore
-/// `O_NONBLOCK`.
-pub(crate) fn no_follow(options: &mut OpenOptions, nonblocking: bool) {
-    use rustix::fs::OFlags;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut flags = OFlags::NOFOLLOW;
-    if nonblocking {
-        flags |= OFlags::NONBLOCK;
-    }
-    options.custom_flags(flags.bits().cast_signed());
-}
-
-/// Why [`read_regular_capped`] refused or failed to read a file.
-#[derive(Debug)]
-pub(crate) enum CappedReadError {
-    /// The path is a symlink, a directory, a FIFO or another non-regular
-    /// file.
-    NotRegular,
-    /// The file is larger than the cap.
-    TooLarge,
-    /// Any other I/O error (the file is missing, unreadable, ...).
-    Io(io::Error),
-}
-
-/// Reads a regular file of at most `max` bytes, without following a final
-/// symlink (`O_NOFOLLOW`) and without blocking on a FIFO (`O_NONBLOCK`).
-/// The type and size are re-checked through the opened handle and the read
-/// is capped, so a file swapped or grown after a first check is still
-/// caught. The same open is used for definition files and for repository
-/// files of the harnesses (`.mcp.json`, `.codex/config.toml`).
-pub(crate) fn read_regular_capped(
-    path: &Path,
-    max: u64,
-) -> std::result::Result<Vec<u8>, CappedReadError> {
-    use std::io::Read;
-    let mut options = OpenOptions::new();
-    options.read(true);
-    no_follow(&mut options, true);
-    let file = options.open(path).map_err(|error| {
-        // A refused symlink or another non-regular entry is reported as
-        // such; anything else (missing, unreadable) is an I/O error.
-        if fs::symlink_metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
-            CappedReadError::NotRegular
-        } else {
-            CappedReadError::Io(error)
-        }
-    })?;
-    let metadata = file.metadata().map_err(CappedReadError::Io)?;
-    if !metadata.is_file() {
-        return Err(CappedReadError::NotRegular);
-    }
-    if metadata.len() > max {
-        return Err(CappedReadError::TooLarge);
-    }
-    let mut bytes = Vec::new();
-    file.take(max.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(CappedReadError::Io)?;
-    if bytes.len() as u64 > max {
-        return Err(CappedReadError::TooLarge);
-    }
-    Ok(bytes)
 }
 
 /// Creates one directory with mode `0700`.
 pub(crate) fn create_dir(path: &Path) -> Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(DIR_MODE);
-    }
-    builder
-        .create(path)
-        .map_err(|error| Error::io("create directory", path, &error))
+    store_io::create_private_dir(path).map_err(|error| Error::io("create directory", path, &error))
 }
 
 /// Writes a file atomically: temp file in the same directory (mode `0600`),
@@ -633,7 +521,7 @@ pub fn init(paths: &StorePaths, dry_run: bool) -> Result<InitReport> {
         create_dir_all(&paths.root, &mut created)?;
     }
     let lock_existed = fs::symlink_metadata(&paths.lock).is_ok();
-    let lock = StoreLock::acquire(paths)?;
+    let lock = paths.acquire_lock()?;
     if !lock_existed {
         created.push(paths.lock.clone());
     }
@@ -1019,18 +907,18 @@ mod tests {
     fn lock_with_zero_delays_reports_store_locked() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().to_path_buf());
-        let held = StoreLock::acquire_with_delays(&paths, &[Duration::ZERO]).unwrap();
-        let second = StoreLock::acquire_with_delays(&paths, &[Duration::ZERO, Duration::ZERO]);
+        let held = paths.acquire_lock_with_delays(&[Duration::ZERO]).unwrap();
+        let second = paths.acquire_lock_with_delays(&[Duration::ZERO, Duration::ZERO]);
         let error = second.unwrap_err();
         assert!(matches!(error, Error::StoreLocked { .. }));
         assert_eq!(error.exit_code(), 3);
         drop(held);
         // Child processes spawned by concurrent tests can briefly inherit and
         // hold the lock fd, so the re-acquire uses the default retry delays.
-        assert!(StoreLock::acquire(&paths).is_ok());
+        assert!(paths.acquire_lock().is_ok());
         let missing = StorePaths::new(temp.path().join("missing"));
         assert!(matches!(
-            StoreLock::acquire_with_delays(&missing, &[Duration::ZERO]),
+            missing.acquire_lock_with_delays(&[Duration::ZERO]),
             Err(Error::Io { .. })
         ));
     }
@@ -1039,9 +927,8 @@ mod tests {
     fn lock_retries_with_a_delay() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().to_path_buf());
-        let _held = StoreLock::acquire_with_delays(&paths, &[Duration::ZERO]).unwrap();
-        let result =
-            StoreLock::acquire_with_delays(&paths, &[Duration::ZERO, Duration::from_millis(1)]);
+        let _held = paths.acquire_lock_with_delays(&[Duration::ZERO]).unwrap();
+        let result = paths.acquire_lock_with_delays(&[Duration::ZERO, Duration::from_millis(1)]);
         assert!(matches!(result, Err(Error::StoreLocked { .. })));
     }
 
@@ -1152,12 +1039,40 @@ mod tests {
         let outside = temp.path().join("outside");
         std::os::unix::fs::symlink(&outside, &paths.lock).unwrap();
         assert!(matches!(
-            StoreLock::acquire_with_delays(&paths, &[Duration::ZERO]),
-            Err(Error::Io { .. })
+            paths.acquire_lock_with_delays(&[Duration::ZERO]),
+            Err(Error::UnsafeStoreLock { .. })
         ));
         assert!(
             fs::symlink_metadata(&outside).is_err(),
             "the symlink target is not created"
         );
+    }
+
+    #[test]
+    fn store_lock_should_refuse_a_directory_and_report_foreign_ownership_as_unsafe() {
+        use std::os::unix::fs::MetadataExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().to_path_buf());
+        fs::create_dir(&paths.lock).unwrap();
+        let error = paths.acquire_lock().unwrap_err();
+        assert_eq!(error.reason(), "unsafe_store_lock");
+        assert_eq!(error.exit_class(), crate::error::DaloExitCode::UnsafeState);
+
+        fs::remove_dir(&paths.lock).unwrap();
+        fs::write(&paths.lock, b"foreign owner").unwrap();
+        let metadata = fs::metadata(&paths.lock).unwrap();
+        let error =
+            store_io::verify_store_lock(&paths.lock, &metadata, metadata.uid().wrapping_add(1))
+                .map_err(|error| map_lock_error(&paths.lock, error))
+                .unwrap_err();
+        assert_eq!(error.reason(), "unsafe_store_lock");
+        assert_eq!(error.exit_class(), crate::error::DaloExitCode::UnsafeState);
+        assert_eq!(fs::read(&paths.lock).unwrap(), b"foreign owner");
+    }
+
+    #[test]
+    fn environment_should_reject_an_empty_home() {
+        assert!(matches!(env(Some("")).home(), Err(Error::HomeUnset)));
     }
 }

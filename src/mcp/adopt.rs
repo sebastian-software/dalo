@@ -46,7 +46,7 @@ use crate::mcp::config::Harness;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey::{self, HashKey};
 use crate::mcp::output::Report;
-use crate::mcp::store::{Environment, StoreLock, StorePaths};
+use crate::mcp::store::{Environment, StorePaths};
 
 pub use candidate::ServerPlan;
 pub(crate) use joint::{TargetAdoption, adopt_targets};
@@ -358,7 +358,7 @@ pub fn adopt(
     paths.require_initialized()?;
     let apply = options.apply && !options.dry_run;
     let lock = if apply {
-        Some(StoreLock::acquire(paths)?)
+        Some(paths.acquire_lock()?)
     } else {
         None
     };

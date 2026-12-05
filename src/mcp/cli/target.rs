@@ -13,7 +13,7 @@ use crate::mcp::config::Harness;
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::error::{Error, Result, TargetError};
 use crate::mcp::output::Report;
-use crate::mcp::store::{self, Environment, StoreLock, StorePaths};
+use crate::mcp::store::{self, Environment, StorePaths};
 use crate::mcp::target::{self, Registry, Target, TargetState};
 
 /// An adoption reference may bind its origin explicitly as
@@ -224,7 +224,7 @@ fn registry_command(
     paths.require_initialized()?;
     let mutating = !matches!(command, TargetCommand::List | TargetCommand::Show { .. });
     let _lock = if mutating && !cli.dry_run {
-        Some(StoreLock::acquire(paths)?)
+        Some(paths.acquire_lock()?)
     } else {
         None
     };

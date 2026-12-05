@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::fs::OpenOptions;
 use std::io::{Seek, SeekFrom, Write};
@@ -58,6 +58,8 @@ pub const APPROVALS_SCHEMA_VERSION: u32 = 1;
 pub struct StorePaths {
     /// Store root.
     pub root: PathBuf,
+    /// User-level MCP data within this store.
+    pub mcp: McpStorePaths,
     /// User config path.
     pub config_file: PathBuf,
     /// Resolved user lock path.
@@ -119,6 +121,7 @@ impl StorePaths {
         let local_dir = root.join("local");
 
         Self {
+            mcp: McpStorePaths::new(root.join("mcp")),
             config_file: root.join("config.toml"),
             lock_file: root.join("lock.toml"),
             state_file: root.join("state.toml"),
@@ -145,6 +148,45 @@ impl StorePaths {
             autosync_log_file: root.join("autosync.log"),
             autosync_error_log_file: root.join("autosync-error.log"),
             local_dir,
+            root,
+        }
+    }
+}
+
+/// Files and directories of a user-level MCP store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpStorePaths {
+    /// The store root.
+    pub root: PathBuf,
+    /// `config.toml`.
+    pub config: PathBuf,
+    /// `local/`, the root of the built-in local source.
+    pub local_root: PathBuf,
+    /// `local/servers/`.
+    pub local_servers: PathBuf,
+    /// `.lock`, the advisory lock file.
+    pub lock: PathBuf,
+    /// `state.toml`, the write state of `sync`.
+    pub state: PathBuf,
+    /// `.hash-key`, the key of the display hashes.
+    pub hash_key: PathBuf,
+    /// `approvals.toml`: approvals, revoked markers and accepted risks.
+    pub approvals: PathBuf,
+    /// `sources/`, one directory per inherited source (`inherited.json`).
+    pub sources: PathBuf,
+}
+
+impl McpStorePaths {
+    pub(crate) fn new(root: PathBuf) -> Self {
+        Self {
+            config: root.join("config.toml"),
+            local_root: root.join("local"),
+            local_servers: root.join("local").join("servers"),
+            lock: root.join(".lock"),
+            state: root.join("state.toml"),
+            hash_key: root.join(".hash-key"),
+            approvals: root.join("approvals.toml"),
+            sources: root.join("sources"),
             root,
         }
     }
@@ -387,7 +429,7 @@ impl ApprovalRecord {
     }
 }
 
-fn now_unix() -> u64 {
+pub(crate) fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs())
@@ -1076,6 +1118,12 @@ pub struct StoreLock {
     _file: fs::File,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum LockHolder {
+    RecordPid,
+    KernelOnly,
+}
+
 /// Shared/exclusive lock for catalog checkout and source-lock operations.
 #[derive(Debug)]
 pub struct CatalogLock {
@@ -1109,7 +1157,7 @@ impl CatalogLock {
 }
 
 /// The interactive retry window of the store lock, about four seconds in
-/// total. `dalo mcp` waits for the same lock file with the same ladder.
+/// total. Core and MCP store locks use this ladder for their respective files.
 pub(crate) const STORE_LOCK_RETRY_DELAYS: [Duration; 6] = [
     Duration::from_millis(0),
     Duration::from_millis(100),
@@ -1134,30 +1182,38 @@ impl StoreLock {
     }
 
     fn acquire_with_delays(paths: &StorePaths, delays: &[Duration]) -> DaloResult<Self> {
-        store_io::retry_lock(delays, || Self::try_acquire_once(paths))?.ok_or_else(|| {
+        Self::acquire_path(&paths.lock_guard_file, delays, LockHolder::RecordPid)
+    }
+
+    pub(crate) fn acquire_path(
+        path: &Path,
+        delays: &[Duration],
+        holder: LockHolder,
+    ) -> DaloResult<Self> {
+        store_io::retry_lock(delays, || Self::try_acquire_path(path, holder))?.ok_or_else(|| {
             DaloError::StoreLocked {
-                path: paths.lock_guard_file.clone(),
+                path: path.to_path_buf(),
             }
         })
     }
 
     fn try_acquire_once(paths: &StorePaths) -> DaloResult<Option<Self>> {
-        // The file is persistent; the kernel advisory lock on this handle is
-        // the ownership signal. The pid text is diagnostic metadata only, so
-        // stale pids or missing `kill` binaries cannot block acquisition.
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&paths.lock_guard_file)?;
+        Self::try_acquire_path(&paths.lock_guard_file, LockHolder::RecordPid)
+    }
+
+    fn try_acquire_path(path: &Path, holder: LockHolder) -> DaloResult<Option<Self>> {
+        // The kernel lock on this verified handle is the ownership signal.
+        // The stored pid is diagnostic metadata and may be stale.
+        let mut file = store_io::open_store_lock(path, true)?;
         if !store_io::try_lock(&file)? {
             return Ok(None);
         }
-        file.set_len(0)?;
-        file.seek(SeekFrom::Start(0))?;
-        writeln!(file, "pid={}", std::process::id())?;
-        file.flush()?;
+        if matches!(holder, LockHolder::RecordPid) {
+            file.set_len(0)?;
+            file.seek(SeekFrom::Start(0))?;
+            writeln!(file, "pid={}", std::process::id())?;
+            file.flush()?;
+        }
         Ok(Some(Self { _file: file }))
     }
 }
@@ -1165,10 +1221,12 @@ impl StoreLock {
 /// Best-effort diagnostic text written by the current store-lock holder.
 #[must_use]
 pub fn store_lock_holder(paths: &StorePaths) -> Option<String> {
-    fs::read_to_string(&paths.lock_guard_file)
-        .ok()
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+    use std::io::Read;
+    let file = store_io::open_store_lock(&paths.lock_guard_file, false).ok()?;
+    let mut holder = String::new();
+    file.take(128).read_to_string(&mut holder).ok()?;
+    let holder = holder.trim();
+    (!holder.is_empty()).then(|| holder.to_owned())
 }
 
 fn ensure_dir(path: &Path, dry_run: bool) -> DaloResult<InitOperation> {
@@ -1334,19 +1392,26 @@ fn validate_store_path(path: &Path) -> DaloResult<()> {
 
 /// Expand a leading `~` in a user-provided path.
 pub fn expand_user_path(path: &Path) -> DaloResult<PathBuf> {
-    if path == Path::new("~") {
-        return home_dir();
-    }
+    expand_home(path, home_dir)
+}
 
-    if let Ok(rest) = path.strip_prefix("~") {
-        return Ok(home_dir()?.join(rest));
+pub(crate) fn expand_home<E>(
+    path: &Path,
+    home: impl FnOnce() -> Result<PathBuf, E>,
+) -> Result<PathBuf, E> {
+    match path.strip_prefix("~") {
+        Ok(rest) if rest.as_os_str().is_empty() => home(),
+        Ok(rest) => Ok(home()?.join(rest)),
+        Err(_) => Ok(path.to_path_buf()),
     }
-
-    Ok(path.to_path_buf())
 }
 
 fn home_dir() -> DaloResult<PathBuf> {
-    env::var_os("HOME")
+    home_dir_from(env::var_os("HOME").as_deref())
+}
+
+pub(crate) fn home_dir_from(home: Option<&OsStr>) -> DaloResult<PathBuf> {
+    home.filter(|home| !home.is_empty())
         .map(PathBuf::from)
         .ok_or_else(|| DaloError::StorePath {
             reason: "HOME is not set and no explicit store path was provided".to_owned(),
@@ -1356,6 +1421,71 @@ fn home_dir() -> DaloResult<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn store_lock_should_refuse_non_regular_paths_and_foreign_owners() {
+        use std::os::unix::fs::MetadataExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().to_path_buf());
+        let foreign = temp.path().join("foreign");
+        fs::write(&foreign, b"preserve").unwrap();
+        std::os::unix::fs::symlink(&foreign, &paths.lock_guard_file).unwrap();
+        assert!(matches!(
+            StoreLock::try_acquire(&paths),
+            Err(DaloError::UnsafeStoreLock {
+                reason: "expected a regular file",
+                ..
+            })
+        ));
+        assert_eq!(fs::read(&foreign).unwrap(), b"preserve");
+        fs::remove_file(&paths.lock_guard_file).unwrap();
+        fs::create_dir(&paths.lock_guard_file).unwrap();
+        assert!(matches!(
+            StoreLock::try_acquire(&paths),
+            Err(DaloError::UnsafeStoreLock {
+                reason: "expected a regular file",
+                ..
+            })
+        ));
+
+        let metadata = fs::metadata(&foreign).unwrap();
+        let other_uid = metadata.uid().wrapping_add(1);
+        assert!(matches!(
+            store_io::verify_store_lock(&foreign, &metadata, other_uid),
+            Err(DaloError::UnsafeStoreLock {
+                reason: "file is owned by another user",
+                ..
+            })
+        ));
+        assert_eq!(fs::read(&foreign).unwrap(), b"preserve");
+    }
+
+    #[test]
+    fn store_lock_should_create_a_private_file_and_record_the_holder() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().to_path_buf());
+        let _lock = StoreLock::acquire(&paths).unwrap();
+        let mode = fs::metadata(&paths.lock_guard_file)
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(
+            store_lock_holder(&paths),
+            Some(format!("pid={}", std::process::id()))
+        );
+    }
+
+    #[test]
+    fn home_dir_should_reject_an_empty_home() {
+        assert!(matches!(
+            home_dir_from(Some(OsStr::new(""))),
+            Err(DaloError::StorePath { .. })
+        ));
+    }
 
     #[test]
     fn init_store_should_create_expected_layout() {

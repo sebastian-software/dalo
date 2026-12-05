@@ -795,7 +795,7 @@ fn autosync_needs_attention(status: &AutosyncStatusReport) -> bool {
                     || crate::autosync::running_run_is_stale(
                         run,
                         status.schedule,
-                        crate::autosync::now_unix(),
+                        crate::store::now_unix(),
                     )
             }))
 }
@@ -2493,11 +2493,7 @@ pub fn print_autosync_status_report(report: &AutosyncStatusReport) {
         // leftover run-state from a previously weekly schedule. Matches the
         // `installed` gate in `doctor` and `status --check`.
         if report.installed
-            && crate::autosync::running_run_is_stale(
-                run,
-                report.schedule,
-                crate::autosync::now_unix(),
-            )
+            && crate::autosync::running_run_is_stale(run, report.schedule, crate::store::now_unix())
         {
             println!(
                 "  warning: this run started but never recorded a terminal outcome; it was likely interrupted"

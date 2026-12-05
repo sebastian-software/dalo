@@ -1152,7 +1152,7 @@ mod tests {
     fn save_refuses_what_parse_would_reject() {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().to_path_buf());
-        let lock = StoreLock::acquire(&paths).unwrap();
+        let lock = paths.acquire_lock().unwrap();
         let mut approvals = Approvals::default();
         approvals.approve(&ApprovalKey::new("p", "g"), &hash('1'));
         save(&paths, &lock, &approvals).unwrap();
@@ -1186,7 +1186,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let paths = StorePaths::new(temp.path().to_path_buf());
         assert_eq!(load(&paths).unwrap(), Approvals::default());
-        let lock = StoreLock::acquire(&paths).unwrap();
+        let lock = paths.acquire_lock().unwrap();
         let mut approvals = Approvals::default();
         approvals.approve(&ApprovalKey::new("p", "g"), &hash('1'));
         save(&paths, &lock, &approvals).unwrap();

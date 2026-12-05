@@ -642,6 +642,10 @@ mod tests {
         let rendered = json!({"command": "/bin/x", "env": {"A": "${A:-}"}, "timeout": 30000.0});
         let written = json!({"type": "stdio", "timeout": 30000, "args": [], "command": "/bin/x", "env": {"A": "${A:-}"}});
         assert_eq!(entry_hash(&rendered), entry_hash(&written));
+        assert_eq!(
+            entry_hash(&rendered),
+            "3407e5d1e742ee0003994845761c00871846b456025539f3dec209f34fae2f07"
+        );
         let http = json!({"type": "http", "url": "https://x.test", "headers": {}});
         assert_eq!(
             entry_hash(&http),

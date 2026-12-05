@@ -5,7 +5,7 @@ use crate::mcp::adapter::Scope;
 use crate::mcp::config::Harness;
 use crate::mcp::error::Error;
 use crate::mcp::state::{Hashes, Record, RecordKey, State, load, save};
-use crate::mcp::store::{StoreLock, StorePaths};
+use crate::mcp::store::StorePaths;
 
 const SEPARATOR: &str = "\n[[records]]\n";
 
@@ -381,7 +381,7 @@ fn saving_rule_records() {
     let temp = tempfile::tempdir().unwrap();
     let paths = StorePaths::new(temp.path().to_path_buf());
     crate::mcp::store::init(&paths, false).unwrap();
-    let lock = StoreLock::acquire(&paths).unwrap();
+    let lock = paths.acquire_lock().unwrap();
     save(&paths, &lock, &mixed()).unwrap();
     assert_eq!(load(&paths).unwrap(), mixed());
     {
@@ -422,7 +422,7 @@ fn saving_a_state_that_load_would_reject_is_refused_without_a_write() {
     let temp = tempfile::tempdir().unwrap();
     let paths = StorePaths::new(temp.path().to_path_buf());
     crate::mcp::store::init(&paths, false).unwrap();
-    let lock = StoreLock::acquire(&paths).unwrap();
+    let lock = paths.acquire_lock().unwrap();
     save(&paths, &lock, &mixed()).unwrap();
     let before = std::fs::read(&paths.state).unwrap();
     let error = save(&paths, &lock, &disagreeing()).unwrap_err();
