@@ -164,131 +164,160 @@ fn mcp_targets_should_select_sync_and_filter_four_roots_independently() {
     assert_eq!(file_b, fs::read(roots[3].2.join("config.toml")).unwrap());
 }
 
-#[test]
-fn source_registration_changes_should_preserve_target_pins() {
-    let env = setup();
-    let register = |name: &str, priority: &str| {
-        let path = env.source_dir(name);
-        fs::write(path.join("servers/one.toml"), common::targets::SERVER).unwrap();
-        json_ok(
-            &env,
-            &[
-                "source",
-                "add",
-                path.to_str().unwrap(),
-                "--id",
-                name,
-                "--priority",
-                priority,
-            ],
-        );
-    };
-
-    register("team-a", "10");
-    register("team-b", "20");
-    for (target, source) in [("default-claude", "team-a"), ("default-codex", "team-b")] {
-        json_ok(
-            &env,
-            &["select", "one", "--source", source, "--target", target],
-        );
-    }
-    let before = document(&env, "config.toml");
-    let selections = &before["selections"];
-    assert_eq!(selections.as_array().unwrap().len(), 2);
-
-    register("extra", "30");
-    let added = document(&env, "config.toml");
-    assert_eq!(added["sources"].as_array().unwrap().len(), 3);
-    assert_eq!(&added["selections"], selections);
-
-    json_ok(&env, &["source", "remove", "extra"]);
-    assert_eq!(document(&env, "config.toml"), before);
+fn register_source(env: &TestEnv, name: &str, priority: &str, script: &str) {
+    let path = env.source_dir(name);
+    fs::write(
+        path.join("servers/shared.toml"),
+        format!("name = \"shared\"\n[transport]\ntype = \"stdio\"\ncommand = \"node\"\nargs = [\"{script}\"]\n"),
+    ).unwrap();
+    json_ok(
+        env,
+        &[
+            "source",
+            "add",
+            path.to_str().unwrap(),
+            "--id",
+            name,
+            "--priority",
+            priority,
+        ],
+    );
 }
 
 #[test]
-fn default_sync_should_keep_each_targets_source_pin_when_saving_a_new_pin() {
-    let env = setup().with_git();
+fn source_selection_should_be_shared_and_target_membership_should_stay_independent() {
+    let env = setup();
+    register_source(&env, "team-a", "10", "a.js");
+    register_source(&env, "team-b", "20", "b.js");
+    add(&env, "work", "codex");
+    json_ok(
+        &env,
+        &[
+            "select",
+            "shared",
+            "--source",
+            "team-a",
+            "--target",
+            "default-claude",
+        ],
+    );
+    json_ok(&env, &["select", "shared", "--target", "work"]);
+
+    let doc = document(&env, "config.toml");
+    let rows = doc["selections"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["source"].as_str(), Some("team-a"));
+    assert_eq!(selections(&env, "default-claude"), ["shared"]);
+    assert_eq!(selections(&env, "work"), ["shared"]);
+    assert!(selections(&env, "default-codex").is_empty());
+
+    // Choosing B in the named target changes the shared pin, while
+    // registering sources and changing other selections preserves it.
+    json_ok(
+        &env,
+        &["select", "shared", "--source", "team-b", "--target", "work"],
+    );
+    register_source(&env, "extra", "30", "extra.js");
+    json_ok(&env, &["source", "remove", "extra"]);
+    json_ok(&env, &["select", "one"]);
+    json_ok(&env, &["unselect", "one"]);
+    let doc = document(&env, "config.toml");
+    let rows = doc["selections"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["source"].as_str(), Some("team-b"));
+    assert_eq!(selections(&env, "default-claude"), ["shared"]);
+    assert_eq!(selections(&env, "work"), ["shared"]);
+    assert!(selections(&env, "default-codex").is_empty());
+}
+
+#[test]
+fn legacy_conflicting_sources_should_hold_until_an_explicit_shared_choice() {
+    let env = setup();
     let claude_bin = env.fake_claude_dir();
-    let git_bin = env.git_bin();
-    let env = env.with_path(&[claude_bin, git_bin]);
+    let env = env.with_path(&[claude_bin]);
     fs::create_dir_all(env.codex_home()).unwrap();
     fs::write(env.codex_config(), "").unwrap();
+    register_source(&env, "team-a", "10", "a.js");
+    register_source(&env, "team-b", "20", "b.js");
+    let config_file = env.default_store().join("config.toml");
+    let base = fs::read_to_string(&config_file).unwrap();
+    json_ok(&env, &["select", "shared", "--source", "team-a"]);
+    json_ok(&env, &["sync"]);
+    let claude_before = fs::read(env.claude_config()).unwrap();
+    let codex_before = fs::read(env.codex_config()).unwrap();
+    fs::write(
+        &config_file,
+        format!("{base}\n[[selections]]\nserver = \"shared\"\nsource = \"team-a\"\ntargets = [\"default-claude\"]\n\n[[selections]]\nserver = \"shared\"\nsource = \"team-b\"\ntargets = [\"default-codex\"]\n"),
+    ).unwrap();
+    let old = document(&env, "config.toml");
+    json_ok(&env, &["select", "one"]);
+    json_ok(&env, &["unselect", "one"]);
+    assert_eq!(document(&env, "config.toml"), old);
 
-    let team_a = env.team("team-a");
-    let team_b = env.team("team-b");
-    // Selecting this server before it exists makes the sync persist a new
-    // pin, forcing it to rewrite config.toml as well as both client files.
-    json_ok(&env, &["select", "late"]);
-    for (team, target, script) in [
-        (&team_a, "default-claude", "claude-server.js"),
-        (&team_b, "default-codex", "codex-server.js"),
-    ] {
-        team.write(
-            "servers/shared.toml",
-            format!("name = \"shared\"\n[transport]\ntype = \"stdio\"\ncommand = \"node\"\nargs = [\"{script}\"]\n"),
-        );
-        team.commit("offer shared");
-        json_ok(
-            &env,
-            &["select", "shared", "--source", &team.id, "--target", target],
-        );
-        let preview = json_ok(
-            &env,
-            &["approve", "shared", "--source", &team.id, "--dry-run"],
-        );
-        let hash = preview["definition_hash"].as_str().unwrap();
-        json_ok(
-            &env,
-            &["approve", "shared", "--source", &team.id, "--expect", hash],
+    let preview = json_ok(&env, &["sync", "--dry-run", "--target", "default-codex"]);
+    let problems = preview["problems"].to_string();
+    assert!(problems.contains("team-a, team-b"), "{preview:#}");
+    assert!(
+        problems.contains("dalo mcp select shared --source"),
+        "{preview:#}"
+    );
+    let held = json_ok(&env, &["sync"]);
+    for harness in held["harnesses"].as_array().unwrap() {
+        assert_eq!(
+            harness["entries"][0]["reason"], "source_unavailable",
+            "{held:#}"
         );
     }
-    team_b.write(
-        "servers/late.toml",
-        "name = \"late\"\n[transport]\ntype = \"stdio\"\ncommand = \"node\"\n",
+    assert_eq!(fs::read(env.claude_config()).unwrap(), claude_before);
+    assert_eq!(fs::read(env.codex_config()).unwrap(), codex_before);
+    assert_eq!(document(&env, "config.toml"), old);
+
+    json_ok(
+        &env,
+        &[
+            "select",
+            "shared",
+            "--source",
+            "team-a",
+            "--target",
+            "default-codex",
+        ],
     );
-    team_b.commit("offer late");
-
-    let before = snapshot(env.root());
-    let preview = json_ok(&env, &["sync", "--dry-run"]);
-    assert!(preview["harnesses"].is_array(), "{preview:#}");
-    assert_eq!(snapshot(env.root()), before);
-    let applied = json_ok(&env, &["sync"]);
-    assert!(applied["harnesses"].is_array(), "{applied:#}");
-
-    let claude = fs::read_to_string(env.claude_config()).unwrap();
-    let codex = fs::read_to_string(env.codex_config()).unwrap();
-    assert!(claude.contains("claude-server.js"), "{claude}");
-    assert!(!claude.contains("codex-server.js"), "{claude}");
-    assert!(codex.contains("codex-server.js"), "{codex}");
-    assert!(!codex.contains("claude-server.js"), "{codex}");
-
-    let config = document(&env, "config.toml");
-    let selected_source = |server: &str, target: &str| {
-        config["selections"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| {
-                row["server"].as_str() == Some(server)
-                    && row["targets"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .any(|id| id.as_str() == Some(target))
-            })
-            .and_then(|row| row.get("source"))
-            .and_then(toml::Value::as_str)
-    };
-    for (target, source) in [
-        ("default-claude", &team_a.id),
-        ("default-codex", &team_b.id),
-    ] {
-        assert_eq!(selected_source("shared", target), Some(source.as_str()));
-        assert_eq!(selected_source("late", target), Some(team_b.id.as_str()));
+    let doc = document(&env, "config.toml");
+    let rows = doc["selections"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["source"].as_str(), Some("team-a"));
+    json_ok(&env, &["sync"]);
+    for target in ["default-claude", "default-codex"] {
         let records = state(&env, target);
         assert_eq!(records.len(), 1, "{records:?}");
-        assert_eq!(records[0]["source"].as_str(), Some(source.as_str()));
+        assert_eq!(records[0]["source"].as_str(), Some("team-a"));
     }
+    assert!(
+        fs::read_to_string(env.claude_config())
+            .unwrap()
+            .contains("a.js")
+    );
+    assert!(
+        fs::read_to_string(env.codex_config())
+            .unwrap()
+            .contains("a.js")
+    );
+
+    // A source switch from another target still requires releasing the
+    // entries that are owned by the current source.
+    let before = document(&env, "config.toml");
+    let (code, error, _) = env.json(&[
+        "select",
+        "shared",
+        "--source",
+        "team-b",
+        "--target",
+        "default-claude",
+    ]);
+    assert_eq!(code, 1, "{error:#}");
+    assert_eq!(common::error_code(&error), "source_handoff_required");
+    assert_eq!(document(&env, "config.toml"), before);
 }
 
 #[test]

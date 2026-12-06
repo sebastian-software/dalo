@@ -704,11 +704,17 @@ fn resolve_with(
         findings: Vec::new(),
         gate: None,
     });
+    let Ok((source, native_source)) = crate::mcp::target::Registry::load(context.paths)
+        .and_then(|registry| registry.affiliation(&server.name))
+    else {
+        server.refuse(None, "", "not_winning");
+        return BTreeMap::new();
+    };
     let mut selections = config.selections.clone();
     selections.retain(|selection| selection.server != server.name);
     selections.push(Selection {
-        native_source: None,
-        source: None,
+        native_source,
+        source,
         server: server.name.clone(),
         harnesses: HarnessSet::Only(server.harnesses.clone()),
     });

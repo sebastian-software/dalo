@@ -26,10 +26,10 @@ use crate::mcp::resolver::{FileEntry, FileProblem, Notice, SourceSnapshot};
 use crate::mcp::rule::Rule;
 use crate::mcp::store::{CappedReadError, StorePaths, read_regular_capped};
 
-pub(crate) use load::resolve_prepared;
 pub use load::{
     load_resolution, load_snapshots, orphaned_approvals, prepare_snapshots, resolve_snapshots,
 };
+pub(crate) use load::{remember_inherited_choices, remember_recorded_choices};
 
 /// Maximum size of a definition file.
 pub const MAX_DEFINITION_BYTES: u64 = 64 * 1024;
@@ -435,6 +435,7 @@ mod tests {
                 },
             }],
             selections: Vec::new(),
+            source_conflicts: Default::default(),
         };
         let specs = source_specs(&paths, &config);
         assert_eq!(specs[0].id, "local");

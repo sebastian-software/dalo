@@ -206,28 +206,28 @@ fn find_target<'a>(
         .snapshots
         .iter()
         .any(|snapshot| snapshot.inherited && offered(snapshot).is_some());
-    let mut recorded = BTreeSet::new();
-    if source.is_none() && inherited_offer {
-        for (key, record) in state::load(&loaded.paths)?.records {
-            if key.name == server {
-                recorded.extend(record.meta.source);
-            }
-        }
-        if recorded.len() > 1 {
-            return Err(selection_required(recorded.into_iter().collect()));
-        }
+    let (shared_source, native_source, mut recorded) = if source.is_none() {
+        let registry = crate::mcp::target::Registry::load(&loaded.paths)?;
+        let (shared_source, native_source) = registry.affiliation(server)?;
+        let recorded = if shared_source.is_none() && inherited_offer {
+            crate::mcp::target::TargetState::load(&loaded.paths, &registry)?
+                .recorded_sources(server)
+        } else {
+            BTreeSet::new()
+        };
+        (shared_source, native_source, recorded)
+    } else {
+        (None, None, BTreeSet::new())
+    };
+    if recorded.len() > 1 {
+        return Err(selection_required(recorded.into_iter().collect()));
     }
-    let selection = loaded.config.selection(server);
+    let remembered = recorded
+        .pop_first()
+        .or(if inherited_offer { native_source } else { None });
     let source = source
-        .or_else(|| selection.and_then(|selection| selection.source.as_deref()))
-        .or_else(|| recorded.first().map(String::as_str))
-        .or_else(|| {
-            if inherited_offer {
-                selection.and_then(|selection| selection.native_source.as_deref())
-            } else {
-                None
-            }
-        });
+        .or(shared_source.as_deref())
+        .or(remembered.as_deref());
     let (id, file) = match source {
         Some(id) => {
             if id != LOCAL_SOURCE_ID && loaded.config.source(id).is_none() {
@@ -823,9 +823,22 @@ pub(super) fn select_all_from(
             .unwrap_or_default();
         offered.sort();
         offered.dedup();
+        let registry = crate::mcp::target::Registry::load(paths)?;
+        let full = crate::mcp::target::TargetState::load(paths, &registry)?;
         let mut selected = Vec::new();
         for name in &offered {
             if config.selection(name).is_none() {
+                let (source, _) = registry.affiliation(name)?;
+                if source.as_deref().is_some_and(|source| source != id)
+                    || full
+                        .recorded_sources(name)
+                        .iter()
+                        .any(|source| source != id)
+                {
+                    return Err(Error::Target(
+                        crate::mcp::error::TargetError::SourceHandoffRequired,
+                    ));
+                }
                 crate::mcp::sync::release::guard(paths, &[name.clone()].into(), &BTreeSet::new())?;
                 config.select(Selection {
                     native_source: None,

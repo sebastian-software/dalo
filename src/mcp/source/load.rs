@@ -8,7 +8,10 @@ use std::collections::BTreeSet;
 use crate::mcp::approval::{ApprovalKey, Approvals, Orphan};
 use crate::mcp::audit::audit;
 use crate::mcp::config::{Config, Selection, SourceEntry};
-use crate::mcp::resolver::{Problem, Resolution, SourceSnapshot, resolve_with_detached};
+use crate::mcp::resolver::{
+    HoldReason, Problem, ProblemCode, Resolution, ServerResolution, SourceSnapshot, Status,
+    resolve_with_detached,
+};
 use crate::mcp::store::StorePaths;
 use crate::mcp::validate::validate;
 
@@ -32,18 +35,42 @@ pub fn resolve_snapshots(
     approvals: &Approvals,
 ) -> Resolution {
     prepare_snapshots(snapshots, config, approvals);
-    resolve_prepared(snapshots, config, selections, approvals)
-}
-
-/// Resolves selections against snapshots already prepared for this store.
-pub(crate) fn resolve_prepared(
-    snapshots: &[SourceSnapshot],
-    config: &Config,
-    selections: &[Selection],
-    approvals: &Approvals,
-) -> Resolution {
+    let available = if config.source_conflicts.is_empty() {
+        std::borrow::Cow::Borrowed(selections)
+    } else {
+        std::borrow::Cow::Owned(
+            selections
+                .iter()
+                .filter(|selection| !config.source_conflicts.contains_key(&selection.server))
+                .cloned()
+                .collect(),
+        )
+    };
     let mut resolution =
-        resolve_with_detached(snapshots, selections, &detached_revoked(config, approvals));
+        resolve_with_detached(snapshots, &available, &detached_revoked(config, approvals));
+    let problems = selections.iter().filter_map(|selection| {
+        let name = selection.server.clone();
+        let sources = config.source_conflicts.get(&name)?.iter().cloned().collect::<Vec<_>>().join(", ");
+        let mut problem = Problem::new(ProblemCode::SourceUnavailable, format!(
+            "stored source choices for `{name}` conflict ({sources}); choose one with `dalo mcp select {name} --source <id>`"
+        ));
+        problem.server = Some(name.clone());
+        resolution.servers.push(ServerResolution {
+            name,
+            status: Status::Hold,
+            reason: Some(HoldReason::SourceUnavailable),
+            source: None,
+            file: None,
+            harnesses: selection.harnesses.clone(),
+            definition: None,
+            gated: None,
+        });
+        Some(problem)
+    }).collect::<Vec<_>>();
+    if !problems.is_empty() {
+        resolution.servers.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+    resolution.add_problems(problems);
     resolution.add_problems(
         orphaned_approvals(config, approvals)
             .iter()
@@ -122,32 +149,71 @@ fn apply_gate(snapshots: &mut [SourceSnapshot], config: &Config, approvals: &App
     }
 }
 
+/// Resolves inherited offers using the shared source choice or store-wide
+/// ownership. A conflicting journal is held just like conflicting pins.
+pub(crate) fn remember_inherited_choices(
+    config: &mut Config,
+    snapshots: &[SourceSnapshot],
+    state: &crate::mcp::target::TargetState,
+    infer_unambiguous: bool,
+    in_scope: impl Fn(&Selection) -> bool,
+) -> bool {
+    let mut changed = false;
+    for selection in &mut config.selections {
+        if selection.source.is_some()
+            || config.source_conflicts.contains_key(&selection.server)
+            || !in_scope(selection)
+        {
+            continue;
+        }
+        let mut offers = snapshots.iter().filter(|source| {
+            source
+                .files
+                .iter()
+                .any(|file| file.key.as_deref() == Some(&selection.server))
+        });
+        if !offers.clone().any(|source| source.inherited) {
+            continue;
+        }
+        let mut recorded = state.recorded_sources(&selection.server);
+        if recorded.len() > 1 {
+            config
+                .source_conflicts
+                .insert(selection.server.clone(), recorded);
+            continue;
+        }
+        selection.source = recorded.pop_first().or_else(|| {
+            if !infer_unambiguous {
+                return None;
+            }
+            selection.native_source.clone().or_else(|| {
+                let only = offers.next()?;
+                offers.next().is_none().then(|| only.id.clone())
+            })
+        });
+        changed |= selection.source.is_some();
+    }
+    changed
+}
+
+/// Adds recorded choices to a read-only view before resolving it.
+pub(crate) fn remember_recorded_choices(
+    paths: &StorePaths,
+    config: &mut Config,
+    snapshots: &[SourceSnapshot],
+) {
+    if snapshots.iter().any(|snapshot| snapshot.inherited)
+        && let Ok(registry) = crate::mcp::target::Registry::load(paths)
+        && let Ok(state) = crate::mcp::target::TargetState::load(paths, &registry)
+    {
+        remember_inherited_choices(config, snapshots, &state, false, |_| true);
+    }
+}
+
 /// Scans, validates, gates and resolves the selections of `config`.
 pub fn load_resolution(paths: &StorePaths, config: &Config, approvals: &Approvals) -> Resolution {
     let mut snapshots = load_snapshots(paths, config);
-    let mut selections = config.selections.clone();
-    if config.sources.iter().any(super::inherited::is_inherited)
-        && let Ok(state) = crate::mcp::state::load(paths)
-    {
-        for selection in &mut selections {
-            let inherited_offer = snapshots.iter().any(|s| {
-                config
-                    .source(&s.id)
-                    .is_some_and(super::inherited::is_inherited)
-                    && s.files
-                        .iter()
-                        .any(|f| f.key.as_deref() == Some(&selection.server))
-            });
-            if selection.source.is_none() && inherited_offer {
-                selection.source = state
-                    .records
-                    .iter()
-                    .find(|(key, record)| {
-                        key.name == selection.server && record.meta.source.is_some()
-                    })
-                    .and_then(|(_, record)| record.meta.source.clone());
-            }
-        }
-    }
-    resolve_snapshots(&mut snapshots, config, &selections, approvals)
+    let mut config = config.clone();
+    remember_recorded_choices(paths, &mut config, &snapshots);
+    resolve_snapshots(&mut snapshots, &config, &config.selections, approvals)
 }

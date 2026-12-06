@@ -858,7 +858,14 @@ fn select(
         server: server.to_owned(),
         harnesses: harnesses.clone(),
     };
-    let (replaced, names) = mutate(paths, ui, dry_run, StorePaths::save_config, |config| {
+    let save = |paths: &StorePaths, lock: &StoreLock, config: &Config| {
+        if source.is_some() {
+            paths.save_source_choice(lock, config, server)
+        } else {
+            paths.save_config(lock, config)
+        }
+    };
+    let (replaced, names) = mutate(paths, ui, dry_run, save, |config| {
         if let Some(id) = source
             && id != LOCAL_SOURCE_ID
             && config.source(id).is_none()
@@ -869,7 +876,16 @@ fn select(
                 suggestions: suggest(id, ids.chain([LOCAL_SOURCE_ID])),
             });
         }
-        crate::mcp::sync::release::guard(paths, &[server.to_owned()].into(), &BTreeSet::new())?;
+        let mut guard_paths = paths.clone();
+        let registry = crate::mcp::target::Registry::load(paths)?;
+        if source.is_some() {
+            guard_paths.release_targets = registry.targets.keys().cloned().collect();
+        }
+        crate::mcp::sync::release::guard(
+            &guard_paths,
+            &[server.to_owned()].into(),
+            &BTreeSet::new(),
+        )?;
         crate::mcp::approval::load(paths)?;
         let snapshots = load_snapshots(paths, config);
         let names: BTreeSet<String> = snapshots.iter().flat_map(offered_names).collect();
@@ -889,13 +905,13 @@ fn select(
             })
             .min_by_key(|s| (std::cmp::Reverse(s.priority), s.id.as_str()))
             .map(|s| s.id.clone());
-        let state = crate::mcp::state::load(paths)?;
-        if state.records.iter().any(|(key, record)| {
-            key.name == server
-                && selection.source.is_some()
-                && record.meta.source.is_some()
-                && record.meta.source != selection.source
-        }) {
+        let state = crate::mcp::target::TargetState::load(paths, &registry)?;
+        if let Some(source) = &selection.source
+            && state
+                .recorded_sources(server)
+                .iter()
+                .any(|old| old != source)
+        {
             return Err(Error::Target(TargetError::SourceHandoffRequired));
         }
         Ok((config.select(selection), names))

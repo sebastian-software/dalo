@@ -13,6 +13,12 @@ dalo mcp reads definitions (`servers/<name>.toml`, one per server) from two kind
 Every definition from an inherited source must be approved before it syncs. A selected server
 that is not approved is held (`pending_approval`): sync leaves its existing entry unchanged.
 
+A server has one source choice per MCP store. `--target` scopes where the server is selected.
+Choosing a source with `select --source` sets that source for every target where the server is
+selected. If sync reports conflicting choices from an earlier beta, show the competing IDs
+and ask the user to choose one. Existing entries managed from another source must be
+released with `unmanage` on their affected targets before switching the source.
+
 ## Approve one server
 
 1. `dalo mcp approve <server> --source <id> --dry-run --json`

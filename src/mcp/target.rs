@@ -120,6 +120,40 @@ fn harness(text: &str) -> Result<Harness> {
 
 type SourceAffiliation = (Option<String>, Option<String>);
 
+enum SourceChoice {
+    Shared(SourceAffiliation),
+    Conflict(BTreeSet<String>),
+}
+
+fn choice(rows: &BTreeSet<&SourceAffiliation>) -> SourceChoice {
+    let effective: BTreeSet<String> = rows
+        .iter()
+        .filter_map(|(source, native)| source.as_ref().or(native.as_ref()).cloned())
+        .collect();
+    if effective.len() > 1 {
+        return SourceChoice::Conflict(effective);
+    }
+    let source = rows.iter().find_map(|(source, _)| source.clone());
+    let mut native: BTreeSet<String> = rows
+        .iter()
+        .filter_map(|(_, native)| native.clone())
+        .collect();
+    let native = if native.len() == 1 {
+        native.pop_first()
+    } else {
+        None
+    };
+    SourceChoice::Shared((source, native))
+}
+
+fn source_required(server: &str, offers: &BTreeSet<String>) -> Error {
+    Error::SourceSelectionRequired {
+        server: server.to_owned(),
+        offers: offers.iter().cloned().collect(),
+        select_first: true,
+    }
+}
+
 /// The complete normalized config, with selections keyed by target and name.
 pub struct Registry {
     /// Shared sources and the compatibility view.
@@ -223,6 +257,7 @@ impl Registry {
         let config = Config {
             sources: parse_sources(text, root).map_err(|_| invalid(TargetError::StoreCorrupt))?,
             selections: Vec::new(),
+            source_conflicts: Default::default(),
         };
         Ok(Self {
             config,
@@ -269,7 +304,36 @@ impl Registry {
         }
     }
 
-    /// Project only a target's selections into the existing pure resolver.
+    fn source_choices(&self) -> BTreeMap<&str, SourceChoice> {
+        let mut rows: BTreeMap<&str, BTreeSet<&SourceAffiliation>> = BTreeMap::new();
+        for ((_, name), affiliation) in &self.selections {
+            rows.entry(name).or_default().insert(affiliation);
+        }
+        rows.into_iter()
+            .map(|(name, rows)| (name, choice(&rows)))
+            .collect()
+    }
+
+    /// The source and remembered native fallback shared by every target.
+    pub(crate) fn affiliation(&self, server: &str) -> Result<SourceAffiliation> {
+        match self.source_choices().remove(server) {
+            Some(SourceChoice::Shared(affiliation)) => Ok(affiliation),
+            Some(SourceChoice::Conflict(offers)) => Err(source_required(server, &offers)),
+            None => Ok(SourceAffiliation::default()),
+        }
+    }
+
+    /// Explicit source choice changes the affiliation of every selected
+    /// target for this server while retaining each target's membership.
+    pub(crate) fn set_affiliation(&mut self, selection: &Selection) {
+        for ((_, name), affiliation) in &mut self.selections {
+            if name == &selection.server {
+                *affiliation = (selection.source.clone(), selection.native_source.clone());
+            }
+        }
+    }
+
+    /// Projects target membership with the store-wide source choices.
     pub fn view(&self, id: Option<&str>) -> Result<Config> {
         let selected = self.selected(id);
         let mut by_name: BTreeMap<String, BTreeSet<Harness>> = BTreeMap::new();
@@ -285,50 +349,89 @@ impl Registry {
                     .insert(target.harness);
             }
         }
+        let choices = self.source_choices();
         let mut config = self.config.clone();
-        config.selections = by_name
-            .into_iter()
-            .map(|(server, h)| Selection {
-                native_source: self
-                    .selections
-                    .iter()
-                    .find(|((target, name), _)| selected.contains(target) && name == &server)
-                    .and_then(|(_, sources)| sources.1.clone()),
-                source: self
-                    .selections
-                    .iter()
-                    .find(|((target, name), _)| selected.contains(target) && name == &server)
-                    .and_then(|(_, sources)| sources.0.clone()),
+        for (server, harnesses) in by_name {
+            let (source, native_source) = match &choices[server.as_str()] {
+                SourceChoice::Shared(affiliation) => affiliation.clone(),
+                SourceChoice::Conflict(offers) => {
+                    config
+                        .source_conflicts
+                        .insert(server.clone(), offers.clone());
+                    SourceAffiliation::default()
+                }
+            };
+            config.selections.push(Selection {
+                source,
+                native_source,
                 server,
-                harnesses: if h.len() == Harness::ALL.len() {
+                harnesses: if harnesses.len() == Harness::ALL.len() {
                     HarnessSet::All
                 } else {
-                    HarnessSet::Only(h)
+                    HarnessSet::Only(harnesses)
                 },
-            })
-            .collect();
+            });
+        }
         Ok(config)
     }
 
-    /// Merge a scoped mutation while preserving every other logical selection.
+    /// Merge scoped target membership and retain the shared source choices.
     pub fn update(&mut self, id: Option<&str>, config: &Config) -> Result<()> {
         let selected = self.selected(id);
-        self.selections
-            .retain(|(target, _), _| !selected.contains(target));
-        for s in &config.selections {
+        let choices: BTreeMap<_, _> = self
+            .source_choices()
+            .into_iter()
+            .map(|(name, choice)| (name.to_owned(), choice))
+            .collect();
+        let mut retained = BTreeSet::new();
+        let mut updated_affiliations = BTreeMap::new();
+        for selection in &config.selections {
+            let affiliation = match choices.get(&selection.server) {
+                Some(SourceChoice::Conflict(_)) => None,
+                Some(SourceChoice::Shared((source, native))) => {
+                    if source
+                        .as_ref()
+                        .zip(selection.source.as_ref())
+                        .is_some_and(|(old, new)| old != new)
+                    {
+                        return Err(invalid(TargetError::SourceHandoffRequired));
+                    }
+                    Some((
+                        source.clone().or_else(|| selection.source.clone()),
+                        native.clone().or_else(|| selection.native_source.clone()),
+                    ))
+                }
+                None => Some((selection.source.clone(), selection.native_source.clone())),
+            };
             for target in &selected {
                 let t = self
                     .targets
                     .get(target)
                     .ok_or_else(|| invalid(TargetError::ReferenceUnknown))?;
-                if s.harnesses.contains(t.harness) {
-                    self.selections.insert(
-                        (target.clone(), s.server.clone()),
-                        (s.source.clone(), s.native_source.clone()),
-                    );
+                if !selection.harnesses.contains(t.harness) {
+                    continue;
                 }
+                let key = (target.clone(), selection.server.clone());
+                if let Some(affiliation) = &affiliation {
+                    self.selections.insert(key.clone(), affiliation.clone());
+                } else if let Some(SourceChoice::Conflict(offers)) = choices.get(&selection.server)
+                    && !self.selections.contains_key(&key)
+                {
+                    return Err(source_required(&selection.server, offers));
+                }
+                retained.insert(key);
+            }
+            if let Some(affiliation) = affiliation {
+                updated_affiliations.insert(&selection.server, affiliation);
             }
         }
+        for ((_, name), previous) in &mut self.selections {
+            if let Some(affiliation) = updated_affiliations.get(name) {
+                previous.clone_from(affiliation);
+            }
+        }
+        self.selections
+            .retain(|key, _| !selected.contains(&key.0) || retained.contains(key));
         self.update_sources(config);
         Ok(())
     }
@@ -363,7 +466,12 @@ impl Registry {
             }),
         );
         let mut by_name: BTreeMap<(&str, &SourceAffiliation), Array> = BTreeMap::new();
+        let choices = self.source_choices();
         for ((id, name), source) in &self.selections {
+            let source = match &choices[name.as_str()] {
+                SourceChoice::Shared(affiliation) => affiliation,
+                SourceChoice::Conflict(_) => source,
+            };
             by_name.entry((name, source)).or_default().push(id.as_str());
         }
         array_tables(
@@ -510,6 +618,15 @@ impl TargetState {
     /// baseline of sync compares a pair with every other target).
     pub(crate) fn targets(&self) -> impl Iterator<Item = (&str, &State)> {
         self.states.iter().map(|(id, state)| (id.as_str(), state))
+    }
+
+    pub(crate) fn recorded_sources(&self, server: &str) -> BTreeSet<String> {
+        self.states
+            .values()
+            .flat_map(|state| &state.records)
+            .filter(|(key, _)| key.name == server)
+            .filter_map(|(_, record)| record.meta.source.clone())
+            .collect()
     }
 
     /// Only selected ownership is visible to settlement and relocation.

@@ -362,25 +362,25 @@ pub fn choose(
         }
         return Ok(Some(id.to_owned()));
     }
-    if let Some(old) = config.selection(server).and_then(|s| s.source.clone()) {
-        return Ok(Some(old));
+    let registry = crate::mcp::target::Registry::load(paths)?;
+    let (source, native_source) = registry.affiliation(server)?;
+    if source.is_some() {
+        return Ok(source);
     }
     if offers
         .iter()
         .any(|s| config.source(&s.id).is_some_and(is_inherited))
     {
-        if let Some(source) = crate::mcp::state::load(paths)?
-            .records
-            .iter()
-            .find(|(key, record)| key.name == server && record.meta.source.is_some())
-            .and_then(|(_, record)| record.meta.source.clone())
-        {
-            return Ok(Some(source));
+        let full = crate::mcp::target::TargetState::load(paths, &registry)?;
+        let mut recorded = full.recorded_sources(server);
+        if recorded.len() > 1 {
+            return Err(Error::SourceSelectionRequired {
+                server: server.to_owned(),
+                offers: recorded.into_iter().collect(),
+                select_first: true,
+            });
         }
-        if let Some(source) = config
-            .selection(server)
-            .and_then(|s| s.native_source.clone())
-        {
+        if let Some(source) = recorded.pop_first().or(native_source) {
             return Ok(Some(source));
         }
         if offers.len() > 1 {
@@ -456,6 +456,7 @@ mod tests {
         let config = Config {
             sources: vec![entry],
             selections: Vec::new(),
+            source_conflicts: Default::default(),
         };
         let mut stored = crate::mcp::target::Registry::parse("schema_version = 2\n").unwrap();
         stored.update(None, &config).unwrap();

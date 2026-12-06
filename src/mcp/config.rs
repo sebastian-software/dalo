@@ -10,7 +10,7 @@
 //! Inherited Dalo team sources are projected from the parent Dalo store at
 //! load time and never persisted here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -34,6 +34,8 @@ pub struct Config {
     pub sources: Vec<SourceEntry>,
     /// Selected servers, sorted by name.
     pub selections: Vec<Selection>,
+    /// Conflicting source choices from an earlier target-scoped store.
+    pub source_conflicts: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// The kind of a source.
@@ -382,6 +384,7 @@ mod tests {
                 },
             ],
             selections: Vec::new(),
+            source_conflicts: Default::default(),
         };
         assert!(!config.select(Selection {
             native_source: None,

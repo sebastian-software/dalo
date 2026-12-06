@@ -61,7 +61,9 @@ use crate::mcp::error::{Error, Result};
 use crate::mcp::inventory::{self, Class, InventoryOptions, StoreView};
 use crate::mcp::output::Report;
 use crate::mcp::resolver::{HoldReason, Resolution, Status as Resolved};
-use crate::mcp::source::{load_snapshots, offered_names, resolve_snapshots};
+use crate::mcp::source::{
+    load_snapshots, offered_names, remember_recorded_choices, resolve_snapshots,
+};
 use crate::mcp::status::{
     LocationState, PermissionRules, RecordedState, Status, StatusOptions, build_from,
 };
@@ -803,8 +805,9 @@ pub fn next(
     store_flag: Option<&Path>,
     warnings: &mut Vec<String>,
 ) -> Result<Report> {
-    let store = StoreView::load(paths, warnings)?;
+    let mut store = StoreView::load(paths, warnings)?;
     let mut snapshots = load_snapshots(paths, &store.config);
+    remember_recorded_choices(paths, &mut store.config, &snapshots);
     let resolution = resolve_snapshots(
         &mut snapshots,
         &store.config,

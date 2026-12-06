@@ -1496,10 +1496,17 @@ for both <code>config.toml</code> and <code>state.toml</code>, including when yo
 Claude Code and Codex configuration roots. MCP stores with schema 1, mixed
 versions or unknown schemas report an error before writing store state or
 client configuration.</p>
-<p>In the schema 2 selection record, <code>source</code> pins an explicit source choice.
-The optional <code>native_source</code> records the native offer selected before an
-inherited offer appeared. It preserves that choice during a collision while
-allowing native priority resolution when only native sources offer the server.</p>
+<p>A server has one source choice per MCP store. In a schema 2 selection,
+<code>source</code> pins that choice and <code>targets</code> lists where to sync the server.
+The optional <code>native_source</code> remembers the directory source selected
+before an inherited offer appeared. Without an inherited offer, native
+priority resolution still applies unless a source is explicitly pinned.</p>
+<p>If an earlier beta saved different source choices for the same server on
+different targets, MCP holds that server and reports the stored choices.
+Select one explicitly with <code>dalo mcp select &lt;server&gt; --source &lt;id&gt;</code>.
+Use <code>--target &lt;id&gt;</code> to limit the membership change to one target.
+If an existing entry is managed from another source, run <code>dalo mcp unmanage</code>
+for that server on the affected target before changing the source.</p>
 <p>A Dalo team repository can supply MCP definitions alongside its skills or
 contain only MCP definitions. Register the repository with Dalo once. Put one
 definition per file under <code>servers/&lt;name&gt;.toml</code> relative to the registered
@@ -1507,8 +1514,7 @@ source root. Each definition describes its transport and can also declare
 authentication, client overrides and tool permissions.</p>
 <p>Run <code>dalo mcp init</code> once for the global Dalo store. Use <code>dalo mcp source list</code>
 to find the inherited source ID. If multiple sources offer the same server,
-select the intended source explicitly with <code>dalo mcp select &lt;server&gt; --source &lt;id&gt;</code>. Use <code>--target &lt;id&gt;</code> to pin different sources for the same server on
-different targets. A single sync uses each target’s own pin. Preview its approval with <code>dalo mcp approve &lt;server&gt; --source &lt;id&gt; --dry-run</code> and use the exact hash it reports with <code>--expect</code>.</p>
+select the intended source explicitly with <code>dalo mcp select &lt;server&gt; --source &lt;id&gt;</code>. Preview its approval with <code>dalo mcp approve &lt;server&gt; --source &lt;id&gt; --dry-run</code> and use the exact hash it reports with <code>--expect</code>.</p>
 <p>Run <code>dalo mcp sync</code> to apply the selected definitions, then complete any login
 in the client. Ordinary <code>dalo sync</code> can advance a tracking team repository.
 Applying its MCP definitions remains an explicit MCP operation. A definition

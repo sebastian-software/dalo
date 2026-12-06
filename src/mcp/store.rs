@@ -323,6 +323,23 @@ impl StorePaths {
         })
     }
 
+    /// Persists an explicit source choice for every target of the server.
+    pub(crate) fn save_source_choice(
+        &self,
+        _lock: &StoreLock,
+        config: &Config,
+        server: &str,
+    ) -> Result<Option<StoreWarning>> {
+        let selection = config.selection(server).ok_or_else(|| Error::NotSelected {
+            server: server.to_owned(),
+            suggestions: Vec::new(),
+        })?;
+        self.write_registry(|registry| {
+            registry.set_affiliation(selection);
+            registry.update(self.target.as_ref().map(|t| t.id.as_str()), config)
+        })
+    }
+
     /// Writes shared source registrations without projecting target selections.
     pub fn save_sources(&self, _lock: &StoreLock, config: &Config) -> Result<Option<StoreWarning>> {
         self.write_registry(|registry| {

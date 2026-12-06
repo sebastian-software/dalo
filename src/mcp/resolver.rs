@@ -325,7 +325,7 @@ impl Problem {
         }
     }
 
-    fn new(code: ProblemCode, message: String) -> Self {
+    pub(super) fn new(code: ProblemCode, message: String) -> Self {
         Self {
             target: None,
             harness: None,
@@ -362,7 +362,7 @@ impl Problem {
         }
     }
 
-    pub(super) fn sort_key(&self) -> impl Ord + '_ {
+    fn sort_key(&self) -> impl Ord + '_ {
         (
             self.code,
             self.server.as_deref(),

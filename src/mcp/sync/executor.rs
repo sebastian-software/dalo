@@ -24,17 +24,19 @@ use crate::mcp::adapter::{
     HarnessRead, Hooks, Intent, Journal, Scope, VarLookup, WriteOp,
 };
 use crate::mcp::approval;
-use crate::mcp::config::{Harness, Selection};
+use crate::mcp::config::Harness;
 use crate::mcp::definition::Definition;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey::{self, HashKey};
 use crate::mcp::output::Report;
-use crate::mcp::resolver::{HoldReason, Resolution, SourceSnapshot, Status};
-use crate::mcp::source::{inherited, load_snapshots, prepare_snapshots, resolve_prepared};
+use crate::mcp::resolver::{HoldReason, Resolution, Status};
+use crate::mcp::source::{
+    inherited, load_snapshots, remember_inherited_choices, resolve_snapshots,
+};
 use crate::mcp::state::{self, Hashes, Record, RecordKey, RecordState, Settled, State};
 use crate::mcp::store::{self, Environment, StoreLock, StorePaths};
 use crate::mcp::suggest::suggest;
-use crate::mcp::target::{Registry, TargetState, default_id};
+use crate::mcp::target::{Registry, TargetState};
 use crate::process::ProcessRunner;
 
 /// The notice part of an entry whose settings file was refused in the
@@ -1021,41 +1023,6 @@ pub fn sync_under_lock(
     run(paths, env, Some(lock), options, warnings)
 }
 
-/// Remembers an inherited offer without borrowing ownership from another
-/// target. An explicit selection or an unresolved collision stays as it is.
-fn pin_inherited_offer(
-    selection: &mut Selection,
-    harness: Harness,
-    state: &State,
-    snapshots: &[SourceSnapshot],
-) -> bool {
-    if selection.source.is_some() {
-        return false;
-    }
-    let mut offers = snapshots.iter().filter(|source| {
-        source
-            .files
-            .iter()
-            .any(|file| file.key.as_deref() == Some(&selection.server))
-    });
-    if !offers.clone().any(|source| source.inherited) {
-        return false;
-    }
-    selection.source = state
-        .records
-        .iter()
-        .find(|(key, record)| {
-            key.harness == harness && key.name == selection.server && record.meta.source.is_some()
-        })
-        .and_then(|(_, record)| record.meta.source.clone())
-        .or_else(|| selection.native_source.clone())
-        .or_else(|| {
-            let only = offers.next()?;
-            offers.next().is_none().then(|| only.id.clone())
-        });
-    selection.source.is_some()
-}
-
 fn run(
     paths: &StorePaths,
     env: &Environment,
@@ -1066,47 +1033,28 @@ fn run(
     paths.require_initialized()?;
     let mut registry = Registry::load(paths)?;
     let target_id = paths.target.as_ref().map(|target| target.id.as_str());
-    let mut state = TargetState::load(paths, &registry)?.view(target_id);
-    let mut config = registry.config.clone();
+    let full = TargetState::load(paths, &registry)?;
+    let mut state = full.view(target_id);
+    let mut config = registry.view(target_id)?;
     inherited::extend(paths, &mut config)?;
     let approvals = approval::load(paths)?;
     let mut snapshots = load_snapshots(paths, &config);
-    prepare_snapshots(&mut snapshots, &config, &approvals);
-
-    // Keep the compatibility report and journal shared, but resolve each
-    // target from its own selections. The same server can have different
-    // source pins or approval verdicts in the two default targets.
-    let mut resolutions = BTreeMap::new();
-    let mut changed = false;
-    for harness in Harness::ALL {
-        if !paths.accepts(harness)
-            || (!options.harnesses.is_empty() && !options.harnesses.contains(&harness))
-        {
-            continue;
-        }
-        let id = target_id.unwrap_or_else(|| default_id(harness));
-        let mut target_config = registry.view(Some(id))?;
-        let mut changed_target = false;
-        for selection in &mut target_config.selections {
-            if options.only.is_empty() || options.only.contains(&selection.server) {
-                changed_target |= pin_inherited_offer(selection, harness, &state, &snapshots);
-            }
-        }
-        if changed_target && lock.is_some() {
-            registry.update(Some(id), &target_config)?;
-            changed = true;
-        }
-        resolutions.insert(
-            harness,
-            resolve_prepared(&snapshots, &config, &target_config.selections, &approvals),
-        );
-    }
-    if changed {
+    let changed = remember_inherited_choices(&mut config, &snapshots, &full, true, |selection| {
+        (options.only.is_empty() || options.only.contains(&selection.server))
+            && (options.harnesses.is_empty()
+                || options
+                    .harnesses
+                    .iter()
+                    .any(|harness| selection.harnesses.contains(*harness)))
+    });
+    if changed && lock.is_some() {
+        registry.update(target_id, &config)?;
         warnings.extend(
             store::write_atomic(&paths.config, registry.render().as_bytes())?
                 .map(|warning| warning.to_string()),
         );
     }
+    let resolution = resolve_snapshots(&mut snapshots, &config, &config.selections, &approvals);
     if !options.dry_run {
         super::release::guard(paths, &options.only, &options.harnesses)?;
     }
@@ -1130,16 +1078,12 @@ fn run(
             }
         },
     };
-    let selection_view = registry.view(target_id)?;
     for name in &options.take_over {
-        let known = selection_view.selection(name).is_some()
-            || state.records.keys().any(|key| &key.name == name);
+        let known =
+            config.selection(name).is_some() || state.records.keys().any(|key| &key.name == name);
         if !known {
             let records = state.records.keys().map(|key| &key.name);
-            let selections = selection_view
-                .selections
-                .iter()
-                .map(|selection| &selection.server);
+            let selections = config.selections.iter().map(|selection| &selection.server);
             return Err(Error::UnknownTakeOver {
                 name: name.clone(),
                 suggestions: suggest(name, records.chain(selections)),
@@ -1147,26 +1091,28 @@ fn run(
         }
     }
     let baseline = Baseline::load(paths)?;
-    if let Some(claude) = resolutions.get(&Harness::Claude)
-        && receives_rules(claude, &state, options)
-    {
+    let claude_in_scope = paths.accepts(Harness::Claude)
+        && (options.harnesses.is_empty() || options.harnesses.contains(&Harness::Claude));
+    if claude_in_scope && receives_rules(&resolution, &state, options) {
         // Before any write of any harness of this run.
         crate::mcp::target::check_settings_destination(paths, env)?;
     }
+    let context = Context {
+        paths,
+        env,
+        lock,
+        options,
+        resolution: &resolution,
+        key: key.as_ref(),
+        baseline: &baseline,
+    };
     let mut reports = Vec::new();
     for adapter in adapter::registry() {
-        let Some(resolution) = resolutions.get(&adapter.harness()) else {
+        if !paths.accepts(adapter.harness())
+            || (!options.harnesses.is_empty() && !options.harnesses.contains(&adapter.harness()))
+        {
             continue;
-        };
-        let context = Context {
-            paths,
-            env,
-            lock,
-            options,
-            resolution,
-            key: key.as_ref(),
-            baseline: &baseline,
-        };
+        }
         for scope in adapter.write_scopes() {
             reports.push(sync_harness(
                 &context, *adapter, *scope, &mut state, warnings,
@@ -1176,9 +1122,9 @@ fn run(
     let dry_run = lock.is_none();
     let error = report::aggregate_error(&reports);
     let (data, text) = report::render(&reports, &paths.root.to_string_lossy(), dry_run);
-    let mut problems: Vec<_> = resolutions
-        .into_values()
-        .flat_map(|resolution| resolution.problems)
+    let problems = resolution
+        .problems
+        .into_iter()
         .filter(|problem| {
             options.only.is_empty()
                 || problem
@@ -1187,8 +1133,6 @@ fn run(
                     .is_none_or(|server| options.only.contains(server))
         })
         .collect();
-    problems.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
-    problems.dedup();
     Ok((
         Report {
             data,

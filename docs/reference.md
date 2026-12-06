@@ -1694,10 +1694,18 @@ Claude Code and Codex configuration roots. MCP stores with schema 1, mixed
 versions or unknown schemas report an error before writing store state or
 client configuration.
 
-In the schema 2 selection record, `source` pins an explicit source choice.
-The optional `native_source` records the native offer selected before an
-inherited offer appeared. It preserves that choice during a collision while
-allowing native priority resolution when only native sources offer the server.
+A server has one source choice per MCP store. In a schema 2 selection,
+`source` pins that choice and `targets` lists where to sync the server.
+The optional `native_source` remembers the directory source selected
+before an inherited offer appeared. Without an inherited offer, native
+priority resolution still applies unless a source is explicitly pinned.
+
+If an earlier beta saved different source choices for the same server on
+different targets, MCP holds that server and reports the stored choices.
+Select one explicitly with `dalo mcp select <server> --source <id>`.
+Use `--target <id>` to limit the membership change to one target.
+If an existing entry is managed from another source, run `dalo mcp unmanage`
+for that server on the affected target before changing the source.
 
 A Dalo team repository can supply MCP definitions alongside its skills or
 contain only MCP definitions. Register the repository with Dalo once. Put one
@@ -1708,8 +1716,7 @@ authentication, client overrides and tool permissions.
 Run `dalo mcp init` once for the global Dalo store. Use `dalo mcp source list`
 to find the inherited source ID. If multiple sources offer the same server,
 select the intended source explicitly with `dalo mcp select <server> --source
-<id>`. Use `--target <id>` to pin different sources for the same server on
-different targets. A single sync uses each target’s own pin. Preview its approval with `dalo mcp approve <server> --source <id>
+<id>`. Preview its approval with `dalo mcp approve <server> --source <id>
 --dry-run` and use the exact hash it reports with `--expect`.
 
 Run `dalo mcp sync` to apply the selected definitions, then complete any login
