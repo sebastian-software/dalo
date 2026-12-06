@@ -1,0 +1,360 @@
+//! Phase one of the two-phase parsing: an untyped, spanned TOML tree.
+//!
+//! The TOML text is parsed with `toml_edit`'s immutable [`toml_edit::Document`],
+//! which keeps byte spans, and converted into [`Node`] values. Phase two, the
+//! dalo mcp walkers in [`crate::mcp::definition`] and [`crate::mcp::config`], validate this
+//! tree, track the field path and map every failure to a rule code.
+//!
+//! No message text from `toml_edit` is ever kept: a syntax error is reduced to
+//! its position, so a secret inside a malformed file cannot leak through an
+//! error message.
+
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use toml_edit::{Array, InlineTable, Item, Table, Value};
+
+use crate::mcp::error::Error;
+
+/// A TOML value with the byte span it was parsed from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Node {
+    /// The value.
+    pub kind: NodeKind,
+    /// Byte range in the source text, when `toml_edit` reports one.
+    pub span: Option<Range<usize>>,
+}
+
+/// The untyped TOML value kinds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NodeKind {
+    /// A string.
+    String(String),
+    /// An integer.
+    Integer(i64),
+    /// A float, possibly NaN or infinite.
+    Float(f64),
+    /// A boolean.
+    Boolean(bool),
+    /// A datetime in its RFC 3339 text form, with a `+00:00` offset written
+    /// as `Z`. `-00:00` stays distinct, as RFC 3339 gives it its own meaning
+    /// (an unknown local offset).
+    Datetime(String),
+    /// An array or an array of tables.
+    Array(Vec<Node>),
+    /// A standard or inline table, in source order.
+    Table(Vec<Entry>),
+}
+
+/// A key-value pair of a table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    /// The key.
+    pub key: String,
+    /// Byte range of the key in the source text.
+    pub key_span: Option<Range<usize>>,
+    /// The value.
+    pub value: Node,
+}
+
+impl Entry {
+    /// The best start offset for a problem with this entry's value: the value
+    /// span, falling back to the key span.
+    pub fn value_offset(&self) -> Option<usize> {
+        self.value.offset().or_else(|| self.key_offset())
+    }
+
+    /// The start offset of the key.
+    pub fn key_offset(&self) -> Option<usize> {
+        self.key_span.as_ref().map(|span| span.start)
+    }
+}
+
+impl Node {
+    /// The start offset of this node.
+    pub fn offset(&self) -> Option<usize> {
+        self.span.as_ref().map(|span| span.start)
+    }
+}
+
+/// Parses TOML text into a spanned root table.
+pub fn parse_document(text: &str) -> Result<Vec<Entry>, Option<usize>> {
+    let document =
+        toml_edit::Document::parse(text).map_err(|error| error.span().map(|span| span.start))?;
+    Ok(table_entries(text, document.as_table()))
+}
+
+/// The entry with `key`, if the table has one.
+pub(crate) fn find<'e>(entries: &'e [Entry], key: &str) -> Option<&'e Entry> {
+    entries.iter().find(|entry| entry.key == key)
+}
+
+/// A rule break in a versioned store file: the field path and the byte
+/// offset.
+pub(crate) struct Corrupt {
+    pub(crate) field: String,
+    pub(crate) offset: Option<usize>,
+}
+
+/// A parse result of a versioned store file.
+pub(crate) type Parse<T> = Result<T, Corrupt>;
+
+/// Fails with a [`Corrupt`] for `field` at `offset`.
+pub(crate) fn corrupt<T>(field: impl Into<String>, offset: Option<usize>) -> Parse<T> {
+    Err(Corrupt {
+        field: field.into(),
+        offset,
+    })
+}
+
+/// Parses a store file whose root carries an integer `schema_version`.
+pub(crate) fn parse_versioned(
+    text: &str,
+    expected: i64,
+) -> Result<Vec<Entry>, Result<i64, Corrupt>> {
+    let root = parse_document(text).map_err(|offset| {
+        Err(Corrupt {
+            field: String::new(),
+            offset,
+        })
+    })?;
+    let Some(version) = find(&root, "schema_version") else {
+        return Err(corrupt("schema_version", None));
+    };
+    let NodeKind::Integer(found) = version.value.kind else {
+        return Err(corrupt("schema_version", version.value_offset()));
+    };
+    if found == expected {
+        Ok(root)
+    } else {
+        Err(Ok(found))
+    }
+}
+
+/// Builds the corrupt-file error of one store file from its path, line,
+/// column and field path.
+pub(crate) type CorruptError = fn(PathBuf, usize, usize, String) -> Error;
+
+/// Maps the failure of a versioned parse of `text` from `path` to an error.
+pub(crate) fn versioned_error(
+    text: &str,
+    path: &Path,
+    failure: Result<i64, Corrupt>,
+    corrupt: CorruptError,
+) -> Error {
+    match failure {
+        Ok(found) => Error::SchemaUnsupported {
+            path: path.to_path_buf(),
+            found,
+        },
+        Err(Corrupt { field, offset }) => {
+            let (line, column) = line_column(text, offset.unwrap_or(0));
+            corrupt(path.to_path_buf(), line, column, field)
+        }
+    }
+}
+
+/// Reads a store file as text; `None` when it is missing. A file that is not
+/// UTF-8 is corrupt at its start.
+pub(crate) fn read_store_file(
+    path: &Path,
+    corrupt: CorruptError,
+) -> crate::mcp::error::Result<Option<String>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::io("read", path, &error)),
+    };
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| corrupt(path.to_path_buf(), 1, 1, String::new()))
+}
+
+/// Converts a byte offset into a 1-based line and column (counted in Unicode
+/// scalars). Offsets past the end clamp to the end of the text.
+pub fn line_column(text: &str, offset: usize) -> (usize, usize) {
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let before = &text[..offset];
+    let line = before.matches('\n').count() + 1;
+    let line_start = before.rfind('\n').map_or(0, |index| index + 1);
+    let column = before[line_start..].chars().count() + 1;
+    (line, column)
+}
+
+pub(super) fn table_entries(text: &str, table: &Table) -> Vec<Entry> {
+    table
+        .iter()
+        .filter_map(|(key, item)| {
+            let value = item_node(text, item)?;
+            Some(Entry {
+                key: key.to_owned(),
+                key_span: table.key(key).and_then(toml_edit::Key::span),
+                value,
+            })
+        })
+        .collect()
+}
+
+fn inline_entries(text: &str, table: &InlineTable) -> Vec<Entry> {
+    table
+        .iter()
+        .map(|(key, value)| Entry {
+            key: key.to_owned(),
+            key_span: table.key(key).and_then(toml_edit::Key::span),
+            value: value_node(text, value),
+        })
+        .collect()
+}
+
+pub(super) fn item_node(text: &str, item: &Item) -> Option<Node> {
+    match item {
+        Item::None => None,
+        Item::Value(value) => Some(value_node(text, value)),
+        Item::Table(table) => Some(Node {
+            kind: NodeKind::Table(table_entries(text, table)),
+            span: table.span(),
+        }),
+        Item::ArrayOfTables(tables) => Some(Node {
+            kind: NodeKind::Array(
+                tables
+                    .iter()
+                    .map(|table| Node {
+                        kind: NodeKind::Table(table_entries(text, table)),
+                        span: table.span(),
+                    })
+                    .collect(),
+            ),
+            span: tables.span(),
+        }),
+    }
+}
+
+fn array_nodes(text: &str, array: &Array) -> Vec<Node> {
+    array.iter().map(|value| value_node(text, value)).collect()
+}
+
+/// Renders a datetime in RFC 3339 form with a zero offset written as `Z`.
+///
+/// `toml_datetime` parses both `+00:00` and `-00:00` into the same zero
+/// offset and prints it as `+00:00`, so the source text decides whether the
+/// offset was `-00:00`.
+fn datetime_text(rendered: String, raw: Option<&str>) -> String {
+    let Some(base) = rendered.strip_suffix("+00:00") else {
+        return rendered;
+    };
+    if raw.is_some_and(|raw| raw.trim_end().ends_with("-00:00")) {
+        format!("{base}-00:00")
+    } else {
+        format!("{base}Z")
+    }
+}
+
+fn value_node(text: &str, value: &Value) -> Node {
+    let kind = match value {
+        Value::String(text) => NodeKind::String(text.value().clone()),
+        Value::Integer(number) => NodeKind::Integer(*number.value()),
+        Value::Float(number) => NodeKind::Float(*number.value()),
+        Value::Boolean(flag) => NodeKind::Boolean(*flag.value()),
+        Value::Datetime(datetime) => NodeKind::Datetime(datetime_text(
+            datetime.value().to_string(),
+            value.span().and_then(|span| text.get(span)),
+        )),
+        Value::Array(array) => NodeKind::Array(array_nodes(text, array)),
+        Value::InlineTable(table) => NodeKind::Table(inline_entries(text, table)),
+    };
+    Node {
+        kind,
+        span: value.span(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The name of a node's kind.
+    fn kind_name(node: &Node) -> &'static str {
+        match node.kind {
+            NodeKind::String(_) => "string",
+            NodeKind::Integer(_) => "integer",
+            NodeKind::Float(_) => "float",
+            NodeKind::Boolean(_) => "boolean",
+            NodeKind::Datetime(_) => "datetime",
+            NodeKind::Array(_) => "array",
+            NodeKind::Table(_) => "table",
+        }
+    }
+
+    #[test]
+    fn line_column_should_count_from_one() {
+        let text = "a = 1\nbé = 2\n";
+        assert_eq!(line_column(text, 0), (1, 1));
+        assert_eq!(line_column(text, 6), (2, 1));
+        // Offset inside the two-byte `é` clamps to its start.
+        assert_eq!(line_column(text, 8), (2, 2));
+        assert_eq!(line_column(text, 9), (2, 3));
+        assert_eq!(line_column(text, 1_000), (3, 1));
+    }
+
+    #[test]
+    fn zero_offsets_should_be_normalized_but_negative_zero_stays_distinct() {
+        let datetime = |raw: &str| {
+            let entries = parse_document(&format!("d = {raw}\n")).unwrap();
+            match &entries[0].value.kind {
+                NodeKind::Datetime(text) => text.clone(),
+                other => panic!("expected a datetime, got {other:?}"),
+            }
+        };
+        assert_eq!(
+            datetime("1979-05-27T07:32:00+00:00"),
+            "1979-05-27T07:32:00Z"
+        );
+        assert_eq!(datetime("1979-05-27T07:32:00Z"), "1979-05-27T07:32:00Z");
+        assert_eq!(
+            datetime("1979-05-27T07:32:00-00:00"),
+            "1979-05-27T07:32:00-00:00"
+        );
+        assert_eq!(
+            datetime("1979-05-27T07:32:00+01:00"),
+            "1979-05-27T07:32:00+01:00"
+        );
+        assert_eq!(datetime("1979-05-27T07:32:00"), "1979-05-27T07:32:00");
+        assert_eq!(datetime_text("x".to_owned(), None), "x");
+        assert_eq!(datetime_text("t+00:00".to_owned(), None), "tZ");
+    }
+
+    #[test]
+    fn syntax_error_should_report_only_an_offset() {
+        let error = parse_document("a = \"ghp_secret\nb = 2").unwrap_err();
+        assert!(error.is_some());
+    }
+
+    #[test]
+    fn spanned_should_cover_converts_every_kind() {
+        let entries = parse_document(
+            "s = \"x\"\ni = 1\nf = 1.5\nb = true\nd = 1979-05-27T07:32:00Z\n\
+             a = [1, 2]\nt = { k = 1 }\n[[aot]]\nk = 1\n[table]\nk = 2\n",
+        )
+        .unwrap();
+        let kinds: Vec<_> = entries
+            .iter()
+            .map(|entry| kind_name(&entry.value))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "string", "integer", "float", "boolean", "datetime", "array", "table", "array",
+                "table"
+            ]
+        );
+        let NodeKind::Datetime(text) = &entries[4].value.kind else {
+            panic!("expected a datetime");
+        };
+        assert_eq!(text, "1979-05-27T07:32:00Z");
+        assert!(entries[0].key_offset().is_some());
+        assert!(entries[0].value_offset().is_some());
+    }
+}

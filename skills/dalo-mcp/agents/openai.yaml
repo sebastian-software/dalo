@@ -1,0 +1,4 @@
+interface:
+  display_name: "Dalo MCP (beta)"
+  short_description: "Manage MCP servers for Claude Code and Codex"
+  default_prompt: "Use $dalo-mcp to set up, adopt and sync my MCP servers for Claude Code and Codex."

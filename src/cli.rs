@@ -73,6 +73,7 @@ const COMMAND_GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     ("Automation", &["autosync", "completions"]),
+    ("Beta", &["mcp"]),
 ];
 
 /// Render the top-level command list from the live subcommands, grouped by `COMMAND_GROUPS`.
@@ -319,17 +320,149 @@ impl GlobalOptions {
     }
 }
 
+/// Binary command tree, including the opt-in MCP beta namespace.
+#[doc(hidden)]
+pub fn binary_command() -> clap::Command {
+    fn beta(command: clap::Command) -> clap::Command {
+        let about = command
+            .get_about()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        command
+            .about(format!("{about} (beta)"))
+            .mut_subcommands(beta)
+    }
+    let mcp_cli = crate::mcp::Cli::command();
+    let mcp = clap::Command::new("mcp")
+        .version(env!("CARGO_PKG_VERSION"))
+        .about("Manage MCP server definitions")
+        .arg_required_else_help(true)
+        .args(
+            mcp_cli
+                .get_arguments()
+                .filter(|arg| matches!(arg.get_id().as_str(), "targets" | "all_targets"))
+                .cloned(),
+        )
+        .subcommands(mcp_cli.get_subcommands().cloned())
+        .after_help(mcp_cli.get_after_help().cloned().unwrap_or_default());
+    let mut command = Cli::command().subcommand(beta(mcp));
+    let commands = grouped_commands_help(&command);
+    command = command.help_template(help_template(&commands));
+    command
+}
+
+/// A parsed `dalo` command line: a core command, or the `dalo mcp` beta
+/// namespace with the global options it shares with the core.
+///
+/// [`Cli`] keeps its public shape, so the MCP command line travels next to
+/// it instead of inside it. [`run_binary_cli`] runs either one and returns a
+/// [`DaloResult`], so the binary renders every error and exit code itself.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct BinaryCli {
+    /// The core command line; for `dalo mcp`, its global options only.
+    pub cli: Cli,
+    mcp: Option<crate::mcp::Cli>,
+}
+
+impl BinaryCli {
+    /// Parse the binary command tree from the current process. Usage errors
+    /// exit through clap with code 2, including `--project` with `dalo mcp`.
+    #[must_use]
+    pub fn parse() -> Self {
+        let matches = binary_command().get_matches();
+        if let Some(("mcp", submatches)) = matches.subcommand() {
+            let mut parent_matches = matches.clone();
+            parent_matches.remove_subcommand();
+            let cli = Cli::from_arg_matches(&parent_matches).unwrap_or_else(|error| error.exit());
+            let mcp =
+                crate::mcp::Cli::from_arg_matches(submatches).unwrap_or_else(|error| error.exit());
+            if cli.project.is_some() {
+                binary_command()
+                    .error(
+                        ErrorKind::ArgumentConflict,
+                        "`dalo mcp` does not support `--project`: MCP manages user-level client configuration and only works with the global store (default ~/.dalo, or --store/DALO_STORE)",
+                    )
+                    .exit();
+            }
+            return Self {
+                cli,
+                mcp: Some(mcp),
+            };
+        }
+        let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+        cli.reject_json_for_plain_text_command();
+        Self { cli, mcp: None }
+    }
+
+    /// The store whose commands an error message names.
+    ///
+    /// For `dalo mcp` this is the store that owns the MCP state, never a
+    /// project store discovered from the working directory, so a suggested
+    /// command names the store MCP actually uses.
+    #[must_use]
+    pub fn error_store_root(&self) -> Option<PathBuf> {
+        if self.mcp.is_some() {
+            self.cli.mcp_store().ok()
+        } else {
+            self.cli.resolved_store().ok()
+        }
+    }
+}
+
+/// Run a parsed binary command line: a core command through [`run_cli`], or
+/// a `dalo mcp` command.
+#[doc(hidden)]
+pub fn run_binary_cli(binary: BinaryCli) -> DaloResult<()> {
+    match binary.mcp {
+        Some(mcp) => run_mcp(&binary.cli, mcp),
+        None => run_cli(binary.cli),
+    }
+}
+
+/// Run a `dalo mcp` command against the MCP store of the global or explicit
+/// Dalo store, printing its report on stdout.
+fn run_mcp(cli: &Cli, mut mcp: crate::mcp::Cli) -> DaloResult<()> {
+    use crate::mcp::error::{Error, TargetError};
+    let parent_store = cli.mcp_store().map_err(|error| match error {
+        DaloError::StorePath { .. } => Error::HomeUnset,
+        DaloError::Io(_) => Error::CurrentDirUnavailable,
+        _ => Error::StorePathInvalid {
+            path: cli.store.clone().unwrap_or_default(),
+        },
+    })?;
+    let paths = store::StorePaths::new(parent_store);
+    let parent = store::StorePaths::new(crate::mcp::target::identity(&paths.root)?);
+    if crate::mcp::target::identity(&paths.mcp.root)? != parent.mcp.root {
+        return Err(Error::Target(TargetError::StoreRedirected).into());
+    }
+    mcp.store = Some(paths.mcp.root);
+    let env = crate::mcp::store::Environment::from_process();
+    crate::mcp::cli::execute(
+        &mcp,
+        &env,
+        &mut io::stdout().lock(),
+        &mut io::stderr().lock(),
+    )
+}
+
 impl Cli {
-    /// Parse command-line arguments from the current process.
+    /// Parse the core command tree from the current process.
+    ///
+    /// `dalo mcp` is not a core command: a library caller that parses it
+    /// gets a usage error. The binary parses through [`BinaryCli::parse`].
     #[must_use]
     pub fn parse_args() -> Self {
-        let mut command = Self::command();
-        let commands = grouped_commands_help(&command);
-        command = command.help_template(help_template(&commands));
-        let matches = command.get_matches();
-        let cli = Self::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
-        cli.reject_json_for_plain_text_command();
-        cli
+        let binary = BinaryCli::parse();
+        if binary.mcp.is_some() {
+            binary_command()
+                .error(
+                    ErrorKind::InvalidSubcommand,
+                    "`dalo mcp` runs only through the dalo binary",
+                )
+                .exit();
+        }
+        binary.cli
     }
 
     /// Resolve project context without prompting or mutating the environment.
@@ -363,6 +496,17 @@ impl Cli {
         if let Some(root) = self.project_root()? {
             return Ok(crate::project::Project::new(&root)?.store);
         }
+        if self.global {
+            return store::expand_user_path(std::path::Path::new("~/.dalo"));
+        }
+        store::resolve_store_path(self.store.as_deref())
+    }
+
+    /// Store that owns `dalo mcp` state.
+    ///
+    /// MCP writes user-level client configuration, so it never uses implicit
+    /// project discovery and only resolves the global or explicit store.
+    fn mcp_store(&self) -> DaloResult<PathBuf> {
         if self.global {
             return store::expand_user_path(std::path::Path::new("~/.dalo"));
         }
@@ -1994,14 +2138,14 @@ fn command_ignores_dry_run(command: &Command) -> bool {
 }
 
 fn run_completions(command: CompletionsCommand) -> DaloResult<()> {
-    let mut clap_command = Cli::command();
+    let mut clap_command = binary_command();
     generate(command.shell, &mut clap_command, "dalo", &mut io::stdout());
     Ok(())
 }
 
 fn run_manpage() -> DaloResult<()> {
     let mut buffer = Vec::new();
-    Man::new(Cli::command()).render(&mut buffer)?;
+    Man::new(binary_command()).render(&mut buffer)?;
     io::copy(&mut buffer.as_slice(), &mut io::stdout())?;
     Ok(())
 }
@@ -3533,12 +3677,18 @@ fn automatic_assistant_report(
 /// state: it is shown once per store and stays visible in `assistant status`,
 /// `status --json`, and `doctor`. Custom stores never announce an external
 /// assistant, because the global store's own companion links look external
-/// from a sandbox.
+/// from a sandbox. A failed update of the `dalo-mcp` skill is warned about
+/// once per invocation, whatever the assistant's state.
 fn print_assistant_setup(paths: &store::StorePaths, report: &assistant::AssistantStatusReport) {
     let before = {
         let mut log = ASSISTANT_NOTICES
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(warning) = &report.warning
+            && log.printed.insert(format!("warning: {warning}"))
+        {
+            eprintln!("assistant: warning: {}", term::terminal_safe_text(warning));
+        }
         log.last.replace(report.clone())
     };
     match report.state {
@@ -4036,7 +4186,7 @@ fn status_review_reason(report: &status::StatusReport) -> Option<String> {
     }
     if report.autosync.installed
         && report.autosync.last_run.as_ref().is_some_and(|run| {
-            autosync::running_run_is_stale(run, report.autosync.schedule, autosync::now_unix())
+            autosync::running_run_is_stale(run, report.autosync.schedule, crate::store::now_unix())
         })
     {
         reasons.push("latest autosync run started but never finished".to_owned());
@@ -6282,9 +6432,135 @@ fn print_json<T>(value: &T) -> DaloResult<()>
 where
     T: serde::Serialize,
 {
-    serde_json::to_writer_pretty(std::io::stdout(), value)?;
-    println!();
-    Ok(())
+    print_json_to(&mut io::stdout().lock(), value)
+}
+
+/// Write `value` as one pretty-printed JSON document and a line break.
+///
+/// A broken pipe is not an error; any other write failure is
+/// [`DaloError::OutputWrite`] (exit 1) instead of a panic.
+#[doc(hidden)]
+pub fn print_json_to<T>(out: &mut dyn io::Write, value: &T) -> DaloResult<()>
+where
+    T: serde::Serialize + ?Sized,
+{
+    let mut text = serde_json::to_string_pretty(value)?;
+    text.push('\n');
+    write_output(out, text.as_bytes())
+}
+
+/// Write command output, treating a broken pipe as success and any other
+/// failure as [`DaloError::OutputWrite`].
+pub(crate) fn write_output(out: &mut dyn io::Write, bytes: &[u8]) -> DaloResult<()> {
+    match out.write_all(bytes).and_then(|()| out.flush()) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(DaloError::OutputWrite(error)),
+    }
+}
+
+/// Render a command error on `err`, as the binary does for every command.
+///
+/// Commands named in the message carry `--store` for a non-default
+/// `store_root`. With `--json` it is the error envelope
+/// `{"error":{"code","message"}}`, plus `reason` for errors with a
+/// [`DaloError::detail_code`]; otherwise `error: <message>`, with the
+/// message compacted and escaped for the terminal.
+#[doc(hidden)]
+pub fn write_error(
+    error: &DaloError,
+    json: bool,
+    store_root: Option<&std::path::Path>,
+    err: &mut dyn io::Write,
+) {
+    let raw = error.to_string();
+    if !json && matches!(error, DaloError::Mcp(_)) {
+        let compact = store_root.map_or_else(
+            || status::compact_human_text(&raw),
+            |store_root| status::compact_store_text(store_root, &raw),
+        );
+        let message = match store_root {
+            Some(store_root) => store::contextualize_dalo_commands(store_root, &compact),
+            None => compact,
+        };
+        let _ = writeln!(
+            err,
+            "{}: {}",
+            term::error_label("error"),
+            term::terminal_safe_text(&message)
+        );
+        return;
+    }
+    let message = match store_root {
+        Some(store_root) => store::contextualize_dalo_commands(store_root, &raw),
+        None => raw,
+    };
+    if json {
+        let payload = JsonError {
+            error: JsonErrorBody {
+                code: error.exit_code().as_str(),
+                message: &message,
+                reason: error.detail_code(),
+            },
+        };
+        if serde_json::to_writer_pretty(&mut *err, &payload).is_ok() {
+            let _ = writeln!(err);
+        } else {
+            let _ = writeln!(err, "error: {}", terminal_safe_error_message(&message));
+        }
+        return;
+    }
+    let message = store_root.map_or_else(
+        || status::compact_human_text(&message),
+        |store_root| status::compact_store_text(store_root, &message),
+    );
+    let message = terminal_safe_error_message(&message);
+    let _ = writeln!(err, "{}: {}", term::error_label("error"), message);
+}
+
+#[derive(serde::Serialize)]
+struct JsonError<'a> {
+    error: JsonErrorBody<'a>,
+}
+
+#[derive(serde::Serialize)]
+struct JsonErrorBody<'a> {
+    code: &'static str,
+    message: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
+}
+
+const GIT_SAID_PARAGRAPH: &str = "\n\nGit said: ";
+
+fn terminal_safe_error_message(message: &str) -> String {
+    if let Some((summary, git_stderr)) = message.split_once(GIT_SAID_PARAGRAPH)
+        && is_trusted_git_failure_summary(summary)
+    {
+        return format!(
+            "{}{}{}",
+            term::terminal_safe_text(summary),
+            GIT_SAID_PARAGRAPH,
+            term::terminal_safe_text(git_stderr)
+        );
+    }
+    term::terminal_safe_text(message)
+}
+
+fn is_trusted_git_failure_summary(message: &str) -> bool {
+    let Some((_, summary)) = message.split_once(": ") else {
+        return false;
+    };
+
+    matches!(
+        summary,
+        "Could not refresh this source. Check network/proxy access, repository permissions, and whether the tracking branch can fast-forward."
+            | "Could not check the repository for upstream changes. Check network/proxy access and repository permissions."
+    ) || (summary.starts_with("Could not clone repository `")
+        && summary.ends_with("`. Check the URL, network/proxy access, and repository permissions."))
+        || (summary.starts_with("Could not clone local repository `")
+            && summary
+                .ends_with("`. Check that the path is readable and points to a Git repository."))
 }
 
 #[cfg(test)]
@@ -6293,6 +6569,96 @@ mod tests {
     use std::process::Command as ProcessCommand;
 
     use super::*;
+
+    #[test]
+    fn terminal_safe_error_message_should_preserve_trusted_git_paragraphs() {
+        let message = "command `git\u{1b}]0;program\u{7}` failed with status 128: Could not clone repository `team\u{7}`. Check the URL, network/proxy access, and repository permissions.\n\nGit said: fatal: \u{1b}[2Jbad\noutput";
+
+        assert_eq!(
+            terminal_safe_error_message(message),
+            "command `git\\u{1b}]0;program\\u{7}` failed with status 128: Could not clone repository `team\\u{7}`. Check the URL, network/proxy access, and repository permissions.\n\nGit said: fatal: \\u{1b}[2Jbad\\noutput"
+        );
+    }
+
+    #[test]
+    fn write_error_should_keep_the_core_envelope_without_reason() {
+        let error = DaloError::StoreLocked {
+            path: PathBuf::from("/tmp/store/.lock"),
+        };
+        let mut err = Vec::new();
+        write_error(&error, true, None, &mut err);
+        let expected = format!(
+            "{{\n  \"error\": {{\n    \"code\": \"unsafe_state\",\n    \"message\": {}\n  }}\n}}\n",
+            serde_json::to_string(&error.to_string()).unwrap()
+        );
+        assert_eq!(String::from_utf8(err).unwrap(), expected);
+    }
+
+    #[test]
+    fn write_error_should_add_the_reason_of_an_mcp_error() {
+        let error = DaloError::from(crate::mcp::error::Error::Target(
+            crate::mcp::error::TargetError::Unknown,
+        ));
+        let mut err = Vec::new();
+        write_error(&error, true, None, &mut err);
+        let value: serde_json::Value = serde_json::from_slice(&err).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({"error": {
+                "code": "expected_failure",
+                "message": error.to_string(),
+                "reason": "target_unknown",
+            }})
+        );
+        let mut err = Vec::new();
+        write_error(&error, false, None, &mut err);
+        let text = String::from_utf8(err).unwrap();
+        assert_eq!(text, format!("error: {error}\n"));
+        assert!(!text.contains("refused") && !text.contains('['), "{text}");
+    }
+
+    #[test]
+    fn write_error_should_escape_bidi_controls_in_mcp_messages() {
+        let error = DaloError::from(crate::mcp::error::Error::SourceIdTaken {
+            id: "a\u{202e}b".to_owned(),
+        });
+        let mut err = Vec::new();
+        write_error(&error, false, None, &mut err);
+        let text = String::from_utf8(err).unwrap();
+        assert!(text.contains("a\\u{202e}b"), "{text}");
+    }
+
+    #[test]
+    fn print_json_to_should_fail_without_panicking_when_the_writer_fails() {
+        struct Full;
+        impl io::Write for Full {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::from(io::ErrorKind::StorageFull))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        struct Closed;
+        impl io::Write for Closed {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let error = print_json_to(&mut Full, &serde_json::json!({"a": 1})).unwrap_err();
+        assert!(matches!(error, DaloError::OutputWrite(_)), "{error:?}");
+        assert_eq!(
+            error.exit_code(),
+            crate::error::DaloExitCode::ExpectedFailure
+        );
+        assert!(print_json_to(&mut Closed, &serde_json::json!({"a": 1})).is_ok());
+        let mut out = Vec::new();
+        print_json_to(&mut out, &serde_json::json!({"a": 1})).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "{\n  \"a\": 1\n}\n");
+    }
 
     #[test]
     fn run_cli_should_succeed_when_no_command_is_provided() {
@@ -6761,6 +7127,7 @@ mod tests {
             undelivered_targets: Vec::new(),
             delivered_paths: delivered.iter().map(PathBuf::from).collect(),
             next_command: None,
+            warning: None,
         }
     }
 
@@ -6809,12 +7176,10 @@ mod tests {
 mod help_tests {
     use std::collections::BTreeSet;
 
-    use clap::CommandFactory;
-
-    use super::{COMMAND_GROUPS, Cli, grouped_commands_help, one_line_about};
+    use super::{COMMAND_GROUPS, binary_command, grouped_commands_help, one_line_about};
 
     fn visible_commands() -> BTreeSet<String> {
-        Cli::command()
+        binary_command()
             .get_subcommands()
             .filter(|subcommand| !subcommand.is_hide_set())
             .map(|subcommand| subcommand.get_name().to_owned())
@@ -6850,7 +7215,7 @@ mod help_tests {
 
     #[test]
     fn grouped_help_should_list_every_command_and_no_other_bucket() {
-        let command = Cli::command();
+        let command = binary_command();
         let help = grouped_commands_help(&command);
 
         for subcommand in command

@@ -1,0 +1,33 @@
+[mcp_servers.hdr]
+url = "https://mcp.example.test/mcp"
+default_tools_approval_mode = "auto"
+
+[mcp_servers.hdr.tools."a.b"]
+approval_mode = "approve"
+
+[mcp_servers.hdr.tools.empty]
+
+[mcp_servers.hdr.tools.explicit_auto]
+approval_mode = "auto"
+
+[mcp_servers.hdr.tools.web_fetch]
+approval_mode = "writes"
+
+[mcp_servers.inl]
+command = "npx"
+tools = { zeta = { approval_mode = "prompt" }, alpha = { approval_mode = "approve" } }
+
+[mcp_servers.dot]
+command = "npx"
+default_tools_approval_mode = "prompt"
+tools.web_fetch.approval_mode = "approve"
+tools."x.y".approval_mode = "auto"
+
+[mcp_servers.emptytools]
+command = "npx"
+tools = {}
+
+[mcp_servers.emptytools2]
+command = "npx"
+
+[mcp_servers.emptytools2.tools]

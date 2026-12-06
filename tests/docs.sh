@@ -1236,4 +1236,54 @@ git -C "$team_repo" init -q -b main
   grep -Fq "version = \"$upstream_second\"" dalo.toml
 ) > /dev/null
 
+# Every MCP error reason in the JSON contract fixture is documented in the
+# reference under its exit code, and the error table of the dalo-mcp skill does
+# not name it in its retired kebab-case spelling.
+mcp_reasons="$(awk '/^  "error_exits": \{$/{on=1;next} on && /^  \}/{exit} on{print}' "$root/tests/mcp/fixtures/json-contract.json")"
+test -n "$mcp_reasons"
+mcp_reference="$(awk '/^### MCP errors and JSON output$/{on=1;next} on && /^## /{exit} on{print}' "$root/docs/reference.md")"
+printf '%s\n' "$mcp_reasons" | while IFS= read -r line; do
+  reason="$(printf '%s\n' "$line" | sed -n 's/^ *"\([a-z0-9_]*\)": \([0-9]\),*$/\1/p')"
+  exit_code="$(printf '%s\n' "$line" | sed -n 's/^ *"\([a-z0-9_]*\)": \([0-9]\),*$/\2/p')"
+  if [ -z "$reason" ]; then
+    echo "unexpected error_exits line in the MCP contract fixture: $line" >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$mcp_reference" | grep "^| \`$exit_code\` |" | grep -Fq "\`$reason\`"; then
+    echo "docs/reference.md does not list the MCP reason $reason under exit $exit_code" >&2
+    exit 1
+  fi
+  kebab="$(printf '%s' "$reason" | tr '_' '-')"
+  if [ "$kebab" != "$reason" ] &&
+    grep -Fq "\`$kebab\`" "$root/skills/dalo-mcp/references/troubleshooting.md"; then
+    echo "skills/dalo-mcp names the MCP reason $reason as \`$kebab\`" >&2
+    exit 1
+  fi
+done
+
+# Every documented MCP JSON value and audit rule ID in the contract fixture is
+# snake_case, and neither the dalo-mcp skill nor the MCP reference names one in
+# its retired kebab-case spelling. `accept_risk` is exempt: its kebab spelling
+# is the `accept-risk` subcommand, an identifier that keeps its name.
+mcp_values="$(awk '/^  "(allowed_values|audit_rules)": [{[]$/{on=1;next} on && /^  [}\]]/{on=0} on{print}' "$root/tests/mcp/fixtures/json-contract.json" |
+  sed 's/"[a-z0-9_.]*": *\[//' | grep -o '"[^"]*"' | tr -d '"' | sort -u)"
+test -n "$mcp_values"
+mcp_reference_section="$(awk '/^## `dalo mcp` \(beta\)$/{on=1;next} on && /^## /{exit} on{print}' "$root/docs/reference.md")"
+test -n "$mcp_reference_section"
+for value in $mcp_values; do
+  if ! printf '%s\n' "$value" | grep -Eq '^[a-z0-9]+(_[a-z0-9]+)*$'; then
+    echo "the MCP contract fixture lists the value $value, which is not snake_case" >&2
+    exit 1
+  fi
+  kebab="$(printf '%s' "$value" | tr '_' '-')"
+  if [ "$kebab" = "$value" ] || [ "$value" = accept_risk ]; then
+    continue
+  fi
+  if grep -rFq "\`$kebab\`" "$root/skills/dalo-mcp" ||
+    printf '%s\n' "$mcp_reference_section" | grep -Fq "\`$kebab\`"; then
+    echo "the MCP documentation names the value $value as \`$kebab\`" >&2
+    exit 1
+  fi
+done
+
 echo "documentation checks passed"

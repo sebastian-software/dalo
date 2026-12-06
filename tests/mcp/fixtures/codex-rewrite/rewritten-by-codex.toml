@@ -1,0 +1,33 @@
+[mcp_servers.demo-header]
+url = "https://header.example.com/mcp"
+enabled = false
+disabled_tools = ["delete"]
+
+[mcp_servers.demo-header.env_http_headers]
+X-Api-Key = "API_KEY_VAR"
+
+[mcp_servers.demo-oauth]
+url = "https://mcp.example.com/mcp"
+required = true
+scopes = ["read", "write"]
+
+[mcp_servers.demo-oauth.oauth]
+client_id = "demo-client"
+
+[mcp_servers.demo-stdio]
+command = "npx"
+env_vars = ["TOKEN_VAR"]
+cwd = "/srv/demo"
+startup_timeout_sec = 30.0
+tool_timeout_sec = 2.5
+enabled_tools = ["search"]
+
+[mcp_servers.demo-stdio.env]
+LOG_LEVEL = "info"
+
+[mcp_servers.foreign]
+command = "/bin/echo"
+args = ["hi"]
+
+[mcp_servers.foreign.env]
+FOREIGN = "CANARY_FOREIGN_ENV"

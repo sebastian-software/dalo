@@ -1,0 +1,8 @@
+name = "pol-default"
+
+[transport]
+type = "stdio"
+command = "/usr/local/bin/pol-default"
+
+[harness.codex]
+default_tools_approval_mode = "approve"

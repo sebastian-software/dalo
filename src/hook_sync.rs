@@ -21,7 +21,7 @@ use crate::hook::{
     HookFallback, HookProvider, HookRequirement, HookStatusReport, HookTrustState,
     NativeHookProjection, compile_native_projection,
 };
-use crate::hook_sidecar::{self, HookSidecarAction, HookSidecarPlan};
+use crate::hook_sidecar::{self, HookSidecarAction};
 use crate::store::{StateFile, StorePaths};
 
 /// One provider hook reconciliation result retained by sync/status JSON.
@@ -45,6 +45,11 @@ pub struct HookTargetReport {
     pub dry_run: bool,
     /// Actionable explanation.
     pub diagnostic: String,
+    /// Non-fatal conditions of the applied write, such as a native file
+    /// written without its destination lock. Omitted from JSON when empty;
+    /// they never change `state`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 const NO_SELECTED_PORTABLE_HOOKS: &str =
@@ -196,8 +201,9 @@ fn reconcile_with_loaded_hooks(
             hooks_enabled: true,
             plugin_hooks_allowed: true,
         };
-        let result = remove_owned_projection(paths, &facts, &executable, dry_run);
-        reports.push(match result {
+        let mut warnings = Vec::new();
+        let result = remove_owned_projection(paths, &facts, &executable, dry_run, &mut warnings);
+        let mut target = match result {
             Ok(action) => report(
                 &facts,
                 if dry_run && action != HookSidecarAction::Noop {
@@ -211,7 +217,9 @@ fn reconcile_with_loaded_hooks(
                 "stale owned hook entries removed",
             ),
             Err(error) => report(&facts, HookTargetState::Conflict, None, 0, dry_run, &error),
-        });
+        };
+        target.warnings = warnings;
+        reports.push(target);
     }
     reports.sort_by(|left, right| left.target.cmp(&right.target));
     Ok(reports)
@@ -223,6 +231,22 @@ fn reconcile_target(
     executable: &Path,
     selected: &[HookStatusReport],
     dry_run: bool,
+) -> HookTargetReport {
+    let mut warnings = Vec::new();
+    let mut target =
+        reconcile_target_with(paths, facts, executable, selected, dry_run, &mut warnings);
+    target.warnings = warnings;
+    target
+}
+
+/// [`reconcile_target`], collecting the warnings of the applied writes.
+fn reconcile_target_with(
+    paths: &StorePaths,
+    facts: &ProviderFacts,
+    executable: &Path,
+    selected: &[HookStatusReport],
+    dry_run: bool,
+    warnings: &mut Vec<String>,
 ) -> HookTargetReport {
     let unavailable_required = selected.iter().find(|status| {
         status.hook.descriptor.requirement == HookRequirement::Required
@@ -246,7 +270,7 @@ fn reconcile_target(
             &[],
         )
         .expect("empty baseline projection is always representable");
-        let action = match reconcile_projection(paths, facts, &empty, dry_run) {
+        let action = match reconcile_projection(paths, facts, &empty, dry_run, warnings) {
             Ok(action) => Some(action),
             Err(error) => {
                 return report(facts, HookTargetState::Conflict, None, 0, dry_run, &error);
@@ -304,7 +328,7 @@ fn reconcile_target(
         );
     }
     if !facts.runtime_available {
-        let action = match remove_owned_projection(paths, facts, executable, dry_run) {
+        let action = match remove_owned_projection(paths, facts, executable, dry_run, warnings) {
             Ok(action) => Some(action),
             Err(error) => {
                 return report(facts, HookTargetState::Conflict, None, 0, dry_run, &error);
@@ -320,7 +344,7 @@ fn reconcile_target(
         );
     }
     let Some(version) = facts.version.as_deref() else {
-        let action = match remove_owned_projection(paths, facts, executable, dry_run) {
+        let action = match remove_owned_projection(paths, facts, executable, dry_run, warnings) {
             Ok(action) => Some(action),
             Err(error) => {
                 return report(facts, HookTargetState::Conflict, None, 0, dry_run, &error);
@@ -336,7 +360,7 @@ fn reconcile_target(
         );
     };
     if version != facts.provider.baseline() {
-        let action = match remove_owned_projection(paths, facts, executable, dry_run) {
+        let action = match remove_owned_projection(paths, facts, executable, dry_run, warnings) {
             Ok(action) => Some(action),
             Err(error) => {
                 return report(facts, HookTargetState::Conflict, None, 0, dry_run, &error);
@@ -368,7 +392,7 @@ fn reconcile_target(
                 );
             }
         };
-    let action = match reconcile_projection(paths, facts, &projection, dry_run) {
+    let action = match reconcile_projection(paths, facts, &projection, dry_run, warnings) {
         Ok(action) => Some(action),
         Err(error) => {
             return report(
@@ -422,11 +446,14 @@ fn reconcile_projection(
     facts: &ProviderFacts,
     projection: &NativeHookProjection,
     dry_run: bool,
+    warnings: &mut Vec<String>,
 ) -> Result<HookSidecarAction, String> {
     let plan = hook_sidecar::plan_sidecar(paths, facts.provider, &facts.sidecar, projection)
         .map_err(|error| error.to_string())?;
     let action = plan.action;
-    apply(paths, projection, plan, dry_run).map_err(|error| error.to_string())?;
+    let applied = hook_sidecar::apply_sidecar(paths, projection, plan, dry_run)
+        .map_err(|error| error.to_string())?;
+    warnings.extend(applied.lock_warning().map(str::to_owned));
     Ok(action)
 }
 
@@ -435,6 +462,7 @@ fn remove_owned_projection(
     facts: &ProviderFacts,
     executable: &Path,
     dry_run: bool,
+    warnings: &mut Vec<String>,
 ) -> Result<HookSidecarAction, String> {
     let empty = compile_native_projection(
         paths,
@@ -444,16 +472,7 @@ fn remove_owned_projection(
         &[],
     )
     .expect("empty baseline projection is always representable");
-    reconcile_projection(paths, facts, &empty, dry_run)
-}
-
-fn apply(
-    paths: &StorePaths,
-    projection: &NativeHookProjection,
-    plan: HookSidecarPlan,
-    dry_run: bool,
-) -> DaloResult<()> {
-    hook_sidecar::apply_sidecar(paths, projection, plan, dry_run).map(|_| ())
+    reconcile_projection(paths, facts, &empty, dry_run, warnings)
 }
 
 fn report(
@@ -473,6 +492,7 @@ fn report(
         projected_hooks,
         dry_run,
         diagnostic: diagnostic.to_owned(),
+        warnings: Vec::new(),
     }
 }
 
@@ -482,6 +502,17 @@ pub(crate) fn is_human_output_inert(target: &HookTargetReport) -> bool {
         && target.action == Some(HookSidecarAction::Noop)
         && target.projected_hooks == 0
         && target.diagnostic == NO_SELECTED_PORTABLE_HOOKS
+        && target.warnings.is_empty()
+}
+
+/// The text lines of a target's warnings, one `warning:` line each, for
+/// the human `sync` report below the target's line. `status` plans only, so
+/// its targets have none.
+pub(crate) fn warning_lines(target: &HookTargetReport) -> impl Iterator<Item = String> + '_ {
+    target
+        .warnings
+        .iter()
+        .map(|warning| format!("warning: {}", crate::term::terminal_safe_text(warning)))
 }
 
 fn provider_facts(
@@ -892,6 +923,60 @@ mod tests {
         assert_eq!(blocked.state, HookTargetState::Blocked);
         assert_eq!(blocked.action, Some(HookSidecarAction::Noop));
         assert_eq!(blocked.projected_hooks, 0);
+    }
+
+    #[test]
+    fn an_unlocked_write_stays_ready_and_reports_one_warning_in_json_and_text() {
+        let (temp, paths) = fixture();
+        let executable = std::env::current_exe().unwrap();
+        let ready = status(HookTrustState::Ready);
+        let sidecar = temp.path().join("codex/hooks.json");
+        let facts = facts(sidecar.clone(), true, Some(HookProvider::Codex.baseline()));
+        let _forced = crate::destination_lock::force_lock_error(rustix::io::Errno::OPNOTSUPP);
+
+        let report = reconcile_target(
+            &paths,
+            &facts,
+            &executable,
+            std::slice::from_ref(&ready),
+            false,
+        );
+        assert_eq!(report.state, HookTargetState::Ready, "{report:?}");
+        assert_eq!(report.action, Some(HookSidecarAction::Create));
+        assert!(sidecar.is_file());
+        assert_eq!(report.warnings.len(), 1, "{report:?}");
+        let path = sidecar.display().to_string();
+        assert!(report.warnings[0].contains(&path), "{report:?}");
+        assert!(!is_human_output_inert(&report));
+
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["state"], "ready");
+        assert_eq!(json["warnings"].as_array().unwrap().len(), 1);
+        assert!(json["warnings"][0].as_str().unwrap().contains(&path));
+        let lines = warning_lines(&report).collect::<Vec<_>>();
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].starts_with("warning: native settings file `"),
+            "{lines:?}"
+        );
+        assert!(lines[0].contains(&path), "{lines:?}");
+
+        // A no-op writes nothing, so it has no warning and no JSON field.
+        let noop = reconcile_target(
+            &paths,
+            &facts,
+            &executable,
+            std::slice::from_ref(&ready),
+            false,
+        );
+        assert_eq!(noop.action, Some(HookSidecarAction::Noop));
+        assert!(noop.warnings.is_empty());
+        assert!(
+            serde_json::to_value(&noop)
+                .unwrap()
+                .get("warnings")
+                .is_none()
+        );
     }
 
     #[test]

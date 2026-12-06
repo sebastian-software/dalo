@@ -37,7 +37,7 @@ interactive initialization, and the versioned definition.
 | Variable | Purpose |
 | --- | --- |
 | `DALO_STORE` | Override the default store path; `--store` takes precedence. |
-| `DALO_GIT_TIMEOUT_SECS` | Positive timeout in seconds for every Git subprocess. Invalid or zero values use the built-in defaults. |
+| `DALO_GIT_TIMEOUT_SECS` | Positive timeout in seconds for every Git subprocess, including MCP reads. Invalid or zero values use the built-in defaults. |
 | `DALO_OFFLINE` | Disable passive update checks when set to a truthy value. |
 | `DALO_UPDATE_CHECK` | Set to `never` to disable passive update checks. |
 | `DALO_ASSISTANT_CHECK` | Set to `never` to disable automatic bundled assistant preparation and target delivery during setup/sync. Explicit assistant commands still work; an installed bundle remains eligible for ordinary sync. |
@@ -168,8 +168,10 @@ JSON output shape: `AssistantStatusReport`. Its `state` is `missing_store`,
 `missing`, `current`, `update_available`, `external`, or `blocked`. It includes
 the binary's `version`, verified `installed_version` when available, the local
 `skill_path`, an optional `reason`, discovered `external_paths`, enabled
-`undelivered_targets`, and an optional `next_command`. `current` describes the
-local bundle, so check delivery separately. External entries are inspected in
+`undelivered_targets`, an optional `next_command`, and an optional `warning`
+when a command could not update an installed, unmodified `dalo-mcp` skill.
+`current` describes the local bundle, so check delivery separately. External
+entries are inspected in
 configured/default target folders, agent configuration overrides, the Codex skill folder, and the current
 project's `.agents`, `.claude`, and `.codex` skill folders. Their freshness is
 not inferred from the name. The report is also the additive `assistant` field
@@ -1676,6 +1678,161 @@ dalo manpage > dalo.1
 
 Release archives include the generated man page. This command is also available for Cargo installs and local documentation setup.
 
+## `dalo mcp` (beta)
+
+Manage Model Context Protocol (MCP) server definitions for Claude Code and Codex.
+Use `dalo mcp --help` for the MCP commands and flags. The MCP interface and its
+files are [Tier 2](compatibility.md#tier-2-experimental).
+
+MCP configuration, selections, approvals and ownership records live in the
+`mcp/` directory of the global Dalo store: `~/.dalo`, or the store selected
+with `--store` or `DALO_STORE`. Because `dalo mcp` writes user-level Claude Code
+and Codex configuration, it never uses a discovered project store, and it
+rejects `--project` with a usage error. A new MCP store uses schema 2
+for both `config.toml` and `state.toml`, including when you use only the default
+Claude Code and Codex configuration roots. MCP stores with schema 1, mixed
+versions or unknown schemas report an error before writing store state or
+client configuration.
+
+A server has one source choice per MCP store. In a schema 2 selection,
+`source` pins that choice and `targets` lists where to sync the server.
+The optional `native_source` remembers the directory source selected
+before an inherited offer appeared. Without an inherited offer, native
+priority resolution still applies unless a source is explicitly pinned.
+
+If an earlier beta saved different source choices for the same server on
+different targets, MCP holds that server and reports the stored choices.
+Select one explicitly with `dalo mcp select <server> --source <id>`.
+Use `--target <id>` to limit the membership change to one target.
+If an existing entry is managed from another source, run `dalo mcp unmanage`
+for that server on the affected target before changing the source.
+
+A Dalo team repository can supply MCP definitions alongside its skills or
+contain only MCP definitions. Register the repository with Dalo once. Put one
+definition per file under `servers/<name>.toml` relative to the registered
+source root. Each definition describes its transport and can also declare
+authentication, client overrides and tool permissions.
+
+Run `dalo mcp init` once for the global Dalo store. Use `dalo mcp source list`
+to find the inherited source ID. If multiple sources offer the same server,
+select the intended source explicitly with `dalo mcp select <server> --source
+<id>`. Preview its approval with `dalo mcp approve <server> --source <id>
+--dry-run` and use the exact hash it reports with `--expect`.
+
+Run `dalo mcp sync` to apply the selected definitions, then complete any login
+in the client. Ordinary `dalo sync` can advance a tracking team repository.
+Applying its MCP definitions remains an explicit MCP operation. A definition
+that stays identical across commits keeps its approval for the same source.
+Approving a changed definition replaces the earlier approval for the same
+source and server. Restoring that earlier definition requires a new approval.
+If the selected team source becomes unavailable, MCP reports the affected
+servers and holds their existing entries in the client. A command that
+needs such a source fails with `inherited_source_unavailable` and a fixed
+reason, such as a disabled source or a dirty checkout; `git_failed` means
+only that a `git` process failed.
+
+Dalo fast-forwards a tracking checkout or detaches a pinned checkout at its
+selected commit. MCP reads definitions from the current committed checkout.
+An invalid definition holds the selected server as `invalid_winner`.
+Approvals stay bound to the definition hash, so an unapproved definition is
+held for approval.
+
+`dalo mcp` reads team sources under a shared lock on the Dalo store lock
+file, the same file core Dalo locks while it changes sources. A command waits
+up to about four seconds, the retry window of core Dalo, for a running core
+command to finish, then fails with the retryable `store_locked` that names
+the lock file. A longer core `dalo sync` therefore makes `dalo mcp` commands
+fail until it has finished. `dalo mcp assistant install` and `uninstall`
+write the Dalo store, so without `--dry-run` they take that lock
+exclusively, as core writers do, with the same retry window and the same
+`store_locked`. They refuse, dry runs included, when the MCP store is not
+the `mcp` directory of the Dalo store.
+
+Both stores refuse a lock path that is a symlink, another non-regular
+file, a hard link, or a file owned by another user. MCP reports `unsafe_store_lock`
+and names the path. MCP writers take their own lock under `mcp/` and use
+the same retry window.
+
+When several sources offer a server, or earlier syncs recorded different
+sources for it, and a command needs one of them, it fails with
+`source_selection_required` and lists the offering IDs; repeat it with
+`--source <id>`. `accept-risk` has no `--source`, so its hint names
+`dalo mcp select <server> --source <id>` first. `server_not_offered` means the
+source named with `--source`, or the selected source, does not offer the
+server; `revoke` accepts such a server only when `approvals.toml` already
+lists it for that source, so a mistyped name never records a marker. An unavailable
+team source fails with
+`inherited_source_unavailable` and its reason, and `select <server> --source`
+with an unknown ID with `source_not_found`. `dalo mcp assistant status` and the dry runs of
+`install` and `uninstall` report `pending_removal`, the path of a
+`.assistant-removing-<slot>/` directory an interrupted removal left, or
+`null`.
+
+Text output of `dalo mcp` prints names, paths, notices and hints taken from
+files with control characters, bidirectional controls, invisible format
+characters, unusual spaces and line separators escaped as `\u{…}` or `\n`, so
+such a value cannot forge a line or reorder text. JSON output is unchanged.
+
+An inherited source ID is derived from the parent store, the registration,
+its URL and its subpath, and that ID is what approvals bind to. Registering
+the repository again with another URL or subpath creates a new ID that
+needs fresh approvals; the old approvals remain as orphans, which
+`dalo mcp revoke <server> --source <old-id>` can still revoke. A team source
+without a URL in the Dalo configuration binds no location: `dalo mcp source
+list` shows it as unavailable. It offers no servers and cannot be approved.
+The other sources keep working.
+`mcp/approvals.toml` uses schema 2: each entry names the source ID and the
+server, without a URL. A new approval stores one active hash. An older
+record containing several hashes requires a new approval because the set
+does not record which definition was approved last. Preview and apply list
+the replaced hashes in `dropped_hashes`, with `superseded` when no specific
+policy change or unresolved definition explains the replacement. A schema 1
+file from an earlier beta is refused with `schema_unsupported`.
+
+### MCP errors and JSON output
+
+`dalo mcp` uses the [exit codes](#exit-codes) and the
+[JSON error document](#json-output-shapes) of core Dalo. Every MCP error also
+names a stable snake_case `reason`. With `--json` it is the `reason` field of
+the error document on stderr:
+
+```json
+{"error": {"code": "expected_failure", "message": "the store at /home/me/.dalo/mcp is not initialized; run `dalo mcp init`", "reason": "store_not_initialized"}}
+```
+
+Text output prints `error: <message>` without the reason. Each reason belongs
+to one exit code:
+
+| Exit | `code` | Reasons |
+| --- | --- | --- |
+| `1` | `expected_failure` | `adopt_refused`, `approval_blocked`, `approval_not_needed`, `approvals_corrupt`, `assistant_blocked`, `config_corrupt`, `doctor_failed`, `expect_required`, `foreign_directory`, `harness_config_invalid`, `hash_key_corrupt`, `invalid_name`, `mcp_store_redirected`, `not_managed`, `not_selected`, `output_write_failed`, `priority_invalid`, `priority_taken`, `purge_blocked`, `reason_invalid`, `schema_unsupported`, `selection_source_invalid`, `server_not_offered`, `source_handoff_required`, `source_id_reserved`, `source_id_taken`, `source_not_found`, `source_path_in_store`, `source_path_not_directory`, `source_path_not_found`, `source_path_not_utf8`, `source_path_registered`, `source_selection_required`, `state_corrupt`, `store_not_initialized`, `store_path_invalid`, `sync_blocked`, `target_adoption_ambiguous`, `target_adoption_filter_required`, `target_destination_collision`, `target_filter_empty`, `target_filter_incompatible`, `target_filter_invalid`, `target_filtered_purge`, `target_harness_invalid`, `target_id_duplicate`, `target_id_invalid`, `target_not_empty`, `target_path_invalid`, `target_purge_blocked`, `target_reference_unknown`, `target_reserved`, `target_schema_unsupported`, `target_selection_duplicate`, `target_selection_invalid`, `target_store_corrupt`, `target_store_overlap`, `target_unknown`, `uninstall_incomplete`, `unknown_take_over` |
+| `3` | `unsafe_state` | `adopt_entry_changed`, `approval_changed`, `claude_settings_refused`, `harness_edit_failed`, `harness_file_changed`, `harness_verify_failed`, `release_cleanup_incomplete`, `release_config_incomplete`, `release_conflict`, `release_state_save_failed`, `store_locked`, `target_adoption_origin_mismatch`, `target_context_changed`, `target_harness_mismatch`, `unsafe_store_lock` |
+| `4` | `environment_problem` | `cwd_unavailable`, `git_failed`, `git_not_found`, `git_timeout`, `harness_cli_failed`, `harness_cli_not_found`, `harness_cli_timeout`, `harness_no_neutral_dir`, `harness_path_not_utf8`, `hash_key_unavailable`, `home_unset`, `inherited_source_unavailable`, `io_error`, `target_path_unavailable`, `target_path_unresolved` |
+
+With `--json`, a successful MCP command prints its report to stdout as one
+JSON object: the command's own fields, `schema_version` (`1`), and
+`problems[]`. Each problem has a `code` and a `message`; warnings use
+`code: "warning"` and are not printed to stderr. `sync`, `adopt`,
+`uninstall`, `doctor`, a blocked `approve` and the `assistant` commands still
+print their report when they fail. The report then names each failed entry
+and holds one problem with `code: "error"` and the `reason`, and the error
+document follows on stderr. Every other failing MCP command prints nothing to
+stdout. When stdout cannot be written, the command fails with exit `1`.
+
+Every multi-word value that Dalo defines in MCP JSON output is snake_case:
+statuses, hold reasons, operations, problem codes, refusal reasons, doctor
+checks, and audit rule IDs such as `unpinned_npm_package`. Action codes are
+values, not commands. `next` reports the action `accept_risk` for the
+`dalo mcp accept-risk` command. Identifiers keep their spelling: target names such as
+`default-claude`, server and source IDs, subcommands, and flags. Values that
+belong to a native Claude Code or Codex file keep the spelling that file uses.
+The MCP state files under `mcp/` also write snake_case, for example
+`kind = "permission_rule"` in `state.toml`, and still read the kebab-case
+spelling of earlier beta builds. An accepted risk is bound to a hash of the
+audit rule IDs, so a risk accepted before the rule IDs became snake_case no
+longer matches. The server is held as `risk_not_accepted` until the user runs
+`dalo mcp accept-risk` again.
+
 ## Exit Codes
 
 Dalo uses a small scripting contract:
@@ -1692,12 +1849,12 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 
 ## JSON Output Shapes
 
-`--json` prints one JSON value to stdout on success for commands with structured output. `manpage` and `completions` generate plain text only and reject `--json` with a plain-text usage error. Runtime errors are printed to stderr as `{"error":{"code":"...","message":"..."}}` and keep the same exit code as text output. Path fields serialize as strings. Enum fields serialize as `snake_case` unless noted. Commands that mutate and support `--dry-run` include a `dry_run` boolean in their report.
+`--json` prints one JSON value to stdout on success for commands with structured output. `manpage` and `completions` generate plain text only and reject `--json` with a plain-text usage error. Runtime errors are printed to stderr as `{"error":{"code":"...","message":"..."}}` and keep the same exit code as text output. `code` names the exit class: `expected_failure`, `unsafe_state` or `environment_problem`. A `dalo mcp` error adds an optional `reason` with a stable snake_case reason ([MCP errors and JSON output](#mcp-errors-and-json-output)); core errors carry no `reason`. Path fields serialize as strings. Enum fields serialize as `snake_case` unless noted. Commands that mutate and support `--dry-run` include a `dry_run` boolean in their report.
 
 | Command | Shape | Important fields |
 | --- | --- | --- |
 | `init` | `InitReport` | `store`, `dry_run`, `operations[]` with `action`, `path`, `status`, optional `assistant` |
-| `assistant status` | `AssistantStatusReport` | `store`, `skill_path`, `version`, nullable `installed_version`, `state`, nullable `reason`, `external_paths[]`, `undelivered_targets[]`, `delivered_paths[]`, nullable `next_command` |
+| `assistant status` | `AssistantStatusReport` | `store`, `skill_path`, `version`, nullable `installed_version`, `state`, nullable `reason`, `external_paths[]`, `undelivered_targets[]`, `delivered_paths[]`, nullable `next_command`, optional `warning` |
 | `assistant install` | `AssistantInstallReport` | `store`, `skill_path`, `version`, nullable `previous_version`, `action`, `dry_run`, `next_command` |
 | `target detect` | `TargetDetectReport` | `targets[]` with `id`, `name`, `support`, `path`, `exists`, `linked` |
 | `target link` | `TargetLinkReport` | `target_id`, `path`, `canonical_path`, `status`, `created_dir`, optional `assistant` |
@@ -1852,6 +2009,7 @@ and binary paths are created lazily, not by `dalo init`:
 | `assistant-links.toml` | Schema version 1 records canonical owned companion link paths in `links[]`. Only the Dalo skill is delivered; these folders are not registered as general targets. |
 | `.assistant-notice` | A normal command showed a blocked or external assistant notice. The plain-text marker holds that one notice, so it is shown once per store; it is removed when the assistant no longer needs a notice, and deleting it shows the notice again. It is not a versioned file. |
 | `.assistant-installing/` | An assistant installation stages `new/` and temporarily preserves `previous/`; retained if recovery is needed. |
+| `.assistant-removing-<slot>/` | `dalo mcp assistant uninstall` moves the unmodified `dalo-mcp` skill here, checks it against its receipt again and deletes it; a changed skill is moved back and kept. An interrupted removal leaves this directory: `dalo mcp assistant status` and dry runs report it, and the next `dalo mcp assistant install` or `uninstall` deletes it first, but only when everything left in it still matches the receipt it carries. A changed or unrecorded entry, a missing receipt next to other content, or anything at this path that is not a real directory blocks both and is kept for you to recover. |
 | `hooks/`, `hooks/state.json` | The first native hook projection is applied; the state file records dispatcher ownership. |
 | `plugins/`, `plugins/state.json` | The first native plugin projection is applied; the state file records projection ownership. |
 | `binaries/<sha256>/<id>` | Created by the first `dalo approve binary` for that digest: the verified asset, read-only, addressed by its pinned SHA-256. Later approvals of the same bytes reuse it. Removed once no approved declaration references the digest (`approve revoke binary`, `source unselect`, `source remove`). |
@@ -1865,6 +2023,31 @@ through `dalo` commands rather than directly. See
 [Compatibility and stability](compatibility.md).
 
 Dalo rejects unsupported schema versions in persisted TOML files.
+
+### Native settings writes
+
+Two Dalo writers edit native settings files that other programs edit too:
+hook sync (`dalo sync`) writes the provider hook files, and `dalo mcp sync`
+writes the permission rules it owns in the Claude Code user `settings.json`.
+Each write reads the file, changes it and replaces it. Dalo processes
+serialize these writes with an exclusive lock on the directory that holds the
+file, or on its nearest existing parent directory while that directory does
+not exist yet. The lock follows from the file's location alone: Dalo creates
+no lock file or lock directory for it, and no environment variable or store
+changes where it is taken.
+
+A busy lock is retried for about 1.6 seconds, and so is a directory that is
+removed or replaced while Dalo locks it. When the lock is still busy or the
+directory still changing after that, or when the file system does not support
+directory locks (common on NFS and SMB home directories), Dalo writes the file
+without the lock and prints one warning that names the file. Right before it
+replaces or removes the file, Dalo still refuses the write when the file
+changed since Dalo read it. Hook sync takes no lock for a hook file it leaves
+unchanged. `dalo sync` reports that warning in the optional
+`warnings[]` of the hook target in `hook_targets[]` of its JSON report and
+below the target's line in text output; the target state and the exit code
+do not change. `dalo mcp sync` prints it as a `warning:` line, or with `--json` as a `warning` problem. A directory that Dalo
+cannot open for reading fails the write with an error that names the file.
 
 ### Bundled assistant receipt
 

@@ -11,10 +11,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
+
+use crate::store::now_unix;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+
+use crate::digest::{hash_framed, hex as hex_digest};
 use tempfile::NamedTempFile;
 
 use crate::catalog;
@@ -1099,21 +1103,6 @@ fn collect_git_metadata_entries(
     Ok(())
 }
 
-fn hash_framed(hasher: &mut Sha256, bytes: &[u8]) {
-    hasher.update((bytes.len() as u64).to_le_bytes());
-    hasher.update(bytes);
-}
-
-fn hex_digest(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(&mut output, "{byte:02x}");
-    }
-    output
-}
-
 #[derive(Serialize)]
 struct AcceptanceScope<'a> {
     source_ref: &'a str,
@@ -1143,11 +1132,7 @@ fn acceptance_scope_hash(
     })?;
     let mut hasher = Sha256::new();
     hasher.update(serialized);
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(hex_digest(&hasher.finalize()))
 }
 
 fn acceptance_scope_hash_for_candidate(
@@ -1602,11 +1587,7 @@ fn synthetic_path_source_ref(path: &Path) -> String {
     );
     let mut hasher = Sha256::new();
     hasher.update(path.as_os_str().as_bytes());
-    let path_hash = hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let path_hash = hex_digest(&hasher.finalize());
     format!("path:{slot}@{path_hash}")
 }
 
@@ -3166,11 +3147,7 @@ fn write_report_file(path: &Path, report: &impl Serialize) -> DaloResult<()> {
 fn report_path(paths: &StorePaths, source_ref: &str, content_hash: &str) -> PathBuf {
     let mut source_hasher = Sha256::new();
     source_hasher.update(source_ref.as_bytes());
-    let source_hash = source_hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let source_hash = hex_digest(&source_hasher.finalize());
     paths
         .audits_dir
         .join(format!("{content_hash}-{source_hash}.json"))
@@ -3243,12 +3220,6 @@ fn sorted_unique(mut values: Vec<String>) -> Vec<String> {
     values.sort();
     values.dedup();
     values
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs())
 }
 
 #[cfg(test)]
@@ -5380,7 +5351,14 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir should be created");
         let skill = write_skill(temp.path(), "Summarize a pull request.\n");
 
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(skill.join("SKILL.md"), fs::Permissions::from_mode(0o644))
+            .expect("fixture should have stable permissions");
         let clean_hash = audit_content_hash(&skill, false).expect("clean hash should succeed");
+        assert_eq!(
+            clean_hash,
+            "404a3792b187f63a829818ca799fc2daafd62b94194345a8a06f9c9e75cbc41e"
+        );
         fs::create_dir(skill.join("empty")).expect("empty directory should be created");
         assert_eq!(
             audit_content_hash(&skill, false).expect("empty directory hash should succeed"),
@@ -5389,9 +5367,9 @@ mod tests {
         );
 
         fs::create_dir(skill.join(".git")).expect("git directory should be created");
-        assert_ne!(
+        assert_eq!(
             audit_content_hash(&skill, false).expect("metadata hash should succeed"),
-            clean_hash,
+            "9452af626551a642237a305636e636ea7f44935e892e5f2bd733c5db7e12b9c5",
             "an empty .git directory is visible to the static scan"
         );
         assert_eq!(
@@ -5402,9 +5380,9 @@ mod tests {
 
         fs::create_dir_all(skill.join("nested/.git"))
             .expect("nested git directory should be created");
-        assert_ne!(
+        assert_eq!(
             audit_content_hash(&skill, true).expect("nested metadata hash should succeed"),
-            clean_hash,
+            "a149cb84356024b7500b1984f75c171e173eacf6024fe92a222b59b48a744381",
             "nested metadata remains visible when root metadata is excluded"
         );
     }

@@ -221,6 +221,15 @@ pub enum DaloError {
         path: PathBuf,
     },
 
+    /// The store's lock path is not a regular file owned by the current user.
+    #[error("unsafe store lock `{path}`: {reason}")]
+    UnsafeStoreLock {
+        /// Lock file path.
+        path: PathBuf,
+        /// Why the file cannot be locked.
+        reason: &'static str,
+    },
+
     /// A persisted store file uses an unsupported schema version.
     #[error(
         "unsupported schema version {version} in `{path}`; this dalo supports version {supported}; upgrade dalo"
@@ -348,6 +357,17 @@ pub enum DaloError {
     /// Terminal or filesystem I/O failed.
     #[error(transparent)]
     Io(#[from] io::Error),
+
+    /// Writing command output to stdout failed for a reason other than a
+    /// broken pipe.
+    #[error("could not write the command output: {0}")]
+    OutputWrite(io::Error),
+
+    /// A `dalo mcp` error. Its message and exit class come from the MCP
+    /// domain, and its snake_case reason is the additive `reason` field of
+    /// the JSON error envelope (see [`DaloError::detail_code`]).
+    #[error(transparent)]
+    Mcp(#[from] crate::mcp::error::Error),
 }
 
 /// Render a path as one POSIX shell word for copyable recovery commands.
@@ -473,6 +493,7 @@ impl DaloError {
             | Self::LocalSourcePriorityFixed { .. } => DaloExitCode::ExpectedFailure,
             Self::DirtySource { .. }
             | Self::StoreLocked { .. }
+            | Self::UnsafeStoreLock { .. }
             | Self::StateMetadataConflict { .. }
             | Self::MalformedInstructionBlock { .. }
             | Self::InstructionTargetChanged { .. } => DaloExitCode::UnsafeState,
@@ -482,8 +503,26 @@ impl DaloError {
             | Self::CatalogMigrationFailed { .. }
             | Self::AgentUnavailable { .. }
             | Self::AgentReviewFailed { .. } => DaloExitCode::EnvironmentProblem,
-            Self::TomlSerialize(_) | Self::Json(_) => DaloExitCode::ExpectedFailure,
+            Self::TomlSerialize(_) | Self::Json(_) | Self::OutputWrite(_) => {
+                DaloExitCode::ExpectedFailure
+            }
             Self::Io(_) => DaloExitCode::EnvironmentProblem,
+            Self::Mcp(error) => error.exit_class(),
+        }
+    }
+
+    /// The stable detail code of this error: the `reason` field of the JSON
+    /// error envelope.
+    ///
+    /// Only `dalo mcp` errors carry one; every core error returns `None`, so
+    /// its envelope keeps the `code` and `message` fields only. The method is
+    /// not called `reason`, because many variants carry a `reason` field with
+    /// human prose.
+    #[must_use]
+    pub fn detail_code(&self) -> Option<&'static str> {
+        match self {
+            Self::Mcp(error) => Some(error.reason()),
+            _ => None,
         }
     }
 }
@@ -1042,6 +1081,40 @@ mod tests {
                 .iter()
                 .all(|error| error.exit_code() == DaloExitCode::EnvironmentProblem)
         );
+    }
+
+    #[test]
+    fn mcp_errors_should_delegate_exit_class_and_detail_code() {
+        let error = DaloError::from(crate::mcp::error::Error::Target(
+            crate::mcp::error::TargetError::Unknown,
+        ));
+        assert_eq!(error.exit_code(), DaloExitCode::ExpectedFailure);
+        assert_eq!(error.detail_code(), Some("target_unknown"));
+        let locked = DaloError::from(crate::mcp::error::Error::StoreLocked {
+            path: PathBuf::from("/tmp/store/mcp/.lock"),
+        });
+        assert_eq!(locked.exit_code(), DaloExitCode::UnsafeState);
+        assert_eq!(
+            locked.to_string(),
+            crate::mcp::error::Error::StoreLocked {
+                path: PathBuf::from("/tmp/store/mcp/.lock"),
+            }
+            .to_string()
+        );
+    }
+
+    #[test]
+    fn core_errors_should_have_no_detail_code() {
+        let error = DaloError::StoreLocked {
+            path: PathBuf::from("/tmp/store/.lock"),
+        };
+        assert_eq!(error.detail_code(), None);
+    }
+
+    #[test]
+    fn output_write_failures_should_use_expected_failure_exit_code() {
+        let error = DaloError::OutputWrite(io::Error::from(io::ErrorKind::StorageFull));
+        assert_eq!(error.exit_code(), DaloExitCode::ExpectedFailure);
     }
 
     #[test]

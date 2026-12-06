@@ -139,7 +139,7 @@ interactive initialization, and the versioned definition.</p>
 </tr>
 <tr>
 <td><code>DALO_GIT_TIMEOUT_SECS</code></td>
-<td>Positive timeout in seconds for every Git subprocess. Invalid or zero values use the built-in defaults.</td>
+<td>Positive timeout in seconds for every Git subprocess, including MCP reads. Invalid or zero values use the built-in defaults.</td>
 </tr>
 <tr>
 <td><code>DALO_OFFLINE</code></td>
@@ -294,8 +294,10 @@ dalo --store /tmp/dalo-demo --json assistant status
 <code>missing</code>, <code>current</code>, <code>update_available</code>, <code>external</code>, or <code>blocked</code>. It includes
 the binary&#39;s <code>version</code>, verified <code>installed_version</code> when available, the local
 <code>skill_path</code>, an optional <code>reason</code>, discovered <code>external_paths</code>, enabled
-<code>undelivered_targets</code>, and an optional <code>next_command</code>. <code>current</code> describes the
-local bundle, so check delivery separately. External entries are inspected in
+<code>undelivered_targets</code>, an optional <code>next_command</code>, and an optional <code>warning</code>
+when a command could not update an installed, unmodified <code>dalo-mcp</code> skill.
+<code>current</code> describes the local bundle, so check delivery separately. External
+entries are inspected in
 configured/default target folders, agent configuration overrides, the Codex skill folder, and the current
 project&#39;s <code>.agents</code>, <code>.claude</code>, and <code>.codex</code> skill folders. Their freshness is
 not inferred from the name. The report is also the additive <code>assistant</code> field
@@ -1481,6 +1483,155 @@ dalo completions fish &gt; dalo.fish
 <pre><code class="language-sh">dalo manpage &gt; dalo.1
 </code></pre>
 <p>Release archives include the generated man page. This command is also available for Cargo installs and local documentation setup.</p>
+<h2 id="dalo-mcp-beta"><a class="doc-anchor" href="#dalo-mcp-beta"><code>dalo mcp</code> (beta)</a></h2>
+<p>Manage Model Context Protocol (MCP) server definitions for Claude Code and Codex.
+Use <code>dalo mcp --help</code> for the MCP commands and flags. The MCP interface and its
+files are <a href="/docs/compatibility.html#tier-2-experimental">Tier 2</a>.</p>
+<p>MCP configuration, selections, approvals and ownership records live in the
+<code>mcp/</code> directory of the global Dalo store: <code>~/.dalo</code>, or the store selected
+with <code>--store</code> or <code>DALO_STORE</code>. Because <code>dalo mcp</code> writes user-level Claude Code
+and Codex configuration, it never uses a discovered project store, and it
+rejects <code>--project</code> with a usage error. A new MCP store uses schema 2
+for both <code>config.toml</code> and <code>state.toml</code>, including when you use only the default
+Claude Code and Codex configuration roots. MCP stores with schema 1, mixed
+versions or unknown schemas report an error before writing store state or
+client configuration.</p>
+<p>A server has one source choice per MCP store. In a schema 2 selection,
+<code>source</code> pins that choice and <code>targets</code> lists where to sync the server.
+The optional <code>native_source</code> remembers the directory source selected
+before an inherited offer appeared. Without an inherited offer, native
+priority resolution still applies unless a source is explicitly pinned.</p>
+<p>If an earlier beta saved different source choices for the same server on
+different targets, MCP holds that server and reports the stored choices.
+Select one explicitly with <code>dalo mcp select &lt;server&gt; --source &lt;id&gt;</code>.
+Use <code>--target &lt;id&gt;</code> to limit the membership change to one target.
+If an existing entry is managed from another source, run <code>dalo mcp unmanage</code>
+for that server on the affected target before changing the source.</p>
+<p>A Dalo team repository can supply MCP definitions alongside its skills or
+contain only MCP definitions. Register the repository with Dalo once. Put one
+definition per file under <code>servers/&lt;name&gt;.toml</code> relative to the registered
+source root. Each definition describes its transport and can also declare
+authentication, client overrides and tool permissions.</p>
+<p>Run <code>dalo mcp init</code> once for the global Dalo store. Use <code>dalo mcp source list</code>
+to find the inherited source ID. If multiple sources offer the same server,
+select the intended source explicitly with <code>dalo mcp select &lt;server&gt; --source &lt;id&gt;</code>. Preview its approval with <code>dalo mcp approve &lt;server&gt; --source &lt;id&gt; --dry-run</code> and use the exact hash it reports with <code>--expect</code>.</p>
+<p>Run <code>dalo mcp sync</code> to apply the selected definitions, then complete any login
+in the client. Ordinary <code>dalo sync</code> can advance a tracking team repository.
+Applying its MCP definitions remains an explicit MCP operation. A definition
+that stays identical across commits keeps its approval for the same source.
+Approving a changed definition replaces the earlier approval for the same
+source and server. Restoring that earlier definition requires a new approval.
+If the selected team source becomes unavailable, MCP reports the affected
+servers and holds their existing entries in the client. A command that
+needs such a source fails with <code>inherited_source_unavailable</code> and a fixed
+reason, such as a disabled source or a dirty checkout; <code>git_failed</code> means
+only that a <code>git</code> process failed.</p>
+<p>Dalo fast-forwards a tracking checkout or detaches a pinned checkout at its
+selected commit. MCP reads definitions from the current committed checkout.
+An invalid definition holds the selected server as <code>invalid_winner</code>.
+Approvals stay bound to the definition hash, so an unapproved definition is
+held for approval.</p>
+<p><code>dalo mcp</code> reads team sources under a shared lock on the Dalo store lock
+file, the same file core Dalo locks while it changes sources. A command waits
+up to about four seconds, the retry window of core Dalo, for a running core
+command to finish, then fails with the retryable <code>store_locked</code> that names
+the lock file. A longer core <code>dalo sync</code> therefore makes <code>dalo mcp</code> commands
+fail until it has finished. <code>dalo mcp assistant install</code> and <code>uninstall</code>
+write the Dalo store, so without <code>--dry-run</code> they take that lock
+exclusively, as core writers do, with the same retry window and the same
+<code>store_locked</code>. They refuse, dry runs included, when the MCP store is not
+the <code>mcp</code> directory of the Dalo store.</p>
+<p>Both stores refuse a lock path that is a symlink, another non-regular
+file, a hard link, or a file owned by another user. MCP reports <code>unsafe_store_lock</code>
+and names the path. MCP writers take their own lock under <code>mcp/</code> and use
+the same retry window.</p>
+<p>When several sources offer a server, or earlier syncs recorded different
+sources for it, and a command needs one of them, it fails with
+<code>source_selection_required</code> and lists the offering IDs; repeat it with
+<code>--source &lt;id&gt;</code>. <code>accept-risk</code> has no <code>--source</code>, so its hint names
+<code>dalo mcp select &lt;server&gt; --source &lt;id&gt;</code> first. <code>server_not_offered</code> means the
+source named with <code>--source</code>, or the selected source, does not offer the
+server; <code>revoke</code> accepts such a server only when <code>approvals.toml</code> already
+lists it for that source, so a mistyped name never records a marker. An unavailable
+team source fails with
+<code>inherited_source_unavailable</code> and its reason, and <code>select &lt;server&gt; --source</code>
+with an unknown ID with <code>source_not_found</code>. <code>dalo mcp assistant status</code> and the dry runs of
+<code>install</code> and <code>uninstall</code> report <code>pending_removal</code>, the path of a
+<code>.assistant-removing-&lt;slot&gt;/</code> directory an interrupted removal left, or
+<code>null</code>.</p>
+<p>Text output of <code>dalo mcp</code> prints names, paths, notices and hints taken from
+files with control characters, bidirectional controls, invisible format
+characters, unusual spaces and line separators escaped as <code>\u{…}</code> or <code>\n</code>, so
+such a value cannot forge a line or reorder text. JSON output is unchanged.</p>
+<p>An inherited source ID is derived from the parent store, the registration,
+its URL and its subpath, and that ID is what approvals bind to. Registering
+the repository again with another URL or subpath creates a new ID that
+needs fresh approvals; the old approvals remain as orphans, which
+<code>dalo mcp revoke &lt;server&gt; --source &lt;old-id&gt;</code> can still revoke. A team source
+without a URL in the Dalo configuration binds no location: <code>dalo mcp source list</code> shows it as unavailable. It offers no servers and cannot be approved.
+The other sources keep working.
+<code>mcp/approvals.toml</code> uses schema 2: each entry names the source ID and the
+server, without a URL. A new approval stores one active hash. An older
+record containing several hashes requires a new approval because the set
+does not record which definition was approved last. Preview and apply list
+the replaced hashes in <code>dropped_hashes</code>, with <code>superseded</code> when no specific
+policy change or unresolved definition explains the replacement. A schema 1
+file from an earlier beta is refused with <code>schema_unsupported</code>.</p>
+<h3 id="mcp-errors-and-json-output"><a class="doc-anchor" href="#mcp-errors-and-json-output">MCP errors and JSON output</a></h3>
+<p><code>dalo mcp</code> uses the <a href="#exit-codes">exit codes</a> and the
+<a href="#json-output-shapes">JSON error document</a> of core Dalo. Every MCP error also
+names a stable snake_case <code>reason</code>. With <code>--json</code> it is the <code>reason</code> field of
+the error document on stderr:</p>
+<pre><code class="language-json">{&quot;error&quot;: {&quot;code&quot;: &quot;expected_failure&quot;, &quot;message&quot;: &quot;the store at /home/me/.dalo/mcp is not initialized; run `dalo mcp init`&quot;, &quot;reason&quot;: &quot;store_not_initialized&quot;}}
+</code></pre>
+<p>Text output prints <code>error: &lt;message&gt;</code> without the reason. Each reason belongs
+to one exit code:</p>
+<div class="doc-table"><table>
+<thead>
+<tr>
+<th>Exit</th>
+<th><code>code</code></th>
+<th>Reasons</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>1</code></td>
+<td><code>expected_failure</code></td>
+<td><code>adopt_refused</code>, <code>approval_blocked</code>, <code>approval_not_needed</code>, <code>approvals_corrupt</code>, <code>assistant_blocked</code>, <code>config_corrupt</code>, <code>doctor_failed</code>, <code>expect_required</code>, <code>foreign_directory</code>, <code>harness_config_invalid</code>, <code>hash_key_corrupt</code>, <code>invalid_name</code>, <code>mcp_store_redirected</code>, <code>not_managed</code>, <code>not_selected</code>, <code>output_write_failed</code>, <code>priority_invalid</code>, <code>priority_taken</code>, <code>purge_blocked</code>, <code>reason_invalid</code>, <code>schema_unsupported</code>, <code>selection_source_invalid</code>, <code>server_not_offered</code>, <code>source_handoff_required</code>, <code>source_id_reserved</code>, <code>source_id_taken</code>, <code>source_not_found</code>, <code>source_path_in_store</code>, <code>source_path_not_directory</code>, <code>source_path_not_found</code>, <code>source_path_not_utf8</code>, <code>source_path_registered</code>, <code>source_selection_required</code>, <code>state_corrupt</code>, <code>store_not_initialized</code>, <code>store_path_invalid</code>, <code>sync_blocked</code>, <code>target_adoption_ambiguous</code>, <code>target_adoption_filter_required</code>, <code>target_destination_collision</code>, <code>target_filter_empty</code>, <code>target_filter_incompatible</code>, <code>target_filter_invalid</code>, <code>target_filtered_purge</code>, <code>target_harness_invalid</code>, <code>target_id_duplicate</code>, <code>target_id_invalid</code>, <code>target_not_empty</code>, <code>target_path_invalid</code>, <code>target_purge_blocked</code>, <code>target_reference_unknown</code>, <code>target_reserved</code>, <code>target_schema_unsupported</code>, <code>target_selection_duplicate</code>, <code>target_selection_invalid</code>, <code>target_store_corrupt</code>, <code>target_store_overlap</code>, <code>target_unknown</code>, <code>uninstall_incomplete</code>, <code>unknown_take_over</code></td>
+</tr>
+<tr>
+<td><code>3</code></td>
+<td><code>unsafe_state</code></td>
+<td><code>adopt_entry_changed</code>, <code>approval_changed</code>, <code>claude_settings_refused</code>, <code>harness_edit_failed</code>, <code>harness_file_changed</code>, <code>harness_verify_failed</code>, <code>release_cleanup_incomplete</code>, <code>release_config_incomplete</code>, <code>release_conflict</code>, <code>release_state_save_failed</code>, <code>store_locked</code>, <code>target_adoption_origin_mismatch</code>, <code>target_context_changed</code>, <code>target_harness_mismatch</code>, <code>unsafe_store_lock</code></td>
+</tr>
+<tr>
+<td><code>4</code></td>
+<td><code>environment_problem</code></td>
+<td><code>cwd_unavailable</code>, <code>git_failed</code>, <code>git_not_found</code>, <code>git_timeout</code>, <code>harness_cli_failed</code>, <code>harness_cli_not_found</code>, <code>harness_cli_timeout</code>, <code>harness_no_neutral_dir</code>, <code>harness_path_not_utf8</code>, <code>hash_key_unavailable</code>, <code>home_unset</code>, <code>inherited_source_unavailable</code>, <code>io_error</code>, <code>target_path_unavailable</code>, <code>target_path_unresolved</code></td>
+</tr>
+</tbody></table></div>
+<p>With <code>--json</code>, a successful MCP command prints its report to stdout as one
+JSON object: the command&#39;s own fields, <code>schema_version</code> (<code>1</code>), and
+<code>problems[]</code>. Each problem has a <code>code</code> and a <code>message</code>; warnings use
+<code>code: &quot;warning&quot;</code> and are not printed to stderr. <code>sync</code>, <code>adopt</code>,
+<code>uninstall</code>, <code>doctor</code>, a blocked <code>approve</code> and the <code>assistant</code> commands still
+print their report when they fail. The report then names each failed entry
+and holds one problem with <code>code: &quot;error&quot;</code> and the <code>reason</code>, and the error
+document follows on stderr. Every other failing MCP command prints nothing to
+stdout. When stdout cannot be written, the command fails with exit <code>1</code>.</p>
+<p>Every multi-word value that Dalo defines in MCP JSON output is snake_case:
+statuses, hold reasons, operations, problem codes, refusal reasons, doctor
+checks, and audit rule IDs such as <code>unpinned_npm_package</code>. Action codes are
+values, not commands. <code>next</code> reports the action <code>accept_risk</code> for the
+<code>dalo mcp accept-risk</code> command. Identifiers keep their spelling: target names such as
+<code>default-claude</code>, server and source IDs, subcommands, and flags. Values that
+belong to a native Claude Code or Codex file keep the spelling that file uses.
+The MCP state files under <code>mcp/</code> also write snake_case, for example
+<code>kind = &quot;permission_rule&quot;</code> in <code>state.toml</code>, and still read the kebab-case
+spelling of earlier beta builds. An accepted risk is bound to a hash of the
+audit rule IDs, so a risk accepted before the rule IDs became snake_case no
+longer matches. The server is held as <code>risk_not_accepted</code> until the user runs
+<code>dalo mcp accept-risk</code> again.</p>
 <h2 id="exit-codes"><a class="doc-anchor" href="#exit-codes">Exit Codes</a></h2>
 <p>Dalo uses a small scripting contract:</p>
 <div class="doc-table"><table>
@@ -1519,7 +1670,7 @@ dalo completions fish &gt; dalo.fish
 </tbody></table></div>
 <p>Scripts should treat <code>3</code> differently from <code>1</code>: it means Dalo intentionally stopped before touching state that may require review.</p>
 <h2 id="json-output-shapes"><a class="doc-anchor" href="#json-output-shapes">JSON Output Shapes</a></h2>
-<p><code>--json</code> prints one JSON value to stdout on success for commands with structured output. <code>manpage</code> and <code>completions</code> generate plain text only and reject <code>--json</code> with a plain-text usage error. Runtime errors are printed to stderr as <code>{&quot;error&quot;:{&quot;code&quot;:&quot;...&quot;,&quot;message&quot;:&quot;...&quot;}}</code> and keep the same exit code as text output. Path fields serialize as strings. Enum fields serialize as <code>snake_case</code> unless noted. Commands that mutate and support <code>--dry-run</code> include a <code>dry_run</code> boolean in their report.</p>
+<p><code>--json</code> prints one JSON value to stdout on success for commands with structured output. <code>manpage</code> and <code>completions</code> generate plain text only and reject <code>--json</code> with a plain-text usage error. Runtime errors are printed to stderr as <code>{&quot;error&quot;:{&quot;code&quot;:&quot;...&quot;,&quot;message&quot;:&quot;...&quot;}}</code> and keep the same exit code as text output. <code>code</code> names the exit class: <code>expected_failure</code>, <code>unsafe_state</code> or <code>environment_problem</code>. A <code>dalo mcp</code> error adds an optional <code>reason</code> with a stable snake_case reason (<a href="#mcp-errors-and-json-output">MCP errors and JSON output</a>); core errors carry no <code>reason</code>. Path fields serialize as strings. Enum fields serialize as <code>snake_case</code> unless noted. Commands that mutate and support <code>--dry-run</code> include a <code>dry_run</code> boolean in their report.</p>
 <div class="doc-table"><table>
 <thead>
 <tr>
@@ -1536,7 +1687,7 @@ dalo completions fish &gt; dalo.fish
 <tr>
 <td><code>assistant status</code></td>
 <td><code>AssistantStatusReport</code></td>
-<td><code>store</code>, <code>skill_path</code>, <code>version</code>, nullable <code>installed_version</code>, <code>state</code>, nullable <code>reason</code>, <code>external_paths[]</code>, <code>undelivered_targets[]</code>, <code>delivered_paths[]</code>, nullable <code>next_command</code></td>
+<td><code>store</code>, <code>skill_path</code>, <code>version</code>, nullable <code>installed_version</code>, <code>state</code>, nullable <code>reason</code>, <code>external_paths[]</code>, <code>undelivered_targets[]</code>, <code>delivered_paths[]</code>, nullable <code>next_command</code>, optional <code>warning</code></td>
 </tr>
 <tr>
 <td><code>assistant install</code></td>
@@ -2040,6 +2191,10 @@ and binary paths are created lazily, not by <code>dalo init</code>:</p>
 <td>An assistant installation stages <code>new/</code> and temporarily preserves <code>previous/</code>; retained if recovery is needed.</td>
 </tr>
 <tr>
+<td><code>.assistant-removing-&lt;slot&gt;/</code></td>
+<td><code>dalo mcp assistant uninstall</code> moves the unmodified <code>dalo-mcp</code> skill here, checks it against its receipt again and deletes it; a changed skill is moved back and kept. An interrupted removal leaves this directory: <code>dalo mcp assistant status</code> and dry runs report it, and the next <code>dalo mcp assistant install</code> or <code>uninstall</code> deletes it first, but only when everything left in it still matches the receipt it carries. A changed or unrecorded entry, a missing receipt next to other content, or anything at this path that is not a real directory blocks both and is kept for you to recover.</td>
+</tr>
+<tr>
 <td><code>hooks/</code>, <code>hooks/state.json</code></td>
 <td>The first native hook projection is applied; the state file records dispatcher ownership.</td>
 </tr>
@@ -2063,6 +2218,28 @@ layout itself is internal and is not covered by the stability promise; read it
 through <code>dalo</code> commands rather than directly. See
 <a href="/docs/compatibility.html">Compatibility and stability</a>.</p>
 <p>Dalo rejects unsupported schema versions in persisted TOML files.</p>
+<h3 id="native-settings-writes"><a class="doc-anchor" href="#native-settings-writes">Native settings writes</a></h3>
+<p>Two Dalo writers edit native settings files that other programs edit too:
+hook sync (<code>dalo sync</code>) writes the provider hook files, and <code>dalo mcp sync</code>
+writes the permission rules it owns in the Claude Code user <code>settings.json</code>.
+Each write reads the file, changes it and replaces it. Dalo processes
+serialize these writes with an exclusive lock on the directory that holds the
+file, or on its nearest existing parent directory while that directory does
+not exist yet. The lock follows from the file&#39;s location alone: Dalo creates
+no lock file or lock directory for it, and no environment variable or store
+changes where it is taken.</p>
+<p>A busy lock is retried for about 1.6 seconds, and so is a directory that is
+removed or replaced while Dalo locks it. When the lock is still busy or the
+directory still changing after that, or when the file system does not support
+directory locks (common on NFS and SMB home directories), Dalo writes the file
+without the lock and prints one warning that names the file. Right before it
+replaces or removes the file, Dalo still refuses the write when the file
+changed since Dalo read it. Hook sync takes no lock for a hook file it leaves
+unchanged. <code>dalo sync</code> reports that warning in the optional
+<code>warnings[]</code> of the hook target in <code>hook_targets[]</code> of its JSON report and
+below the target&#39;s line in text output; the target state and the exit code
+do not change. <code>dalo mcp sync</code> prints it as a <code>warning:</code> line, or with <code>--json</code> as a <code>warning</code> problem. A directory that Dalo
+cannot open for reading fails the write with an error that names the file.</p>
 <h3 id="bundled-assistant-receipt"><a class="doc-anchor" href="#bundled-assistant-receipt">Bundled assistant receipt</a></h3>
 <p><code>local/skills/dalo/.dalo-bundle.toml</code> has <code>schema_version = 1</code>, a <code>dalo_version</code>,
 and an <code>entries</code> map keyed by relative path. Each entry records its <code>kind</code>
@@ -3216,6 +3393,7 @@ PR URL when created.</p>
       <li><a href="#global-flags">Global Flags</a></li>
       <li><a href="#update-notices">Update Notices</a></li>
       <li><a href="#command-reference">Command Reference</a></li>
+      <li><a href="#dalo-mcp-beta"><code>dalo mcp</code> (beta)</a></li>
       <li><a href="#exit-codes">Exit Codes</a></li>
       <li><a href="#json-output-shapes">JSON Output Shapes</a></li>
       <li><a href="#store-layout">Store Layout</a></li>

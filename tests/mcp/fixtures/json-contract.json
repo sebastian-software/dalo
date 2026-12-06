@@ -1,0 +1,1028 @@
+{
+  "allowed_values": {
+    "adopt.normalization_kind": ["empty_default", "default_dropped", "scopes_sorted", "env_vars_sorted"],
+    "adopt.refusal_reason": [
+      "already_managed",
+      "client_secret_env_invalid",
+      "client_secret_env_required",
+      "client_secret_without_client_id",
+      "command_rule",
+      "conflict",
+      "credential_name",
+      "duplicate_origin",
+      "embedded_variable",
+      "env_source",
+      "excluded_key",
+      "expect_missing",
+      "expect_unknown",
+      "file_too_large",
+      "forward_default",
+      "from_unknown",
+      "harness_not_present",
+      "header_name",
+      "header_with_oauth",
+      "invalid_env_entry",
+      "invalid_name",
+      "invalid_stem",
+      "invalid_value",
+      "keep_literal_secret",
+      "keep_literal_unknown",
+      "local_exists",
+      "local_policy_user_scope_only",
+      "local_scope",
+      "local_unavailable",
+      "missing_field",
+      "missing_transport",
+      "multiple_headers",
+      "name_mismatch",
+      "name_rule",
+      "non_finite_float",
+      "not_an_object",
+      "not_found",
+      "not_regular_file",
+      "not_utf8",
+      "not_winning",
+      "oauth_supported_invalid",
+      "override_key",
+      "override_tool_name",
+      "override_transport",
+      "override_type",
+      "policy_origin",
+      "policy_ownership_conflict",
+      "prefer_oauth_invalid",
+      "project_origin",
+      "proposal_credential_name",
+      "proposal_invalid",
+      "relative_path",
+      "relogin_required",
+      "renamed_forward",
+      "render_gap",
+      "round_trip",
+      "scope_unreadable",
+      "secret_entropy",
+      "secret_hex",
+      "secret_jwt",
+      "secret_name",
+      "secret_prefix",
+      "selection_differs",
+      "sse_transport",
+      "toml_syntax",
+      "tool_policy_dotted_allow",
+      "tool_policy_empty",
+      "tool_policy_full_name_too_long",
+      "tool_policy_limit_to_invalid",
+      "tool_policy_native_conflict",
+      "tool_policy_tool_name_ambiguous",
+      "tool_policy_tool_name_invalid",
+      "tool_policy_tool_name_too_long",
+      "tool_policy_value_invalid",
+      "transport_mismatch",
+      "unknown_key",
+      "unreadable",
+      "unsafe_tool_name",
+      "unsupported_style",
+      "unsupported_type",
+      "url_invalid",
+      "url_query",
+      "url_scheme",
+      "url_userinfo",
+      "user_entry_exists",
+      "var_unknown_field",
+      "variable_mismatch",
+      "variable_missing",
+      "variable_name",
+      "variable_syntax",
+      "wrong_type"
+    ],
+    "adopt.replacement_kind": ["env", "bearer_header", "header"],
+    "adopt.scope": ["user", "local", "project"],
+    "adopt.variable_status": ["ok", "missing", "differs"],
+    "adopt.verdict": ["single", "duplicate", "conflict"],
+    "adopt.write": ["none", "update", "add"],
+    "approval.dropped_hash_reason": ["broader_approve", "unresolved", "lost_deny", "superseded"],
+    "doctor.check": [
+      "store",
+      "state",
+      "hash_key",
+      "approvals",
+      "harness_version",
+      "git",
+      "discovery",
+      "harness_config",
+      "drift",
+      "location_changed",
+      "pending",
+      "recurring_vanish",
+      "shadowing",
+      "static_token",
+      "insecure_http",
+      "pending_approval",
+      "name_length",
+      "permission_rules",
+      "credential_names",
+      "managed_policy",
+      "login"
+    ],
+    "doctor.severity": ["ok", "warn", "error"],
+    "inventory.approval": ["approved", "disabled", "pending", "unknown"],
+    "inventory.class": ["managed", "drifted", "unmanaged", "vanished", "pending", "location_changed", "local"],
+    "inventory.gap_reason": [
+      "local_scope",
+      "scope_unreadable",
+      "not_found",
+      "not_an_object",
+      "unsupported_style",
+      "unknown_key",
+      "excluded_key",
+      "invalid_value",
+      "missing_transport",
+      "sse_transport",
+      "multiple_headers",
+      "header_with_oauth",
+      "renamed_forward",
+      "forward_default",
+      "embedded_variable",
+      "env_source",
+      "unsafe_tool_name",
+      "invalid_name"
+    ],
+    "inventory.scope": ["user", "local", "project"],
+    "inventory.trust": ["trusted", "untrusted", "unknown_trust"],
+    "inventory.verdict": ["duplicate", "conflict", "undetermined"],
+    "next.action": [
+      "init",
+      "sync",
+      "doctor",
+      "inspect_sync",
+      "resolve",
+      "check_name",
+      "approve",
+      "accept_risk",
+      "set_variables",
+      "not_offered",
+      "select",
+      "adopt",
+      "add_source",
+      "none"
+    ],
+    "permission_rules.rule_array": ["allow", "ask", "deny"],
+    "permission_rules.rule_change": ["add", "re_add", "remove", "keep", "take_over"],
+    "permission_rules.rule_outcome": [
+      "planned",
+      "applied",
+      "failed",
+      "blocked",
+      "skipped",
+      "unchanged",
+      "recorded",
+      "drift",
+      "collision",
+      "frozen",
+      "waiting"
+    ],
+    "permission_rules.rule_phase": ["tightening", "loosening"],
+    "resolve.problem_code": [
+      "invalid_definition",
+      "invalid_winner",
+      "not_offered",
+      "source_unavailable",
+      "shadowed",
+      "notice",
+      "pending_approval",
+      "risk_not_accepted",
+      "audit_finding",
+      "orphaned_approval",
+      "warning",
+      "error"
+    ],
+    "status.actual": ["present", "absent", "unknown"],
+    "status.array": ["deny", "ask"],
+    "status.desired": ["resolved", "held", "revoked", "not_selected"],
+    "status.login": ["logged_in", "needs_login", "not_applicable", "unknown"],
+    "status.operation": [
+      "add",
+      "update",
+      "remove",
+      "drift",
+      "collision",
+      "identical_collision",
+      "vanished",
+      "held",
+      "orphaned",
+      "location_changed",
+      "blocked",
+      "unsupported",
+      "unchanged"
+    ],
+    "status.reason": ["invalid_winner", "source_unavailable", "not_offered", "pending_approval", "risk_not_accepted"],
+    "status.recorded": ["owned", "pending", "none"],
+    "status.state": ["ok", "missing", "cannot_verify"],
+    "status.status": ["read", "not_present", "failed", "location_changed", "unsupported"],
+    "target.action": ["add", "set_path", "remove", "show", "list"],
+    "uninstall.action": ["remove", "release", "forget", "drifted", "location_changed", "unsupported"],
+    "uninstall.outcome": ["planned", "applied", "failed", "left"],
+    "uninstall.reason": [
+      "location_changed",
+      "harness_cli_not_found",
+      "harness_failed",
+      "local_is_git"
+    ],
+    "uninstall.status": ["ready", "not_present", "failed", "location_changed", "unsupported"]
+  },
+  "audit_env": [
+    "PATH",
+    "BASH_ENV",
+    "ENV",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "LD_AUDIT",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "PYTHONHOME",
+    "PYTHONUSERBASE",
+    "PERL5OPT",
+    "PERL5LIB",
+    "RUBYOPT",
+    "RUBYLIB",
+    "JAVA_TOOL_OPTIONS",
+    "_JAVA_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "PIP_FIND_LINKS",
+    "PIP_CONFIG_FILE",
+    "UV_FIND_LINKS",
+    "UV_CONFIG_FILE",
+    "UV_PYTHON",
+    "PIPX_DEFAULT_PYTHON",
+    "YARN_NPM_REGISTRY_SERVER",
+    "YARN_REGISTRY",
+    "COREPACK_NPM_REGISTRY",
+    "BUN_CONFIG_REGISTRY",
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "CONTAINER_HOST",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_EXEC_PATH",
+    "DYLD_*",
+    "NPM_CONFIG_*",
+    "GIT_CONFIG*",
+    "UV_*INDEX*",
+    "PIP_*INDEX*"
+  ],
+  "audit_rules": [
+    "insecure_http",
+    "unpinned_npm_package",
+    "unpinned_python_package",
+    "unpinned_vcs_spec",
+    "unpinned_container_image",
+    "opaque_command",
+    "unparsed_launcher",
+    "execution_env"
+  ],
+  "error_exits": {
+    "adopt_entry_changed": 3,
+    "adopt_refused": 1,
+    "approval_blocked": 1,
+    "approval_changed": 3,
+    "approval_not_needed": 1,
+    "approvals_corrupt": 1,
+    "assistant_blocked": 1,
+    "claude_settings_refused": 3,
+    "config_corrupt": 1,
+    "cwd_unavailable": 4,
+    "doctor_failed": 1,
+    "expect_required": 1,
+    "foreign_directory": 1,
+    "git_failed": 4,
+    "git_not_found": 4,
+    "git_timeout": 4,
+    "harness_cli_failed": 4,
+    "harness_cli_not_found": 4,
+    "harness_cli_timeout": 4,
+    "harness_config_invalid": 1,
+    "harness_edit_failed": 3,
+    "harness_file_changed": 3,
+    "harness_no_neutral_dir": 4,
+    "harness_path_not_utf8": 4,
+    "harness_verify_failed": 3,
+    "hash_key_corrupt": 1,
+    "hash_key_unavailable": 4,
+    "home_unset": 4,
+    "inherited_source_unavailable": 4,
+    "invalid_name": 1,
+    "io_error": 4,
+    "mcp_store_redirected": 1,
+    "not_managed": 1,
+    "not_selected": 1,
+    "output_write_failed": 1,
+    "priority_invalid": 1,
+    "priority_taken": 1,
+    "purge_blocked": 1,
+    "reason_invalid": 1,
+    "release_cleanup_incomplete": 3,
+    "release_config_incomplete": 3,
+    "release_conflict": 3,
+    "release_state_save_failed": 3,
+    "schema_unsupported": 1,
+    "selection_source_invalid": 1,
+    "server_not_offered": 1,
+    "source_handoff_required": 1,
+    "source_id_reserved": 1,
+    "source_id_taken": 1,
+    "source_not_found": 1,
+    "source_path_in_store": 1,
+    "source_path_not_directory": 1,
+    "source_path_not_found": 1,
+    "source_path_not_utf8": 1,
+    "source_path_registered": 1,
+    "source_selection_required": 1,
+    "state_corrupt": 1,
+    "store_locked": 3,
+    "unsafe_store_lock": 3,
+    "store_not_initialized": 1,
+    "store_path_invalid": 1,
+    "sync_blocked": 1,
+    "target_adoption_ambiguous": 1,
+    "target_adoption_filter_required": 1,
+    "target_adoption_origin_mismatch": 3,
+    "target_context_changed": 3,
+    "target_destination_collision": 1,
+    "target_filter_empty": 1,
+    "target_filter_incompatible": 1,
+    "target_filter_invalid": 1,
+    "target_filtered_purge": 1,
+    "target_harness_invalid": 1,
+    "target_harness_mismatch": 3,
+    "target_id_duplicate": 1,
+    "target_id_invalid": 1,
+    "target_not_empty": 1,
+    "target_path_invalid": 1,
+    "target_path_unavailable": 4,
+    "target_path_unresolved": 4,
+    "target_purge_blocked": 1,
+    "target_reference_unknown": 1,
+    "target_reserved": 1,
+    "target_schema_unsupported": 1,
+    "target_selection_duplicate": 1,
+    "target_selection_invalid": 1,
+    "target_store_corrupt": 1,
+    "target_store_overlap": 1,
+    "target_unknown": 1,
+    "uninstall_incomplete": 1,
+    "unknown_take_over": 1
+  },
+  "examples": {
+    "accept-risk": {
+      "approved": false,
+      "definition_hash": "<64 hex>",
+      "dry_run": false,
+      "file": "servers/fetch.toml",
+      "findings": [{"rule": "unpinned_npm_package", "launcher": "npx", "args": ["pkg@latest"]}],
+      "findings_hash": "<64 hex>",
+      "problem": null,
+      "server": "fetch",
+      "source": "personal",
+      "url": "git@github.com:me/mcp.git",
+      "view": {
+        "allow_insecure_http": false,
+        "approval_policy": null,
+        "args": ["-y", "@modelcontextprotocol/server-github@2025.4.8"],
+        "auth": null,
+        "command": "npx",
+        "cwd": null,
+        "env": ["GITHUB_TOKEN"],
+        "headers": [],
+        "hidden": [],
+        "insecure_http_warning": null,
+        "local_policy": null,
+        "oauth_client_id": false,
+        "override_keys": [],
+        "policy_ownership": null,
+        "transport": "stdio",
+        "url": null,
+        "url_path": null,
+        "variables": ["GITHUB_TOKEN"]
+      }
+    },
+    "adopt": {
+      "apply": false,
+      "display_hashes": true,
+      "notices": [],
+      "refusals": [],
+      "repository": "/home/me/work/app",
+      "retry": null,
+      "servers": [
+        {
+          "definition": {
+            "allow_insecure_http": false,
+            "approval_policy": null,
+            "auth": null,
+            "env": ["TASKS_TOKEN"],
+            "headers": [],
+            "hidden": ["args", "command"],
+            "insecure_http_warning": null,
+            "local_policy": null,
+            "oauth_client_id": false,
+            "override_keys": [],
+            "policy_ownership": null,
+            "transport": "stdio",
+            "url": null,
+            "variables": ["TASKS_TOKEN"]
+          },
+          "entries": [
+            {
+              "after": {
+                "allow_insecure_http": false,
+                "approval_policy": null,
+                "auth": null,
+                "env": ["TASKS_TOKEN"],
+                "headers": [],
+                "hidden": ["args", "command"],
+                "insecure_http_warning": null,
+                "local_policy": null,
+                "oauth_client_id": false,
+                "override_keys": [],
+                "policy_ownership": null,
+                "transport": "stdio",
+                "url": null,
+                "variables": ["TASKS_TOKEN"]
+              },
+              "before": {
+                "allow_insecure_http": false,
+                "approval_policy": null,
+                "auth": null,
+                "env": ["TASKS_TOKEN"],
+                "headers": [],
+                "hidden": ["args", "command", "env.values"],
+                "insecure_http_warning": null,
+                "local_policy": null,
+                "oauth_client_id": false,
+                "override_keys": [],
+                "policy_ownership": null,
+                "transport": "stdio",
+                "url": null,
+                "variables": []
+              },
+              "changed": ["env.TASKS_TOKEN"],
+              "display_hash": "<64 hex>",
+              "entry": "claude:user:tasks",
+              "error": null,
+              "file": "/home/me/.claude.json",
+              "gaps": [],
+              "harness": "claude",
+              "outcome": null,
+              "path": null,
+              "replaced_fields": [{"field": "env.TASKS_TOKEN", "var": "TASKS_TOKEN"}],
+              "scope": "user",
+              "write": "update"
+            }
+          ],
+          "file": "/home/me/.dalo/mcp/local/servers/tasks.toml",
+          "from": null,
+          "harnesses": ["claude", "codex"],
+          "kept_literals": [],
+          "name": "tasks",
+          "normalizations": [{"origin": "claude:user:tasks", "field": "env.TASKS_HOME", "kind": "empty_default"}],
+          "notices": [],
+          "refusals": [],
+          "replaced": [
+            {
+              "field": "env.TASKS_TOKEN",
+              "kind": "env",
+              "origin": "claude:user:tasks",
+              "var": "TASKS_TOKEN"
+            }
+          ],
+          "variables": [
+            {
+              "accepted": false,
+              "field": "env.TASKS_TOKEN",
+              "name": "TASKS_TOKEN",
+              "origin": "claude:user:tasks",
+              "status": "ok"
+            }
+          ],
+          "verdict": "duplicate"
+        }
+      ],
+      "store": "/home/me/.dalo/mcp",
+      "sync": null,
+      "written": null
+    },
+    "adopt retry": {
+      "argv": ["dalo-mcp", "--store", "/home/me/.dalo/mcp", "adopt", "codex:user:tasks"],
+      "entries": ["codex:user:tasks"]
+    },
+    "approve": {
+      "approved": true,
+      "blocked": null,
+      "definition_hash": "<64 hex>",
+      "dropped_hashes": [{"definition_hash": "<64 hex>", "reason": "broader_approve"}],
+      "dry_run": false,
+      "file": "servers/github.toml",
+      "findings": [{"rule": "unpinned_npm_package", "launcher": "npx", "args": ["pkg@latest"]}],
+      "findings_hash": "<64 hex>",
+      "newly_approved": true,
+      "problem": {"rule": "toml_syntax", "field": null, "line": 1, "column": 8},
+      "server": "github",
+      "source": "personal",
+      "url": "git@github.com:me/mcp.git",
+      "view": {
+        "allow_insecure_http": false,
+        "approval_policy": null,
+        "args": ["-y", "@modelcontextprotocol/server-github@2025.4.8"],
+        "auth": null,
+        "command": "npx",
+        "cwd": null,
+        "env": ["GITHUB_TOKEN"],
+        "headers": [],
+        "hidden": [],
+        "insecure_http_warning": null,
+        "local_policy": null,
+        "oauth_client_id": false,
+        "override_keys": [],
+        "policy_ownership": null,
+        "transport": "stdio",
+        "url": null,
+        "url_path": null,
+        "variables": ["GITHUB_TOKEN"]
+      }
+    },
+    "doctor": {
+      "auth": false,
+      "checks": [
+        {
+          "check": "harness_version",
+          "code": null,
+          "harness": "claude",
+          "hint": "dalo-mcp may still work; check `dalo mcp sync --dry-run` before writing",
+          "message": "`claude --version` reports 2.1.317 (Claude Code), which is newer than the newest verified version 2.1.316; it is not verified yet",
+          "server": null,
+          "severity": "ok",
+          "verified": false
+        }
+      ],
+      "repository": "/home/me/work/app",
+      "store": "/home/me/.dalo/mcp",
+      "summary": {"ok": 15, "warn": 0, "error": 0}
+    },
+    "error": {"error": {"code": "expected_failure", "message": "the store at /home/me/.dalo/mcp is not initialized; run `dalo mcp init`", "reason": "store_not_initialized"}},
+    "init": {
+      "created": [
+        "/home/me/.dalo/mcp",
+        "/home/me/.dalo/mcp/.lock",
+        "/home/me/.dalo/mcp/config.toml",
+        "/home/me/.dalo/mcp/local",
+        "/home/me/.dalo/mcp/local/servers",
+        "/home/me/.dalo/mcp/.hash-key"
+      ],
+      "dry_run": false,
+      "store": "/home/me/.dalo/mcp"
+    },
+    "inventory": {
+      "display_hashes": true,
+      "harnesses": [
+        {
+          "harness": "codex",
+          "notices": [],
+          "scopes": [
+            {
+              "entries": [
+                {
+                  "approval": null,
+                  "class": "unmanaged",
+                  "display_hash": "<64 hex>",
+                  "hash": null,
+                  "hash_domain": null,
+                  "import": {
+                    "gaps": [],
+                    "normalizations": [],
+                    "ok": true,
+                    "replaced": [{"field": "env.GITHUB_TOKEN", "kind": "env", "var": "GITHUB_TOKEN"}]
+                  },
+                  "name": "github",
+                  "policy_ownership": null,
+                  "revocation_blocked": false,
+                  "shadowed_in": [{"scope": "project", "path": "/home/me/work/app"}],
+                  "view": {
+                    "allow_insecure_http": false,
+                    "approval_policy": {
+                      "default_mode": "prompt",
+                      "hidden": [],
+                      "tools": [{"tool": "web_fetch", "mode": "approve"}]
+                    },
+                    "auth": null,
+                    "env": ["GITHUB_TOKEN"],
+                    "headers": [],
+                    "hidden": ["args", "command", "env.values"],
+                    "insecure_http_warning": null,
+                    "local_policy": null,
+                    "oauth_client_id": false,
+                    "override_keys": ["default_tools_approval_mode", "tools"],
+                    "policy_ownership": "managed",
+                    "transport": "stdio",
+                    "url": null,
+                    "variables": ["GITHUB_TOKEN"]
+                  }
+                }
+              ],
+              "error": null,
+              "file": "/home/me/.codex/config.toml",
+              "orphaned": false,
+              "path": null,
+              "present": true,
+              "scope": "user",
+              "trust": null
+            },
+            {
+              "entries": [],
+              "error": null,
+              "file": "/home/me/work/app/.codex/config.toml",
+              "orphaned": false,
+              "path": "/home/me/work/app",
+              "present": true,
+              "scope": "project",
+              "trust": "trusted"
+            }
+          ]
+        }
+      ],
+      "initialized": true,
+      "notices": [],
+      "repository": "/home/me/work/app",
+      "same_name": [
+        {
+          "name": "github",
+          "places": [
+            {"harness": "codex", "scope": "user", "file": "/home/me/.codex/config.toml"},
+            {"harness": "claude", "scope": "user", "file": "/home/me/.claude.json"}
+          ],
+          "verdict": "conflict"
+        }
+      ],
+      "store": "/home/me/.dalo/mcp"
+    },
+    "next": {
+      "action": "select",
+      "command": "dalo-mcp select --all-from examples --dry-run",
+      "reason": "nothing is selected yet, and source `examples` offers servers",
+      "server": null
+    },
+    "permission_rule_changes": {
+      "conflicts": [
+        {
+          "array": "allow",
+          "kind": "server_wide",
+          "rule": "mcp__github__*",
+          "source": "project_settings"
+        }
+      ],
+      "other_rules": 1,
+      "refused": null,
+      "rules": [
+        {
+          "array": "allow",
+          "change": "add",
+          "outcome": "applied",
+          "phase": "loosening",
+          "rule": "mcp__github__read_file"
+        },
+        {
+          "array": "ask",
+          "change": "keep",
+          "outcome": "unchanged",
+          "phase": null,
+          "rule": "mcp__github__create_issue"
+        },
+        {
+          "array": "deny",
+          "change": "re_add",
+          "outcome": "applied",
+          "phase": "tightening",
+          "rule": "mcp__github__delete_repo"
+        }
+      ],
+      "settings": "/home/me/.claude/settings.json"
+    },
+    "report": {"schema_version": 1, "problems": []},
+    "problem": {
+      "code": "invalid_definition",
+      "column": 22,
+      "field": "transport.args[1]",
+      "file": "servers/github.toml",
+      "line": 6,
+      "message": "servers/github.toml in source `team` breaks rule `secret_prefix`",
+      "rule": "secret_prefix",
+      "server": "github",
+      "source": "team"
+    },
+    "resolve": {
+      "servers": [
+        {
+          "audited": false,
+          "auth": null,
+          "core_hash": "<64 hex>",
+          "definition_hash": "<64 hex>",
+          "file": "servers/github.toml",
+          "findings": [],
+          "forwarded_env": ["GITHUB_TOKEN"],
+          "harnesses": ["all"],
+          "name": "github",
+          "reason": null,
+          "source": "team",
+          "status": "resolved",
+          "transport": "stdio"
+        },
+        {
+          "audited": false,
+          "auth": null,
+          "core_hash": null,
+          "definition_hash": null,
+          "file": "servers/linear.toml",
+          "findings": [],
+          "forwarded_env": null,
+          "harnesses": ["claude"],
+          "name": "linear",
+          "reason": "invalid_winner",
+          "source": "local",
+          "status": "hold",
+          "transport": null
+        },
+        {
+          "audited": true,
+          "auth": null,
+          "core_hash": null,
+          "definition_hash": "<64 hex>",
+          "file": "servers/fetch.toml",
+          "findings": [{"rule": "unpinned_python_package", "launcher": "uvx", "args": ["mcp-server-fetch"]}],
+          "forwarded_env": null,
+          "harnesses": ["all"],
+          "name": "fetch",
+          "reason": "pending_approval",
+          "source": "personal",
+          "status": "hold",
+          "transport": null
+        }
+      ],
+      "store": "/home/me/.dalo/mcp"
+    },
+    "revoke": {
+      "dry_run": false,
+      "had_approval": true,
+      "server": "github",
+      "source": "personal",
+      "url": "git@github.com:me/mcp.git"
+    },
+    "select": {
+      "dry_run": false,
+      "harnesses": ["all"],
+      "offered": false,
+      "replaced": false,
+      "server": "githb",
+      "suggestions": ["github"]
+    },
+    "select --all-from": {
+      "already_selected": ["fetch"],
+      "dry_run": false,
+      "selected": ["github", "linear"],
+      "source": "personal"
+    },
+    "source": {
+      "available": true,
+      "builtin": false,
+      "commit": null,
+      "id": "team",
+      "kind": "directory",
+      "path": "/home/me/team-mcp",
+      "priority": 10,
+      "url": null
+    },
+    "source add": {
+      "dry_run": false,
+      "source": {
+        "available": true,
+        "builtin": false,
+        "commit": null,
+        "id": "team",
+        "kind": "directory",
+        "path": "/home/me/team-mcp",
+        "priority": 10,
+        "url": null
+      }
+    },
+    "source list": {
+      "sources": [
+        {
+          "available": true,
+          "builtin": false,
+          "commit": null,
+          "id": "team",
+          "kind": "directory",
+          "path": "/home/me/team-mcp",
+          "priority": 10,
+          "url": null
+        },
+        {
+          "available": true,
+          "builtin": true,
+          "commit": null,
+          "id": "local",
+          "kind": "directory",
+          "path": "/home/me/.dalo/mcp/local",
+          "priority": 0,
+          "url": null
+        }
+      ]
+    },
+    "inherited source": {
+      "available": true,
+      "builtin": false,
+      "commit": "<commit>",
+      "id": "dalo-<hash>",
+      "kind": "git",
+      "path": "/home/me/.dalo/sources/team",
+      "priority": 10,
+      "provenance": {
+        "commit": "<commit>",
+        "kind": "dalo_team",
+        "parent_store": "/home/me/.dalo",
+        "registration": "team",
+        "subpath": "",
+        "unavailable_reason": null,
+        "url": "git@github.com:acme/team.git"
+      },
+      "url": "git@github.com:acme/team.git"
+    },
+    "source remove": {
+      "dry_run": false,
+      "no_longer_offered": ["github"],
+      "source": {
+        "available": true,
+        "builtin": false,
+        "commit": null,
+        "id": "team",
+        "kind": "directory",
+        "path": "/home/me/team-mcp",
+        "priority": 10,
+        "url": null
+      }
+    },
+    "status": {
+      "auth": true,
+      "display_hashes": true,
+      "harnesses": [
+        {
+          "entries": [
+            {
+              "actual": "present",
+              "adopted_from": null,
+              "desired": "resolved",
+              "display_hash": null,
+              "hash": "<64 hex>",
+              "hash_domain": "dalo-mcp-entry-v1",
+              "local_policy": null,
+              "login": "not_applicable",
+              "management_notices": [],
+              "missing_variables": ["GITHUB_TOKEN"],
+              "name": "github",
+              "operation": "unchanged",
+              "permission_rules": null,
+              "policy_ownership": "managed",
+              "reason": null,
+              "recorded": "owned",
+              "revocation_blocked": false,
+              "source": "team",
+              "vanish_count": 0
+            }
+          ],
+          "error": null,
+          "file": "/home/me/.codex/config.toml",
+          "harness": "codex",
+          "notices": [],
+          "scope": "user",
+          "status": "read"
+        }
+      ],
+      "initialized": true,
+      "missing_variables": ["GITHUB_TOKEN"],
+      "notices": [
+        "variables are checked in this shell only; a harness launched from a GUI (a desktop app, a dock or a launcher) can see a different environment"
+      ],
+      "store": "/home/me/.dalo/mcp"
+    },
+    "sync": {
+      "dry_run": false,
+      "harnesses": [
+        {
+          "created": false,
+          "entries": [
+            {
+              "approval_policy_changes": {
+                "after": {
+                  "default_mode": "prompt",
+                  "hidden": [],
+                  "tools": [{"tool": "web_fetch", "mode": "approve"}]
+                },
+                "before": {"default_mode": null, "tools": [], "hidden": []},
+                "changes": [
+                  {
+                    "after": "approve",
+                    "before": null,
+                    "field": "tools.web_fetch.approval_mode",
+                    "tool": "web_fetch"
+                  }
+                ],
+                "kind": "add",
+                "take_over_preview": false
+              },
+              "display_hash": null,
+              "error": null,
+              "gaps": [
+                {
+                  "field": "auth.client_secret_env",
+                  "reason": "manual step: ...",
+                  "severity": "note"
+                }
+              ],
+              "hash": "<64 hex>",
+              "hash_domain": "dalo-mcp-entry-v1",
+              "local_policy": null,
+              "name": "linear",
+              "notice": null,
+              "operation": "add",
+              "outcome": "applied",
+              "permission_rule_changes": null,
+              "policy_ownership": "managed",
+              "reason": null,
+              "revocation_blocked": false,
+              "widening": null
+            }
+          ],
+          "error": null,
+          "file": "/home/me/.codex/config.toml",
+          "harness": "codex",
+          "notices": ["harness not present"],
+          "scope": "user",
+          "status": "synced"
+        }
+      ],
+      "store": "/home/me/.dalo/mcp"
+    },
+    "uninstall": {
+      "apply": true,
+      "dry_run": false,
+      "harnesses": [
+        {
+          "entries": [
+            {
+              "action": "release",
+              "adopted_from": "claude:project",
+              "name": "notes",
+              "notice": "dalo-mcp drops its ownership and writes nothing; the entry stays as it is; it reads these variables instead of the literals adoption replaced: NOTES_TOKEN (env.NOTES_TOKEN)",
+              "outcome": "applied",
+              "replaced_fields": [{"field": "env.NOTES_TOKEN", "var": "NOTES_TOKEN"}]
+            }
+          ],
+          "error": null,
+          "file": "/home/me/.claude.json",
+          "harness": "claude",
+          "notices": [],
+          "scope": "user",
+          "status": "ready"
+        }
+      ],
+      "notices": [],
+      "purge": {
+        "blocked": [{"reason": "location_changed", "harness": "codex"}],
+        "deleted": false,
+        "entries": ["/home/me/.dalo/mcp/config.toml", "/home/me/.dalo/mcp/local", "/home/me/.dalo/mcp/.lock"],
+        "include_local_repo": false,
+        "local_is_git": false,
+        "requested": true,
+        "target": "/home/me/.dalo/mcp"
+      },
+      "store": "/home/me/.dalo/mcp",
+      "sync": null
+    },
+    "unmanage": {
+      "converted_from_all": true,
+      "dry_run": false,
+      "harnesses": ["codex"],
+      "local_policy_released": false,
+      "notice": null,
+      "rules_left_behind": [
+        {
+          "array": "deny",
+          "rule": "mcp__github__delete_repo",
+          "settings": "/home/me/.claude/settings.json"
+        }
+      ],
+      "selection": ["claude"],
+      "selection_removed": false,
+      "server": "github"
+    },
+    "unselect": {"server": "github", "dry_run": false}
+  }
+}

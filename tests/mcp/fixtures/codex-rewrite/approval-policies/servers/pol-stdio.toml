@@ -1,0 +1,24 @@
+name = "pol-stdio"
+description = "Stdio server with a server default and tool overrides"
+
+[transport]
+type = "stdio"
+command = "npx"
+args = ["-y", "pol-stdio@1"]
+
+[env]
+LOG_LEVEL = { value = "info" }
+TOKEN_VAR = { forward = true }
+
+[harness.codex]
+cwd = "/srv/pol"
+default_tools_approval_mode = "prompt"
+
+[harness.codex.tools."docs.search"]
+approval_mode = "writes"
+
+[harness.codex.tools.explicit_auto]
+approval_mode = "auto"
+
+[harness.codex.tools.web_fetch]
+approval_mode = "approve"
