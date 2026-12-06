@@ -1,23 +1,37 @@
-//! Narrow wrapper around the system `git` command.
+//! Git operations with separate hardening for core commands and MCP reads.
+//!
+//! | Setting | Core local and write | Core network | MCP read-only |
+//! | --- | --- | --- | --- |
+//! | Allowed transports | https, ssh, git, file | https, ssh, git, file | https, ssh, file |
+//! | Terminal prompts and stdin | disabled | disabled | disabled |
+//! | SSH configuration preflight | none | preserves user SSH configuration | none |
+//! | Hooks, fsmonitor and automatic GC | user configuration | user configuration | disabled |
+//! | Git environment and replace objects | inherited | inherited | redirection and tracing scrubbed, replacements disabled |
+//! | Output | uncapped files | uncapped files | capped stdout, stderr discarded |
+//! | Default timeout | 60 s | 300 s | 60 s |
+//!
+//! All Git classes honor `DALO_GIT_TIMEOUT_SECS` and terminate their process
+//! group on timeout. MCP reads also reject any inherited Git trace settings.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::IsTerminal;
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(test)]
+use std::time::Instant;
 
-#[cfg(unix)]
-use rustix::process::{Pid, Signal, kill_process_group};
 use tempfile::NamedTempFile;
 
 use crate::error::{DaloError, DaloResult};
+use crate::process::{Capture, KillScope, run_command};
+
+pub(crate) mod read_only;
 
 const GIT_LOCAL_TIMEOUT: Duration = Duration::from_secs(60);
 const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
@@ -26,6 +40,7 @@ const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 const GIT_POLL_INTERVAL: Duration = Duration::from_millis(1);
 const GIT_TIMEOUT_ENV: &str = "DALO_GIT_TIMEOUT_SECS";
 const MAX_CONCURRENT_FETCHES: usize = 4;
+pub(crate) const SSH_CONFIG_ARGS: [&str; 3] = ["config", "--get", "core.sshCommand"];
 const GIT_ALLOWED_PROTOCOLS: &str = "https:ssh:git:file";
 
 type SshPreflightCache = Mutex<BTreeMap<(String, PathBuf), Arc<OnceLock<bool>>>>;
@@ -786,7 +801,7 @@ fn revision_is_missing_with_program(program: &str, path: &Path, revision: &str) 
             program,
             path,
             &["rev-parse", &disambiguate],
-            GIT_LOCAL_TIMEOUT,
+            git_timeout(GIT_LOCAL_TIMEOUT),
         )
         .is_ok_and(|output| output.trim().is_empty());
     }
@@ -803,7 +818,7 @@ fn revision_is_missing_with_program(program: &str, path: &Path, revision: &str) 
                 program,
                 path,
                 &["show-ref", "--verify", "--quiet", reference],
-                GIT_LOCAL_TIMEOUT,
+                git_timeout(GIT_LOCAL_TIMEOUT),
             ),
             Err(DaloError::CommandFailed { status, .. }) if status == "1"
         )
@@ -958,18 +973,8 @@ fn run_git_program_with_options(
     let stdout = NamedTempFile::new()?;
     let stderr = NamedTempFile::new()?;
     let mut command = Command::new(program);
-    command
-        .args(args)
-        .current_dir(path)
-        // Do not let a configured remote select arbitrary Git transport
-        // helpers. `GIT_PROTOCOL_FROM_USER=0` also prevents Git from treating
-        // URLs supplied on the command line as user-approved protocols.
-        .env("GIT_ALLOW_PROTOCOL", GIT_ALLOWED_PROTOCOLS)
-        .env("GIT_PROTOCOL_FROM_USER", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(stdout.reopen()?))
-        .stderr(Stdio::from(stderr.reopen()?));
+    configure_command(&mut command, GIT_ALLOWED_PROTOCOLS);
+    command.args(args).current_dir(path);
     // Unit tests invoke this production path in-process rather than through
     // the integration-test command wrapper. Keep those Git calls hermetic
     // without changing how released binaries honor user Git configuration.
@@ -984,35 +989,26 @@ fn run_git_program_with_options(
         ssh_command_env.as_ref(),
         core_ssh_command_configured,
     );
-    #[cfg(unix)]
-    command.process_group(0);
-    let mut child = command.spawn()?;
-
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(error) => {
-                terminate_git_process(&mut child);
-                return Err(DaloError::Io(error));
-            }
-        }
-
-        let elapsed = start.elapsed();
-        if elapsed >= timeout {
-            terminate_git_process(&mut child);
-            return Err(DaloError::CommandFailed {
-                program: program.to_owned(),
-                args: display_git_args(args),
-                cwd: path.to_path_buf(),
-                status: format!("timed out after {}", format_duration(timeout)),
-                stderr: humanize_git_failure(args, &timeout_stderr(&stderr)),
-            });
-        }
-
-        thread::sleep(GIT_POLL_INTERVAL.min(timeout - elapsed));
+    let Some(completed) = run_command(
+        &mut command,
+        KillScope::Group,
+        timeout,
+        GIT_POLL_INTERVAL,
+        Capture::Files {
+            stdout: stdout.as_file(),
+            stderr: stderr.as_file(),
+        },
+    )?
+    else {
+        return Err(DaloError::CommandFailed {
+            program: program.to_owned(),
+            args: display_git_args(args),
+            cwd: path.to_path_buf(),
+            status: format!("timed out after {}", format_duration(timeout)),
+            stderr: humanize_git_failure(args, &timeout_stderr(&stderr)),
+        });
     };
+    let status = completed.status;
     let stdout_text = read_tempfile_lossy(&stdout);
     let stderr_text = read_tempfile_lossy(&stderr).trim().to_owned();
 
@@ -1031,19 +1027,13 @@ fn run_git_program_with_options(
     })
 }
 
-/// Terminate Git and any remote helpers it spawned, then reap the direct child.
-fn terminate_git_process(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        let process_group = Pid::from_child(child);
-        if kill_process_group(process_group, Signal::KILL).is_ok() {
-            let _ = child.wait();
-            return;
-        }
-    }
-
-    let _ = child.kill();
-    let _ = child.wait();
+pub(crate) fn configure_command(command: &mut Command, protocols: &str) {
+    // Refuse arbitrary transport helpers and interactive terminal prompts.
+    command
+        .env("GIT_ALLOW_PROTOCOL", protocols)
+        .env("GIT_PROTOCOL_FROM_USER", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null());
 }
 
 fn print_network_progress(message: &str) {
@@ -1282,7 +1272,7 @@ fn has_core_ssh_command(program: &str, path: &Path, timeout: Duration) -> bool {
     run_git_program_with_options(
         program,
         path,
-        &["config", "--get", "core.sshCommand"],
+        &SSH_CONFIG_ARGS,
         timeout,
         Option::<&str>::None,
         true,
@@ -1343,6 +1333,50 @@ mod tests {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
+
+    #[test]
+    fn run_git_program_should_capture_large_output_without_truncating_it() {
+        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let fake_git = write_executable(
+            temp_dir.path(),
+            "fake-git",
+            "#!/bin/sh\nhead -c 2097152 /dev/zero | tr '\\000' x\nprintf end\n",
+        );
+
+        let output = run_git_program(
+            fake_git.to_str().expect("script path should be utf-8"),
+            temp_dir.path(),
+            &["show"],
+            Duration::from_secs(10),
+        )
+        .expect("large output should be captured");
+
+        assert_eq!(output, format!("{}end", "x".repeat(2_097_152)));
+    }
+
+    #[test]
+    fn add_and_commit_should_run_the_repository_pre_commit_hook() {
+        let repo = tempfile::tempdir().expect("tempdir should be created");
+        let path = repo.path();
+        init_repo(path).expect("fixture repository should initialize");
+        for (key, value) in [
+            ("user.name", "Test"),
+            ("user.email", "test@example.invalid"),
+        ] {
+            run_git(path, &["config", key, value]).expect("identity should be configured");
+        }
+        write_executable(
+            &path.join(".git/hooks"),
+            "pre-commit",
+            "#!/bin/sh\nprintf ran > hook-marker\n",
+        );
+        fs::write(path.join("SKILL.md"), "# Test").expect("skill should be written");
+
+        add_and_commit(path, Path::new("SKILL.md"), "feat: share a skill")
+            .expect("share commit should succeed");
+
+        assert_eq!(fs::read(path.join("hook-marker")).unwrap(), b"ran");
+    }
 
     #[test]
     fn run_git_program_should_report_missing_binary() {

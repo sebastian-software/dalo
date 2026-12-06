@@ -14,6 +14,8 @@ use std::cell::Cell;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::digest::{hash_framed, hex as hex_digest};
+
 use crate::audit::{self, AuditOptions, AuditReport};
 use crate::config::UserConfig;
 use crate::error::{DaloError, DaloResult};
@@ -2058,11 +2060,6 @@ fn hash_directory_with_options(
     Ok(hex_digest(&hasher.finalize()))
 }
 
-fn hash_framed(hasher: &mut Sha256, bytes: &[u8]) {
-    hasher.update((bytes.len() as u64).to_le_bytes());
-    hasher.update(bytes);
-}
-
 fn hash_metadata(skill: &SkillRecord) -> String {
     let mut hasher = Sha256::new();
     hasher.update(skill.id.clone().unwrap_or_default().as_bytes());
@@ -2101,15 +2098,6 @@ fn collect_files(
         }
     }
     Ok(())
-}
-
-fn hex_digest(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(&mut output, "{byte:02x}");
-    }
-    output
 }
 
 #[cfg(test)]
@@ -2355,7 +2343,14 @@ mod tests {
 
         let after = hash_directory(&skill_dir).expect("hash should succeed");
 
-        assert_ne!(before, after);
+        assert_eq!(
+            before,
+            "d037e5ffe4680b35f5f55d794a92fd30e3fa50fc5742c266ed85ca295680d0b0"
+        );
+        assert_eq!(
+            after,
+            "fa93cce52fba494bfcd3f59919b791ebcd1f22fe9914fc69b91e09e206718065"
+        );
     }
 
     #[test]

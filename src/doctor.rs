@@ -948,8 +948,11 @@ fn check_autosync(paths: &StorePaths, findings: &mut Vec<DoctorFinding>) {
                         ),
                         Some("dalo autosync status".to_owned()),
                     ));
-                } else if autosync::running_run_is_stale(run, status.schedule, autosync::now_unix())
-                {
+                } else if autosync::running_run_is_stale(
+                    run,
+                    status.schedule,
+                    crate::store::now_unix(),
+                ) {
                     findings.push(finding_warning(
                         DoctorCode::AutosyncRunStale,
                         "a scheduled synchronization started but never recorded a terminal outcome; it was likely interrupted",

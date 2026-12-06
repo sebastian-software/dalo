@@ -1,11 +1,11 @@
 ---
 name: dalo
-description: Manage agent skills through Dalo in conversation. Use for setting up Dalo, inspecting existing skill folders, migrating from skills.sh or manual installs, preserving custom skills, updating sources, sharing local skills through reviewable PRs, and resolving skill conflicts or broken links.
+description: Manage agent skills and MCP servers through Dalo in conversation. Use for setup, inventory, migration from other installers, skill conflicts, sharing local skills, source updates, updating everything, and questions about MCP setup, server configuration, approvals, sync, or login in Claude Code and Codex.
 ---
 
 # Dalo
 
-Help the user manage the skills their existing agent reads. Translate their
+Help the user manage the skills their agent reads and the MCP servers their client uses. Translate their
 intent into Dalo operations, run those operations when authorized, and explain
 the result in the user's language. Keep command syntax in the background unless
 the user asks for it or must run a step themselves.
@@ -59,7 +59,25 @@ Load only the additional guidance needed:
 | Bring existing skills under Dalo, including skills.sh installs | [Migration](references/migration.md) |
 | Add repository skills to a project's shared definition | [Setup](references/setup.md) and [project workflow](https://dalo.sh/docs/projects.html) |
 | Update, repair, add or remove skills, share a local skill, or resume an old setup | [Maintenance](references/maintenance.md) |
+| Ask about MCP or manage MCP servers | [MCP requests](#mcp-requests) |
+| Update everything Dalo manages | [Whole-setup updates](references/maintenance.md#whole-setup-updates) |
 | Prepare updates for an agent or host automation | [Agent-run updates](references/maintenance.md#agent-run-updates) |
+
+## MCP requests
+
+For general MCP questions, explain what Dalo manages and answer without setting
+anything up. For work on this installation, check `dalo mcp --help` for beta
+availability and keep the same explicit Dalo store or project scope. Use the
+`dalo-mcp` skill for server setup, adoption, definition review, sync, and client
+login guidance. When that skill is unavailable, use the installed MCP help and
+read-only reports such as `dalo mcp status --json` and `dalo mcp source list --json`.
+Offer `dalo mcp assistant install` if the user wants the dedicated guidance.
+
+A Dalo team source can also offer MCP definitions in `servers/*.toml`. Reuse
+its registration. MCP selection, definition approval, and client sync use the
+`dalo mcp` commands. OAuth login happens in the client. A general MCP question
+does not authorize initializing the MCP store, installing a skill, or writing
+client configuration.
 
 ## Act on evidence and intent
 
@@ -79,8 +97,9 @@ Load only the additional guidance needed:
   `--project` for project operations, including migration. Respect `DALO_STORE`
   and custom target paths; resolve conflicting overrides rather than silently
   switching scope.
-- `sync` acts on the whole store and all its linked targets; it has no target
-  filter. Inspect the complete preview, including effects on other agents and
+- Ordinary `dalo sync` acts on the whole skill store and all its linked skill
+  targets. It has no target filter. MCP uses a separate command and supports
+  target filters. Inspect the complete preview, including effects on other agents and
   tracking sources. If those effects exceed a narrow request, resolve the scope
   before applying it rather than promising an isolated per-agent change.
 - Priority and namespace are source-wide choices. Lower numeric priority wins

@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 
+use crate::digest::hex as hex_digest;
+
 use crate::error::{DaloError, DaloResult};
 use crate::inventory::SourceInventory;
 use crate::source::{SourceConfig, SourceKind};
@@ -568,10 +570,7 @@ fn hash_package_files(entries: &PackageFiles) -> String {
         hash.update((bytes.len() as u64).to_be_bytes());
         hash.update(bytes);
     }
-    hash.finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex_digest(&hash.finalize())
 }
 
 fn parse_agent_document(document: &str, package_name: &str) -> Result<CanonicalAgent, String> {
@@ -1618,7 +1617,10 @@ mod tests {
         assert_eq!(inventory.agents.len(), 1);
         let agent = &inventory.agents[0];
         assert_eq!(agent.source_ref, "local:reviewer");
-        assert_eq!(agent.content_hash.len(), 64);
+        assert_eq!(
+            agent.content_hash,
+            "c344266d655cc511d4f77c59ab467d69da63e98161740095619af11f06a3389f"
+        );
         assert!(agent.has_support_files);
     }
 

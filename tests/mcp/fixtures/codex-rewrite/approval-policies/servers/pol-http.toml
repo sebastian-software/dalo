@@ -1,0 +1,19 @@
+name = "pol-http"
+
+[transport]
+type = "http"
+url = "https://pol.example.com/mcp"
+
+[auth]
+type = "bearer_env"
+var = "POL_TOKEN"
+
+[harness.codex]
+default_tools_approval_mode = "auto"
+tool_timeout_sec = 30
+
+[harness.codex.tools.list_all_open_pull_requests_with_their_review_status_and_the_names_of_the_requested_reviewers_for_the_selected_repo_and_its_fork]
+approval_mode = "approve"
+
+[harness.codex.tools.search_documentation_by_keyword_v2]
+approval_mode = "prompt"

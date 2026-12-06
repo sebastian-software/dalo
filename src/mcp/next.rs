@@ -1,0 +1,1760 @@
+//! `dalo mcp next`: one recommendation for what to do next, from the state
+//! `status` sees. Read-only: no lock, no writes, no `.hash-key`, no harness
+//! CLI and no `git`; it works on an uninitialized store.
+//!
+//! The store view and the source snapshots are loaded once; the status
+//! facts ([`crate::mcp::status::build_from`]), the resolution and the names each
+//! source offers come from that one load and are reduced to a [`Summary`].
+//! Only when rule 13 is reached is the inventory read separately
+//! ([`crate::mcp::inventory::build`]), which loads the store and resolves the
+//! selections again.
+//! The pure [`decide`] reports the first matching rule (one action, one
+//! reason, at most one command), in this order: unblock writes first, then
+//! what the user asked for, then onboarding:
+//!
+//! 1. the store is not initialized: `init`;
+//! 2. a record is pending (an interrupted write): `sync`;
+//! 3. a harness location failed, changed or is unsupported, or an entry
+//!    drifted: `doctor`;
+//! 4. an entry would be a collision, an identical collision, blocked or
+//!    unsupported: `inspect_sync`;
+//! 5. a selection is held as `invalid_winner` or `source_unavailable`: `resolve`;
+//! 6. a selection is not offered and looks like a typo of an offered name
+//!    ([`crate::mcp::suggest::likely_typo`]: an edit within the limit, not a
+//!    name that only extends or shortens it): `check_name`;
+//! 7. a selected server waits for approval: `approve`;
+//! 8. a selected server's audit findings are not accepted: `accept_risk`
+//!    (no command; the reason holds a template, the reason is the user's);
+//! 9. the next sync would add, update, remove, re-add a vanished entry,
+//!    drop an orphaned record, or re-add a missing owned `deny` or `ask`
+//!    permission rule of a Claude Code entry: `sync`;
+//! 10. a selected server misses variables in this shell: `set_variables`
+//!     (no command; names only, never values);
+//! 11. a selection is not offered and is no likely typo (a deliberate
+//!     early selection, such as `linear2` next to `linear`): `not_offered`;
+//! 12. nothing is selected, but a source offers servers: `select`;
+//! 13. nothing is selected or offered, and the inventory has an unmanaged
+//!     user-scope entry whose name passes the name rule: `adopt`;
+//! 14. nothing is selected, offered or adoptable: `add_source` (no command);
+//! 15. something is selected, and every harness the selected servers target
+//!     is not present: `doctor`;
+//! 16. otherwise `none`.
+//!
+//! Several matching servers in one rule: the first by name. The inventory is
+//! read only when rule 13 is reached, and the rule is skipped when it cannot
+//! be built (for example without a current directory). A printed command
+//! holds only values that pass the name rule, plus the user's own `--store`
+//! path, shell-quoted, when the call used `--store`. When that path is not
+//! valid UTF-8, no command, template or command pointer is printed; the
+//! reason still names the action.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde_json::json;
+
+use crate::error::shell_quote_argument;
+use crate::mcp::adapter::{DiscoveredScope, registry};
+use crate::mcp::config::Harness;
+use crate::mcp::definition::is_valid_name;
+use crate::mcp::error::{Error, Result};
+use crate::mcp::inventory::{self, Class, InventoryOptions, StoreView};
+use crate::mcp::output::Report;
+use crate::mcp::resolver::{HoldReason, Resolution, Status as Resolved};
+use crate::mcp::source::{
+    load_snapshots, offered_names, remember_recorded_choices, resolve_snapshots,
+};
+use crate::mcp::status::{
+    LocationState, PermissionRules, RecordedState, Status, StatusOptions, build_from,
+};
+use crate::mcp::store::{Environment, StorePaths};
+use crate::mcp::suggest::{did_you_mean, likely_typo, suggest};
+use crate::mcp::sync::Operation;
+
+/// What `next` recommends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Rule 1: create the store.
+    Init,
+    /// Rules 2 and 9: preview and run a sync.
+    Sync,
+    /// Rules 3 and 15: let `doctor` show a harness file or drift problem,
+    /// or that no targeted harness is present.
+    Doctor,
+    /// Rule 4: preview the sync that would report a collision or block.
+    InspectSync,
+    /// Rule 5: `resolve` names the invalid winner or unavailable source.
+    Resolve,
+    /// Rule 6: a selected name looks like a typo of an offered one.
+    CheckName,
+    /// Rule 7: preview an approval.
+    Approve,
+    /// Rule 8: the user accepts the audit findings with their own reason.
+    AcceptRisk,
+    /// Rule 10: set the variables a selected server reads.
+    SetVariables,
+    /// Rule 11: no source offers a selected name yet.
+    NotOffered,
+    /// Rule 12: select servers a source offers.
+    Select,
+    /// Rule 13: adopt an existing user-scope entry.
+    Adopt,
+    /// Rule 14: add a source.
+    AddSource,
+    /// Rule 16: nothing to do.
+    None,
+}
+
+impl Action {
+    /// The stable snake_case code. It is a value, not a command:
+    /// `accept_risk` names the `dalo mcp accept-risk` subcommand.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Action::Init => "init",
+            Action::Sync => "sync",
+            Action::Doctor => "doctor",
+            Action::InspectSync => "inspect_sync",
+            Action::Resolve => "resolve",
+            Action::CheckName => "check_name",
+            Action::Approve => "approve",
+            Action::AcceptRisk => "accept_risk",
+            Action::SetVariables => "set_variables",
+            Action::NotOffered => "not_offered",
+            Action::Select => "select",
+            Action::Adopt => "adopt",
+            Action::AddSource => "add_source",
+            Action::None => "none",
+        }
+    }
+}
+
+/// A server in one harness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Located {
+    /// The server.
+    pub server: String,
+    /// The harness.
+    pub harness: Harness,
+}
+
+/// A server in one harness with the operation the next sync would run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Operated {
+    /// The server.
+    pub server: String,
+    /// The harness.
+    pub harness: Harness,
+    /// The operation.
+    pub operation: Operation,
+}
+
+/// A harness location that is not readable as planned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocationIssue {
+    /// The harness.
+    pub harness: Harness,
+    /// The harness file, when it was resolved.
+    pub file: Option<String>,
+    /// `failed`, `location_changed` or `unsupported`.
+    pub state: LocationState,
+    /// The error code of a failed location.
+    pub code: Option<&'static str>,
+}
+
+/// A held selection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    /// The server.
+    pub server: String,
+    /// Why it is held.
+    pub reason: HoldReason,
+    /// The source that causes the hold.
+    pub source: Option<String>,
+}
+
+/// A selection no source offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unoffered {
+    /// The server.
+    pub server: String,
+    /// Similar offered names.
+    pub suggestions: Vec<String>,
+    /// Whether the server looks like a typo of an offered name (rule 6),
+    /// not a deliberate early selection (rule 11).
+    pub typo: bool,
+}
+
+/// A selected server whose shell lacks variables.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Missing {
+    /// The server.
+    pub server: String,
+    /// The variable names, sorted.
+    pub variables: Vec<String>,
+}
+
+/// The facts the rules read, reduced from `status`, the resolution and the
+/// source snapshots.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Summary {
+    /// Whether the store is initialized.
+    pub initialized: bool,
+    /// Entries with a pending record.
+    pub pending: Vec<Located>,
+    /// Harness locations that failed, changed or are unsupported.
+    pub locations: Vec<LocationIssue>,
+    /// Entries that drifted.
+    pub drift: Vec<Located>,
+    /// Entries the next sync would report as a collision, an identical
+    /// collision, blocked or unsupported.
+    pub inspect: Vec<Operated>,
+    /// Selections held as `invalid_winner` or `source_unavailable`.
+    pub held: Vec<Held>,
+    /// Selections no source offers.
+    pub not_offered: Vec<Unoffered>,
+    /// Selections waiting for approval (the source holds them).
+    pub pending_approval: Vec<Held>,
+    /// Selections whose audit findings are not accepted.
+    pub risk_not_accepted: Vec<Held>,
+    /// Entries the next sync would add, update, remove, re-add or drop.
+    pub sync: Vec<Operated>,
+    /// Claude Code entries whose owned `deny` or `ask` permission rules are
+    /// missing from the settings file; the next sync re-adds them.
+    pub permission_rules: Vec<Located>,
+    /// Selected servers missing variables in this shell.
+    pub missing: Vec<Missing>,
+    /// Whether anything is selected.
+    pub selected: bool,
+    /// The sources that offer at least one server, sorted.
+    pub offering: Vec<String>,
+    /// The harnesses the selected servers target, sorted, when
+    /// every one of them is not present; empty otherwise.
+    pub absent: Vec<Harness>,
+}
+
+/// What rule 13 and 14 need from the inventory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InventoryFacts {
+    /// Unmanaged user-scope entries whose names pass the name rule.
+    pub adoptable: Vec<Located>,
+    /// Whether a project scope holds entries.
+    pub project_entries: bool,
+}
+
+/// The recommendation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Advice {
+    /// The action.
+    pub action: Action,
+    /// The command to run, when one fits.
+    pub command: Option<String>,
+    /// Why, in one sentence.
+    pub reason: String,
+    /// The server the advice is about.
+    pub server: Option<String>,
+}
+
+impl Advice {
+    fn new(action: Action, command: Option<String>, reason: String) -> Self {
+        Self {
+            action,
+            command,
+            reason,
+            server: None,
+        }
+    }
+
+    fn about(mut self, server: &str) -> Self {
+        self.server = Some(server.to_owned());
+        self
+    }
+}
+
+/// Builds commands: `dalo-mcp`, the user's `--store`, then the words; `None`
+/// when a value does not pass the name rule, or when there is no
+/// invocation (a `--store` path that is not valid UTF-8).
+struct Commands<'a> {
+    invocation: Option<&'a str>,
+}
+
+impl Commands<'_> {
+    fn fixed(&self, words: &str) -> Option<String> {
+        self.invocation
+            .map(|invocation| format!("{invocation} {words}"))
+    }
+
+    /// The command with `{}` in `words` replaced by `values`, each of which
+    /// must pass the name rule.
+    fn named(&self, words: &str, values: &[&str]) -> Option<String> {
+        if !values.iter().all(|value| is_valid_name(value)) {
+            return None;
+        }
+        let mut text = words.to_owned();
+        for value in values {
+            text = text.replacen("{}", value, 1);
+        }
+        self.fixed(&text)
+    }
+}
+
+fn first_by<T>(items: &[T], key: impl Fn(&T) -> (&str, usize)) -> Option<&T> {
+    items.iter().min_by(|a, b| key(a).cmp(&key(b)))
+}
+
+/// The registry position of a harness, for a stable order within a name.
+fn harness_order(harness: Harness) -> usize {
+    registry()
+        .iter()
+        .position(|adapter| adapter.harness() == harness)
+        .unwrap_or(usize::MAX)
+}
+
+fn located_key(item: &Located) -> (&str, usize) {
+    (item.server.as_str(), harness_order(item.harness))
+}
+
+fn operated_key(item: &Operated) -> (&str, usize) {
+    (item.server.as_str(), harness_order(item.harness))
+}
+
+fn held_key(item: &Held) -> (&str, usize) {
+    (item.server.as_str(), 0)
+}
+
+fn unoffered_key(item: &Unoffered) -> (&str, usize) {
+    (item.server.as_str(), 0)
+}
+
+/// Evaluates the rules in order and returns the first match. `invocation`
+/// is `dalo-mcp`, with the user's `--store` when the call used it, or `None`
+/// when that path cannot be printed (then no command, template or command
+/// pointer is given); `inventory` is called only when rule 13 is reached
+/// and returns `None` when the inventory cannot be built.
+pub fn decide(
+    summary: &Summary,
+    invocation: Option<&str>,
+    inventory: impl FnOnce() -> Option<InventoryFacts>,
+) -> Advice {
+    let commands = Commands { invocation };
+    let sync = commands.fixed("sync --dry-run");
+    // 1.
+    if !summary.initialized {
+        return Advice::new(
+            Action::Init,
+            commands.fixed("init --dry-run"),
+            "the store is not initialized; preview creating it".to_owned(),
+        );
+    }
+    // 2.
+    if let Some(item) = first_by(&summary.pending, located_key) {
+        return Advice::new(
+            Action::Sync,
+            sync,
+            format!(
+                "a write of `{}` to {} was interrupted; the next sync settles it",
+                item.server,
+                item.harness.as_str()
+            ),
+        )
+        .about(&item.server);
+    }
+    // 3.
+    if let Some(issue) = summary.locations.first() {
+        let file = issue.file.as_deref().unwrap_or("(unresolved)");
+        let harness = issue.harness.as_str();
+        let what = match issue.state {
+            LocationState::LocationChanged => format!(
+                "dalo-mcp's records for {harness} belong to another file than {file} (location changed)"
+            ),
+            LocationState::Unsupported => {
+                format!(
+                    "the {harness} configuration {file} has an entry root dalo mcp does not edit"
+                )
+            }
+            _ => format!(
+                "the {harness} configuration {file} could not be read{}",
+                issue
+                    .code
+                    .map_or_else(String::new, |code| format!(" ({code})"))
+            ),
+        };
+        return Advice::new(
+            Action::Doctor,
+            commands.fixed("doctor"),
+            format!("{what}; doctor shows the details"),
+        );
+    }
+    if let Some(item) = first_by(&summary.drift, located_key) {
+        return Advice::new(
+            Action::Doctor,
+            commands.fixed("doctor"),
+            format!(
+                "`{}` was changed in {} outside dalo mcp (drift); doctor shows the details",
+                item.server,
+                item.harness.as_str()
+            ),
+        )
+        .about(&item.server);
+    }
+    // 4.
+    if let Some(item) = first_by(&summary.inspect, operated_key) {
+        return Advice::new(
+            Action::InspectSync,
+            sync,
+            format!(
+                "the next sync would report `{}` in {} as `{}`; preview it to see what blocks it",
+                item.server,
+                item.harness.as_str(),
+                item.operation.as_str()
+            ),
+        )
+        .about(&item.server);
+    }
+    // 5.
+    if let Some(item) = first_by(&summary.held, held_key) {
+        let why = match (item.reason, item.source.as_deref()) {
+            (HoldReason::SourceUnavailable, Some(source)) => format!(
+                "source `{source}` is unavailable and could change the result (source_unavailable)"
+            ),
+            (HoldReason::SourceUnavailable, None) => {
+                "an unavailable source could change the result (source_unavailable)".to_owned()
+            }
+            _ => "its highest-priority definition is invalid (invalid_winner)".to_owned(),
+        };
+        return Advice::new(
+            Action::Resolve,
+            commands.fixed("resolve"),
+            format!(
+                "`{}` is held: {why}; resolve names the file and the problem",
+                item.server
+            ),
+        )
+        .about(&item.server);
+    }
+    // 6.
+    let unoffered = |similar: bool| {
+        summary
+            .not_offered
+            .iter()
+            .filter(|item| item.typo == similar)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    if let Some(item) = first_by(&unoffered(true), unoffered_key) {
+        return Advice::new(
+            Action::CheckName,
+            commands.named("unselect {} --dry-run", &[&item.server]),
+            format!(
+                "no source offers the selected `{}`{}; preview removing the selection, then select the intended name",
+                item.server,
+                did_you_mean(&item.suggestions)
+            ),
+        )
+        .about(&item.server);
+    }
+    // 7.
+    if let Some(item) = first_by(&summary.pending_approval, held_key) {
+        let command = match &item.source {
+            Some(source) => {
+                commands.named("approve {} --source {} --dry-run", &[&item.server, source])
+            }
+            None => commands.named("approve {} --dry-run", &[&item.server]),
+        };
+        return Advice::new(
+            Action::Approve,
+            command,
+            format!(
+                "`{}` waits for approval{}; preview its approval view and audit findings",
+                item.server,
+                item.source
+                    .as_deref()
+                    .map_or_else(String::new, |source| format!(
+                        " from inherited Dalo source `{source}`"
+                    ))
+            ),
+        )
+        .about(&item.server);
+    }
+    // 8.
+    if let Some(item) = first_by(&summary.risk_not_accepted, held_key) {
+        let template = commands
+            .named(
+                "accept-risk {} --reason \"<why>\" --dry-run",
+                &[&item.server],
+            )
+            .map_or_else(
+                || ", then accept them with your own reason".to_owned(),
+                |template| format!(", then preview `{template}` with your own reason"),
+            );
+        return Advice::new(
+            Action::AcceptRisk,
+            None,
+            format!(
+                "the audit findings of `{}` are not accepted; review them{template}",
+                item.server
+            ),
+        )
+        .about(&item.server);
+    }
+    // 9.
+    if let Some(item) = first_by(&summary.sync, operated_key) {
+        let what = match item.operation {
+            Operation::Vanished => "re-add the vanished entry".to_owned(),
+            Operation::Orphaned => "drop the record of the orphaned entry".to_owned(),
+            operation => operation.as_str().to_owned(),
+        };
+        return Advice::new(
+            Action::Sync,
+            sync,
+            format!(
+                "the next sync would {what} `{}` in {}; preview it",
+                item.server,
+                item.harness.as_str()
+            ),
+        )
+        .about(&item.server);
+    }
+    if let Some(item) = first_by(&summary.permission_rules, located_key) {
+        return Advice::new(
+            Action::Sync,
+            sync,
+            format!(
+                "the next sync would re-add missing `deny` or `ask` permission rules of `{}` in {}; preview it",
+                item.server,
+                item.harness.as_str()
+            ),
+        )
+        .about(&item.server);
+    }
+    // 10.
+    if let Some(item) = summary
+        .missing
+        .iter()
+        .min_by(|a, b| a.server.cmp(&b.server))
+    {
+        return Advice::new(
+            Action::SetVariables,
+            None,
+            format!(
+                "`{}` reads {}, unset or empty in this shell; only this shell was checked, and a harness launched from a GUI can see a different environment",
+                item.server,
+                item.variables.join(", ")
+            ),
+        )
+        .about(&item.server);
+    }
+    // 11.
+    if let Some(item) = first_by(&unoffered(false), unoffered_key) {
+        return Advice::new(
+            Action::NotOffered,
+            commands.fixed("source list"),
+            format!(
+                "no source offers the selected `{}` yet; add or refresh the source that offers it, or unselect it",
+                item.server
+            ),
+        )
+        .about(&item.server);
+    }
+    // Rules 12 to 14 need an empty selection, so rules 15 and 16 are
+    // checked here.
+    if summary.selected {
+        // 15.
+        if !summary.absent.is_empty() {
+            let names: Vec<&str> = summary
+                .absent
+                .iter()
+                .map(|harness| harness.as_str())
+                .collect();
+            return Advice::new(
+                Action::Doctor,
+                commands.fixed("doctor"),
+                format!(
+                    "no harness the selected servers target is present ({}); check that it is installed and on PATH",
+                    names.join(", ")
+                ),
+            );
+        }
+        // 16.
+        return Advice::new(Action::None, None, "nothing to do".to_owned());
+    }
+    // 12.
+    if !summary.offering.is_empty() {
+        let (command, reason) = match summary.offering.as_slice() {
+            [only] => (
+                commands.named("select --all-from {} --dry-run", &[only]),
+                format!("nothing is selected yet, and source `{only}` offers servers"),
+            ),
+            several => (
+                commands.fixed("source list"),
+                format!(
+                    "nothing is selected yet, and {} sources offer servers; pick one",
+                    several.len()
+                ),
+            ),
+        };
+        return Advice::new(Action::Select, command, reason);
+    }
+    // 13.
+    let facts = inventory().unwrap_or_default();
+    if let Some(item) = first_by(&facts.adoptable, located_key) {
+        let harness = item.harness.as_str();
+        return Advice::new(
+            Action::Adopt,
+            commands
+                .named(&format!("adopt {harness}:user:{{}}"), &[&item.server]),
+            format!(
+                "nothing is selected or offered yet, and the {harness} entry `{}` can be taken over; preview the adoption",
+                item.server
+            ),
+        )
+        .about(&item.server);
+    }
+    // 14.
+    let mut reason = "nothing is selected, offered or adoptable yet; add a source (see \"Start fresh\" and \"Subscribe to a team repository\" in docs/getting-started.md)".to_owned();
+    if facts.project_entries {
+        reason.push_str(&match commands.fixed("inventory") {
+            Some(command) => format!("; this project's entries are listed by `{command}`"),
+            None => "; this project's entries are listed by the inventory command".to_owned(),
+        });
+    }
+    Advice::new(Action::AddSource, None, reason)
+}
+
+/// Reduces the status, the resolution and the offered names to the facts
+/// the rules read.
+fn summarize(
+    status: &Status,
+    resolution: &Resolution,
+    offered: &BTreeMap<String, Vec<String>>,
+    selected: bool,
+) -> Summary {
+    let mut summary = Summary {
+        initialized: status.initialized,
+        selected,
+        offering: offered
+            .iter()
+            .filter(|(_, names)| !names.is_empty())
+            .map(|(id, _)| id.clone())
+            .collect(),
+        ..Summary::default()
+    };
+    let mut missing: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for harness in &status.harnesses {
+        if matches!(
+            harness.state,
+            LocationState::Failed | LocationState::LocationChanged | LocationState::Unsupported
+        ) {
+            summary.locations.push(LocationIssue {
+                harness: harness.harness,
+                file: harness
+                    .file
+                    .as_ref()
+                    .map(|file| file.to_string_lossy().into_owned()),
+                state: harness.state,
+                code: harness.error.as_ref().map(Error::reason),
+            });
+        }
+        for entry in &harness.entries {
+            let located = || Located {
+                server: entry.name.clone(),
+                harness: harness.harness,
+            };
+            if entry.recorded == RecordedState::Pending {
+                summary.pending.push(located());
+            }
+            let operated = |operation| Operated {
+                server: entry.name.clone(),
+                harness: harness.harness,
+                operation,
+            };
+            match entry.operation {
+                Some(Operation::Drift) => summary.drift.push(located()),
+                Some(
+                    operation @ (Operation::Collision
+                    | Operation::IdenticalCollision
+                    | Operation::Blocked
+                    | Operation::Unsupported),
+                ) => summary.inspect.push(operated(operation)),
+                Some(
+                    operation @ (Operation::Add
+                    | Operation::Update
+                    | Operation::Remove
+                    | Operation::Vanished
+                    | Operation::Orphaned),
+                ) => summary.sync.push(operated(operation)),
+                _ => {}
+            }
+            if matches!(
+                &entry.permission_rules,
+                Some(PermissionRules::Missing(rules)) if !rules.is_empty()
+            ) {
+                summary.permission_rules.push(located());
+            }
+            missing
+                .entry(entry.name.as_str())
+                .or_default()
+                .extend(entry.missing_variables.iter().map(String::as_str));
+        }
+    }
+    summary.missing = missing
+        .into_iter()
+        .filter(|(_, variables)| !variables.is_empty())
+        .map(|(server, variables)| Missing {
+            server: server.to_owned(),
+            variables: variables.into_iter().map(str::to_owned).collect(),
+        })
+        .collect();
+    let all_offered: BTreeSet<&str> = offered.values().flatten().map(String::as_str).collect();
+    for server in &resolution.servers {
+        let held = || Held {
+            server: server.name.clone(),
+            reason: server.reason.unwrap_or(HoldReason::InvalidWinner),
+            source: server.source.clone(),
+        };
+        match (server.status, server.reason) {
+            (Resolved::NotOffered, _) => summary.not_offered.push(Unoffered {
+                server: server.name.clone(),
+                suggestions: suggest(&server.name, &all_offered),
+                typo: all_offered
+                    .iter()
+                    .any(|candidate| likely_typo(&server.name, candidate)),
+            }),
+            (Resolved::Hold, Some(HoldReason::InvalidWinner | HoldReason::SourceUnavailable)) => {
+                summary.held.push(held())
+            }
+            (Resolved::Hold, Some(HoldReason::PendingApproval)) => {
+                summary.pending_approval.push(held());
+            }
+            (Resolved::Hold, Some(HoldReason::RiskNotAccepted)) => {
+                summary.risk_not_accepted.push(held());
+            }
+            _ => {}
+        }
+    }
+    // The user-scope locations of the harnesses a resolved selection targets.
+    let targeted: Vec<_> = status
+        .harnesses
+        .iter()
+        .filter(|location| {
+            resolution.servers.iter().any(|server| {
+                matches!(server.status, Resolved::Resolved)
+                    && server.harnesses.contains(location.harness)
+            })
+        })
+        .collect();
+    if !targeted.is_empty()
+        && targeted
+            .iter()
+            .all(|location| location.state == LocationState::NotPresent)
+    {
+        let mut absent: Vec<Harness> = targeted.iter().map(|location| location.harness).collect();
+        absent.sort();
+        absent.dedup();
+        summary.absent = absent;
+    }
+    summary
+}
+
+/// The inventory facts of rule 13 and 14; `None` when the inventory cannot
+/// be built (its warnings are dropped, `status` already reported them).
+fn inventory_facts(paths: &StorePaths, env: &Environment) -> Option<InventoryFacts> {
+    let inventory =
+        inventory::build(paths, env, &InventoryOptions::default(), &mut Vec::new()).ok()?;
+    let mut facts = InventoryFacts::default();
+    for harness in &inventory.harnesses {
+        for scope in &harness.scopes {
+            match scope.scope {
+                DiscoveredScope::User => facts.adoptable.extend(
+                    scope
+                        .entries
+                        .iter()
+                        .filter(|entry| entry.class == Class::Unmanaged)
+                        .filter(|entry| is_valid_name(&entry.name))
+                        .map(|entry| Located {
+                            server: entry.name.clone(),
+                            harness: harness.harness,
+                        }),
+                ),
+                DiscoveredScope::Project { .. } => {
+                    facts.project_entries |= !scope.entries.is_empty();
+                }
+                DiscoveredScope::Local { .. } => {}
+            }
+        }
+    }
+    Some(facts)
+}
+
+/// `dalo mcp`, with the user's own `--store` shell-quoted; `None` when that
+/// path is not valid UTF-8, so no command can carry it.
+fn invocation(store_flag: Option<&Path>) -> Option<String> {
+    match store_flag {
+        None => Some("dalo mcp".to_owned()),
+        Some(path) => path
+            .to_str()
+            .map(|path| format!("dalo mcp --store {}", shell_quote_argument(path))),
+    }
+}
+
+/// Runs `next`: loads the store view and the snapshots once, builds the
+/// status from them and reports the first matching rule (the inventory of
+/// rule 13, when reached, loads the store again).
+pub fn next(
+    paths: &StorePaths,
+    env: &Environment,
+    store_flag: Option<&Path>,
+    warnings: &mut Vec<String>,
+) -> Result<Report> {
+    let mut store = StoreView::load(paths, warnings)?;
+    let mut snapshots = load_snapshots(paths, &store.config);
+    remember_recorded_choices(paths, &mut store.config, &snapshots);
+    let resolution = resolve_snapshots(
+        &mut snapshots,
+        &store.config,
+        &store.config.selections,
+        &store.approvals,
+    );
+    let status = build_from(
+        paths,
+        env,
+        &StatusOptions::default(),
+        &store,
+        &resolution,
+        warnings,
+    );
+    let mut offered: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for snapshot in &snapshots {
+        offered
+            .entry(snapshot.id.clone())
+            .or_default()
+            .extend(offered_names(snapshot));
+    }
+    let summary = summarize(
+        &status,
+        &resolution,
+        &offered,
+        !store.config.selections.is_empty(),
+    );
+    let prefix = invocation(store_flag);
+    let advice = decide(&summary, prefix.as_deref(), || inventory_facts(paths, env));
+    Ok(render(&advice))
+}
+
+/// The `next` report: `data` and the text form.
+fn render(advice: &Advice) -> Report {
+    let text = match &advice.command {
+        Some(command) => format!("next: {command}\nwhy: {}", advice.reason),
+        None => format!("next: {}", advice.reason),
+    };
+    Report::new(
+        json!({
+            "action": advice.action.as_str(),
+            "command": advice.command,
+            "reason": advice.reason,
+            "server": advice.server,
+        }),
+        text,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::mcp::adapter::Scope;
+    use crate::mcp::config::HarnessSet;
+    use crate::mcp::resolver::ServerResolution;
+    use crate::mcp::status::{ActualState, DesiredState, EntryStatus, HarnessStatus, MissingRule};
+
+    fn located(server: &str, harness: Harness) -> Located {
+        Located {
+            server: server.to_owned(),
+            harness,
+        }
+    }
+
+    fn operated(server: &str, harness: Harness, operation: Operation) -> Operated {
+        Operated {
+            server: server.to_owned(),
+            harness,
+            operation,
+        }
+    }
+
+    fn held(server: &str, reason: HoldReason, source: Option<&str>) -> Held {
+        Held {
+            server: server.to_owned(),
+            reason,
+            source: source.map(str::to_owned),
+        }
+    }
+
+    /// An unoffered selection; a likely typo when it has suggestions.
+    fn unoffered(server: &str, suggestions: &[&str]) -> Unoffered {
+        Unoffered {
+            server: server.to_owned(),
+            suggestions: suggestions.iter().map(|s| (*s).to_owned()).collect(),
+            typo: !suggestions.is_empty(),
+        }
+    }
+
+    fn issue(state: LocationState, code: Option<&'static str>) -> LocationIssue {
+        LocationIssue {
+            harness: Harness::Codex,
+            file: Some("/h/.codex/config.toml".to_owned()),
+            state,
+            code,
+        }
+    }
+
+    /// An initialized store with one selected server.
+    fn base() -> Summary {
+        Summary {
+            initialized: true,
+            selected: true,
+            ..Summary::default()
+        }
+    }
+
+    /// A summary where every rule from 2 to 11 and rule 15 matches.
+    fn everything() -> Summary {
+        Summary {
+            initialized: true,
+            pending: vec![located("p", Harness::Claude)],
+            locations: vec![issue(LocationState::Failed, Some("harness_config_invalid"))],
+            drift: vec![located("d", Harness::Codex)],
+            inspect: vec![operated("c", Harness::Claude, Operation::Collision)],
+            held: vec![held("h", HoldReason::InvalidWinner, Some("team"))],
+            not_offered: vec![unoffered("githb", &["github"]), unoffered("ghost", &[])],
+            pending_approval: vec![held("a", HoldReason::PendingApproval, Some("personal"))],
+            risk_not_accepted: vec![held("r", HoldReason::RiskNotAccepted, Some("personal"))],
+            sync: vec![operated("s", Harness::Codex, Operation::Add)],
+            permission_rules: vec![located("q", Harness::Claude)],
+            missing: vec![Missing {
+                server: "m".to_owned(),
+                variables: vec!["M_TOKEN".to_owned()],
+            }],
+            selected: true,
+            offering: vec!["team".to_owned()],
+            absent: vec![Harness::Codex],
+        }
+    }
+
+    fn no_inventory() -> Option<InventoryFacts> {
+        panic!("the inventory is read only for rule 13")
+    }
+
+    fn run(summary: &Summary) -> Advice {
+        decide(summary, Some("dalo mcp"), no_inventory)
+    }
+
+    #[test]
+    fn rules_should_apply_in_order() {
+        // Remove the first matching fact each time; the next rule takes over.
+        let mut summary = everything();
+        let steps: [fn(&mut Summary); 13] = [
+            |s| s.pending.clear(),
+            |s| s.locations.clear(),
+            |s| s.drift.clear(),
+            |s| s.inspect.clear(),
+            |s| s.held.clear(),
+            |s| s.not_offered.retain(|item| !item.typo),
+            |s| s.pending_approval.clear(),
+            |s| s.risk_not_accepted.clear(),
+            |s| s.sync.clear(),
+            |s| s.permission_rules.clear(),
+            |s| s.missing.clear(),
+            |s| s.not_offered.clear(),
+            |s| s.absent.clear(),
+        ];
+        let advice = run(&summary);
+        let mut seen = vec![(advice.action, advice.server)];
+        for step in steps {
+            step(&mut summary);
+            let advice = run(&summary);
+            seen.push((advice.action, advice.server));
+        }
+        let expected = [
+            (Action::Sync, Some("p")),
+            (Action::Doctor, None),
+            (Action::Doctor, Some("d")),
+            (Action::InspectSync, Some("c")),
+            (Action::Resolve, Some("h")),
+            (Action::CheckName, Some("githb")),
+            (Action::Approve, Some("a")),
+            (Action::AcceptRisk, Some("r")),
+            (Action::Sync, Some("s")),
+            (Action::Sync, Some("q")),
+            (Action::SetVariables, Some("m")),
+            (Action::NotOffered, Some("ghost")),
+            (Action::Doctor, None),
+            (Action::None, None),
+        ];
+        let expected: Vec<(Action, Option<String>)> = expected
+            .iter()
+            .map(|(action, server)| (*action, server.map(str::to_owned)))
+            .collect();
+        assert_eq!(seen, expected);
+    }
+
+    #[test]
+    fn an_uninitialized_store_should_come_first() {
+        let mut summary = everything();
+        summary.initialized = false;
+        let advice = run(&summary);
+        assert_eq!(advice.action, Action::Init);
+        assert_eq!(advice.command.as_deref(), Some("dalo mcp init --dry-run"));
+        assert_eq!(advice.server, None);
+    }
+
+    #[test]
+    fn every_location_state_and_drift_should_lead_to_doctor() {
+        for (state, code, text) in [
+            (
+                LocationState::Failed,
+                Some("harness_config_invalid"),
+                "could not be read (harness_config_invalid)",
+            ),
+            (LocationState::Failed, None, "could not be read;"),
+            (
+                LocationState::LocationChanged,
+                None,
+                "another file than /h/.codex/config.toml (location changed)",
+            ),
+            (
+                LocationState::Unsupported,
+                None,
+                "has an entry root dalo mcp does not edit",
+            ),
+        ] {
+            let summary = Summary {
+                locations: vec![issue(state, code)],
+                ..base()
+            };
+            let advice = run(&summary);
+            assert_eq!(advice.action, Action::Doctor);
+            assert_eq!(advice.command.as_deref(), Some("dalo mcp doctor"));
+            assert!(advice.reason.contains(text), "{}", advice.reason);
+        }
+        let mut unresolved = issue(LocationState::Failed, None);
+        unresolved.file = None;
+        let summary = Summary {
+            locations: vec![unresolved],
+            ..base()
+        };
+        assert!(run(&summary).reason.contains("(unresolved)"));
+        let summary = Summary {
+            drift: vec![
+                located("zeta", Harness::Codex),
+                located("alpha", Harness::Claude),
+            ],
+            ..base()
+        };
+        let advice = run(&summary);
+        assert_eq!(advice.server.as_deref(), Some("alpha"));
+        assert!(advice.reason.contains("drift"));
+    }
+
+    #[test]
+    fn inspect_sync_should_name_the_server_and_operation() {
+        for operation in [
+            Operation::Collision,
+            Operation::IdenticalCollision,
+            Operation::Blocked,
+            Operation::Unsupported,
+        ] {
+            let summary = Summary {
+                inspect: vec![operated("time", Harness::Claude, operation)],
+                ..base()
+            };
+            let advice = run(&summary);
+            assert_eq!(advice.action, Action::InspectSync);
+            assert_eq!(advice.command.as_deref(), Some("dalo mcp sync --dry-run"));
+            assert!(advice.reason.contains("`time` in claude"));
+            assert!(advice.reason.contains(operation.as_str()));
+        }
+    }
+
+    #[test]
+    fn resolve_should_name_the_hold() {
+        for (reason, source, text) in [
+            (HoldReason::InvalidWinner, Some("team"), "invalid_winner"),
+            (
+                HoldReason::SourceUnavailable,
+                Some("team"),
+                "source `team` is unavailable",
+            ),
+            (HoldReason::SourceUnavailable, None, "an unavailable source"),
+        ] {
+            let summary = Summary {
+                held: vec![held("bad", reason, source)],
+                ..base()
+            };
+            let advice = run(&summary);
+            assert_eq!(advice.action, Action::Resolve);
+            assert_eq!(advice.command.as_deref(), Some("dalo mcp resolve"));
+            assert!(advice.reason.contains(text), "{}", advice.reason);
+        }
+    }
+
+    #[test]
+    fn a_typo_selection_should_rank_early_and_a_deliberate_one_late() {
+        let typo = Summary {
+            not_offered: vec![unoffered("githb", &["github"])],
+            sync: vec![operated("linear", Harness::Codex, Operation::Add)],
+            ..base()
+        };
+        let advice = run(&typo);
+        assert_eq!(advice.action, Action::CheckName);
+        assert_eq!(
+            advice.command.as_deref(),
+            Some("dalo mcp unselect githb --dry-run")
+        );
+        assert!(advice.reason.contains("(did you mean `github`?)"));
+        let deliberate = Summary {
+            not_offered: vec![unoffered("later", &[])],
+            sync: vec![operated("linear", Harness::Codex, Operation::Add)],
+            ..base()
+        };
+        assert_eq!(run(&deliberate).action, Action::Sync);
+        let alone = Summary {
+            not_offered: vec![unoffered("later", &[])],
+            ..base()
+        };
+        let advice = run(&alone);
+        assert_eq!(advice.action, Action::NotOffered);
+        assert_eq!(advice.command.as_deref(), Some("dalo mcp source list"));
+        assert!(
+            advice
+                .reason
+                .contains("no source offers the selected `later` yet")
+        );
+    }
+
+    #[test]
+    fn resolve_should_require_definition_and_risk_approval() {
+        let summary = Summary {
+            pending_approval: vec![held(
+                "pinned",
+                HoldReason::PendingApproval,
+                Some("personal"),
+            )],
+            ..base()
+        };
+        let advice = run(&summary);
+        assert_eq!(advice.action, Action::Approve);
+        assert_eq!(
+            advice.command.as_deref(),
+            Some("dalo mcp approve pinned --source personal --dry-run")
+        );
+        let summary = Summary {
+            pending_approval: vec![held("pinned", HoldReason::PendingApproval, None)],
+            ..base()
+        };
+        assert_eq!(
+            run(&summary).command.as_deref(),
+            Some("dalo mcp approve pinned --dry-run")
+        );
+        let summary = Summary {
+            risk_not_accepted: vec![held("risky", HoldReason::RiskNotAccepted, Some("personal"))],
+            ..base()
+        };
+        let advice = run(&summary);
+        assert_eq!(advice.action, Action::AcceptRisk);
+        assert_eq!(advice.command, None);
+        assert!(
+            advice
+                .reason
+                .contains("`dalo mcp accept-risk risky --reason \"<why>\" --dry-run`"),
+            "{}",
+            advice.reason
+        );
+    }
+
+    #[test]
+    fn sync_should_name_each_operation() {
+        for (operation, text) in [
+            (Operation::Add, "would add `s` in codex"),
+            (Operation::Update, "would update"),
+            (Operation::Remove, "would remove"),
+            (Operation::Vanished, "re-add the vanished entry"),
+            (Operation::Orphaned, "drop the record of the orphaned entry"),
+        ] {
+            let summary = Summary {
+                sync: vec![operated("s", Harness::Codex, operation)],
+                ..base()
+            };
+            let advice = run(&summary);
+            assert_eq!(advice.action, Action::Sync);
+            assert_eq!(advice.command.as_deref(), Some("dalo mcp sync --dry-run"));
+            assert!(advice.reason.contains(text), "{}", advice.reason);
+        }
+    }
+
+    #[test]
+    fn missing_variables_name_should_name_and_the_shell_caveat() {
+        let summary = Summary {
+            missing: vec![Missing {
+                server: "github".to_owned(),
+                variables: vec!["A".to_owned(), "B".to_owned()],
+            }],
+            ..base()
+        };
+        let advice = run(&summary);
+        assert_eq!(advice.action, Action::SetVariables);
+        assert_eq!(advice.command, None);
+        assert!(advice.reason.contains("reads A, B"));
+        assert!(advice.reason.contains("only this shell was checked"));
+    }
+
+    #[test]
+    fn next_should_select_an_onboarding_action() {
+        let empty = Summary {
+            initialized: true,
+            ..Summary::default()
+        };
+        // 12: one source, then several.
+        let one = Summary {
+            offering: vec!["examples".to_owned()],
+            ..empty.clone()
+        };
+        let advice = run(&one);
+        assert_eq!(advice.action, Action::Select);
+        assert_eq!(
+            advice.command.as_deref(),
+            Some("dalo mcp select --all-from examples --dry-run")
+        );
+        let several = Summary {
+            offering: vec!["a".to_owned(), "b".to_owned()],
+            ..empty.clone()
+        };
+        let advice = run(&several);
+        assert_eq!(advice.action, Action::Select);
+        assert_eq!(advice.command.as_deref(), Some("dalo mcp source list"));
+        // 13: the first adoptable entry by name.
+        let advice = decide(&empty, Some("dalo mcp"), || {
+            Some(InventoryFacts {
+                adoptable: vec![
+                    located("tasks", Harness::Codex),
+                    located("github", Harness::Claude),
+                    located("github", Harness::Codex),
+                ],
+                project_entries: true,
+            })
+        });
+        assert_eq!(advice.action, Action::Adopt);
+        assert_eq!(
+            advice.command.as_deref(),
+            Some("dalo mcp adopt codex:user:github")
+        );
+        // 14: nothing adoptable, with and without project entries, and an
+        // inventory that cannot be built.
+        let advice = decide(&empty, Some("dalo mcp"), || {
+            Some(InventoryFacts {
+                adoptable: Vec::new(),
+                project_entries: true,
+            })
+        });
+        assert_eq!(advice.action, Action::AddSource);
+        assert_eq!(advice.command, None);
+        assert!(advice.reason.contains("\"Start fresh\""));
+        assert!(advice.reason.contains("`dalo mcp inventory`"));
+        let advice = decide(&empty, Some("dalo mcp"), || None);
+        assert_eq!(advice.action, Action::AddSource);
+        assert!(!advice.reason.contains("inventory"));
+        // 16.
+        assert_eq!(run(&base()).action, Action::None);
+        assert_eq!(run(&base()).reason, "nothing to do");
+    }
+
+    #[test]
+    fn several_servers_in_one_rule_should_pick_the_first_by_name() {
+        let summary = Summary {
+            pending: vec![
+                located("b", Harness::Codex),
+                located("a", Harness::Claude),
+                located("a", Harness::Codex),
+            ],
+            ..base()
+        };
+        let advice = run(&summary);
+        assert_eq!(advice.server.as_deref(), Some("a"));
+        assert!(advice.reason.contains("to codex"), "{}", advice.reason);
+        let summary = Summary {
+            pending_approval: vec![
+                held("zeta", HoldReason::PendingApproval, None),
+                held("beta", HoldReason::PendingApproval, None),
+            ],
+            ..base()
+        };
+        assert_eq!(run(&summary).server.as_deref(), Some("beta"));
+    }
+
+    #[test]
+    fn commands_carry_only_valid_should_name_and_the_store() {
+        let quoted = invocation(Some(Path::new("my team's $(store)")));
+        let summary = Summary {
+            sync: vec![operated("s", Harness::Codex, Operation::Add)],
+            ..base()
+        };
+        assert_eq!(
+            decide(&summary, quoted.as_deref(), no_inventory)
+                .command
+                .as_deref(),
+            Some(r#"dalo mcp --store 'my team'"'"'s $(store)' sync --dry-run"#)
+        );
+        let summary = Summary {
+            not_offered: vec![unoffered("Bad;name", &["bad-name"])],
+            ..base()
+        };
+        let advice = run(&summary);
+        assert_eq!(advice.action, Action::CheckName);
+        assert_eq!(advice.command, None);
+        let summary = Summary {
+            pending_approval: vec![held("ok", HoldReason::PendingApproval, Some("x y"))],
+            ..base()
+        };
+        assert_eq!(run(&summary).command, None);
+        let summary = Summary {
+            risk_not_accepted: vec![held("x;y", HoldReason::RiskNotAccepted, None)],
+            ..base()
+        };
+        assert!(!run(&summary).reason.contains("--reason"));
+        let summary = Summary {
+            offering: vec!["Bad".to_owned()],
+            initialized: true,
+            ..Summary::default()
+        };
+        assert_eq!(run(&summary).command, None);
+        assert_eq!(invocation(None).as_deref(), Some("dalo mcp"));
+        assert_eq!(
+            invocation(Some(Path::new("/my store/it's"))).as_deref(),
+            Some(r#"dalo mcp --store '/my store/it'"'"'s'"#)
+        );
+    }
+
+    #[test]
+    fn an_unprintable_store_path_should_drop_every_command_and_template() {
+        let invocation = {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            invocation(Some(Path::new(OsStr::from_bytes(b"/tmp/store-\xff"))))
+        };
+        assert!(invocation.is_none());
+        let invocation = invocation.as_deref();
+        let summary = Summary {
+            risk_not_accepted: vec![held("risky", HoldReason::RiskNotAccepted, Some("personal"))],
+            ..base()
+        };
+        let advice = decide(&summary, invocation, no_inventory);
+        assert_eq!(advice.action, Action::AcceptRisk);
+        assert_eq!(advice.command, None);
+        assert!(!advice.reason.contains("dalo mcp"), "{}", advice.reason);
+        assert!(
+            advice
+                .reason
+                .ends_with("review them, then accept them with your own reason"),
+            "{}",
+            advice.reason
+        );
+        let summary = Summary {
+            sync: vec![operated("s", Harness::Codex, Operation::Add)],
+            ..base()
+        };
+        let advice = decide(&summary, invocation, no_inventory);
+        assert_eq!((advice.action, advice.command), (Action::Sync, None));
+        let empty = Summary {
+            initialized: true,
+            ..Summary::default()
+        };
+        let advice = decide(&empty, invocation, || {
+            Some(InventoryFacts {
+                adoptable: Vec::new(),
+                project_entries: true,
+            })
+        });
+        assert_eq!(advice.action, Action::AddSource);
+        assert!(!advice.reason.contains("dalo mcp"), "{}", advice.reason);
+        assert!(
+            advice
+                .reason
+                .ends_with("this project's entries are listed by the inventory command"),
+            "{}",
+            advice.reason
+        );
+        let advice = decide(&empty, invocation, || {
+            Some(InventoryFacts {
+                adoptable: vec![located("github", Harness::Codex)],
+                project_entries: false,
+            })
+        });
+        assert_eq!((advice.action, advice.command), (Action::Adopt, None));
+    }
+
+    fn entry(name: &str, recorded: RecordedState, operation: Option<Operation>) -> EntryStatus {
+        EntryStatus {
+            policy_ownership: None,
+            local_policy: None,
+            revocation_blocked: false,
+            management_notices: Vec::new(),
+            name: name.to_owned(),
+            desired: DesiredState::Resolved,
+            reason: None,
+            source: None,
+            recorded,
+            adopted_from: None,
+            vanish_count: 0,
+            actual: ActualState::Present,
+            hash: None,
+            display_hash: None,
+            operation,
+            missing_variables: Vec::new(),
+            login: None,
+            permission_rules: None,
+        }
+    }
+
+    fn status_of(state: LocationState, entries: Vec<EntryStatus>) -> Status {
+        Status {
+            store: PathBuf::from("/s"),
+            initialized: true,
+            display_hashes: false,
+            auth: false,
+            harnesses: vec![HarnessStatus {
+                harness: Harness::Codex,
+                scope: Scope::User,
+                file: Some(PathBuf::from("/h/.codex/config.toml")),
+                state,
+                error: None,
+                notices: Vec::new(),
+                entries,
+            }],
+            missing_variables: Vec::new(),
+            notices: Vec::new(),
+        }
+    }
+
+    fn resolved_as(
+        name: &str,
+        status: Resolved,
+        reason: Option<HoldReason>,
+        source: Option<&str>,
+    ) -> ServerResolution {
+        ServerResolution {
+            name: name.to_owned(),
+            status,
+            reason,
+            source: source.map(str::to_owned),
+            file: None,
+            harnesses: HarnessSet::All,
+            definition: None,
+            gated: None,
+        }
+    }
+
+    #[test]
+    fn summarize_should_map_status_and_resolution_to_the_rules() {
+        let read = |entries| status_of(LocationState::Read, entries);
+        let operation =
+            |name: &str, operation| read(vec![entry(name, RecordedState::Owned, Some(operation))]);
+        let resolution = |servers| Resolution {
+            servers,
+            problems: Vec::new(),
+        };
+        let cases = [
+            (
+                "pending record",
+                read(vec![entry("p", RecordedState::Pending, None)]),
+                Vec::new(),
+                Action::Sync,
+                "a write of `p` to codex was interrupted",
+            ),
+            (
+                "vanished",
+                operation("v", Operation::Vanished),
+                Vec::new(),
+                Action::Sync,
+                "re-add the vanished entry `v`",
+            ),
+            (
+                "orphaned",
+                operation("o", Operation::Orphaned),
+                Vec::new(),
+                Action::Sync,
+                "drop the record of the orphaned entry `o`",
+            ),
+            (
+                "identical collision",
+                operation("i", Operation::IdenticalCollision),
+                Vec::new(),
+                Action::InspectSync,
+                "as `identical_collision`",
+            ),
+            (
+                "blocked",
+                operation("b", Operation::Blocked),
+                Vec::new(),
+                Action::InspectSync,
+                "as `blocked`",
+            ),
+            (
+                "unsupported",
+                operation("u", Operation::Unsupported),
+                Vec::new(),
+                Action::InspectSync,
+                "as `unsupported`",
+            ),
+            (
+                "source unavailable",
+                read(Vec::new()),
+                vec![resolved_as(
+                    "h",
+                    Resolved::Hold,
+                    Some(HoldReason::SourceUnavailable),
+                    Some("team"),
+                )],
+                Action::Resolve,
+                "source `team` is unavailable",
+            ),
+            (
+                "location changed",
+                status_of(LocationState::LocationChanged, Vec::new()),
+                Vec::new(),
+                Action::Doctor,
+                "(location changed)",
+            ),
+            (
+                "unchanged",
+                operation("n", Operation::Unchanged),
+                Vec::new(),
+                Action::None,
+                "nothing to do",
+            ),
+            (
+                "missing permission rule",
+                read(vec![EntryStatus {
+                    permission_rules: Some(PermissionRules::Missing(vec![MissingRule {
+                        array: "deny",
+                        rule: "mcp__r__delete".to_owned(),
+                    }])),
+                    ..entry("r", RecordedState::Owned, Some(Operation::Unchanged))
+                }]),
+                Vec::new(),
+                Action::Sync,
+                "re-add missing `deny` or `ask` permission rules of `r`",
+            ),
+            (
+                "present permission rules",
+                read(vec![EntryStatus {
+                    permission_rules: Some(PermissionRules::Ok),
+                    ..entry("r", RecordedState::Owned, Some(Operation::Unchanged))
+                }]),
+                Vec::new(),
+                Action::None,
+                "nothing to do",
+            ),
+        ];
+        for (case, status, servers, action, text) in cases {
+            let summary = summarize(&status, &resolution(servers), &BTreeMap::new(), true);
+            let advice = run(&summary);
+            assert_eq!(advice.action, action, "{case}: {}", advice.reason);
+            assert!(advice.reason.contains(text), "{case}: {}", advice.reason);
+        }
+    }
+
+    #[test]
+    fn absent_targeted_harnesses_should_lead_to_doctor() {
+        let summary = Summary {
+            absent: vec![Harness::Claude, Harness::Codex],
+            ..base()
+        };
+        let advice = run(&summary);
+        assert_eq!(advice.action, Action::Doctor);
+        assert_eq!(advice.command.as_deref(), Some("dalo mcp doctor"));
+        assert_eq!(advice.server, None);
+        assert_eq!(
+            advice.reason,
+            "no harness the selected servers target is present (claude, codex); check that it is installed and on PATH"
+        );
+        assert_eq!(decide(&summary, None, no_inventory).command, None);
+        // Nothing selected: the onboarding rules apply instead.
+        let unselected = Summary {
+            selected: false,
+            offering: vec!["team".to_owned()],
+            ..summary
+        };
+        assert_eq!(run(&unselected).action, Action::Select);
+    }
+
+    fn status_with(locations: &[(Harness, LocationState)]) -> Status {
+        let mut status = status_of(LocationState::Read, Vec::new());
+        status.harnesses = locations
+            .iter()
+            .map(|(harness, state)| HarnessStatus {
+                harness: *harness,
+                scope: Scope::User,
+                file: None,
+                state: *state,
+                error: None,
+                notices: Vec::new(),
+                entries: Vec::new(),
+            })
+            .collect();
+        status
+    }
+
+    #[test]
+    fn summarize_should_find_targeted_harnesses_that_are_not_present() {
+        use LocationState::{NotPresent, Read};
+        let only = |harness| HarnessSet::Only([harness].into());
+        let cases = [
+            (
+                "every harness absent",
+                [(Harness::Claude, NotPresent), (Harness::Codex, NotPresent)],
+                HarnessSet::All,
+                vec![Harness::Claude, Harness::Codex],
+            ),
+            (
+                "one harness present",
+                [(Harness::Codex, Read), (Harness::Claude, NotPresent)],
+                HarnessSet::All,
+                Vec::new(),
+            ),
+            (
+                "restricted to a present harness",
+                [(Harness::Claude, NotPresent), (Harness::Codex, Read)],
+                only(Harness::Codex),
+                Vec::new(),
+            ),
+            (
+                "restricted to an absent harness",
+                [(Harness::Claude, Read), (Harness::Codex, NotPresent)],
+                only(Harness::Codex),
+                vec![Harness::Codex],
+            ),
+        ];
+        for (case, locations, harnesses, absent) in cases {
+            let mut server = resolved_as("github", Resolved::Resolved, None, Some("local"));
+            server.harnesses = harnesses;
+            let resolution = Resolution {
+                servers: vec![server],
+                problems: Vec::new(),
+            };
+            let summary = summarize(
+                &status_with(&locations),
+                &resolution,
+                &BTreeMap::new(),
+                true,
+            );
+            assert_eq!(summary.absent, absent, "{case}");
+            let expected = if absent.is_empty() {
+                Action::None
+            } else {
+                Action::Doctor
+            };
+            assert_eq!(run(&summary).action, expected, "{case}");
+        }
+        // Held selections and an empty selection target nothing.
+        let both = [(Harness::Claude, NotPresent), (Harness::Codex, NotPresent)];
+        let held = Resolution {
+            servers: vec![resolved_as(
+                "pinned",
+                Resolved::Hold,
+                Some(HoldReason::PendingApproval),
+                Some("personal"),
+            )],
+            problems: Vec::new(),
+        };
+        let summary = summarize(&status_with(&both), &held, &BTreeMap::new(), true);
+        assert!(summary.absent.is_empty());
+        assert_eq!(run(&summary).action, Action::Approve);
+        let empty = Resolution {
+            servers: Vec::new(),
+            problems: Vec::new(),
+        };
+        let summary = summarize(&status_with(&both), &empty, &BTreeMap::new(), false);
+        assert!(summary.absent.is_empty());
+        assert_eq!(
+            decide(&summary, Some("dalo mcp"), || None).action,
+            Action::AddSource
+        );
+    }
+
+    #[test]
+    fn only_a_likely_typo_should_rank_early() {
+        let offered: BTreeMap<String, Vec<String>> = [(
+            "team".to_owned(),
+            vec!["github".to_owned(), "linear".to_owned()],
+        )]
+        .into();
+        let status = status_of(
+            LocationState::Read,
+            vec![entry("linear", RecordedState::None, Some(Operation::Add))],
+        );
+        for (selected, action, suggestion) in [
+            ("githb", Action::CheckName, "github"),
+            ("lniear", Action::CheckName, "linear"),
+            ("linear2", Action::Sync, "linear"),
+            ("github-enterprise", Action::Sync, "github"),
+        ] {
+            let resolution = Resolution {
+                servers: vec![
+                    resolved_as(selected, Resolved::NotOffered, None, None),
+                    resolved_as("linear", Resolved::Resolved, None, Some("team")),
+                ],
+                problems: Vec::new(),
+            };
+            let summary = summarize(&status, &resolution, &offered, true);
+            // The suggestions keep the full rule either way.
+            assert_eq!(
+                summary.not_offered[0].suggestions,
+                [suggestion],
+                "{selected}"
+            );
+            assert_eq!(run(&summary).action, action, "{selected}");
+        }
+        // Without the pending sync, the deliberate selections fall to
+        // rule 11.
+        let status = status_of(LocationState::Read, Vec::new());
+        for selected in ["linear2", "github-enterprise"] {
+            let resolution = Resolution {
+                servers: vec![resolved_as(selected, Resolved::NotOffered, None, None)],
+                problems: Vec::new(),
+            };
+            let advice = run(&summarize(&status, &resolution, &offered, true));
+            assert_eq!(advice.action, Action::NotOffered, "{selected}");
+            assert_eq!(advice.server.as_deref(), Some(selected));
+        }
+    }
+
+    #[test]
+    fn action_codes_should_be_snake_case() {
+        let actions = [
+            Action::Init,
+            Action::Sync,
+            Action::Doctor,
+            Action::InspectSync,
+            Action::Resolve,
+            Action::CheckName,
+            Action::Approve,
+            Action::AcceptRisk,
+            Action::SetVariables,
+            Action::NotOffered,
+            Action::Select,
+            Action::Adopt,
+            Action::AddSource,
+            Action::None,
+        ];
+        let codes: BTreeSet<&str> = actions.iter().map(|action| action.as_str()).collect();
+        assert_eq!(codes.len(), actions.len());
+        assert!(codes.iter().all(|code| {
+            !code.starts_with('_')
+                && !code.ends_with('_')
+                && !code.contains("__")
+                && code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+        }));
+    }
+}

@@ -1,0 +1,10 @@
+name = "demo-oauth"
+[transport]
+type = "http"
+url = "https://mcp.example.com/mcp"
+[auth]
+type = "oauth"
+client_id = "demo-client"
+scopes = ["read", "write"]
+[harness.codex]
+required = true

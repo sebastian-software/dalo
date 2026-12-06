@@ -1,0 +1,1106 @@
+//! The store in `~/.dalo/mcp`: path resolution, layout, permissions, the lock,
+//! atomic writes and schema checks.
+//!
+//! This module owns every write dalo mcp makes and the advisory lock. Mutating
+//! commands take the lock first and read `config.toml` only afterwards, which
+//! avoids TOCTOU races. Read-only commands and dry runs take no lock and write
+//! nothing.
+
+use std::ffi::OsString;
+use std::fs;
+#[cfg(test)]
+use std::fs::File;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+#[cfg(test)]
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::mcp::config::Config;
+use crate::mcp::error::{Error, Result};
+use crate::store_io::{self, Persist};
+
+pub use crate::store::StoreLock;
+#[cfg(test)]
+use crate::store_io::DIR_MODE;
+use crate::store_io::FILE_MODE;
+pub(crate) use crate::store_io::{CappedReadError, no_follow, read_regular_capped};
+
+/// Store entries that may exist in a (possibly partial) store directory.
+/// `state.toml` is written by `sync`; `.hash-key` by `init` and by any
+/// mutating command that finds it missing (see [`crate::mcp::hashkey`]);
+/// `approvals.toml` is written by `approve`, `accept-risk` and `revoke`.
+/// `sources/` is recognized for cleanup of earlier beta stores.
+pub const KNOWN_ENTRIES: [&str; 7] = [
+    "config.toml",
+    "local",
+    ".lock",
+    "state.toml",
+    ".hash-key",
+    "approvals.toml",
+    "sources",
+];
+
+/// A non-fatal store condition, reported as a `warning:` line on stderr.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreWarning {
+    /// The rename of an atomic write succeeded, but the fsync of the parent
+    /// directory failed. The new content is in place; only its durability
+    /// across a crash is not guaranteed.
+    ParentSyncFailed {
+        /// The written file.
+        path: PathBuf,
+        /// The I/O error kind (the OS message is not kept).
+        kind: io::ErrorKind,
+    },
+    /// An existing store root is accessible by group or others. dalo-mcp
+    /// creates it with mode `0700` but never changes an existing one.
+    LoosePermissions {
+        /// The store root.
+        path: PathBuf,
+        /// The permission bits.
+        mode: u32,
+    },
+    /// An atomic replace of a harness file owned by another user or group:
+    /// the new file has dalo-mcp's owner and group. The write still succeeded.
+    OwnerNotKept {
+        /// The harness file.
+        path: PathBuf,
+    },
+    /// A native settings file was written without its destination lock,
+    /// because the lock stayed busy, its directory kept changing, or the file
+    /// system does not support it (see `crate::destination_lock`). The write's own check for concurrent
+    /// changes still applied.
+    DestinationUnlocked(crate::destination_lock::LockWarning),
+}
+
+impl std::fmt::Display for StoreWarning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StoreWarning::ParentSyncFailed { path, kind } => write!(
+                f,
+                "wrote {} but could not sync its directory: {}; the change may not survive a crash",
+                path.display(),
+                io::Error::from(*kind)
+            ),
+            StoreWarning::LoosePermissions { path, mode } => write!(
+                f,
+                "the store directory {} has mode {mode:04o}, which lets group or others in; \
+                 dalo mcp expects 0700 and leaves it unchanged",
+                path.display()
+            ),
+            StoreWarning::OwnerNotKept { path } => write!(
+                f,
+                "{} was owned by another user or group; the atomic replace gave it dalo-mcp's owner \
+                 and group (extended attributes and ACLs are not kept either)",
+                path.display()
+            ),
+            StoreWarning::DestinationUnlocked(warning) => write!(f, "{warning}"),
+        }
+    }
+}
+
+/// The process environment dalo mcp reads, injectable for tests.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Environment {
+    /// `HOME`.
+    pub home: Option<OsString>,
+    /// The current directory.
+    pub cwd: Option<PathBuf>,
+    /// `CODEX_HOME`.
+    pub codex_home: Option<OsString>,
+    /// `PATH`, used to detect harness binaries and passed to the harness
+    /// CLIs dalo mcp runs.
+    pub path: Option<OsString>,
+    /// `CLAUDE_CONFIG_DIR`. `Some` with an empty value means "set but
+    /// empty", which Claude Code treats differently from unset (see
+    /// [`Environment::claude_config_file`]).
+    pub claude_config_dir: Option<OsString>,
+}
+
+impl Environment {
+    /// Reads the environment of the current process. `HOME` is read
+    /// directly: `std::env::home_dir` would fall back to `getpwuid`.
+    pub fn from_process() -> Self {
+        Self {
+            home: std::env::var_os("HOME"),
+            cwd: std::env::current_dir().ok(),
+            codex_home: std::env::var_os("CODEX_HOME"),
+            path: std::env::var_os("PATH"),
+            claude_config_dir: std::env::var_os("CLAUDE_CONFIG_DIR"),
+        }
+    }
+
+    /// Resolves `CLAUDE_CONFIG_DIR`: `None` when unset or empty; a relative
+    /// value is resolved like a store path.
+    pub fn claude_config_dir(&self) -> Result<Option<PathBuf>> {
+        match self
+            .claude_config_dir
+            .as_ref()
+            .filter(|dir| !dir.is_empty())
+        {
+            Some(dir) => self.absolute(Path::new(dir)).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Whether `CLAUDE_CONFIG_DIR` is exported with an empty value.
+    pub fn claude_config_dir_empty(&self) -> bool {
+        self.claude_config_dir
+            .as_ref()
+            .is_some_and(|dir| dir.is_empty())
+    }
+
+    /// Resolves Claude Code's user configuration file, the way Claude Code
+    /// 2.1.310 does (verified with separate `HOME` and `CLAUDE_CONFIG_DIR`
+    /// tempdirs): a legacy `.config.json` in the configuration directory
+    /// (`$CLAUDE_CONFIG_DIR`, otherwise `$HOME/.claude`) wins when it exists;
+    /// otherwise `$CLAUDE_CONFIG_DIR/.claude.json`, or `$HOME/.claude.json`
+    /// without `CLAUDE_CONFIG_DIR`. A `CLAUDE_CONFIG_DIR` that is set but
+    /// empty makes Claude Code's configuration home relative to its working
+    /// directory: the legacy candidate is `<cwd>/.config.json`, and backups
+    /// go to `<cwd>/backups/`. dalo mcp runs `claude` from a fresh, empty
+    /// temporary directory in that mode, where the legacy file cannot exist,
+    /// so the file is always `$HOME/.claude.json`. Never creates anything.
+    pub fn claude_config_file(&self) -> Result<PathBuf> {
+        let dir = self.claude_config_dir()?;
+        let config_home = match &dir {
+            Some(dir) => Some(dir.clone()),
+            None if self.claude_config_dir_empty() => None,
+            None => Some(self.home()?.join(".claude")),
+        };
+        if let Some(legacy) = config_home.map(|home| home.join(".config.json"))
+            && fs::symlink_metadata(&legacy).is_ok()
+        {
+            return Ok(legacy);
+        }
+        match dir {
+            Some(dir) => Ok(dir.join(".claude.json")),
+            None => Ok(self.home()?.join(".claude.json")),
+        }
+    }
+
+    /// Resolves the Codex home: `CODEX_HOME` (an empty value counts as unset;
+    /// a relative value is resolved like a store path), then `$HOME/.codex`.
+    pub fn codex_home(&self) -> Result<PathBuf> {
+        if let Some(home) = self.codex_home.as_ref().filter(|home| !home.is_empty()) {
+            return self.absolute(Path::new(home));
+        }
+        Ok(self.home()?.join(".codex"))
+    }
+
+    /// The `HOME` directory.
+    pub fn home(&self) -> Result<PathBuf> {
+        crate::store::home_dir_from(self.home.as_deref()).map_err(|_| Error::HomeUnset)
+    }
+
+    /// Expands a leading `~` and resolves a relative path against the current
+    /// directory. The result is absolute and lexically normalized, but not
+    /// canonicalized: the path may not exist yet.
+    pub fn absolute(&self, path: &Path) -> Result<PathBuf> {
+        let expanded = crate::store::expand_home(path, || self.home())?;
+        let absolute = if expanded.is_absolute() {
+            expanded
+        } else {
+            self.cwd
+                .as_ref()
+                .ok_or(Error::CurrentDirUnavailable)?
+                .join(expanded)
+        };
+        Ok(normalize(&absolute))
+    }
+
+    /// Resolves the store root: `--store`, then `$HOME/.dalo/mcp`. The
+    /// `dalo` binary always passes the reserved `mcp/` subtree of the
+    /// resolved parent store as `--store`.
+    pub fn store_root(&self, flag: Option<&Path>) -> Result<PathBuf> {
+        if let Some(flag) = flag {
+            return self.absolute(flag);
+        }
+        Ok(
+            crate::store::StorePaths::new(self.home()?.join(crate::store::DEFAULT_STORE_DIR))
+                .mcp
+                .root,
+        )
+    }
+}
+
+/// Removes `.` and resolves `..` lexically.
+fn normalize(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other),
+        }
+    }
+    normalized
+}
+
+/// The paths of a store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorePaths {
+    /// Normalized targets of the original multi-target unmanage invocation.
+    pub(crate) release_targets: Vec<String>,
+    /// A single target's scoped persistence view, if explicitly selected.
+    pub target: Option<crate::mcp::target::Target>,
+    /// Original environment for registry-wide destination validation.
+    pub target_environment: Option<Environment>,
+    layout: crate::store::McpStorePaths,
+}
+
+impl std::ops::Deref for StorePaths {
+    type Target = crate::store::McpStorePaths;
+
+    fn deref(&self) -> &Self::Target {
+        &self.layout
+    }
+}
+
+impl StorePaths {
+    /// Derives the store paths from its root.
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            target: None,
+            release_targets: Vec::new(),
+            target_environment: None,
+            layout: crate::store::McpStorePaths::new(root),
+        }
+    }
+
+    /// Locks this MCP store's own guard file.
+    pub fn acquire_lock(&self) -> Result<StoreLock> {
+        acquire_lock(&self.lock, &crate::store::STORE_LOCK_RETRY_DELAYS)
+    }
+
+    #[cfg(test)]
+    fn acquire_lock_with_delays(&self, delays: &[Duration]) -> Result<StoreLock> {
+        acquire_lock(&self.lock, delays)
+    }
+
+    /// The initialized Dalo store that contains this MCP store, if present.
+    pub(crate) fn parent_dalo_root(&self) -> Option<&Path> {
+        self.root.parent().filter(|parent| {
+            self.root.file_name().is_some_and(|name| name == "mcp")
+                && parent.join("config.toml").exists()
+        })
+    }
+
+    /// Whether `config.toml` exists (as any file-system entry).
+    pub fn is_initialized(&self) -> bool {
+        fs::symlink_metadata(&self.config).is_ok()
+    }
+
+    /// Fails with [`Error::StoreNotInitialized`] unless `config.toml` exists.
+    pub fn require_initialized(&self) -> Result<()> {
+        if self.is_initialized() {
+            Ok(())
+        } else {
+            Err(Error::StoreNotInitialized {
+                path: self.root.clone(),
+            })
+        }
+    }
+
+    /// Reads and validates `config.toml` together with `state.toml`.
+    pub fn load_config(&self) -> Result<Config> {
+        let registry = crate::mcp::target::Registry::load(self)?;
+        crate::mcp::target::TargetState::load(self, &registry)?;
+        let mut config = registry.view(self.target.as_ref().map(|t| t.id.as_str()))?;
+        crate::mcp::source::inherited::extend(self, &mut config)?;
+        Ok(config)
+    }
+
+    /// Writes `config.toml` atomically. Call only while holding the lock.
+    /// Returns a warning when only the final directory fsync failed.
+    pub fn save_config(&self, _lock: &StoreLock, config: &Config) -> Result<Option<StoreWarning>> {
+        self.write_registry(|registry| {
+            registry.update(self.target.as_ref().map(|t| t.id.as_str()), config)
+        })
+    }
+
+    /// Persists an explicit source choice for every target of the server.
+    pub(crate) fn save_source_choice(
+        &self,
+        _lock: &StoreLock,
+        config: &Config,
+        server: &str,
+    ) -> Result<Option<StoreWarning>> {
+        let selection = config.selection(server).ok_or_else(|| Error::NotSelected {
+            server: server.to_owned(),
+            suggestions: Vec::new(),
+        })?;
+        self.write_registry(|registry| {
+            registry.set_affiliation(selection);
+            registry.update(self.target.as_ref().map(|t| t.id.as_str()), config)
+        })
+    }
+
+    /// Writes shared source registrations without projecting target selections.
+    pub fn save_sources(&self, _lock: &StoreLock, config: &Config) -> Result<Option<StoreWarning>> {
+        self.write_registry(|registry| {
+            registry.update_sources(config);
+            Ok(())
+        })
+    }
+
+    fn write_registry(
+        &self,
+        update: impl FnOnce(&mut crate::mcp::target::Registry) -> Result<()>,
+    ) -> Result<Option<StoreWarning>> {
+        let mut registry = if self.is_initialized() {
+            crate::mcp::target::Registry::load(self)?
+        } else {
+            crate::mcp::target::Registry::parse("schema_version = 2\n")?
+        };
+        crate::mcp::target::TargetState::load(self, &registry)?;
+        update(&mut registry)?;
+        write_atomic(&self.config, registry.render().as_bytes())
+    }
+
+    /// Whether an adapter belongs to this scoped target.
+    pub fn accepts(&self, harness: crate::mcp::config::Harness) -> bool {
+        self.target.as_ref().is_none_or(|t| t.harness == harness)
+    }
+
+    /// Recheck the entire registry immediately before a client write.
+    pub fn check_target_destinations(&self) -> Result<()> {
+        if let Some(env) = &self.target_environment {
+            crate::mcp::target::preflight(self, env)?;
+        }
+        Ok(())
+    }
+}
+
+fn acquire_lock(path: &Path, delays: &[std::time::Duration]) -> Result<StoreLock> {
+    // Applying a change that is refused or already in effect leaves the
+    // MCP store byte-identical. Only the core displays holder metadata.
+    StoreLock::acquire_path(path, delays, crate::store::LockHolder::KernelOnly)
+        .map_err(|error| map_lock_error(path, error))
+}
+
+pub(crate) fn map_lock_error(path: &Path, error: crate::error::DaloError) -> Error {
+    use crate::error::DaloError;
+    match error {
+        DaloError::StoreLocked { path } => Error::StoreLocked { path },
+        DaloError::UnsafeStoreLock { path, reason } => Error::UnsafeStoreLock { path, reason },
+        DaloError::Io(error) => Error::io("use lock", path, &error),
+        unexpected => unreachable!("unexpected store lock error: {unexpected}"),
+    }
+}
+
+/// Creates one directory with mode `0700`.
+pub(crate) fn create_dir(path: &Path) -> Result<()> {
+    store_io::create_private_dir(path).map_err(|error| Error::io("create directory", path, &error))
+}
+
+/// Writes a file atomically: temp file in the same directory (mode `0600`),
+/// fsync, `persist` over the target, then fsync of the parent directory.
+///
+/// Once the rename has succeeded the new content is in place, so a failed
+/// parent-directory fsync is returned as a [`StoreWarning::ParentSyncFailed`]
+/// instead of an error.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<Option<StoreWarning>> {
+    write_atomic_file(path, bytes, None, |_| Ok(()))
+}
+
+/// Writes any file dalo mcp owns a change to atomically, store files and harness
+/// files alike: temp file in the target's directory, fsync, mode, the
+/// `before_persist` seam, `persist` over the target, then an fsync of the
+/// parent directory.
+///
+/// `mode: None` gives the file mode `0600`; `Some(mode)` keeps an existing
+/// file's permission bits. The seam returns a dalo mcp [`Result`], so a caller can
+/// abort with its own error (a concurrency re-check, for example); a failing
+/// seam removes the temp file and leaves the target untouched. `path` must be
+/// the final target: symlinks are resolved by the caller, so a link is never
+/// replaced by a regular file.
+pub fn write_atomic_file(
+    path: &Path,
+    bytes: &[u8],
+    mode: Option<u32>,
+    before_persist: impl FnOnce(&Path) -> Result<()>,
+) -> Result<Option<StoreWarning>> {
+    write_atomic_impl(path, bytes, mode, before_persist, Persist::Replace)
+}
+
+/// [`write_atomic_file`] for a file that must not exist yet: the final step
+/// is a no-clobber persist, so a file (or symlink) created at `path` after
+/// the caller's checks, even after the `before_persist` seam, is never
+/// replaced.
+pub(crate) fn write_atomic_new_file(
+    path: &Path,
+    bytes: &[u8],
+    mode: Option<u32>,
+    before_persist: impl FnOnce(&Path) -> Result<()>,
+) -> Result<Option<StoreWarning>> {
+    write_atomic_impl(path, bytes, mode, before_persist, Persist::NoClobber)
+}
+
+fn write_atomic_impl(
+    path: &Path,
+    bytes: &[u8],
+    mode: Option<u32>,
+    before_persist: impl FnOnce(&Path) -> Result<()>,
+    persist: Persist,
+) -> Result<Option<StoreWarning>> {
+    let directory_sync = store_io::write_atomic(
+        path,
+        bytes,
+        Some(mode.unwrap_or(FILE_MODE)),
+        persist,
+        before_persist,
+        |error| Error::io("write", path, &error),
+    )?;
+    Ok(directory_sync
+        .err()
+        .map(|error| StoreWarning::ParentSyncFailed {
+            path: path.to_path_buf(),
+            kind: error.kind(),
+        }))
+}
+
+/// What `init` did, or would do in a dry run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InitReport {
+    /// The store root.
+    pub store: PathBuf,
+    /// Absolute paths created (or, in a dry run, that would be created), in
+    /// creation order.
+    pub created: Vec<PathBuf>,
+    /// Whether this was a dry run.
+    pub dry_run: bool,
+    /// Non-fatal conditions to report as warnings.
+    #[serde(skip)]
+    pub warnings: Vec<StoreWarning>,
+}
+
+/// Initializes or completes a store. Idempotent.
+///
+/// A store root that is a symlink to a directory is followed, as by every
+/// other command, so a dotfile-managed `~/.dalo/mcp` works. A dangling symlink
+/// is a [`Error::StorePathInvalid`]. An existing root that is accessible by
+/// group or others yields a [`StoreWarning::LoosePermissions`]; its mode is
+/// never changed.
+pub fn init(paths: &StorePaths, dry_run: bool) -> Result<InitReport> {
+    // Reject unsupported partial stores before acquiring a lock or creating files.
+    if !paths.is_initialized() && paths.state.exists() {
+        let registry = crate::mcp::target::Registry::parse("schema_version = 2\n")?;
+        crate::mcp::target::TargetState::load(paths, &registry)?;
+    }
+    let mut created = Vec::new();
+    let mut warnings = Vec::new();
+    // `fs::metadata` follows a symlinked root, like every other command.
+    let root_exists = match fs::metadata(&paths.root) {
+        Ok(metadata) if metadata.is_dir() => {
+            if let Some(warning) = loose_permissions(&paths.root, &metadata) {
+                warnings.push(warning);
+            }
+            true
+        }
+        Ok(_) => {
+            return Err(Error::StorePathInvalid {
+                path: paths.root.clone(),
+            });
+        }
+        // A dangling symlink: the root exists as an entry but leads nowhere.
+        Err(_) if fs::symlink_metadata(&paths.root).is_ok() => {
+            return Err(Error::StorePathInvalid {
+                path: paths.root.clone(),
+            });
+        }
+        Err(_) => false,
+    };
+    if root_exists {
+        check_store_directory(paths)?;
+    }
+
+    if dry_run {
+        // The same order as a real run: root, `.lock`, `config.toml`,
+        // `local`, `local/servers`, `.hash-key`.
+        if !root_exists {
+            created.push(paths.root.clone());
+        }
+        for path in [
+            &paths.lock,
+            &paths.config,
+            &paths.state,
+            &paths.local_root,
+            &paths.local_servers,
+            &paths.hash_key,
+        ] {
+            if fs::symlink_metadata(path).is_err() {
+                created.push(path.clone());
+            }
+        }
+        return Ok(InitReport {
+            store: paths.root.clone(),
+            created,
+            dry_run,
+            warnings,
+        });
+    }
+
+    if !root_exists {
+        create_dir_all(&paths.root, &mut created)?;
+    }
+    let lock_existed = fs::symlink_metadata(&paths.lock).is_ok();
+    let lock = paths.acquire_lock()?;
+    if !lock_existed {
+        created.push(paths.lock.clone());
+    }
+    // Re-check under the lock: another process may have initialized the store.
+    if paths.is_initialized() {
+        paths.load_config()?;
+    } else {
+        warnings.extend(paths.save_config(&lock, &Config::default())?);
+        created.push(paths.config.clone());
+    }
+    if !paths.state.exists() {
+        warnings.extend(write_atomic(&paths.state, b"schema_version = 2\n")?);
+        created.push(paths.state.clone());
+    }
+    for directory in [&paths.local_root, &paths.local_servers] {
+        match fs::symlink_metadata(directory) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => {
+                return Err(Error::StorePathInvalid {
+                    path: directory.clone(),
+                });
+            }
+            Err(_) => {
+                create_dir(directory)?;
+                created.push(directory.clone());
+            }
+        }
+    }
+    // The display-hash key; an existing one is kept, a corrupt one fails.
+    let (_, key_created, warning) = crate::mcp::hashkey::ensure(paths, &lock)?;
+    warnings.extend(warning);
+    if key_created {
+        created.push(paths.hash_key.clone());
+    }
+    drop(lock);
+    Ok(InitReport {
+        store: paths.root.clone(),
+        created,
+        dry_run,
+        warnings,
+    })
+}
+
+/// A warning when a directory is accessible by group or others.
+fn loose_permissions(path: &Path, metadata: &fs::Metadata) -> Option<StoreWarning> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = metadata.permissions().mode() & 0o7777;
+    (mode & 0o077 != 0).then(|| StoreWarning::LoosePermissions {
+        path: path.to_path_buf(),
+        mode,
+    })
+}
+
+/// Creates a directory and its missing parents, each with mode `0700`.
+pub(crate) fn create_dir_all(path: &Path, created: &mut Vec<PathBuf>) -> Result<()> {
+    let mut missing = Vec::new();
+    let mut current = Some(path);
+    while let Some(candidate) = current {
+        if fs::symlink_metadata(candidate).is_ok() {
+            break;
+        }
+        missing.push(candidate.to_path_buf());
+        current = candidate.parent();
+    }
+    for directory in missing.into_iter().rev() {
+        create_dir(&directory)?;
+        if directory == path {
+            created.push(directory);
+        }
+    }
+    Ok(())
+}
+
+/// Accepts an existing directory as a (possibly partial) store: it has a
+/// `config.toml` that loads, or it holds only known store entries.
+fn check_store_directory(paths: &StorePaths) -> Result<()> {
+    if paths.is_initialized() {
+        paths.load_config()?;
+        return Ok(());
+    }
+    let entries =
+        fs::read_dir(&paths.root).map_err(|error| Error::io("read", &paths.root, &error))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| Error::io("read", &paths.root, &error))?;
+        let name = entry.file_name();
+        if !KNOWN_ENTRIES.iter().any(|known| name == *known) {
+            return Err(Error::ForeignDirectory {
+                path: paths.root.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(home: Option<&str>) -> Environment {
+        Environment {
+            home: home.map(OsString::from),
+            cwd: Some(PathBuf::from("/work")),
+            ..Environment::default()
+        }
+    }
+
+    #[test]
+    fn environment_should_resolve_the_codex_home() {
+        let mut e = env(Some("/home/u"));
+        assert_eq!(e.codex_home().unwrap(), PathBuf::from("/home/u/.codex"));
+        e.codex_home = Some(OsString::new());
+        assert_eq!(e.codex_home().unwrap(), PathBuf::from("/home/u/.codex"));
+        e.codex_home = Some(OsString::from("rel/codex"));
+        assert_eq!(e.codex_home().unwrap(), PathBuf::from("/work/rel/codex"));
+        e.codex_home = Some(OsString::from("/abs/codex"));
+        assert_eq!(e.codex_home().unwrap(), PathBuf::from("/abs/codex"));
+        assert!(matches!(env(None).codex_home(), Err(Error::HomeUnset)));
+    }
+
+    #[test]
+    fn environment_should_resolve_the_claude_config_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let dir = temp.path().join("claude");
+        fs::create_dir_all(home.join(".claude")).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let mut e = Environment {
+            home: Some(home.clone().into_os_string()),
+            cwd: Some(temp.path().to_path_buf()),
+            ..Environment::default()
+        };
+        assert_eq!(e.claude_config_dir().unwrap(), None);
+        assert_eq!(e.claude_config_file().unwrap(), home.join(".claude.json"));
+        e.claude_config_dir = Some(OsString::new());
+        assert!(e.claude_config_dir_empty());
+        assert_eq!(e.claude_config_dir().unwrap(), None);
+        assert_eq!(e.claude_config_file().unwrap(), home.join(".claude.json"));
+        fs::write(home.join(".claude/.config.json"), "{}").unwrap();
+        // Set but empty: Claude Code 2.1.310 ignores the legacy file.
+        assert_eq!(e.claude_config_file().unwrap(), home.join(".claude.json"));
+        // Unset: the legacy file wins.
+        e.claude_config_dir = None;
+        assert!(!e.claude_config_dir_empty());
+        assert_eq!(
+            e.claude_config_file().unwrap(),
+            home.join(".claude/.config.json")
+        );
+        e.claude_config_dir = Some(OsString::from("claude"));
+        assert_eq!(e.claude_config_dir().unwrap(), Some(dir.clone()));
+        assert_eq!(e.claude_config_file().unwrap(), dir.join(".claude.json"));
+        fs::write(dir.join(".config.json"), "{}").unwrap();
+        assert_eq!(e.claude_config_file().unwrap(), dir.join(".config.json"));
+        // With CLAUDE_CONFIG_DIR, HOME is not needed.
+        e.home = None;
+        assert_eq!(e.claude_config_file().unwrap(), dir.join(".config.json"));
+        e.claude_config_dir = None;
+        assert!(matches!(e.claude_config_file(), Err(Error::HomeUnset)));
+    }
+
+    #[test]
+    fn write_atomic_file_should_keep_a_given_mode_and_map_seam_errors() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("config.toml");
+        write_atomic_file(&target, b"a", Some(0o644), |_| Ok(())).unwrap();
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        let result = write_atomic_file(&target, b"b", None, |_| {
+            Err(Error::HarnessFileChanged {
+                path: target.clone(),
+            })
+        });
+        assert!(matches!(result, Err(Error::HarnessFileChanged { .. })));
+        assert_eq!(fs::read(&target).unwrap(), b"a");
+        write_atomic_file(&target, b"c", None, |_| Ok(())).unwrap();
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, FILE_MODE);
+    }
+
+    #[test]
+    fn write_atomic_new_file_should_never_replace_an_existing_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("settings.json");
+        write_atomic_new_file(&target, b"new", None, |_| Ok(())).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        // A file that appears after the seam is kept, and no temp file is
+        // left behind.
+        let fresh = temp.path().join("fresh.json");
+        let result = write_atomic_new_file(&fresh, b"mine", None, |_| {
+            fs::write(&fresh, b"theirs").unwrap();
+            Ok(())
+        });
+        assert!(
+            matches!(
+                result,
+                Err(Error::Io {
+                    kind: io::ErrorKind::AlreadyExists,
+                    ..
+                })
+            ),
+            "{result:?}"
+        );
+        assert_eq!(fs::read(&fresh).unwrap(), b"theirs");
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn environment_should_apply_store_root_precedence() {
+        let all = env(Some("/home/u"));
+        assert_eq!(
+            all.store_root(Some(Path::new("/flag"))).unwrap(),
+            PathBuf::from("/flag")
+        );
+        assert_eq!(
+            all.store_root(None).unwrap(),
+            PathBuf::from("/home/u/.dalo/mcp")
+        );
+        assert!(matches!(env(None).store_root(None), Err(Error::HomeUnset)));
+        assert!(matches!(
+            env(Some("")).store_root(None),
+            Err(Error::HomeUnset)
+        ));
+        // An explicit store does not need HOME.
+        assert_eq!(
+            env(None).store_root(Some(Path::new("/flag"))).unwrap(),
+            PathBuf::from("/flag")
+        );
+    }
+
+    #[test]
+    fn environment_should_expand_tilde_and_resolve_relative_paths() {
+        let e = env(Some("/home/u"));
+        assert_eq!(
+            e.store_root(Some(Path::new("~/stores/d"))).unwrap(),
+            PathBuf::from("/home/u/stores/d")
+        );
+        assert_eq!(
+            e.store_root(Some(Path::new("~"))).unwrap(),
+            PathBuf::from("/home/u")
+        );
+        assert_eq!(
+            e.store_root(Some(Path::new("./a/../b"))).unwrap(),
+            PathBuf::from("/work/b")
+        );
+        assert!(matches!(
+            env(None).absolute(Path::new("~/x")),
+            Err(Error::HomeUnset)
+        ));
+        let no_cwd = Environment {
+            cwd: None,
+            ..env(None)
+        };
+        assert!(matches!(
+            no_cwd.absolute(Path::new("rel")),
+            Err(Error::CurrentDirUnavailable)
+        ));
+        // `~user` is not expanded.
+        assert_eq!(
+            e.absolute(Path::new("~other/x")).unwrap(),
+            PathBuf::from("/work/~other/x")
+        );
+    }
+
+    #[test]
+    fn init_should_create_layout_with_modes_and_be_idempotent() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().join("a").join("store"));
+        let report = init(&paths, false).unwrap();
+        assert_eq!(
+            report.created,
+            [
+                paths.root.clone(),
+                paths.lock.clone(),
+                paths.config.clone(),
+                paths.state.clone(),
+                paths.local_root.clone(),
+                paths.local_servers.clone(),
+                paths.hash_key.clone()
+            ]
+        );
+        assert_eq!(
+            fs::read_to_string(&paths.config).unwrap(),
+            "schema_version = 2\n"
+        );
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&paths.root), DIR_MODE);
+            assert_eq!(mode(paths.root.parent().unwrap()), DIR_MODE);
+            assert_eq!(mode(&paths.local_root), DIR_MODE);
+            assert_eq!(mode(&paths.local_servers), DIR_MODE);
+            assert_eq!(mode(&paths.config), FILE_MODE);
+            assert_eq!(mode(&paths.lock), FILE_MODE);
+            assert_eq!(mode(&paths.hash_key), FILE_MODE);
+        }
+        let again = init(&paths, false).unwrap();
+        assert!(again.created.is_empty());
+        assert!(init(&paths, true).unwrap().created.is_empty());
+    }
+
+    #[test]
+    fn init_should_complete_a_partial_store() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().to_path_buf());
+        fs::create_dir(&paths.local_root).unwrap();
+        let dry = init(&paths, true).unwrap();
+        assert_eq!(
+            dry.created,
+            [
+                paths.lock.clone(),
+                paths.config.clone(),
+                paths.state.clone(),
+                paths.local_servers.clone(),
+                paths.hash_key.clone()
+            ]
+        );
+        assert!(!paths.config.exists());
+        let report = init(&paths, false).unwrap();
+        // A dry run lists the paths in the order a real run creates them.
+        assert_eq!(report.created, dry.created);
+    }
+
+    #[test]
+    fn init_should_refuse_foreign_and_invalid_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("notes.txt"), "x").unwrap();
+        let paths = StorePaths::new(temp.path().to_path_buf());
+        assert!(matches!(
+            init(&paths, false),
+            Err(Error::ForeignDirectory { .. })
+        ));
+        assert!(matches!(
+            init(&paths, true),
+            Err(Error::ForeignDirectory { .. })
+        ));
+        let file = StorePaths::new(temp.path().join("notes.txt"));
+        assert!(matches!(
+            init(&file, false),
+            Err(Error::StorePathInvalid { .. })
+        ));
+        let blocked = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(blocked.path().to_path_buf());
+        fs::write(&paths.local_root, "not a directory").unwrap();
+        fs::write(&paths.config, "schema_version = 2\n").unwrap();
+        assert!(matches!(
+            init(&paths, false),
+            Err(Error::StorePathInvalid { .. })
+        ));
+    }
+
+    #[test]
+    fn init_should_never_rewrite_a_corrupt_config() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().to_path_buf());
+        fs::write(&paths.config, "schema_version = 7\n").unwrap();
+        assert!(matches!(
+            init(&paths, false),
+            Err(Error::SchemaUnsupported { found: 7, .. })
+        ));
+        fs::write(&paths.config, b"\xff\xfe").unwrap();
+        assert!(matches!(
+            init(&paths, false),
+            Err(Error::ConfigCorrupt { .. })
+        ));
+        assert_eq!(fs::read(&paths.config).unwrap(), b"\xff\xfe");
+    }
+
+    #[test]
+    fn load_config_should_report_missing_and_unreadable() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().to_path_buf());
+        assert!(matches!(
+            paths.load_config(),
+            Err(Error::StoreNotInitialized { .. })
+        ));
+        assert!(paths.require_initialized().is_err());
+        fs::create_dir(&paths.config).unwrap();
+        assert!(paths.require_initialized().is_ok());
+        assert!(matches!(paths.load_config(), Err(Error::Io { .. })));
+    }
+
+    #[test]
+    fn lock_with_zero_delays_should_report_store_locked() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().to_path_buf());
+        let held = paths.acquire_lock_with_delays(&[Duration::ZERO]).unwrap();
+        let second = paths.acquire_lock_with_delays(&[Duration::ZERO, Duration::ZERO]);
+        let error = second.unwrap_err();
+        assert!(matches!(error, Error::StoreLocked { .. }));
+        assert_eq!(error.exit_code(), 3);
+        drop(held);
+        // Child processes spawned by concurrent tests can briefly inherit and
+        // hold the lock fd, so the re-acquire uses the default retry delays.
+        assert!(paths.acquire_lock().is_ok());
+        let missing = StorePaths::new(temp.path().join("missing"));
+        assert!(matches!(
+            missing.acquire_lock_with_delays(&[Duration::ZERO]),
+            Err(Error::Io { .. })
+        ));
+    }
+
+    #[test]
+    fn lock_should_retry_with_a_delay() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().to_path_buf());
+        let _held = paths.acquire_lock_with_delays(&[Duration::ZERO]).unwrap();
+        let result = paths.acquire_lock_with_delays(&[Duration::ZERO, Duration::from_millis(1)]);
+        assert!(matches!(result, Err(Error::StoreLocked { .. })));
+    }
+
+    #[test]
+    fn interrupted_atomic_should_write_keeps_the_old_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("config.toml");
+        fs::write(&target, "old").unwrap();
+        let result = write_atomic_file(&target, b"new", None, |temp_path| {
+            assert!(temp_path.exists());
+            let failure = io::Error::other("injected failure");
+            Err(Error::io("write", temp_path, &failure))
+        });
+        assert!(matches!(result, Err(Error::Io { .. })));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "old");
+        let leftovers: Vec<_> = fs::read_dir(temp.path()).unwrap().collect();
+        assert_eq!(leftovers.len(), 1, "the temp file is removed");
+        assert_eq!(write_atomic(&target, b"new").unwrap(), None);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        assert!(matches!(
+            write_atomic(&temp.path().join("missing").join("f"), b"x"),
+            Err(Error::Io { .. })
+        ));
+    }
+
+    #[test]
+    fn failed_parent_sync_after_rename_should_be_a_warning() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("store");
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("config.toml");
+        fs::write(&target, "old").unwrap();
+        // Write and search permission still allow the rename, but without
+        // read permission the directory cannot be opened for its fsync.
+        let result = write_atomic_file(&target, b"new", None, |_| {
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o300))
+                .map_err(|error| Error::io("chmod", &dir, &error))
+        });
+        let opened_anyway = File::open(&dir).is_ok();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let warning = result.unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        if opened_anyway {
+            // Running with privileges that ignore permission bits.
+            assert_eq!(warning, None);
+            return;
+        }
+        let warning = warning.expect("a warning for the failed fsync");
+        assert_eq!(
+            warning,
+            StoreWarning::ParentSyncFailed {
+                path: target.clone(),
+                kind: io::ErrorKind::PermissionDenied
+            }
+        );
+        let text = warning.to_string();
+        assert!(text.contains("could not sync its directory"), "{text}");
+        assert!(text.contains(&target.display().to_string()), "{text}");
+    }
+
+    #[test]
+    fn init_should_follow_a_symlinked_root_and_warn_about_loose_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let real = temp.path().join("dotfiles-store");
+        fs::create_dir(&real).unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o755)).unwrap();
+        let link = temp.path().join("mcp-link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let paths = StorePaths::new(link.clone());
+        let dry = init(&paths, true).unwrap();
+        assert_eq!(dry.created.len(), 6);
+        assert_eq!(
+            dry.warnings,
+            [StoreWarning::LoosePermissions {
+                path: link,
+                mode: 0o755
+            }]
+        );
+        let report = init(&paths, false).unwrap();
+        assert_eq!(report.created, dry.created);
+        assert_eq!(report.warnings, dry.warnings);
+        assert!(report.warnings[0].to_string().contains("mode 0755"));
+        assert!(real.join("config.toml").is_file());
+        assert!(real.join("local/servers").is_dir());
+        // The mode is reported, never changed.
+        let mode = fs::metadata(&real).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o700)).unwrap();
+        let again = init(&paths, false).unwrap();
+        assert!(again.created.is_empty());
+        assert!(again.warnings.is_empty());
+        // A dangling symlink is not a store.
+        let dangling = temp.path().join("dangling");
+        std::os::unix::fs::symlink(temp.path().join("nowhere"), &dangling).unwrap();
+        assert!(matches!(
+            init(&StorePaths::new(dangling), false),
+            Err(Error::StorePathInvalid { .. })
+        ));
+    }
+
+    #[test]
+    fn a_symlinked_lock_file_should_be_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().join("store"));
+        fs::create_dir(&paths.root).unwrap();
+        let outside = temp.path().join("outside");
+        std::os::unix::fs::symlink(&outside, &paths.lock).unwrap();
+        assert!(matches!(
+            paths.acquire_lock_with_delays(&[Duration::ZERO]),
+            Err(Error::UnsafeStoreLock { .. })
+        ));
+        assert!(
+            fs::symlink_metadata(&outside).is_err(),
+            "the symlink target is not created"
+        );
+    }
+
+    #[test]
+    fn store_lock_should_refuse_a_directory_and_report_foreign_ownership_as_unsafe() {
+        use std::os::unix::fs::MetadataExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().to_path_buf());
+        fs::create_dir(&paths.lock).unwrap();
+        let error = paths.acquire_lock().unwrap_err();
+        assert_eq!(error.reason(), "unsafe_store_lock");
+        assert_eq!(error.exit_class(), crate::error::DaloExitCode::UnsafeState);
+
+        fs::remove_dir(&paths.lock).unwrap();
+        fs::write(&paths.lock, b"foreign owner").unwrap();
+        let metadata = fs::metadata(&paths.lock).unwrap();
+        let error =
+            store_io::verify_store_lock(&paths.lock, &metadata, metadata.uid().wrapping_add(1))
+                .map_err(|error| map_lock_error(&paths.lock, error))
+                .unwrap_err();
+        assert_eq!(error.reason(), "unsafe_store_lock");
+        assert_eq!(error.exit_class(), crate::error::DaloExitCode::UnsafeState);
+        assert_eq!(fs::read(&paths.lock).unwrap(), b"foreign owner");
+    }
+
+    #[test]
+    fn environment_should_reject_an_empty_home() {
+        assert!(matches!(env(Some("")).home(), Err(Error::HomeUnset)));
+    }
+}

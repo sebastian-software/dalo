@@ -1,0 +1,25 @@
+[mcp_servers.alpha]
+command = "npx"
+args = ["-y", "alpha"]
+
+[mcp_servers.alpha.env]
+LOG_LEVEL = "info"
+
+[mcp_servers.beta]
+url = "https://beta.example.test/mcp"
+
+[mcp_servers.beta.tools]
+search = { approval_mode = "prompt" }
+
+[mcp_servers.gamma]
+url = "https://gamma.example.test/mcp"
+tools = { search = { approval_mode = "prompt" } }
+
+[mcp_servers.delta]
+url = "https://delta.example.test/mcp"
+
+[mcp_servers.delta.tools.search]
+approval_mode = "prompt"
+
+[mcp_servers.foreign]
+command = "/bin/echo"

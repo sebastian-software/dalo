@@ -116,6 +116,7 @@ cargo test --test cli -- source_refresh
 - CLI behavior changes should include command-level tests in `tests/cli.rs` when practical.
 - End-to-end workflow changes should include or update tests in `tests/e2e.rs`.
 - Tests must not require network access.
+- Name MCP tests `<subject>_should_<behavior>` so the expected behavior is clear in test output.
 - Source, store, lock, approval, symlink, and instruction-pack changes should include failure-path coverage where the behavior protects user data.
 
 If a command can mutate user files, prefer `--dry-run` coverage and tests for the blocked/unsafe path as well as the success path.

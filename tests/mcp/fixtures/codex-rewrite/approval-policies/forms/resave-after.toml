@@ -1,0 +1,43 @@
+[mcp_servers.hdr]
+url = "https://mcp.example.test/mcp"
+default_tools_approval_mode = "auto"
+
+[mcp_servers.hdr.tools."a.b"]
+approval_mode = "approve"
+
+[mcp_servers.hdr.tools.empty]
+
+[mcp_servers.hdr.tools.explicit_auto]
+approval_mode = "auto"
+
+[mcp_servers.hdr.tools.web_fetch]
+approval_mode = "writes"
+
+[mcp_servers.inl]
+command = "npx"
+
+[mcp_servers.inl.tools.alpha]
+approval_mode = "approve"
+
+[mcp_servers.inl.tools.zeta]
+approval_mode = "prompt"
+
+[mcp_servers.dot]
+command = "npx"
+default_tools_approval_mode = "prompt"
+
+[mcp_servers.dot.tools.web_fetch]
+approval_mode = "approve"
+
+[mcp_servers.dot.tools."x.y"]
+approval_mode = "auto"
+
+[mcp_servers.emptytools]
+command = "npx"
+
+[mcp_servers.emptytools2]
+command = "npx"
+
+[mcp_servers.foreign]
+command = "/bin/echo"
+args = ["hi"]
