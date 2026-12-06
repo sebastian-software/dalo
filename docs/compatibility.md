@@ -21,8 +21,9 @@ period (see [Change policy](#change-policy)).
 
 Every command and flag documented in the [command reference](reference.md)
 under "Command Reference" and "Global Flags", with the meaning documented
-there. New commands, new subcommands, and new optional flags are additive and
-may arrive in any minor release.
+there. Commands and flags explicitly labeled beta or experimental belong to
+[Tier 2](#tier-2-experimental). New commands, new subcommands, and new optional
+flags are additive and may arrive in any minor release.
 
 The global flags are `--store <PATH>`, `--json`, `--dry-run`, `--color <WHEN>`,
 `-h`/`--help`, and `-V`/`--version`.
@@ -48,6 +49,14 @@ The top-level shape of every report listed in
 documented field names, their types, and the `snake_case` enum spellings in the
 "Common status values" table. Errors keep the documented
 `{"error":{"code":"...","message":"..."}}` envelope on stderr.
+
+The error object may carry an optional `reason` field. Today only
+`dalo mcp` errors set it, with a snake_case reason listed under
+[MCP errors and JSON output](reference.md#mcp-errors-and-json-output). The
+presence of `reason` and its values are
+[Tier 2](#tier-2-experimental), like the rest of the MCP interface: script
+against `code` and the exit code, and treat `reason` as a refinement that may
+be missing or new.
 
 Within 1.x, fields are added but never removed or retyped, and no existing enum
 value is renamed. **Consumers must ignore unknown fields and tolerate unknown
@@ -176,6 +185,7 @@ appear.
 
 | Surface | Where it is labeled |
 | --- | --- |
+| MCP management (beta), including its flags, exit codes, JSON output, and persisted MCP formats | [MCP management](reference.md#dalo-mcp-beta) |
 | The Portable Agent Packages specification, draft 0.1 | [`docs/spec/README.md`](spec/README.md) — "experimental author-facing profile", a proposal for interoperability, not an adopted standard |
 | Provider plugin and hook projections (the native files under `plugins/` and `hooks/` in the store, and the provider mappings behind them) | [`docs/spec/compatibility.md`](spec/compatibility.md) — evidence at pinned provider baselines, not a promise of equivalent semantics |
 | Targets whose `support` is `experimental` — no built-in target carries that level in 1.0 | [`dalo target detect`](reference.md#dalo-target-detect) and its `TargetSupport` field |

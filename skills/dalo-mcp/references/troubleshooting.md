@@ -1,0 +1,111 @@
+# Troubleshooting
+
+## Exit codes
+
+0 success (relay the warnings in `problems`); 1 an expected refusal (`error.reason`, and the stdout
+report for `sync`, `adopt`, `uninstall`, `doctor`, a blocked `approve` and the `assistant` commands); 2 a usage error,
+nothing ran (fix the command against `--help`); 3 an unsafe state (stop, explain, preview again,
+never force); 4 an environment problem (look up `error.reason` below; `dalo mcp doctor --json` for a
+harness or store problem). The rules are in `SKILL.md`.
+
+## Error reasons
+
+Relay `error.message` in plain words, then take the next step:
+
+<!-- json-values: error error.reason -->
+| Reason | Next step |
+|---|---|
+| `store_not_initialized` | Create the store: `dalo mcp init --dry-run --json`, then `dalo mcp init --json`. |
+| `store_locked` | Another dalo mcp run, or a core Dalo command that changes its sources (such as `dalo sync`), holds the lock file the message names. Wait a few seconds and retry once. |
+| `unsafe_store_lock` | The lock path is a symlink, is not a regular file, has another hard link, or is owned by another user. Inspect the path and its ownership before retrying. |
+| `config_corrupt`, `state_corrupt`, `approvals_corrupt` | dalo mcp never rewrites a broken file. The message names the line, column and field; the user fixes the file by hand or restores it from a backup. An older dalo mcp also reports `state_corrupt` for a store into which a newer dalo mcp wrote Claude Code permission rules: update dalo mcp instead ([setup](setup.md)). |
+| `schema_unsupported` | The message names the `schema_version` found. MCP `config.toml`, `state.toml` and `approvals.toml` need version 2. A higher version than that was written by a newer Dalo: update Dalo ([setup](setup.md)). Version 1 in `approvals.toml` comes from an earlier beta that also stored source URLs; updating never helps. The user, not you, notes every server listed under `[[revoked]]` first, moves `approvals.toml` aside by hand, approves again, and revokes each noted server again (ask first). Version 1 in `config.toml` or `state.toml` is an old schema-1 MCP store, or a mixed store where one file is still at version 1: updating never helps, because Dalo has no conversion and refuses such a store before writing anything. Never edit or delete the store files. Tell the user; the store and its harness entries stay as they are. The user removes the old entries with the tool that wrote that store, or moves the old store aside by hand; then a fresh store starts with `dalo mcp init --dry-run --json` and existing harness entries come back through [adoption](adoption.md). |
+| `hash_key_corrupt` | The user removes the store's `.hash-key`; `dalo mcp init --json` creates a new key. Previews made before are void: run them again. |
+| `expect_required` | A preview step was skipped: run the preview, show it, then apply with its value. |
+| `approval_changed`, `adopt_entry_changed` | Something changed after the preview: stop, preview again, ask again. |
+| `approval_blocked` | Audit findings without an acceptance, or an invalid definition ([sources and approval](sources-and-approval.md)). |
+| `approval_not_needed` | The definition comes from a directory source, has no findings to accept, or no source offers the server: nothing to do. |
+| `reason_invalid` | Ask the user for a shorter one-line reason without secrets. |
+| `sync_blocked` | Read each blocked entry ([conflicts and drift](conflicts-and-drift.md)). |
+| `adopt_refused` | See the refusal table in [adoption](adoption.md). |
+| `uninstall_incomplete`, `purge_blocked` | See [uninstall](uninstall.md). |
+| `doctor_failed` | Read the checks at `error` (below). |
+| `not_selected`, `not_managed`, `unknown_take_over` | The server is not selected, not managed, or unknown: check `dalo mcp status --json`. The message may name a similar name ("did you mean"); confirm it with the user. |
+| `harness_cli_not_found` | Claude Code is written only through `claude`, which is not on `PATH` for dalo mcp; the user installs it or fixes `PATH`. |
+| `harness_cli_failed` | The harness CLI rejected a write. Run `dalo mcp doctor --json` and check `harness_version`. |
+| `harness_cli_timeout` | The write took too long; dalo mcp settled it from the file. Preview and sync again. |
+| `harness_file_changed` | Something changed the harness file during the write (often a running session). Preview again. |
+| `harness_config_invalid` | The harness file is broken (the message gives the position). A running Claude Code session may be writing it: preview again and ask again, never retry on your own; if it stays broken, the user repairs it. |
+| `harness_verify_failed`, `harness_edit_failed` | Stop. Run `dalo mcp doctor --json`, check `harness_version`, and report it to the user. |
+| `harness_no_neutral_dir` | No neutral working directory for `claude`: follow the message. |
+| `claude_settings_refused` | The user's Claude Code settings file cannot be edited safely, so a server with Claude Code permission rules stays as it is (exit 3). See the refused settings file in [conflicts and drift](conflicts-and-drift.md#claude-code-permission-rules). |
+| `harness_path_not_utf8`, `home_unset`, `cwd_unavailable` | The environment is broken (`HOME`, the working directory or a harness path); the user fixes it. |
+| `io_error` | A file operation failed. In a sandbox, this is the escalation trigger (`SKILL.md`). |
+| `git_timeout`, `git_failed`, `git_not_found` | The `git` process is missing, timed out or failed while dalo mcp read an inherited team source's checkout; the user installs `git` or checks the checkout with core Dalo. |
+| `source_selection_required` | Several sources offer the server, or earlier syncs recorded different sources for it; the message lists their ids. Ask the user which one they mean, then repeat the command with `--source <id>`. `accept-risk` has no `--source`: (ask first) select the source with `dalo mcp select <server> --source <id> --json`, then run `accept-risk` again. |
+| `server_not_offered` | The source named with `--source`, or the selected source, does not offer the server (`revoke` also accepts a server `approvals.toml` already lists for that source): check the name and `available` in `dalo mcp source list --json`. |
+| `inherited_source_unavailable` | An inherited team source cannot be used, for the fixed reason in the message (disabled, a dirty or empty checkout, a missing or unusual `servers` tree, an unsafe subpath, no URL, an id collision, or an unreadable Dalo configuration). The user fixes it with core Dalo (`dalo doctor` shows a broken configuration); dalo mcp never changes the checkout. |
+| `foreign_directory` | The store path holds something else: choose another path. |
+| `store_path_invalid` | When the message names the store path itself, it holds something else: choose another path. When it names `local/` or `sources/` inside the store, that entry is a symlink or not a directory, and dalo mcp never follows it: the user replaces it with a real directory. |
+| `invalid_name`, `source_id_reserved`, `source_id_taken`, `priority_taken`, `priority_invalid` | Choose another name, id or priority. |
+| `source_not_found`, `source_path_not_found`, `source_path_not_directory`, `source_path_registered`, `source_path_in_store` | Check the id or path with `dalo mcp source list --json`. |
+| `assistant_blocked` | The skill in `local/skills/dalo-mcp` was left unchanged: relay the message. See the skill installation in [setup](setup.md). |
+| `target_...` reasons, `selection_source_invalid`, `mcp_store_redirected` | A target, selector, filter or store path problem. Relay the message; it names the problem and the next step. `target_context_changed`, `target_adoption_origin_mismatch` and `target_harness_mismatch` exit 3: stop and preview again. |
+
+## Next step
+
+`dalo mcp next --json` names one recommended step from the current state: `action`, the
+`command` to run (a read or a preview, or `null`) and the `reason`. Start there when you
+do not know what to do next; it is read-only and runs no harness CLI. Error messages and the
+`select` warning name similar values when a name looks mistyped ("did you mean"); confirm the
+intended name with the user before you use it.
+
+## Doctor
+
+`dalo mcp doctor --json` runs read-only health checks (it exits 1 with `doctor_failed` when a check
+is at `error`, still with the document):
+
+<!-- json-fields: doctor -->
+- `summary.error`
+- `checks[].check`
+- `checks[].severity`: `ok`, `warn`, `error`
+- `checks[].harness`
+- `checks[].server`
+- `checks[].message`
+- `checks[].hint`
+- `checks[].code`
+- `checks[].verified`
+
+<!-- json-values: doctor checks[].check -->
+| Check | What it means |
+|---|---|
+| `harness_version` | The installed Claude Code or Codex is not a version this dalo mcp was verified with (`verified` is `false`), or its CLI is missing. Present a `warn` as a warning. An `ok` with `verified: false` is a newer patch release of the newest verified version, not verified yet: present it as a note. Neither is a failure: preview with `dalo mcp sync --dry-run --json` before writing. |
+| `store`, `state`, `approvals` | A store file is corrupt (see the error codes above); `approvals` also warns about orphaned approvals of removed sources. |
+| `hash_key` | Without `.hash-key` there are no display hashes; `dalo mcp init --json` creates it. |
+| `git` | An inherited team source is registered but `git` is not on `PATH`; dalo mcp needs it to read that checkout. |
+| `discovery`, `harness_config` | A harness file could not be found or read. |
+| `drift`, `location_changed`, `pending` | See [conflicts and drift](conflicts-and-drift.md); `pending` is settled by the next sync. |
+| `recurring_vanish` | A running Claude Code session keeps undoing dalo mcp's changes; close other sessions before syncing. |
+| `shadowing` | A project or local entry wins over a managed entry in that project. |
+| `static_token` | A static token where OAuth is possible ([auth and logins](auth-and-logins.md)). |
+| `pending_approval` | A selected server from an inherited source waits for approval or risk acceptance. |
+| `name_length` | An entry name is longer than 32 characters; dalo mcp cannot manage it. |
+| `permission_rules` | An owned Claude Code `deny` or `ask` rule is missing from the user settings, or the file cannot be verified (`code`). The next sync re-adds a missing rule; a running Claude Code session may have dropped it, so suggest restarting running sessions. Never open the settings file to check; see [conflicts and drift](conflicts-and-drift.md#claude-code-permission-rules). The hint points the user to the `Invalid settings` section of `claude doctor`: Claude Code ignores the whole settings file when a key fails its schema. |
+| `credential_names`, `managed_policy` | Informational limits of what dalo mcp can see. |
+| `login` | Only with `--auth`: a managed entry needs a login, or its state is unknown. |
+
+## Variables the harness does not see
+
+dalo mcp checks variables in the shell it runs in. A harness started from a desktop app, a dock or a
+launcher can see a different environment than a terminal, so a server can work in a
+terminal-started session and fail from the app. The user then sets the variable where that app
+gets its environment, or starts the harness from a terminal.
+
+## Sandboxes
+
+In a sandboxed harness, local previews and reads run inside the sandbox. Each apply, and each
+command that reaches the network even as a preview or read (`status --auth`, `doctor --auth`),
+needs an escalation for that one dalo mcp command, naming the store, harness file or skill folders
+it writes, or the OAuth servers it reaches. Never
+suggest a prefix rule for dalo mcp as a whole, and never ask for blanket bypass modes
+([Harness sandbox in SKILL.md](../SKILL.md)).

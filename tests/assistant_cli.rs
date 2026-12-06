@@ -423,6 +423,40 @@ fn first_use_bootstraps_without_init_and_inspection_reports_the_matching_bundle(
 }
 
 #[test]
+fn first_use_tolerates_only_a_reserved_mcp_directory() {
+    let temporary = tempfile::tempdir().unwrap();
+    let store = temporary.path().join("store");
+    dalo_command()
+        .arg("--store")
+        .arg(&store)
+        .args(["mcp", "init"])
+        .assert()
+        .success();
+    assert!(store.join("mcp/config.toml").is_file());
+    assert!(!store.join("config.toml").exists());
+    assert_eq!(assistant_status(&store)["state"], "missing_store");
+    in_terminal(&store, &[], "", &[]);
+    assert!(store.join("config.toml").is_file());
+    assert_eq!(assistant_status(&store)["state"], "current");
+    assert!(store.join("mcp/config.toml").is_file());
+
+    for foreign in ["mcp", "other"] {
+        let store = temporary.path().join(format!("foreign-{foreign}"));
+        fs::create_dir_all(&store).unwrap();
+        fs::write(store.join(foreign), "user content\n").unwrap();
+        let status = assistant_status(&store);
+        assert_eq!(status["state"], "blocked", "{foreign}");
+        assert!(
+            status["reason"]
+                .as_str()
+                .unwrap()
+                .contains("has content but no config"),
+            "{status}"
+        );
+    }
+}
+
+#[test]
 fn automatic_setup_opt_out_preserves_explicit_installation() {
     let temporary = tempfile::tempdir().unwrap();
     let store = temporary.path().join("store");
@@ -708,6 +742,10 @@ fn sync_repairs_missing_bundle_and_updates_only_unmodified_bundles() {
     let synced = automatic_command(&store, &["sync", "--check"]);
     assert_eq!(synced["assistant"]["state"], "current");
     assert!(target.join("dalo").is_symlink());
+    // Plain sync never creates the dalo-mcp skill and has nothing to warn about.
+    assert!(!store.join("local/skills/dalo-mcp").exists());
+    assert!(!target.join("dalo-mcp").exists());
+    assert!(synced["assistant"].get("warning").is_none(), "{synced}");
     make_bundle_stale(&store);
     automatic_command(&store, &["sync", "--check"]);
     assert_eq!(assistant_status(&store)["state"], "current");

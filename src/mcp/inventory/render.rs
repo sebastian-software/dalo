@@ -1,0 +1,195 @@
+//! The JSON document and the text rendering of `inventory`. Entry content
+//! appears only as the redacted [`crate::mcp::redact::EntryView`].
+
+use serde_json::{Value, json};
+
+use super::{EntryInventory, Inventory, ScopeInventory};
+use crate::mcp::error::Error;
+use crate::mcp::output::{display, display_field, escape_field};
+use crate::mcp::redact::EntryView;
+
+fn entry_json(entry: &EntryInventory) -> Value {
+    json!({
+        "name": entry.name,
+        "class": entry.class,
+        "hash": entry.hash,
+        "display_hash": entry.display_hash,
+        "shadowed_in": entry.shadowed_in.iter().map(|shadow| json!({
+            "scope": shadow.scope,
+            "path": display(&shadow.path),
+        })).collect::<Vec<_>>(),
+        "approval": entry.approval,
+        "view": entry.view,
+        "import": entry.import,
+        "policy_ownership": entry.policy_ownership,
+        "hash_domain": entry.policy_ownership.map(|ownership| ownership.hash_domain()),
+        "revocation_blocked": entry.revocation_blocked,
+    })
+}
+
+fn scope_json(scope: &ScopeInventory) -> Value {
+    json!({
+        "scope": scope.scope.as_str(),
+        "path": scope.scope.path().map(display),
+        "file": display(&scope.file),
+        "present": scope.present,
+        "trust": scope.trust,
+        "orphaned": scope.orphaned,
+        "error": scope.error.as_ref().map(Error::to_json),
+        "entries": scope.entries.iter().map(entry_json).collect::<Vec<_>>(),
+    })
+}
+
+/// The `data` document.
+pub fn json(inventory: &Inventory) -> Value {
+    json!({
+        "store": display(&inventory.store),
+        "initialized": inventory.initialized,
+        "repository": display(&inventory.repository),
+        "display_hashes": inventory.display_hashes,
+        "harnesses": inventory.harnesses.iter().map(|harness| json!({
+            "harness": harness.harness.as_str(),
+            "notices": harness.notices,
+            "scopes": harness.scopes.iter().map(scope_json).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "same_name": inventory.same_name.iter().map(|group| json!({
+            "name": group.name,
+            "verdict": group.verdict,
+            "places": group.places.iter().map(|place| json!({
+                "harness": place.harness.as_str(),
+                "scope": place.scope,
+                "file": display(&place.file),
+            })).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "notices": inventory.notices,
+    })
+}
+
+fn scope_heading(harness: &str, scope: &ScopeInventory) -> String {
+    let mut heading = format!("{harness} {}", scope.scope.as_str());
+    match scope.scope.path() {
+        Some(path) if scope.file.parent() != Some(path) => {
+            heading.push_str(&format!(" {}", display_field(path)));
+        }
+        _ => {}
+    }
+    if !scope.file.as_os_str().is_empty() {
+        heading.push_str(&format!(" {}", display_field(&scope.file)));
+    }
+    if let Some(trust) = scope.trust {
+        heading.push_str(&format!(" (trust: {})", trust.as_str()));
+    }
+    if scope.orphaned {
+        heading.push_str(" (orphaned: the project no longer exists)");
+    }
+    if !scope.present && scope.error.is_none() {
+        heading.push_str(" (not present)");
+    }
+    heading
+}
+
+fn entry_line(entry: &EntryInventory) -> String {
+    let mut line = format!("  {}\t{}", escape_field(&entry.name), entry.class.as_str());
+    if let Some(ownership) = entry.policy_ownership {
+        line.push_str(&format!(
+            "\tapproval ownership={} hash_domain={}",
+            ownership.as_str(),
+            ownership.hash_domain()
+        ));
+    }
+    if entry.revocation_blocked {
+        line.push_str("\trevocation_blocked: sync cannot reactivate this entry");
+    }
+    if let Some(hash) = &entry.hash {
+        line.push_str(&format!("\thash={}", escape_field(hash)));
+    }
+    if let Some(hash) = &entry.display_hash {
+        line.push_str(&format!("\tdisplay_hash={}", escape_field(hash)));
+    }
+    if let Some(approval) = entry.approval {
+        line.push_str(&format!("\tapproval={}", approval.as_str()));
+    }
+    if let Some(view) = &entry.view {
+        line.push_str(&format!("\t{}", escape_field(&view.text())));
+    }
+    if let Some(import) = &entry.import
+        && !import.ok
+    {
+        let gaps: Vec<String> = import
+            .gaps
+            .iter()
+            .map(|gap| {
+                if gap.field.is_empty() {
+                    gap.reason.as_str().to_owned()
+                } else {
+                    format!("{} ({})", escape_field(&gap.field), gap.reason.as_str())
+                }
+            })
+            .collect();
+        line.push_str(&format!("\tnot importable: {}", gaps.join(", ")));
+    }
+    for shadow in &entry.shadowed_in {
+        line.push_str(&format!(
+            "\tshadowed by {} {}",
+            shadow.scope,
+            display_field(&shadow.path)
+        ));
+    }
+    if let Some(warning) = entry.view.as_ref().and_then(EntryView::approve_warning) {
+        line.push_str(&format!("\n    {warning}"));
+    }
+    line
+}
+
+/// The text rendering.
+pub fn text(inventory: &Inventory) -> String {
+    let mut lines = vec![format!(
+        "Repository: {}",
+        display_field(&inventory.repository)
+    )];
+    for harness in &inventory.harnesses {
+        for scope in &harness.scopes {
+            lines.push(scope_heading(harness.harness.as_str(), scope));
+            if let Some(error) = &scope.error {
+                lines.push(format!(
+                    "  error [{}]: {}",
+                    error.reason(),
+                    escape_field(&error.message())
+                ));
+            }
+            if scope.entries.is_empty() && scope.error.is_none() && scope.present {
+                lines.push("  (no entries)".to_owned());
+            }
+            lines.extend(scope.entries.iter().map(entry_line));
+        }
+        lines.extend(
+            harness
+                .notices
+                .iter()
+                .map(|notice| format!("  note: {}", escape_field(notice))),
+        );
+    }
+    if !inventory.same_name.is_empty() {
+        lines.push("Same name in several scopes:".to_owned());
+        for group in &inventory.same_name {
+            let places: Vec<String> = group
+                .places
+                .iter()
+                .map(|place| format!("{}:{}", place.harness.as_str(), place.scope))
+                .collect();
+            lines.push(format!(
+                "  {}\t{}\t{}",
+                escape_field(&group.name),
+                group.verdict.as_str(),
+                places.join(", ")
+            ));
+        }
+    }
+    lines.extend(
+        inventory
+            .notices
+            .iter()
+            .map(|notice| format!("note: {}", escape_field(notice))),
+    );
+    lines.join("\n")
+}

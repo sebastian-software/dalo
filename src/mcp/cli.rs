@@ -1,0 +1,1296 @@
+//! Command-line definitions, dispatch and rendering.
+//!
+//! Mutating commands (`init`, `source add`, `source
+//! remove`, `select`, `unselect`, `approve`, `accept-risk`, `revoke`, `sync`,
+//! `unmanage`, `adopt --apply`, `uninstall --apply`) take the store lock,
+//! then read `config.toml`, then write; each creates a missing display-hash
+//! key (`.hash-key`) under the lock. Read-only
+//! commands (`resolve`, `source list`, `inventory`, `status`, `doctor`,
+//! `next`, `adopt` and `uninstall` without `--apply`) and every `--dry-run`
+//! take no lock and write nothing in the store. The `assistant` commands write only
+//! the `dalo-mcp` skill in the Dalo store's local source.
+
+mod approval;
+mod assistant;
+mod target;
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+
+use crate::mcp::adopt::{VarChoice, adopt};
+use crate::mcp::config::{
+    Config, Harness, HarnessSet, LOCAL_SOURCE_ID, Selection, SourceEntry, SourceOrigin,
+};
+use crate::mcp::definition::is_valid_name;
+use crate::mcp::doctor::{DoctorOptions, doctor};
+use crate::mcp::error::{Error, Result, TargetError};
+use crate::mcp::hashkey;
+use crate::mcp::inventory::{InventoryOptions, inventory};
+use crate::mcp::next::next;
+use crate::mcp::output::display;
+use crate::mcp::output::{Report, Ui};
+use crate::mcp::resolver::ServerResolution;
+use crate::mcp::source::{
+    SourceSpec, SpecOrigin, is_available, load_resolution, load_snapshots, offered_names, scan,
+    source_specs, user_spec,
+};
+use crate::mcp::status::{StatusOptions, status};
+use crate::mcp::store::{self, Environment, StoreLock, StorePaths};
+use crate::mcp::suggest::{did_you_mean, suggest};
+use crate::mcp::sync::{SyncOptions, sync, unmanage};
+use crate::mcp::uninstall::{UninstallOptions, uninstall};
+
+/// Manage MCP server definitions once and sync them into every coding-agent
+/// harness.
+#[derive(Debug, Parser)]
+#[command(
+    name = "mcp",
+    version,
+    about = "Manage MCP server definitions (beta)",
+    long_about = None,
+    arg_required_else_help = true,
+    after_help = "Examples:\n  dalo mcp init\n  dalo mcp source add ~/team-mcp --id team --priority 10\n  \
+                  dalo mcp approve github --expect <definition_hash>\n  \
+                  dalo mcp select github --harness claude\n  dalo mcp select --all-from team\n  \
+                  dalo mcp resolve --json\n  \
+                  dalo mcp inventory\n  dalo mcp adopt claude:user:github codex:user:github\n  \
+                  dalo mcp sync --dry-run\n  dalo mcp status --auth\n  dalo mcp doctor\n  dalo mcp next\n  \
+                  dalo mcp unmanage github --harness codex\n  dalo mcp uninstall\n  \
+                  dalo mcp assistant status\n  dalo mcp assistant install --dry-run"
+)]
+pub struct Cli {
+    /// Configuration-root target ID; repeat to select several targets.
+    #[arg(long = "target", global = true, conflicts_with = "all_targets")]
+    pub targets: Vec<String>,
+    /// Explicitly include every registered target, including compatibility roots.
+    #[arg(long, global = true)]
+    pub all_targets: bool,
+    /// Store directory. Overrides the default `~/.dalo/mcp`.
+    #[arg(long, global = true, value_name = "PATH")]
+    pub store: Option<PathBuf>,
+    /// Print one JSON document on stdout; warnings stay on stderr.
+    #[arg(long, global = true)]
+    pub json: bool,
+    /// Show what a mutating command would do without taking the lock or
+    /// writing anything.
+    #[arg(long, global = true)]
+    pub dry_run: bool,
+    /// The command.
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+/// The dalo mcp commands.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Register and inspect independent Claude Code or Codex configuration roots.
+    Target {
+        /// Registry operation (Codex in-file named profiles are separate).
+        #[command(subcommand)]
+        command: target::TargetCommand,
+    },
+    /// Create the store, or complete a partial one. Idempotent.
+    Init,
+    /// Manage definition sources.
+    Source {
+        /// The source command.
+        #[command(subcommand)]
+        command: SourceCommand,
+    },
+    /// Select a server for harnesses (all harnesses by default).
+    Select {
+        /// Explicit source ID, required for inherited source collisions.
+        #[arg(long, conflicts_with = "all_from")]
+        source: Option<String>,
+        /// The server name.
+        #[arg(required_unless_present = "all_from")]
+        server: Option<String>,
+        /// Target harness; repeat for several. Without it, `all` is stored,
+        /// which includes future adapters.
+        #[arg(long = "harness", value_enum, value_name = "HARNESS")]
+        harnesses: Vec<Harness>,
+        /// Select every server this source offers that is not selected yet,
+        /// for all harnesses; existing selections are kept as they are.
+        #[arg(long, value_name = "SOURCE", conflicts_with_all = ["server", "harnesses"])]
+        all_from: Option<String>,
+    },
+    /// Approve a server's definition from an inherited Dalo source, bound
+    /// to its `definition_hash`; `--dry-run` shows the approval view
+    /// (including a Codex tool approval policy) and the hash to pass.
+    /// This replaces any earlier approval for the same source and server.
+    Approve {
+        /// The server name.
+        server: String,
+        /// The inherited Dalo source; by default the source of the winning
+        /// definition.
+        #[arg(long, value_name = "SOURCE")]
+        source: Option<String>,
+        /// The `definition_hash` from the preview; required without
+        /// `--dry-run`.
+        #[arg(long, value_name = "HASH")]
+        expect: Option<String>,
+    },
+    /// Accept the audit findings of a server's definition from an
+    /// inherited Dalo source, bound to its `definition_hash` and the
+    /// findings; does not approve it.
+    AcceptRisk {
+        /// The server name.
+        server: String,
+        /// Why the risk is acceptable (at most 500 characters, no secrets;
+        /// it is stored, never shown).
+        #[arg(long, value_name = "TEXT")]
+        reason: String,
+        /// The `definition_hash` from the preview; required without
+        /// `--dry-run`.
+        #[arg(long, value_name = "HASH")]
+        expect: Option<String>,
+    },
+    /// Revoke the approvals of a server from an inherited Dalo source; the
+    /// next sync removes managed entries, or disables a Codex user-scope
+    /// local-policy entry while retaining its connection and machine-local
+    /// approvals. No lower definition takes its place.
+    Revoke {
+        /// The server name.
+        server: String,
+        /// The inherited Dalo source; by default the source of the winning
+        /// definition.
+        #[arg(long, value_name = "SOURCE")]
+        source: Option<String>,
+    },
+    /// Remove a selection.
+    Unselect {
+        /// The server name.
+        server: String,
+    },
+    /// Resolve every selection against the sources (read-only).
+    Resolve,
+    /// List every MCP server entry of every harness scope dalo mcp can read,
+    /// classified against the write state, with duplicates and conflicts
+    /// (read-only; entry content is redacted). Codex local-policy approval
+    /// output is a safe user-layer observation, not a global policy claim.
+    Inventory {
+        /// List only this harness; repeat for several. Without it, every
+        /// harness with an adapter.
+        #[arg(long = "harness", value_enum, value_name = "HARNESS")]
+        harnesses: Vec<Harness>,
+    },
+    /// Adopt existing harness entries as one dalo mcp definition per name, in
+    /// the `local` source: every env and header literal becomes a variable
+    /// reference. Without `--apply` this is a read-only preview.
+    Adopt {
+        /// Manage only the Codex connection; preserve machine-local approval
+        /// rules. Codex user scope only; project layers may add policy, but
+        /// the observed user-layer policy is never claimed globally effective
+        /// or applied to Claude Code. The adoption preview and expected hash
+        /// bind the connection and observed policy; stored hashes and later
+        /// connection drift exclude policy. Policy ownership conflicts are refused.
+        #[arg(long)]
+        local_policy: bool,
+        /// The entries, as `[<target>@]<harness>:<scope>:<name>` with the
+        /// scope `user` or `project`. Same-named origins share one definition;
+        /// qualify ambiguous origins when selecting several targets.
+        #[arg(required = true, value_name = "[TARGET@]HARNESS:SCOPE:NAME")]
+        entries: Vec<target::TargetEntryRef>,
+        /// Write the definition and the selection and take the entries over.
+        /// Needs an `--expect` per entry; with `--dry-run` it previews.
+        #[arg(long)]
+        apply: bool,
+        /// The display hash of an entry from the preview; required for every
+        /// entry with `--apply`.
+        #[arg(
+            long = "expect",
+            value_name = "[TARGET@]HARNESS:SCOPE:NAME=DISPLAY_HASH"
+        )]
+        expect: Vec<target::TargetExpect>,
+        /// Keep this env literal as a value instead of a variable reference
+        /// (env only, and only when it does not look like a secret).
+        #[arg(long = "keep-literal", value_name = "NAME")]
+        keep_literal: Vec<String>,
+        /// The variable of a replaced header literal, by native field, such
+        /// as `headers.Authorization=GITHUB_TOKEN`.
+        #[arg(long = "var", value_name = "FIELD=NAME")]
+        vars: Vec<VarChoice>,
+        /// Adopt a project-scope entry into the user scope; the project entry
+        /// is left as it is.
+        #[arg(long)]
+        to_user_scope: bool,
+        /// The origin whose content wins a conflict, as
+        /// `[<target>@]<harness>:<scope>`. Qualify ambiguous roots.
+        #[arg(long, value_name = "[TARGET@]HARNESS:SCOPE")]
+        from: Option<target::TargetPlace>,
+        /// Use OAuth instead of the static header.
+        #[arg(long, conflicts_with = "oauth_supported")]
+        prefer_oauth: bool,
+        /// Keep the bearer token and declare that the server supports OAuth.
+        #[arg(long)]
+        oauth_supported: bool,
+        /// Accept that rewriting an OAuth-capable Claude Code entry clears its
+        /// stored tokens and client secret.
+        #[arg(long)]
+        accept_relogin: bool,
+        /// The variable that holds the OAuth client secret (required when a
+        /// rewritten Claude Code entry has `oauth.clientId`).
+        #[arg(long, value_name = "NAME")]
+        client_secret_env: Option<String>,
+        /// Accept a variable whose value differs from the literal it
+        /// replaces; the literal is unrecoverable after apply.
+        #[arg(long)]
+        allow_env_mismatch: bool,
+        /// Accept a variable that is unset or empty; the literal is
+        /// unrecoverable after apply.
+        #[arg(long)]
+        allow_missing_env: bool,
+        /// Set `transport.allow_insecure_http` for a non-loopback HTTP
+        /// candidate and include the cleartext warning in the report.
+        #[arg(long)]
+        allow_insecure_http: bool,
+    },
+    /// Write the selected servers into the harnesses (Codex and Claude
+    /// Code), at user scope.
+    Sync {
+        /// Sync only this harness; repeat for several. Without it, every
+        /// harness with an adapter is synced.
+        #[arg(long = "harness", value_enum, value_name = "HARNESS")]
+        harnesses: Vec<Harness>,
+        /// Accept the current harness entry of this server as managed
+        /// (resolves Drift and Collision); repeat for several.
+        #[arg(long = "take-over", value_name = "SERVER")]
+        take_over: Vec<String>,
+        /// Manage the recorded entries at the newly resolved harness file,
+        /// for example after `CODEX_HOME` or `CLAUDE_CONFIG_DIR` changed. The
+        /// old file is not edited.
+        #[arg(long)]
+        relocate: bool,
+    },
+    /// Show per harness and server the desired, recorded and actual state,
+    /// the operation the next sync would run and the missing variables
+    /// (read-only).
+    Status {
+        /// Also query the login state; for Claude Code this runs `claude mcp
+        /// get`, which connects to each OAuth server.
+        #[arg(long)]
+        auth: bool,
+        /// Only this harness; repeat for several. Without it, every harness
+        /// with an adapter.
+        #[arg(long = "harness", value_enum, value_name = "HARNESS")]
+        harnesses: Vec<Harness>,
+        /// Only these servers. Without them, every selected or managed one.
+        #[arg(value_name = "SERVER")]
+        names: Vec<String>,
+    },
+    /// Check the store, the harnesses and the managed entries; exits 1 when
+    /// a check is at `error` (read-only).
+    Doctor {
+        /// Also query the login state of managed entries; like `status
+        /// --auth`, for Claude Code this connects to each OAuth server.
+        #[arg(long)]
+        auth: bool,
+    },
+    /// Recommend one next step from the current state, with the command to
+    /// run when one fits (read-only; runs no harness CLI and no `git`).
+    Next,
+    /// Stop managing every harness entry: remove the entries dalo mcp created,
+    /// release adopted ones, and leave drifted ones. Without `--apply` this
+    /// is a read-only preview.
+    Uninstall {
+        /// Act: edit the harness configs and the state; with `--dry-run` it
+        /// previews.
+        #[arg(long)]
+        apply: bool,
+        /// Afterwards delete the known store files (config, state, `local/`,
+        /// `sources/`, `.hash-key`, ...) inside the store root; this cannot
+        /// be undone. The `dalo-mcp` skill is not touched; `assistant
+        /// uninstall` removes it.
+        #[arg(long)]
+        purge: bool,
+        /// With `--purge` when `local/` is a Git repository: delete it too,
+        /// unpushed work included.
+        #[arg(long, requires = "purge")]
+        include_local_repo: bool,
+    },
+    /// Install, check or remove the bundled `dalo-mcp` agent skill in the
+    /// Dalo store's local source; `dalo sync` links it into every target.
+    Assistant {
+        /// The assistant command.
+        #[command(subcommand)]
+        command: AssistantSubcommand,
+    },
+    /// Stop managing a server's harness entries and drop those harnesses
+    /// from its selection. The entries are left as they are.
+    Unmanage {
+        /// The server name.
+        server: String,
+        /// Only this harness; repeat for several. Without it, every harness
+        /// with a record.
+        #[arg(long = "harness", value_enum, value_name = "HARNESS")]
+        harnesses: Vec<Harness>,
+    },
+}
+
+/// The `assistant` subcommands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+pub enum AssistantSubcommand {
+    /// Write `local/skills/dalo-mcp`, or update its unmodified earlier
+    /// version; a modified or foreign folder is refused.
+    Install,
+    /// Show the state of the skill (read-only).
+    Status,
+    /// Remove the unmodified skill; a modified or foreign folder is refused.
+    Uninstall,
+}
+
+/// The `source` subcommands.
+#[derive(Debug, Subcommand)]
+pub enum SourceCommand {
+    /// Register a local directory with `servers/<name>.toml` files.
+    Add {
+        /// The source root; `~` and relative paths are resolved and stored
+        /// canonically.
+        path: PathBuf,
+        /// The source id (neutral name rule).
+        #[arg(long)]
+        id: String,
+        /// Priority, at least 1 and unique. Higher wins; `local` has 0.
+        #[arg(long)]
+        priority: u32,
+    },
+    /// List the sources, including the built-in `local` source (read-only).
+    List,
+    /// Unregister a directory source. The built-in `local` source and
+    /// inherited Dalo sources cannot be removed here.
+    Remove {
+        /// The source id.
+        id: String,
+    },
+}
+
+/// Runs `run` with a fresh warning list and prints what it collected.
+fn with_warnings<T>(ui: &mut Ui<'_>, run: impl FnOnce(&mut Vec<String>) -> T) -> T {
+    let mut warnings = Vec::new();
+    let result = run(&mut warnings);
+    for warning in &warnings {
+        ui.warn(warning);
+    }
+    result
+}
+
+/// Runs a parsed command line: prints its report on `out` and its text
+/// warnings on `err`, and returns its error for the caller to render as
+/// every core error is rendered. A partial result prints its report and
+/// returns its error.
+pub fn execute(
+    cli: &Cli,
+    env: &Environment,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> crate::error::DaloResult<()> {
+    let mut ui = Ui::new(cli.json, out, err);
+    match dispatch(cli, env, &mut ui) {
+        Ok((report, error)) => ui.finish(&report, error),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Runs a parsed command line in this process with injected writers and
+/// renders an error on `err` as the binary does; returns the exit code.
+/// Commands in messages name the Dalo store that holds `--store`.
+#[cfg(test)]
+pub(crate) fn run_in_process(
+    cli: &Cli,
+    env: &Environment,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    match execute(cli, env, out, err) {
+        Ok(()) => 0,
+        Err(error) => {
+            crate::cli::write_error(
+                &error,
+                cli.json,
+                cli.store.as_deref().and_then(Path::parent),
+                err,
+            );
+            error.exit_code() as u8
+        }
+    }
+}
+
+fn dispatch(cli: &Cli, env: &Environment, ui: &mut Ui<'_>) -> Result<(Report, Option<Error>)> {
+    target::dispatch(cli, env, ui)
+}
+
+fn dispatch_one(
+    cli: &Cli,
+    env: &Environment,
+    ui: &mut Ui<'_>,
+    paths: StorePaths,
+) -> Result<(Report, Option<Error>)> {
+    let command = &cli.command;
+    let read_only = matches!(
+        command,
+        Command::Resolve
+            | Command::Inventory { .. }
+            | Command::Status { .. }
+            | Command::Doctor { .. }
+            | Command::Next
+            | Command::Assistant {
+                command: AssistantSubcommand::Status
+            }
+            | Command::Source {
+                command: SourceCommand::List
+            }
+    );
+    if read_only && cli.dry_run {
+        ui.warn("--dry-run has no effect on read-only commands");
+    }
+    if let Command::Assistant { command } = command {
+        return assistant::run(&paths, *command, cli.dry_run);
+    }
+    let dry_run = cli.dry_run;
+    let report = match command {
+        Command::Target { .. } => unreachable!("registry handled before target dispatch"),
+        Command::Sync {
+            harnesses,
+            take_over,
+            relocate,
+        } => {
+            let options = SyncOptions {
+                dry_run,
+                harnesses: harnesses.iter().copied().collect(),
+                take_over: take_over.iter().cloned().collect(),
+                relocate: *relocate,
+                ..SyncOptions::default()
+            };
+            return with_warnings(ui, |warnings| sync(&paths, env, &options, warnings));
+        }
+        Command::Adopt { .. } => {
+            let options = target::adoption_options(&cli.command, dry_run);
+            return with_warnings(ui, |warnings| adopt(&paths, env, &options, warnings));
+        }
+        Command::Status {
+            auth,
+            harnesses,
+            names,
+        } => {
+            let options = StatusOptions {
+                harnesses: harnesses.iter().copied().collect(),
+                names: names.iter().cloned().collect(),
+                auth: *auth,
+                var: None,
+            };
+            with_warnings(ui, |warnings| status(&paths, env, &options, warnings))
+        }
+        Command::Doctor { auth } => {
+            return with_warnings(ui, |warnings| {
+                doctor(&paths, env, &DoctorOptions { auth: *auth }, warnings)
+            });
+        }
+        Command::Next => with_warnings(ui, |warnings| {
+            next(
+                &paths,
+                env,
+                cli.store.as_deref().and_then(Path::parent),
+                warnings,
+            )
+        }),
+        Command::Uninstall {
+            apply,
+            purge,
+            include_local_repo,
+        } => {
+            let options = UninstallOptions {
+                apply: *apply,
+                dry_run,
+                purge: *purge,
+                include_local_repo: *include_local_repo,
+            };
+            return with_warnings(ui, |warnings| uninstall(&paths, env, &options, warnings));
+        }
+        Command::Unmanage { server, harnesses } => {
+            let harnesses = harnesses.iter().copied().collect();
+            with_warnings(ui, |warnings| {
+                unmanage(&paths, server, &harnesses, dry_run, warnings)
+            })
+        }
+        Command::Inventory { harnesses } => {
+            let options = InventoryOptions {
+                harnesses: harnesses.iter().copied().collect(),
+            };
+            with_warnings(ui, |warnings| inventory(&paths, env, &options, warnings))
+        }
+        Command::Init => init(&paths, ui, dry_run),
+        Command::Source { command } => match command {
+            SourceCommand::Add { path, id, priority } => {
+                source_add(&paths, env, ui, path, id, *priority, dry_run)
+            }
+            SourceCommand::List => source_list(&paths),
+            SourceCommand::Remove { id } => source_remove(&paths, ui, id, dry_run),
+        },
+        Command::Select {
+            source,
+            server,
+            harnesses,
+            all_from,
+        } => match (all_from, server) {
+            (Some(id), _) => approval::select_all_from(&paths, ui, id, dry_run),
+            (None, Some(server)) => {
+                select(&paths, ui, server, source.as_deref(), harnesses, dry_run)
+            }
+            (None, None) => unreachable!("clap requires a server or --all-from"),
+        },
+        Command::Approve {
+            server,
+            source,
+            expect,
+        } => {
+            return approval::approve(
+                &paths,
+                env,
+                ui,
+                server,
+                source.as_deref(),
+                expect.as_deref(),
+                dry_run,
+            );
+        }
+        Command::AcceptRisk {
+            server,
+            reason,
+            expect,
+        } => approval::accept_risk(&paths, ui, server, reason, expect.as_deref(), dry_run),
+        Command::Revoke { server, source } => {
+            approval::revoke(&paths, ui, server, source.as_deref(), dry_run)
+        }
+        Command::Unselect { server } => unselect(&paths, ui, server, dry_run),
+        Command::Resolve => resolve_command(&paths),
+        Command::Assistant { .. } => unreachable!("handled before the store is resolved"),
+    }?;
+    Ok((report, None))
+}
+
+/// Runs a mutation: fails on an uninitialized store before locking, then
+/// takes the lock (unless dry run), reads `config.toml`, applies `change`
+/// and writes the result atomically (unless dry run). A write warning goes to
+/// stderr.
+fn mutate<T>(
+    paths: &StorePaths,
+    ui: &mut Ui<'_>,
+    dry_run: bool,
+    save: impl FnOnce(&StorePaths, &StoreLock, &Config) -> Result<Option<store::StoreWarning>>,
+    change: impl FnOnce(&mut Config) -> Result<T>,
+) -> Result<T> {
+    paths.require_initialized()?;
+    let lock = if dry_run {
+        None
+    } else {
+        Some(paths.acquire_lock()?)
+    };
+    let mut config = paths.load_config()?;
+    // Every mutating command creates a missing display-hash key.
+    if let Some(lock) = &lock
+        && let Some(warning) = hashkey::ensure_under_lock(paths, lock)?
+    {
+        ui.warn(&warning.to_string());
+    }
+    let result = change(&mut config)?;
+    if let Some(lock) = &lock
+        && let Some(warning) = save(paths, lock, &config)?
+    {
+        ui.warn(&warning.to_string());
+    }
+    Ok(result)
+}
+
+fn prefix(dry_run: bool) -> &'static str {
+    if dry_run { "Dry run: would have " } else { "" }
+}
+
+fn source_json(spec: &SourceSpec) -> Value {
+    if let Some((available, provenance)) = crate::mcp::source::inherited::inspect_provenance(spec) {
+        let mut value = source_json_with(spec, available);
+        value["commit"] = provenance["commit"].clone();
+        value["provenance"] = provenance;
+        value
+    } else {
+        source_json_with(spec, is_available(spec))
+    }
+}
+
+/// The source object; `url` and `commit` are `null` for a directory source.
+fn source_json_with(spec: &SourceSpec, available: bool) -> Value {
+    let url = match &spec.origin {
+        SpecOrigin::Directory { .. } => None,
+        SpecOrigin::Inherited(registration) => registration.url.as_deref(),
+    };
+    json!({
+        "id": spec.id,
+        "kind": spec.kind().as_str(),
+        "path": display(spec.location()),
+        "priority": spec.priority,
+        "builtin": spec.builtin,
+        "available": available,
+        "url": url,
+        "commit": Value::Null,
+    })
+}
+
+fn init(paths: &StorePaths, ui: &mut Ui<'_>, dry_run: bool) -> Result<Report> {
+    let report = store::init(paths, dry_run)?;
+    for warning in &report.warnings {
+        ui.warn(&warning.to_string());
+    }
+    let created: Vec<String> = report.created.iter().map(|path| display(path)).collect();
+    let text = if created.is_empty() {
+        format!(
+            "The store at {} is already initialized.",
+            display(&report.store)
+        )
+    } else {
+        let verb = if dry_run { "Would create" } else { "Created" };
+        let mut text = format!("{verb} in the store at {}:", display(&report.store));
+        for path in &created {
+            text.push_str(&format!("\n  {path}"));
+        }
+        text
+    };
+    Ok(Report::new(
+        json!({ "store": display(&report.store), "created": created, "dry_run": dry_run }),
+        text,
+    ))
+}
+
+fn source_add(
+    paths: &StorePaths,
+    env: &Environment,
+    ui: &mut Ui<'_>,
+    path: &Path,
+    id: &str,
+    priority: u32,
+    dry_run: bool,
+) -> Result<Report> {
+    paths.require_initialized()?;
+    if id == LOCAL_SOURCE_ID {
+        return Err(Error::SourceIdReserved);
+    }
+    if !is_valid_name(id) {
+        return Err(Error::InvalidName { what: "source id" });
+    }
+    if priority == 0 {
+        return Err(Error::PriorityInvalid);
+    }
+    let absolute = env.absolute(path)?;
+    let canonical = fs::canonicalize(&absolute).map_err(|_| Error::SourcePathNotFound {
+        path: absolute.clone(),
+    })?;
+    if !canonical.is_dir() {
+        return Err(Error::SourcePathNotDirectory { path: canonical });
+    }
+    if canonical.to_str().is_none() {
+        return Err(Error::SourcePathNotUtf8);
+    }
+    let store_root =
+        fs::canonicalize(&paths.root).map_err(|error| Error::io("resolve", &paths.root, &error))?;
+    if canonical.starts_with(&store_root) {
+        return Err(Error::SourcePathInStore { path: canonical });
+    }
+    let entry = SourceEntry {
+        id: id.to_owned(),
+        priority,
+        origin: SourceOrigin::Directory { path: canonical },
+    };
+    let added = entry.clone();
+    mutate(
+        paths,
+        ui,
+        dry_run,
+        StorePaths::save_sources,
+        move |config| {
+            if config.source(&entry.id).is_some() {
+                return Err(Error::SourceIdTaken { id: entry.id });
+            }
+            if let Some(other) = config.sources.iter().find(|s| s.priority == entry.priority) {
+                return Err(Error::PriorityTaken {
+                    priority: entry.priority,
+                    id: other.id.clone(),
+                });
+            }
+            if let (SourceOrigin::Directory { path }, Some(other)) = (
+                &entry.origin,
+                config.sources.iter().find(|s| s.path() == entry.path()),
+            ) {
+                return Err(Error::SourcePathRegistered {
+                    path: path.clone(),
+                    id: other.id.clone(),
+                });
+            }
+            config.sources.push(entry);
+            Ok(())
+        },
+    )?;
+    let spec = user_spec(&added);
+    if !is_available(&spec) {
+        ui.warn(&format!(
+            "source `{}` has no readable servers/ directory; it is unavailable until one exists",
+            added.id
+        ));
+    }
+    let text = format!(
+        "{}{} source `{}` (priority {}): {}",
+        prefix(dry_run),
+        if dry_run { "added" } else { "Added" },
+        added.id,
+        added.priority,
+        display(spec.location())
+    );
+    Ok(Report::new(
+        json!({ "source": source_json(&spec), "dry_run": dry_run }),
+        text,
+    ))
+}
+
+fn source_list(paths: &StorePaths) -> Result<Report> {
+    let config = paths.load_config()?;
+    let mut specs = source_specs(paths, &config);
+    specs.sort_by_key(|spec| std::cmp::Reverse(spec.priority));
+    let sources: Vec<Value> = specs.iter().map(source_json).collect();
+    let mut text = String::from("ID\tPRIORITY\tKIND\tSTATUS\tPATH");
+    for source in &sources {
+        text.push_str(&format!(
+            "\n{}\t{}\t{}\t{}\t{}",
+            source["id"].as_str().unwrap_or_default(),
+            source["priority"],
+            source["kind"].as_str().unwrap_or_default(),
+            if source["available"] == true {
+                "available"
+            } else {
+                "unavailable"
+            },
+            source["path"].as_str().unwrap_or_default(),
+        ));
+        if let Some(registration) = source["provenance"]["registration"].as_str() {
+            text.push_str(&format!(
+                "\n  Dalo team `{registration}`, subpath `{}`",
+                source["provenance"]["subpath"].as_str().unwrap_or_default()
+            ));
+            if let Some(reason) = source["provenance"]["unavailable_reason"].as_str() {
+                text.push_str(&format!("\n  {reason}"));
+            }
+        }
+    }
+    Ok(Report::new(json!({ "sources": sources }), text))
+}
+
+fn source_remove(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) -> Result<Report> {
+    if id == LOCAL_SOURCE_ID
+        || paths
+            .load_config()?
+            .source(id)
+            .is_some_and(crate::mcp::source::inherited::is_inherited)
+    {
+        return Err(Error::SourceIdReserved);
+    }
+    let (spec, lost) = mutate(paths, ui, dry_run, StorePaths::save_sources, |config| {
+        let Some(position) = config.sources.iter().position(|s| s.id == id) else {
+            return Err(Error::SourceNotFound {
+                id: id.to_owned(),
+                suggestions: suggest(id, config.sources.iter().map(|s| &s.id)),
+            });
+        };
+        let removed = config.sources.remove(position);
+        let spec = user_spec(&removed);
+        let removed_names: BTreeSet<String> = offered_names(&scan(&spec)).into_iter().collect();
+        let remaining: BTreeSet<String> = source_specs(paths, config)
+            .iter()
+            .flat_map(|spec| offered_names(&scan(spec)))
+            .collect();
+        let lost: Vec<String> = config
+            .selections
+            .iter()
+            .map(|selection| selection.server.clone())
+            .filter(|server| removed_names.contains(server) && !remaining.contains(server))
+            .collect();
+        Ok((spec, lost))
+    })?;
+    for server in &lost {
+        ui.warn(&format!(
+            "selected server `{server}` is no longer offered by any source"
+        ));
+    }
+    let text = format!(
+        "{}{} source `{}`",
+        prefix(dry_run),
+        if dry_run { "removed" } else { "Removed" },
+        spec.id
+    );
+    Ok(Report::new(
+        json!({ "source": source_json(&spec), "no_longer_offered": lost, "dry_run": dry_run }),
+        text,
+    ))
+}
+
+fn select(
+    paths: &StorePaths,
+    ui: &mut Ui<'_>,
+    server: &str,
+    source: Option<&str>,
+    harnesses: &[Harness],
+    dry_run: bool,
+) -> Result<Report> {
+    paths.require_initialized()?;
+    if !is_valid_name(server) {
+        return Err(Error::InvalidName {
+            what: "server name",
+        });
+    }
+    let harnesses = if harnesses.is_empty() {
+        HarnessSet::All
+    } else {
+        HarnessSet::Only(harnesses.iter().copied().collect())
+    };
+    let mut selection = Selection {
+        native_source: None,
+        source: source.map(str::to_owned),
+        server: server.to_owned(),
+        harnesses: harnesses.clone(),
+    };
+    let save = |paths: &StorePaths, lock: &StoreLock, config: &Config| {
+        if source.is_some() {
+            paths.save_source_choice(lock, config, server)
+        } else {
+            paths.save_config(lock, config)
+        }
+    };
+    let (replaced, names) = mutate(paths, ui, dry_run, save, |config| {
+        if let Some(id) = source
+            && id != LOCAL_SOURCE_ID
+            && config.source(id).is_none()
+        {
+            let ids = config.sources.iter().map(|source| source.id.as_str());
+            return Err(Error::SourceNotFound {
+                id: id.to_owned(),
+                suggestions: suggest(id, ids.chain([LOCAL_SOURCE_ID])),
+            });
+        }
+        let mut guard_paths = paths.clone();
+        let registry = crate::mcp::target::Registry::load(paths)?;
+        if source.is_some() {
+            guard_paths.release_targets = registry.targets.keys().cloned().collect();
+        }
+        crate::mcp::sync::release::guard(
+            &guard_paths,
+            &[server.to_owned()].into(),
+            &BTreeSet::new(),
+        )?;
+        crate::mcp::approval::load(paths)?;
+        let snapshots = load_snapshots(paths, config);
+        let names: BTreeSet<String> = snapshots.iter().flat_map(offered_names).collect();
+        selection.source = crate::mcp::source::inherited::choose(
+            paths,
+            config,
+            &snapshots,
+            server,
+            selection.source.as_deref(),
+        )?;
+        selection.native_source = snapshots
+            .iter()
+            .filter(|s| {
+                !s.inherited
+                    && s.available
+                    && s.files.iter().any(|f| f.key.as_deref() == Some(server))
+            })
+            .min_by_key(|s| (std::cmp::Reverse(s.priority), s.id.as_str()))
+            .map(|s| s.id.clone());
+        let state = crate::mcp::target::TargetState::load(paths, &registry)?;
+        if let Some(source) = &selection.source
+            && state
+                .recorded_sources(server)
+                .iter()
+                .any(|old| old != source)
+        {
+            return Err(Error::Target(TargetError::SourceHandoffRequired));
+        }
+        Ok((config.select(selection), names))
+    })?;
+    let offered = names.contains(server);
+    let suggestions = if offered {
+        Vec::new()
+    } else {
+        suggest(server, &names)
+    };
+    if !offered {
+        ui.warn(&format!(
+            "no source offers `{server}` yet; it is selected anyway{}",
+            did_you_mean(&suggestions)
+        ));
+    }
+    let names = harnesses.names();
+    let text = format!(
+        "{}{} `{server}` for {}",
+        prefix(dry_run),
+        if dry_run { "selected" } else { "Selected" },
+        names.join(", ")
+    );
+    Ok(Report::new(
+        json!({
+            "server": server,
+            "harnesses": names,
+            "offered": offered,
+            "suggestions": suggestions,
+            "replaced": replaced,
+            "dry_run": dry_run,
+        }),
+        text,
+    ))
+}
+
+fn unselect(paths: &StorePaths, ui: &mut Ui<'_>, server: &str, dry_run: bool) -> Result<Report> {
+    mutate(paths, ui, dry_run, StorePaths::save_config, |config| {
+        crate::mcp::sync::release::guard(paths, &[server.to_owned()].into(), &BTreeSet::new())?;
+        if config.unselect(server) {
+            Ok(())
+        } else {
+            Err(Error::NotSelected {
+                server: server.to_owned(),
+                suggestions: suggest(
+                    server,
+                    config.selections.iter().map(|selection| &selection.server),
+                ),
+            })
+        }
+    })?;
+    let text = format!(
+        "{}{} `{server}`",
+        prefix(dry_run),
+        if dry_run { "unselected" } else { "Unselected" }
+    );
+    Ok(Report::new(
+        json!({ "server": server, "dry_run": dry_run }),
+        text,
+    ))
+}
+
+/// The limited `resolve` view of a server: no literal values, no `args`, no
+/// override contents. A winner from a Git source also carries its
+/// `definition_hash` and its audit findings while it is held or revoked by
+/// the gate; the findings' matched arguments go through the approval view's
+/// exception for Git-source definitions.
+fn server_json(server: &ServerResolution) -> Value {
+    let definition = server.definition.as_ref();
+    let gated = server.gated.as_ref();
+    json!({
+        "name": server.name,
+        "status": server.status,
+        "reason": server.reason,
+        "source": server.source,
+        "file": server.file,
+        "harnesses": server.harnesses,
+        "transport": definition.map(|d| d.transport_kind()),
+        "auth": definition.and_then(|d| d.auth_kind()),
+        "forwarded_env": definition.map(|d| d.forwarded_env()),
+        "definition_hash": definition
+            .map(|d| d.definition_hash())
+            .or_else(|| gated.map(|gated| gated.definition_hash.clone())),
+        "core_hash": definition.map(|d| d.core_hash()),
+        "findings": gated.map(|gated| gated.findings.as_slice()).unwrap_or_default(),
+        "audited": gated.is_some(),
+    })
+}
+
+fn resolve_command(paths: &StorePaths) -> Result<Report> {
+    let config = paths.load_config()?;
+    let approvals = crate::mcp::approval::load(paths)?;
+    let resolution = load_resolution(paths, &config, &approvals);
+    let servers: Vec<Value> = resolution.servers.iter().map(server_json).collect();
+    let mut text = String::new();
+    if servers.is_empty() {
+        text.push_str("No servers are selected.");
+    }
+    for (index, server) in servers.iter().enumerate() {
+        if index > 0 {
+            text.push('\n');
+        }
+        let status = match server["reason"].as_str() {
+            Some(reason) => format!("hold ({reason})"),
+            None => server["status"].as_str().unwrap_or_default().to_owned(),
+        };
+        text.push_str(&format!(
+            "{}\t{status}\tsource={}\tharnesses={}",
+            server["name"].as_str().unwrap_or_default(),
+            server["source"].as_str().unwrap_or("-"),
+            server["harnesses"]
+                .as_array()
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
+                .unwrap_or_default(),
+        ));
+        if let Some(transport) = server["transport"].as_str() {
+            text.push_str(&format!("\ttransport={transport}"));
+        }
+        if let Some(auth) = server["auth"].as_str() {
+            text.push_str(&format!("\tauth={auth}"));
+        }
+    }
+    Ok(Report {
+        data: json!({ "store": display(&paths.root), "servers": servers }),
+        problems: resolution.problems,
+        text,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    struct Fixture {
+        temp: tempfile::TempDir,
+        env: Environment,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let temp = tempfile::tempdir().unwrap();
+            let home = temp.path().join("home");
+            let work = temp.path().join("work");
+            fs::create_dir_all(&home).unwrap();
+            fs::create_dir_all(&work).unwrap();
+            let env = Environment {
+                home: Some(OsString::from(&home)),
+                cwd: Some(work),
+                ..Environment::default()
+            };
+            Self { temp, env }
+        }
+
+        fn run(&self, args: &[&str]) -> (u8, String, String) {
+            let store = self.temp.path().join("store");
+            let store = store.to_str().unwrap();
+            let cli = Cli::try_parse_from(
+                ["dalo-mcp", "--store", store]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+            .unwrap();
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let code = run_in_process(&cli, &self.env, &mut out, &mut err);
+            (
+                code,
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        }
+
+        /// Runs with `--json`; returns the exit code and the report, or the
+        /// error document of a failure without a report.
+        fn json(&self, args: &[&str]) -> (u8, Value) {
+            let mut all = vec!["--json"];
+            all.extend_from_slice(args);
+            let (code, out, err) = self.run(&all);
+            if out.is_empty() {
+                assert_ne!(code, 0, "a success prints its report");
+                return (code, serde_json::from_str(&err).unwrap());
+            }
+            (code, serde_json::from_str(&out).unwrap())
+        }
+
+        fn source_dir(&self, name: &str) -> PathBuf {
+            let dir = self.temp.path().join(name);
+            fs::create_dir_all(dir.join("servers")).unwrap();
+            dir
+        }
+    }
+
+    const GITHUB: &str = "name = \"github\"\n[transport]\ntype = \"stdio\"\ncommand = \"npx\"\n";
+
+    #[test]
+    fn mcp_cli_should_run_the_full_flow_in_process() {
+        let f = Fixture::new();
+        let (code, out, _) = f.run(&["init"]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.starts_with("Created in the store at"));
+        let (code, out, _) = f.run(&["init"]);
+        assert_eq!(code, 0);
+        assert!(out.contains("already initialized"));
+
+        fs::write(
+            f.temp.path().join("store/local/servers/github.toml"),
+            GITHUB,
+        )
+        .unwrap();
+        let team = f.source_dir("team");
+        fs::write(team.join("servers/github.toml"), GITHUB).unwrap();
+        let team_arg = team.to_str().unwrap();
+        let (code, out, err) =
+            f.run(&["source", "add", team_arg, "--id", "team", "--priority", "5"]);
+        assert_eq!(code, 0, "{err}");
+        assert!(out.starts_with("Added source `team` (priority 5)"));
+
+        let (code, out, _) = f.run(&["source", "list"]);
+        assert_eq!(code, 0);
+        assert!(out.contains("team\t5\tdirectory\tavailable"));
+        assert!(out.contains("local\t0\tdirectory\tavailable"));
+
+        let (code, out, _) = f.run(&["resolve"]);
+        assert_eq!(code, 0);
+        assert_eq!(
+            out.trim(),
+            "No servers are selected.\nproblems:\n  shadowed: servers/github.toml in source `local` is shadowed by servers/github.toml in source `team`"
+        );
+
+        let (code, out, _) = f.run(&["select", "github", "--harness", "codex"]);
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "Selected `github` for codex");
+        let (_, out, _) = f.run(&["resolve"]);
+        assert!(
+            out.starts_with("github\tresolved\tsource=team\tharnesses=codex\ttransport=stdio\n")
+        );
+
+        let (code, out, err) = f.run(&["select", "nothing"]);
+        assert_eq!(code, 0);
+        assert!(out.contains("Selected `nothing` for all"));
+        assert!(err.contains("no source offers `nothing`"));
+        let (_, out, _) = f.run(&["resolve"]);
+        assert!(out.contains("nothing\tnot_offered\tsource=-\tharnesses=all"));
+
+        let (code, out, _) = f.run(&["--dry-run", "unselect", "nothing"]);
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "Dry run: would have unselected `nothing`");
+        let (code, _, _) = f.run(&["unselect", "nothing"]);
+        assert_eq!(code, 0);
+        let (code, _, err) = f.run(&["unselect", "nothing"]);
+        assert_eq!(code, 1);
+        assert!(err.starts_with("error: `nothing` is not selected"), "{err}");
+        assert!(!err.contains('['), "{err}");
+
+        let (code, out, _) = f.run(&["source", "remove", "team"]);
+        assert_eq!(code, 0);
+        assert_eq!(out.trim(), "Removed source `team`");
+    }
+
+    #[test]
+    fn dry_runs_should_write_nothing() {
+        let f = Fixture::new();
+        let (code, value) = f.json(&["--dry-run", "init"]);
+        assert_eq!(code, 0);
+        assert_eq!(value["created"].as_array().unwrap().len(), 7);
+        assert!(!f.temp.path().join("store").exists());
+        let (code, out, _) = f.run(&["--dry-run", "init"]);
+        assert_eq!(code, 0);
+        assert!(out.starts_with("Would create in the store at"));
+        f.run(&["init"]);
+        let team = f.source_dir("team");
+        let (code, out, _) = f.run(&[
+            "--dry-run",
+            "source",
+            "add",
+            team.to_str().unwrap(),
+            "--id",
+            "team",
+            "--priority",
+            "3",
+        ]);
+        assert_eq!(code, 0);
+        assert!(out.starts_with("Dry run: would have added source `team`"));
+        let (code, out, _) = f.run(&["--dry-run", "select", "github"]);
+        assert_eq!(code, 0);
+        assert!(out.starts_with("Dry run: would have selected"));
+        let config = fs::read_to_string(f.temp.path().join("store/config.toml")).unwrap();
+        assert_eq!(config, "schema_version = 2\n");
+    }
+
+    #[test]
+    fn read_only_dry_should_run_warns() {
+        let f = Fixture::new();
+        f.run(&["init"]);
+        let (code, out, err) = f.run(&["--json", "--dry-run", "source", "list"]);
+        assert_eq!(code, 0);
+        assert_eq!(err, "", "the warning is a problem of the report");
+        let value: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value["sources"][0]["id"], "local");
+        assert_eq!(value["problems"][0]["code"], "warning");
+        assert!(
+            value["problems"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("--dry-run has no effect")
+        );
+        let (code, _, err) = f.run(&["--dry-run", "source", "list"]);
+        assert_eq!(code, 0);
+        assert!(err.starts_with("warning: --dry-run has no effect"), "{err}");
+    }
+
+    #[test]
+    fn config_should_reject_invalid_values() {
+        let f = Fixture::new();
+        let (code, value) = f.json(&["resolve"]);
+        assert_eq!(code, 1);
+        assert_eq!(value["error"]["reason"], "store_not_initialized");
+        assert_eq!(value["error"]["code"], "expected_failure");
+        f.run(&["init"]);
+        let team = f.source_dir("team");
+        let team = team.to_str().unwrap();
+        let add = |id: &str, priority: &str, path: &str| {
+            f.json(&["source", "add", path, "--id", id, "--priority", priority])
+        };
+        assert_eq!(
+            add("local", "1", team).1["error"]["reason"],
+            "source_id_reserved"
+        );
+        assert_eq!(add("Team", "1", team).1["error"]["reason"], "invalid_name");
+        assert_eq!(
+            add("team", "0", team).1["error"]["reason"],
+            "priority_invalid"
+        );
+        assert_eq!(
+            add("team", "1", "/nonexistent/x").1["error"]["reason"],
+            "source_path_not_found"
+        );
+        let file = f.temp.path().join("file.txt");
+        fs::write(&file, "x").unwrap();
+        assert_eq!(
+            add("team", "1", file.to_str().unwrap()).1["error"]["reason"],
+            "source_path_not_directory"
+        );
+        let inside = f.temp.path().join("store/local");
+        assert_eq!(
+            add("team", "1", inside.to_str().unwrap()).1["error"]["reason"],
+            "source_path_in_store"
+        );
+        assert_eq!(add("team", "1", team).0, 0);
+        assert_eq!(
+            add("team", "2", team).1["error"]["reason"],
+            "source_id_taken"
+        );
+        assert_eq!(
+            add("other", "1", team).1["error"]["reason"],
+            "priority_taken"
+        );
+        assert_eq!(
+            add("other", "2", team).1["error"]["reason"],
+            "source_path_registered"
+        );
+        assert_eq!(
+            f.json(&["source", "remove", "local"]).1["error"]["reason"],
+            "source_id_reserved"
+        );
+        assert_eq!(
+            f.json(&["source", "remove", "nope"]).1["error"]["reason"],
+            "source_not_found"
+        );
+        assert_eq!(
+            f.json(&["select", "Bad__name"]).1["error"]["reason"],
+            "invalid_name"
+        );
+    }
+}

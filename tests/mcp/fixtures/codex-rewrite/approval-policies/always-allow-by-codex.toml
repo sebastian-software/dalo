@@ -1,0 +1,57 @@
+[mcp_servers.pol-default]
+command = "/usr/local/bin/pol-default"
+default_tools_approval_mode = "approve"
+
+[mcp_servers.pol-default.tools.web_fetch]
+approval_mode = "approve"
+
+[mcp_servers.pol-http]
+url = "https://pol.example.com/mcp"
+bearer_token_env_var = "POL_TOKEN"
+tool_timeout_sec = 30.0
+default_tools_approval_mode = "auto"
+
+[mcp_servers.pol-http.tools.list_all_open_pull_requests_with_their_review_status_and_the_names_of_the_requested_reviewers_for_the_selected_repo_and_its_fork]
+approval_mode = "approve"
+
+[mcp_servers.pol-http.tools.search_documentation_by_keyword_v2]
+approval_mode = "prompt"
+
+[mcp_servers.pol-oauth]
+url = "https://oauth.example.com/mcp"
+scopes = ["read"]
+
+[mcp_servers.pol-oauth.oauth]
+client_id = "pol-client"
+
+[mcp_servers.pol-oauth.tools.search]
+approval_mode = "writes"
+
+[mcp_servers.pol-oauth.tools.web_fetch]
+approval_mode = "approve"
+
+[mcp_servers.pol-stdio]
+command = "npx"
+args = ["-y", "pol-stdio@1"]
+env_vars = ["TOKEN_VAR"]
+cwd = "/srv/pol"
+default_tools_approval_mode = "prompt"
+
+[mcp_servers.pol-stdio.env]
+LOG_LEVEL = "info"
+
+[mcp_servers.pol-stdio.tools."docs.search"]
+approval_mode = "writes"
+
+[mcp_servers.pol-stdio.tools.explicit_auto]
+approval_mode = "auto"
+
+[mcp_servers.pol-stdio.tools.web_fetch]
+approval_mode = "approve"
+
+[mcp_servers.foreign]
+command = "/bin/echo"
+args = ["hi"]
+
+[mcp_servers.foreign.env]
+FOREIGN = "CANARY_FOREIGN_ENV"

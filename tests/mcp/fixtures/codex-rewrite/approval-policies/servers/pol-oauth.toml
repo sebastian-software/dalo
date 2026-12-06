@@ -1,0 +1,13 @@
+name = "pol-oauth"
+
+[transport]
+type = "http"
+url = "https://oauth.example.com/mcp"
+
+[auth]
+type = "oauth"
+client_id = "pol-client"
+scopes = ["read"]
+
+[harness.codex.tools.search]
+approval_mode = "writes"

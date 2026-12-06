@@ -20,8 +20,10 @@ clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 clap_mangen = "0.3"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
+getrandom = "0.4"
+hmac = "0.13"
 tempfile = "3"
 thiserror = "2"
 toml = "1.1"
@@ -62,3 +64,8 @@ all = "warn"
 redundant-clone = "warn"
 manual-ok-or = "warn"
 needless-collect = "warn"
+
+[[test]]
+name = "fake_claude"
+path = "tests/mcp/support/fake_claude.rs"
+harness = false
