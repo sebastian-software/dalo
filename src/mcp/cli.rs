@@ -40,7 +40,7 @@ use crate::mcp::source::{
     source_specs, user_spec,
 };
 use crate::mcp::status::{StatusOptions, status};
-use crate::mcp::store::{self, Environment, StorePaths};
+use crate::mcp::store::{self, Environment, StoreLock, StorePaths};
 use crate::mcp::suggest::{did_you_mean, suggest};
 use crate::mcp::sync::{SyncOptions, sync, unmanage};
 use crate::mcp::uninstall::{UninstallOptions, uninstall};
@@ -581,6 +581,7 @@ fn mutate<T>(
     paths: &StorePaths,
     ui: &mut Ui<'_>,
     dry_run: bool,
+    save: impl FnOnce(&StorePaths, &StoreLock, &Config) -> Result<Option<store::StoreWarning>>,
     change: impl FnOnce(&mut Config) -> Result<T>,
 ) -> Result<T> {
     paths.require_initialized()?;
@@ -598,7 +599,7 @@ fn mutate<T>(
     }
     let result = change(&mut config)?;
     if let Some(lock) = &lock
-        && let Some(warning) = paths.save_config(lock, &config)?
+        && let Some(warning) = save(paths, lock, &config)?
     {
         ui.warn(&warning.to_string());
     }
@@ -703,28 +704,34 @@ fn source_add(
         origin: SourceOrigin::Directory { path: canonical },
     };
     let added = entry.clone();
-    mutate(paths, ui, dry_run, move |config| {
-        if config.source(&entry.id).is_some() {
-            return Err(Error::SourceIdTaken { id: entry.id });
-        }
-        if let Some(other) = config.sources.iter().find(|s| s.priority == entry.priority) {
-            return Err(Error::PriorityTaken {
-                priority: entry.priority,
-                id: other.id.clone(),
-            });
-        }
-        if let (SourceOrigin::Directory { path }, Some(other)) = (
-            &entry.origin,
-            config.sources.iter().find(|s| s.path() == entry.path()),
-        ) {
-            return Err(Error::SourcePathRegistered {
-                path: path.clone(),
-                id: other.id.clone(),
-            });
-        }
-        config.sources.push(entry);
-        Ok(())
-    })?;
+    mutate(
+        paths,
+        ui,
+        dry_run,
+        StorePaths::save_sources,
+        move |config| {
+            if config.source(&entry.id).is_some() {
+                return Err(Error::SourceIdTaken { id: entry.id });
+            }
+            if let Some(other) = config.sources.iter().find(|s| s.priority == entry.priority) {
+                return Err(Error::PriorityTaken {
+                    priority: entry.priority,
+                    id: other.id.clone(),
+                });
+            }
+            if let (SourceOrigin::Directory { path }, Some(other)) = (
+                &entry.origin,
+                config.sources.iter().find(|s| s.path() == entry.path()),
+            ) {
+                return Err(Error::SourcePathRegistered {
+                    path: path.clone(),
+                    id: other.id.clone(),
+                });
+            }
+            config.sources.push(entry);
+            Ok(())
+        },
+    )?;
     let spec = user_spec(&added);
     if !is_available(&spec) {
         ui.warn(&format!(
@@ -787,7 +794,7 @@ fn source_remove(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) -
     {
         return Err(Error::SourceIdReserved);
     }
-    let (spec, lost) = mutate(paths, ui, dry_run, |config| {
+    let (spec, lost) = mutate(paths, ui, dry_run, StorePaths::save_sources, |config| {
         let Some(position) = config.sources.iter().position(|s| s.id == id) else {
             return Err(Error::SourceNotFound {
                 id: id.to_owned(),
@@ -795,11 +802,6 @@ fn source_remove(paths: &StorePaths, ui: &mut Ui<'_>, id: &str, dry_run: bool) -
             });
         };
         let removed = config.sources.remove(position);
-        for selection in &mut config.selections {
-            if selection.native_source.as_deref() == Some(id) {
-                selection.native_source = None;
-            }
-        }
         let spec = user_spec(&removed);
         let removed_names: BTreeSet<String> = offered_names(&scan(&spec)).into_iter().collect();
         let remaining: BTreeSet<String> = source_specs(paths, config)
@@ -856,7 +858,7 @@ fn select(
         server: server.to_owned(),
         harnesses: harnesses.clone(),
     };
-    let (replaced, names) = mutate(paths, ui, dry_run, |config| {
+    let (replaced, names) = mutate(paths, ui, dry_run, StorePaths::save_config, |config| {
         if let Some(id) = source
             && id != LOCAL_SOURCE_ID
             && config.source(id).is_none()
@@ -931,7 +933,7 @@ fn select(
 }
 
 fn unselect(paths: &StorePaths, ui: &mut Ui<'_>, server: &str, dry_run: bool) -> Result<Report> {
-    mutate(paths, ui, dry_run, |config| {
+    mutate(paths, ui, dry_run, StorePaths::save_config, |config| {
         crate::mcp::sync::release::guard(paths, &[server.to_owned()].into(), &BTreeSet::new())?;
         if config.unselect(server) {
             Ok(())

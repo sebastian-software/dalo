@@ -165,6 +165,47 @@ fn mcp_targets_should_select_sync_and_filter_four_roots_independently() {
 }
 
 #[test]
+fn source_registration_changes_should_preserve_target_pins() {
+    let env = setup();
+    let register = |name: &str, priority: &str| {
+        let path = env.source_dir(name);
+        fs::write(path.join("servers/one.toml"), common::targets::SERVER).unwrap();
+        json_ok(
+            &env,
+            &[
+                "source",
+                "add",
+                path.to_str().unwrap(),
+                "--id",
+                name,
+                "--priority",
+                priority,
+            ],
+        );
+    };
+
+    register("team-a", "10");
+    register("team-b", "20");
+    for (target, source) in [("default-claude", "team-a"), ("default-codex", "team-b")] {
+        json_ok(
+            &env,
+            &["select", "one", "--source", source, "--target", target],
+        );
+    }
+    let before = document(&env, "config.toml");
+    let selections = &before["selections"];
+    assert_eq!(selections.as_array().unwrap().len(), 2);
+
+    register("extra", "30");
+    let added = document(&env, "config.toml");
+    assert_eq!(added["sources"].as_array().unwrap().len(), 3);
+    assert_eq!(&added["selections"], selections);
+
+    json_ok(&env, &["source", "remove", "extra"]);
+    assert_eq!(document(&env, "config.toml"), before);
+}
+
+#[test]
 fn default_sync_should_keep_each_targets_source_pin_when_saving_a_new_pin() {
     let env = setup().with_git();
     let claude_bin = env.fake_claude_dir();

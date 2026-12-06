@@ -329,6 +329,12 @@ impl Registry {
                 }
             }
         }
+        self.update_sources(config);
+        Ok(())
+    }
+
+    /// Replaces the shared source registrations while retaining target pins.
+    pub(crate) fn update_sources(&mut self, config: &Config) {
         self.config.sources = config.native_sources().cloned().collect();
         // A removed native registration must not leave a remembered fallback
         // that could silently bind a later reuse of its id in another target.
@@ -339,7 +345,6 @@ impl Registry {
                 *native = None;
             }
         }
-        Ok(())
     }
 
     /// Canonical schema 2; independent approval and lock schemas stay unchanged.

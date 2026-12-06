@@ -807,7 +807,7 @@ pub(super) fn select_all_from(
 ) -> Result<Report> {
     paths.require_initialized()?;
     check_names(None, Some(id))?;
-    let (offered, selected) = mutate(paths, ui, dry_run, |config| {
+    let (offered, selected) = mutate(paths, ui, dry_run, StorePaths::save_config, |config| {
         if id != LOCAL_SOURCE_ID && config.source(id).is_none() {
             let ids = config.sources.iter().map(|source| source.id.as_str());
             return Err(Error::SourceNotFound {

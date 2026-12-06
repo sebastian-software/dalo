@@ -318,13 +318,30 @@ impl StorePaths {
     /// Writes `config.toml` atomically. Call only while holding the lock.
     /// Returns a warning when only the final directory fsync failed.
     pub fn save_config(&self, _lock: &StoreLock, config: &Config) -> Result<Option<StoreWarning>> {
+        self.write_registry(|registry| {
+            registry.update(self.target.as_ref().map(|t| t.id.as_str()), config)
+        })
+    }
+
+    /// Writes shared source registrations without projecting target selections.
+    pub fn save_sources(&self, _lock: &StoreLock, config: &Config) -> Result<Option<StoreWarning>> {
+        self.write_registry(|registry| {
+            registry.update_sources(config);
+            Ok(())
+        })
+    }
+
+    fn write_registry(
+        &self,
+        update: impl FnOnce(&mut crate::mcp::target::Registry) -> Result<()>,
+    ) -> Result<Option<StoreWarning>> {
         let mut registry = if self.is_initialized() {
             crate::mcp::target::Registry::load(self)?
         } else {
             crate::mcp::target::Registry::parse("schema_version = 2\n")?
         };
         crate::mcp::target::TargetState::load(self, &registry)?;
-        registry.update(self.target.as_ref().map(|t| t.id.as_str()), config)?;
+        update(&mut registry)?;
         write_atomic(&self.config, registry.render().as_bytes())
     }
 
