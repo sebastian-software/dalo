@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.12.0](https://github.com/sebastian-software/dalo/compare/dalo-v1.11.1...dalo-v1.12.0) (2026-12-07)
+
+
+### Features
+
+* add MCP management as a beta command ([58a4b25](https://github.com/sebastian-software/dalo/commit/58a4b256ad3f110ebec5dc418a0c5a0c0ab9c4f2))
+* link named instances of agent providers ([62a6008](https://github.com/sebastian-software/dalo/commit/62a600875b5fd75e0bf31b5534b08e113db06527))
+
+
+### Bug Fixes
+
+* **deps:** update rustix to resolve advisory ([99a15ee](https://github.com/sebastian-software/dalo/commit/99a15eee0551f5c4528ae78e8c067f2711781765))
+* **git:** warn on every use of unencrypted git:// sources ([72868d8](https://github.com/sebastian-software/dalo/commit/72868d8472ad4eafdcad15cb2720ca7c523b952d))
+* harden generators, hooks, and catalog handling ([e4fdd2a](https://github.com/sebastian-software/dalo/commit/e4fdd2ab3cfac710677461c6185cb382a15410cb))
+* honor Cargo target directory without a new dependency ([b5bb887](https://github.com/sebastian-software/dalo/commit/b5bb887eca4368022c697b441b339e0e3b8ef120)), closes [#1050](https://github.com/sebastian-software/dalo/issues/1050)
+* **npm:** forward cancellation to native binary ([6f09f20](https://github.com/sebastian-software/dalo/commit/6f09f20016e2d7bef29c5e57b2c0f6fb40bd6e52))
+* **npm:** update undici and align Node support ([2ac5e64](https://github.com/sebastian-software/dalo/commit/2ac5e64ced024520171e725296eb3f92ef119878))
+* preserve wide YAML integers and update serde_json ([8bab7a5](https://github.com/sebastian-software/dalo/commit/8bab7a537e3fb43fc0a9475cb3c58d534c4fd0a3))
+* remove redundant clones flagged by Clippy ([bc7e19b](https://github.com/sebastian-software/dalo/commit/bc7e19bb4e11eed0da3a277970229f671efd3519))
+* use Cargo-reported executables in validation scripts ([c41d254](https://github.com/sebastian-software/dalo/commit/c41d25433f4932ba2692fbc62893c7514b774fc1)), closes [#1050](https://github.com/sebastian-software/dalo/issues/1050)
+
 ## [1.11.1](https://github.com/sebastian-software/dalo/compare/dalo-v1.11.0...dalo-v1.11.1) (2026-11-10)
 
 
