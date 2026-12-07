@@ -1455,9 +1455,9 @@ fn advance_catalog_candidate(
     for audit in &audits {
         if audit.is_blocking() {
             blocking_reasons.push(format!(
-                "security audit blocks candidate skill `{}`; review with `dalo audit '{}' --accept-risk <reason>`",
+                "security audit blocks candidate skill `{}`; review with `dalo audit --accept-risk <reason> -- {}`",
                 audit.source_ref,
-                audit.skill_path.display()
+                crate::error::shell_quote_path(&audit.skill_path)
             ));
         }
     }

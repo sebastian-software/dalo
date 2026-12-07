@@ -1740,6 +1740,8 @@ pub enum PluginDiagnosticCode {
     MissingPlugin,
     /// Slot and stable identity select different packages.
     AmbiguousPluginReference,
+    /// Plugin precedence prevented the reachable dependency set from stabilizing.
+    UnstableDependencyResolution,
     /// Required plugin dependencies contain a cycle.
     RequiredDependencyCycle,
     /// A selected candidate lost its global plugin slot.
@@ -1756,6 +1758,7 @@ impl std::fmt::Display for PluginDiagnosticCode {
             Self::InvalidStackSelection => "invalid_stack_selection",
             Self::MissingPlugin => "missing_plugin",
             Self::AmbiguousPluginReference => "ambiguous_plugin_reference",
+            Self::UnstableDependencyResolution => "unstable_dependency_resolution",
             Self::RequiredDependencyCycle => "required_dependency_cycle",
             Self::ShadowedPlugin => "shadowed_plugin",
             Self::RequiredMemberBlocked => "required_member_blocked",
@@ -2002,8 +2005,22 @@ pub fn resolve_plugins(config: &UserConfig, inventories: &[SourceInventory]) -> 
         }
     }
 
+    let candidate_count: usize = index.by_source.values().map(Vec::len).sum();
     let mut reachable = roots.clone();
+    let mut passes = 0;
     loop {
+        if passes > candidate_count {
+            diagnostics.push(PluginDiagnostic {
+                code: PluginDiagnosticCode::UnstableDependencyResolution,
+                subject: "plugin dependencies".to_owned(),
+                message: "plugin precedence did not settle on a stable dependency set".to_owned(),
+            });
+            return PluginResolution {
+                plugins: Vec::new(),
+                diagnostics,
+            };
+        }
+        passes += 1;
         let winners = winner_map(&reachable, &index);
         let mut next = roots.clone();
         let mut queue = winners.values().cloned().collect::<Vec<_>>();
@@ -2072,7 +2089,10 @@ pub fn resolve_plugins(config: &UserConfig, inventories: &[SourceInventory]) -> 
         diagnostics.push(PluginDiagnostic {
             code: PluginDiagnosticCode::RequiredDependencyCycle,
             subject: cycle.join(","),
-            message: format!("required plugin dependency cycle: {}", cycle.join(" -> ")),
+            message: format!(
+                "required plugin dependency cycle among: {}",
+                cycle.join(", ")
+            ),
         });
     }
     let cycle_nodes = cycles.iter().flatten().cloned().collect::<BTreeSet<_>>();
@@ -2520,44 +2540,57 @@ fn required_cycle_nodes(
         edges.sort();
         graph.insert(identity.clone(), edges);
     }
-    let mut cycles = BTreeSet::<Vec<String>>::new();
-    for start in graph.keys() {
-        find_cycles(
-            start,
-            start,
-            &graph,
-            &mut Vec::new(),
-            &mut BTreeSet::new(),
-            &mut cycles,
-        );
-    }
-    cycles.into_iter().collect()
+    cyclic_components(&graph)
 }
 
-fn find_cycles(
-    start: &str,
-    current: &str,
-    graph: &BTreeMap<String, Vec<String>>,
-    path: &mut Vec<String>,
-    visiting: &mut BTreeSet<String>,
-    cycles: &mut BTreeSet<Vec<String>>,
-) {
-    if !visiting.insert(current.to_owned()) {
-        return;
-    }
-    path.push(current.to_owned());
-    for next in graph.get(current).into_iter().flatten() {
-        if next == start {
-            let mut cycle = path.clone();
-            cycle.sort();
-            cycle.dedup();
-            cycles.insert(cycle);
-        } else {
-            find_cycles(start, next, graph, path, visiting, cycles);
+fn cyclic_components(graph: &BTreeMap<String, Vec<String>>) -> Vec<Vec<String>> {
+    // Kosaraju's two passes find each strongly connected component once.
+    let mut reverse = BTreeMap::<&str, Vec<&str>>::new();
+    for (node, edges) in graph {
+        reverse.entry(node).or_default();
+        for edge in edges {
+            reverse.entry(edge).or_default().push(node);
         }
     }
-    path.pop();
-    visiting.remove(current);
+
+    let mut visited = BTreeSet::new();
+    let mut order = Vec::new();
+    for start in graph.keys() {
+        let mut pending = vec![(start.as_str(), false)];
+        while let Some((node, exiting)) = pending.pop() {
+            if exiting {
+                order.push(node);
+            } else if visited.insert(node) {
+                pending.push((node, true));
+                pending.extend(graph[node].iter().map(|next| (next.as_str(), false)));
+            }
+        }
+    }
+
+    visited.clear();
+    let mut cycles = Vec::new();
+    for start in order.into_iter().rev() {
+        if !visited.insert(start) {
+            continue;
+        }
+        let mut component = Vec::new();
+        let mut pending = vec![start];
+        while let Some(node) = pending.pop() {
+            component.push(node.to_owned());
+            pending.extend(
+                reverse[node]
+                    .iter()
+                    .copied()
+                    .filter(|next| visited.insert(next)),
+            );
+        }
+        if component.len() > 1 || graph[start].iter().any(|next| next == start) {
+            component.sort();
+            cycles.push(component);
+        }
+    }
+    cycles.sort();
+    cycles
 }
 
 fn applied_policies(

@@ -29,7 +29,8 @@ use crate::store::StorePaths;
 use crate::tool;
 
 const MAX_HANDLER_OUTPUT: u64 = 4 * 1024 * 1024;
-const HANDLER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const MAX_NATIVE_INPUT: u64 = 4 * 1024 * 1024;
+pub(crate) const HANDLER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Exact hidden-dispatch invocation selected by a native sidecar.
 #[derive(Debug, Clone)]
@@ -117,10 +118,12 @@ pub fn dispatch(
             reason: "dispatcher group contains duplicate hook identities".to_owned(),
         });
     }
-    let input: Value =
-        serde_json::from_slice(native_input).map_err(|error| DaloError::StateError {
-            reason: format!("native hook input is malformed JSON: {error}"),
-        })?;
+    let input = if native_input.len() as u64 > MAX_NATIVE_INPUT {
+        Err("native hook input exceeds 4 MiB")
+    } else {
+        serde_json::from_slice::<Value>(native_input)
+            .map_err(|_| "native hook input is malformed JSON")
+    };
     let mut outputs: BTreeMap<HookEffect, Vec<PortableHookResult>> = BTreeMap::new();
     for hook in manifest
         .hooks
@@ -135,10 +138,15 @@ pub fn dispatch(
                 ),
             });
         }
-        verify_hook(paths, hook)?;
-        let output = match invoke_hook(hook, &input, native_input) {
-            Ok(output) => output,
-            Err(error) => failure_output(hook, &error.to_string())?,
+        let output = match &input {
+            Ok(input) => {
+                verify_hook(paths, hook)?;
+                match invoke_hook(hook, input, native_input) {
+                    Ok(output) => output,
+                    Err(error) => failure_output(hook, &error.to_string())?,
+                }
+            }
+            Err(reason) => failure_output(hook, reason)?,
         };
         outputs
             .entry(hook.descriptor.effect)

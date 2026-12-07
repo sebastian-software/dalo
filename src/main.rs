@@ -6,11 +6,9 @@ use dalo::term;
 
 fn main() -> ExitCode {
     sigpipe::reset();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("__delivery-sandbox")) {
-        return match dalo::delivery::run_linux_delivery_sandbox(
-            std::env::args_os().skip(2).collect(),
-        ) {
+        return match dalo::delivery::run_delivery_sandbox(std::env::args_os().skip(2).collect()) {
             Ok(()) => DaloExitCode::Success.into(),
             Err(error) => {
                 eprintln!("error: {error}");

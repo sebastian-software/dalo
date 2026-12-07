@@ -2704,9 +2704,11 @@ not resolve subprocesses through the invoking user's environment.
 
 Generator execution is fail-closed behind an operating-system sandbox inherited
 by every descendant. The sandbox permits filesystem writes only below the one
-delivery staging directory. macOS uses the system Seatbelt launcher and denies
-network operations. Linux requires a fully enforced Landlock ABI v4 domain and
-denies TCP connection and bind operations. If the required sandbox cannot be
+delivery staging directory. Generators start in a new session without a
+controlling terminal. The macOS Seatbelt profile allows file reads, process
+execution and staging writes, and denies operations such as system service
+lookup and network access. Linux requires a fully enforced Landlock ABI v4
+domain and denies TCP connection and bind operations. If the required sandbox cannot be
 fully enforced, Dalo does not run the generator.
 
 This is not a general read-confinement boundary: a generator can read files its

@@ -2962,38 +2962,57 @@ fn build_agent_snapshot_with_options(
     )?;
     entries.sort();
     let mut snapshot = String::new();
-    for path in entries {
+    const OMITTED: &str = "\n[SNAPSHOT LIMIT REACHED; REMAINING ENTRIES OMITTED]\n";
+    let content_limit = MAX_AGENT_SNAPSHOT_BYTES - OMITTED.len();
+    let count = entries.len();
+    for (index, path) in entries.into_iter().enumerate() {
         let relative = relative_display(skill_path, &path);
         let metadata = fs::symlink_metadata(&path)?;
         if path.file_name().is_some_and(|name| name == ".git") {
-            snapshot.push_str(&format!(
+            let entry = format!(
                 "\n--- ENTRY {relative} [BLOCKED GIT METADATA; CONTENTS NOT INCLUDED] ---\n"
-            ));
+            );
+            if snapshot.len() + entry.len() > content_limit {
+                snapshot.push_str(OMITTED);
+                break;
+            }
+            snapshot.push_str(&entry);
             continue;
         }
         if metadata.file_type().is_symlink() {
             let target = fs::read_link(&path)?;
-            snapshot.push_str(&format!(
+            let entry = format!(
                 "\n--- FILE {relative} [symlink -> {}] ---\n",
                 target.display()
-            ));
+            );
+            if snapshot.len() + entry.len() > content_limit {
+                snapshot.push_str(OMITTED);
+                break;
+            }
+            snapshot.push_str(&entry);
             continue;
         }
         if !metadata.is_file() {
             // Never `open` a non-regular file (FIFO, socket, device): opening a
             // FIFO blocks until a writer appears, which would hang the audit on
             // exactly the untrusted content it exists to inspect.
-            snapshot.push_str(&format!(
+            let entry = format!(
                 "\n--- ENTRY {relative} [SPECIAL FILESYSTEM ENTRY; CONTENTS NOT INCLUDED] ---\n"
-            ));
+            );
+            if snapshot.len() + entry.len() > content_limit {
+                snapshot.push_str(OMITTED);
+                break;
+            }
+            snapshot.push_str(&entry);
             continue;
         }
         let header = format!("\n--- FILE {relative} [{} bytes] ---\n", metadata.len());
-        let entry_budget = MAX_AGENT_SNAPSHOT_BYTES.saturating_sub(snapshot.len());
+        let entry_budget = content_limit.saturating_sub(snapshot.len());
         let reserved_suffix = TRUNCATED_SNAPSHOT_SUFFIX
             .len()
             .max(OPAQUE_SNAPSHOT_SUFFIX.len());
         if header.len() + reserved_suffix > entry_budget {
+            snapshot.push_str(OMITTED);
             break;
         }
         let payload_budget = entry_budget - header.len();
@@ -3017,6 +3036,10 @@ fn build_agent_snapshot_with_options(
             }
         } else {
             snapshot.push_str(OPAQUE_SNAPSHOT_SUFFIX);
+        }
+        if truncated && index + 1 < count {
+            snapshot.push_str(OMITTED);
+            break;
         }
     }
     Ok(snapshot)

@@ -77,6 +77,8 @@ pub mod tool;
 #[doc(hidden)]
 pub mod update;
 
+mod yaml_budget;
+
 pub use error::{DaloError, DaloResult};
 
 mod destination_lock;

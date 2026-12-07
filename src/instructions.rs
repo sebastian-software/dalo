@@ -13,7 +13,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Component;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{CWD, Gid, RenameFlags, Uid, fchown, renameat_with};
+use rustix::fs::{
+    self as fs_at, CWD, Dir, Gid, Mode, OFlags, RenameFlags, Uid, fchown, renameat_with,
+};
 use rustix::io::Errno;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -27,6 +29,7 @@ use crate::store::{self, ApprovalRecord, StorePaths};
 
 const START_MARKER_PREFIX: &str = "<!-- dalo:start ";
 const END_MARKER_PREFIX: &str = "<!-- dalo:end ";
+const MAX_INSTRUCTION_PACK_BYTES: u64 = 256 * 1024;
 
 /// A versioned instruction pack: standing agent-facing conventions as Markdown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1523,10 +1526,12 @@ fn validate_source_pack(
 
 fn read_pack_from_dir(dir: &Path, pack_id: &str) -> DaloResult<InstructionPack> {
     let path = dir.join(format!("{pack_id}.md"));
-    let body = fs::read_to_string(&path).map_err(|_| DaloError::InstructionPackNotFound {
-        pack_id: pack_id.to_owned(),
-        path: path.clone(),
-    })?;
+    let body = open_pack_directory(dir)
+        .and_then(|directory| read_pack(&directory, pack_id))
+        .map_err(|_| DaloError::InstructionPackNotFound {
+            pack_id: pack_id.to_owned(),
+            path: path.clone(),
+        })?;
     Ok(InstructionPack {
         id: pack_id.to_owned(),
         version: parse_version(&body),
@@ -1537,14 +1542,54 @@ fn read_pack_from_dir(dir: &Path, pack_id: &str) -> DaloResult<InstructionPack> 
 fn read_source_pack(source: &SourceConfig, pack_id: &str) -> DaloResult<InstructionPack> {
     let dir = crate::source::scoped_source_root(&source.path, source.subpath.as_deref())?
         .join("instructions");
-    let path = dir.join(format!("{pack_id}.md"));
-    let body = fs::read_to_string(&path)
+    let body = open_pack_directory(&dir)
+        .and_then(|directory| read_pack(&directory, pack_id))
         .map_err(|_| source_instruction_pack_not_found(source, pack_id))?;
     Ok(InstructionPack {
         id: pack_id.to_owned(),
         version: parse_version(&body),
         body,
     })
+}
+
+fn open_pack_directory(dir: &Path) -> std::io::Result<std::os::fd::OwnedFd> {
+    Ok(fs_at::open(
+        dir,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?)
+}
+
+fn read_pack(directory: &std::os::fd::OwnedFd, id: &str) -> std::io::Result<String> {
+    if !is_valid_pack_id(id) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid instruction pack ID",
+        ));
+    }
+    let file = fs::File::from(fs_at::openat(
+        directory,
+        format!("{id}.md").as_str(),
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > MAX_INSTRUCTION_PACK_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "instruction pack must be a regular file of at most 256 KiB",
+        ));
+    }
+    let mut body = String::new();
+    file.take(MAX_INSTRUCTION_PACK_BYTES + 1)
+        .read_to_string(&mut body)?;
+    if body.len() as u64 > MAX_INSTRUCTION_PACK_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "instruction pack exceeds 256 KiB",
+        ));
+    }
+    Ok(body)
 }
 
 fn source_instruction_pack_not_found(source: &SourceConfig, pack_id: &str) -> DaloError {
@@ -2847,21 +2892,24 @@ fn scan_pack_dir(
     enabled: &BTreeSet<(&str, &str)>,
     out: &mut Vec<DiscoveredPack>,
 ) {
-    let Ok(entries) = fs::read_dir(dir) else {
+    let Ok(directory) = open_pack_directory(dir) else {
+        return;
+    };
+    let Ok(entries) = Dir::read_from(&directory) else {
         return;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
-            continue;
-        }
-        let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+        let Some(id) = entry
+            .file_name()
+            .to_str()
+            .ok()
+            .and_then(|name| name.strip_suffix(".md"))
+        else {
             continue;
         };
-        if !is_valid_pack_id(id) {
+        let Ok(body) = read_pack(&directory, id) else {
             continue;
-        }
-        let body = fs::read_to_string(&path).unwrap_or_default();
+        };
         out.push(DiscoveredPack {
             id: id.to_owned(),
             source_id: source_id.to_owned(),
