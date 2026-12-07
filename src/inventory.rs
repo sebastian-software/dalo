@@ -1825,7 +1825,9 @@ fn parse_frontmatter(
         });
         return (None, warnings);
     }
-    match yaml_serde::from_str(frontmatter) {
+    let parsed =
+        crate::yaml_budget::check(frontmatter).and_then(|()| yaml_serde::from_str(frontmatter));
+    match parsed {
         Ok(frontmatter) => (Some(frontmatter), warnings),
         Err(error) => {
             warnings.push(InventoryWarning {
@@ -1895,7 +1897,9 @@ pub(crate) fn raw_frontmatter(markdown: &str, metadata_truncated: bool) -> RawFr
         ));
     }
 
-    match yaml_serde::from_str::<yaml_serde::Value>(frontmatter) {
+    let parsed = crate::yaml_budget::check(frontmatter)
+        .and_then(|()| yaml_serde::from_str::<yaml_serde::Value>(frontmatter));
+    match parsed {
         Ok(yaml_serde::Value::Mapping(fields)) => RawFrontmatter::Mapping {
             fields,
             // The first line of `rest` at `end_index` is the closing fence, not body text.

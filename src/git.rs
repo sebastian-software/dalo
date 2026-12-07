@@ -635,7 +635,12 @@ pub fn is_tracked_file(repo: &Path, file: &Path) -> DaloResult<bool> {
         .ok_or_else(|| DaloError::InvalidArgument {
             reason: format!("source-relative path `{}` is not UTF-8", relative.display()),
         })?;
-    match run_git(repo, &["ls-files", "--error-unmatch", "--", relative]) {
+    let literal = if cfg!(any(target_os = "macos", target_os = "windows")) {
+        format!(":(icase,literal){relative}")
+    } else {
+        format!(":(literal){relative}")
+    };
+    match run_git(repo, &["ls-files", "--error-unmatch", "--", &literal]) {
         Ok(_) => Ok(true),
         Err(DaloError::CommandFailed { status, .. }) if status == "1" => Ok(false),
         Err(error) => Err(error),
@@ -795,6 +800,16 @@ where
 /// branch name cannot accidentally resolve to a stale local tracking branch.
 pub fn resolve_manifest_revision(path: &Path, revision: &str) -> DaloResult<String> {
     validate_manifest_revision(revision)?;
+
+    if matches!(revision.len(), 40 | 64) && revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        let commit = rev_parse(path, &format!("{revision}^{{commit}}"))?;
+        if !revision.eq_ignore_ascii_case(&commit) {
+            return Err(DaloError::CheckFailed {
+                reason: "resolved commit differs from the declared catalog pin".to_owned(),
+            });
+        }
+        return Ok(commit);
+    }
 
     let remote = format!("refs/remotes/origin/{revision}^{{commit}}");
     match rev_parse(path, &remote) {

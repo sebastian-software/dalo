@@ -585,6 +585,7 @@ fn parse_agent_document(document: &str, package_name: &str) -> Result<CanonicalA
         ));
     }
     reject_unsafe_yaml(frontmatter)?;
+    crate::yaml_budget::check(frontmatter).map_err(|error| error.to_string())?;
     let parsed: AgentFrontmatter = yaml_serde::from_str(frontmatter)
         .map_err(|error| format!("invalid YAML frontmatter: {error}"))?;
     if parsed.schema_version != 1 {

@@ -1411,12 +1411,15 @@ pub fn compile_native_projection(
         .collect::<String>();
     let mut hooks: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for (index, ((event, matcher), event_hooks)) in grouped.into_iter().enumerate() {
-        let timeout_ms = event_hooks
+        // A group runs handlers serially. Leave time for each handler's
+        // shutdown and for emitting the fail-closed decision to the host.
+        let timeout_seconds = 2 + event_hooks
             .iter()
-            .map(|status| status.hook.descriptor.timeout_ms)
-            .min()
-            .unwrap_or(100);
-        let timeout_seconds = timeout_ms.div_ceil(1_000).max(1);
+            .map(|status| {
+                u64::from(status.hook.descriptor.timeout_ms).div_ceil(1_000)
+                    + crate::hook_dispatch::HANDLER_SHUTDOWN_TIMEOUT.as_secs()
+            })
+            .sum::<u64>();
         let arguments = vec![
             "--store".to_owned(),
             paths.root.to_string_lossy().into_owned(),

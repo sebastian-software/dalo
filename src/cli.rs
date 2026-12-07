@@ -3058,13 +3058,8 @@ fn run_hook(options: &GlobalOptions, command: HookCommand) -> DaloResult<()> {
             }
             let mut input = Vec::new();
             io::stdin()
-                .take(4 * 1024 * 1024 + 1)
+                .take(hook_dispatch::MAX_NATIVE_INPUT + 1)
                 .read_to_end(&mut input)?;
-            if input.len() > 4 * 1024 * 1024 {
-                return Err(DaloError::StateError {
-                    reason: "native hook input exceeds 4 MiB".to_owned(),
-                });
-            }
             let output = hook_dispatch::dispatch(
                 &paths,
                 &hook_dispatch::DispatchRequest {

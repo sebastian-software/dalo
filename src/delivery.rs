@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::env;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
@@ -370,20 +370,26 @@ fn run_generator(
             command.env(name, value);
         }
     }
-    #[cfg(unix)]
-    command.process_group(0);
     let mut child = command.spawn()?;
-    let stderr = child.stderr.take().expect("generator stderr is piped");
-    let stderr_reader = thread::spawn(move || read_bounded(stderr));
+    let mut stderr = child.stderr.take().expect("generator stderr is piped");
+    #[cfg(unix)]
+    if let Err(error) = rustix::fs::fcntl_setfl(&stderr, rustix::fs::OFlags::NONBLOCK) {
+        terminate_generator(&mut child);
+        return Err(std::io::Error::from(error).into());
+    }
+    let mut diagnostic = Vec::new();
     let timeout = generator_timeout(GENERATOR_TIMEOUT);
     let deadline = Instant::now() + timeout;
     let status = loop {
+        if let Err(error) = drain_generator_stderr(&mut stderr, &mut diagnostic) {
+            terminate_generator(&mut child);
+            return Err(error.into());
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
             Ok(None) => {
                 terminate_generator(&mut child);
-                let _ = stderr_reader.join();
                 return Err(DaloError::StateError {
                     reason: format!(
                         "generated delivery `{source_ref}` timed out after {} seconds",
@@ -393,19 +399,16 @@ fn run_generator(
             }
             Err(error) => {
                 terminate_generator(&mut child);
-                let _ = stderr_reader.join();
                 return Err(error.into());
             }
         }
     };
     terminate_generator_group(&mut child)?;
-    let stderr = stderr_reader
-        .join()
-        .map_err(|_| std::io::Error::other("generator stderr reader panicked"))??;
+    drain_generator_stderr(&mut stderr, &mut diagnostic)?;
     if status.success() {
         return Ok(());
     }
-    let diagnostic = String::from_utf8_lossy(&stderr).trim().to_owned();
+    let diagnostic = crate::term::terminal_safe_text(String::from_utf8_lossy(&diagnostic).trim());
     Err(DaloError::StateError {
         reason: if diagnostic.is_empty() {
             format!("generated delivery `{source_ref}` failed with {status}")
@@ -429,22 +432,14 @@ fn sandboxed_generator_command(
     args: &[String],
     write_root: &Path,
 ) -> DaloResult<Command> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        let executable = env::current_exe()?;
-        let mut command = Command::new(executable);
+        let mut command = Command::new(env::current_exe()?);
         command
             .arg("__delivery-sandbox")
             .arg(write_root)
             .arg(program)
             .args(args);
-        Ok(command)
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let profile = macos_sandbox_profile(write_root)?;
-        let mut command = Command::new("/usr/bin/sandbox-exec");
-        command.args(["-p", &profile]).arg(program).args(args);
         Ok(command)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -465,7 +460,7 @@ fn macos_sandbox_profile(write_root: &Path) -> DaloResult<String> {
         .replace('\\', "\\\\")
         .replace('"', "\\\"");
     Ok(format!(
-        "(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath \"{escaped}\"))"
+        "(version 1)(deny default)(allow file-read*)(allow process-exec process-fork)(allow sysctl-read)(deny file-read* (subpath \"/dev\"))(allow file-write* (subpath \"{escaped}\"))"
     ))
 }
 
@@ -488,7 +483,7 @@ mod sandbox_tests {
         assert_eq!(
             profile,
             format!(
-                "(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath \"{escaped}\"))"
+                "(version 1)(deny default)(allow file-read*)(allow process-exec process-fork)(allow sysctl-read)(deny file-read* (subpath \"/dev\"))(allow file-write* (subpath \"{escaped}\"))"
             )
         );
         assert!(profile.contains(r#"write \"root\\segment"#));
@@ -496,15 +491,10 @@ mod sandbox_tests {
     }
 }
 
-/// Internal Linux launcher that applies a descendant-inherited Landlock domain.
-#[cfg(target_os = "linux")]
+/// Internal launcher. Detach from the terminal before executing source code.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[doc(hidden)]
-pub fn run_linux_delivery_sandbox(arguments: Vec<OsString>) -> Result<(), String> {
-    use landlock::{
-        ABI, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset,
-        RulesetAttr, RulesetCreatedAttr, RulesetStatus,
-    };
-
+pub fn run_delivery_sandbox(arguments: Vec<OsString>) -> Result<(), String> {
     let mut arguments = arguments.into_iter();
     let write_root = arguments
         .next()
@@ -512,6 +502,32 @@ pub fn run_linux_delivery_sandbox(arguments: Vec<OsString>) -> Result<(), String
     let program = arguments
         .next()
         .ok_or_else(|| "delivery sandbox requires a program".to_owned())?;
+    rustix::process::setsid()
+        .map_err(|error| format!("cannot detach generator session: {error}"))?;
+
+    #[cfg(target_os = "linux")]
+    configure_linux_sandbox(&write_root)?;
+
+    #[cfg(target_os = "linux")]
+    let mut command = Command::new(program);
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let profile =
+            macos_sandbox_profile(Path::new(&write_root)).map_err(|error| error.to_string())?;
+        let mut command = Command::new("/usr/bin/sandbox-exec");
+        command.args(["-p", &profile]).arg(program);
+        command
+    };
+    let error = command.args(arguments).exec();
+    Err(format!("cannot execute sandboxed generator: {error}"))
+}
+
+#[cfg(target_os = "linux")]
+fn configure_linux_sandbox(write_root: &std::ffi::OsStr) -> Result<(), String> {
+    use landlock::{
+        ABI, AccessFs, AccessNet, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset,
+        RulesetAttr, RulesetCreatedAttr, RulesetStatus,
+    };
     // TCP restrictions arrived with Landlock ABI v4. HardRequirement keeps
     // generator execution fail-closed on older kernels rather than silently
     // retaining the earlier write-only boundary.
@@ -530,7 +546,7 @@ pub fn run_linux_delivery_sandbox(arguments: Vec<OsString>) -> Result<(), String
         .create()
         .map_err(|error| format!("cannot create Landlock ruleset: {error}"))?
         .add_rule(PathBeneath::new(
-            PathFd::new(&write_root)
+            PathFd::new(write_root)
                 .map_err(|error| format!("cannot open delivery write root: {error}"))?,
             write_access,
         ))
@@ -540,8 +556,7 @@ pub fn run_linux_delivery_sandbox(arguments: Vec<OsString>) -> Result<(), String
     if status.ruleset != RulesetStatus::FullyEnforced {
         return Err("Landlock delivery sandbox was not fully enforced".to_owned());
     }
-    let error = Command::new(program).args(arguments).exec();
-    Err(format!("cannot execute sandboxed generator: {error}"))
+    Ok(())
 }
 
 fn validate_and_audit_outputs(
@@ -819,12 +834,21 @@ fn terminate_generator_group(child: &mut Child) -> DaloResult<()> {
     #[cfg(unix)]
     {
         let process_group = Pid::from_child(child);
-        if let Err(error) =
-            interpret_process_group_signal(kill_process_group(process_group, Signal::KILL))
-        {
-            return Err(DaloError::StateError {
-                reason: format!("failed to terminate generated-delivery process group: {error}"),
-            });
+        match interpret_process_group_signal(kill_process_group(process_group, Signal::KILL)) {
+            Ok(ProcessGroupProbe::Gone) => {
+                // A timeout may happen before the launcher has called setsid.
+                if child.try_wait()?.is_none() {
+                    child.kill()?;
+                }
+            }
+            Ok(ProcessGroupProbe::Present) => {}
+            Err(error) => {
+                return Err(DaloError::StateError {
+                    reason: format!(
+                        "failed to terminate generated-delivery process group: {error}"
+                    ),
+                });
+            }
         }
         let _ = child.wait();
         let deadline = Instant::now() + GENERATOR_SHUTDOWN_TIMEOUT;
@@ -866,19 +890,22 @@ fn terminate_generator(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn read_bounded(reader: impl Read) -> std::io::Result<Vec<u8>> {
-    let mut output = Vec::new();
-    let mut reader = reader;
+fn drain_generator_stderr(mut reader: impl Read, output: &mut Vec<u8>) -> std::io::Result<()> {
     let mut buffer = [0_u8; 8192];
-    loop {
-        let read = reader.read(&mut buffer)?;
-        if read == 0 {
-            break;
+    // Bound each drain so continuous output cannot starve the deadline check.
+    for _ in 0..16 {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                let remaining = (MAX_GENERATOR_STDERR as usize).saturating_sub(output.len());
+                output.extend_from_slice(&buffer[..read.min(remaining)]);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
         }
-        let remaining = (MAX_GENERATOR_STDERR as usize).saturating_sub(output.len());
-        output.extend_from_slice(&buffer[..read.min(remaining)]);
     }
-    Ok(output)
+    Ok(())
 }
 
 #[cfg(all(test, unix))]

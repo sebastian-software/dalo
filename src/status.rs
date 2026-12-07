@@ -2361,7 +2361,7 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
                 "  {} <-> {} share: {}",
                 overlap.packs[0],
                 overlap.packs[1],
-                overlap.topics.join(", ")
+                terminal_safe_text(&overlap.topics.join(", "))
             );
         }
     }
@@ -2503,7 +2503,7 @@ pub fn print_autosync_status_report(report: &AutosyncStatusReport) {
             println!("  last success: {}", format_unix_utc(success));
         }
         if let Some(reason) = &run.reason {
-            println!("  reason: {reason}");
+            println!("  reason: {}", terminal_safe_text(reason));
         }
     }
 }
@@ -3682,7 +3682,7 @@ pub fn print_catalog_drift_report(report: &CatalogDrift, store_root: &Path) {
 /// Print a reviewed catalog pin-advance plan or result.
 pub fn print_catalog_advance_report(report: &CatalogAdvanceReport, store_root: &Path) {
     for warning in &report.migration_warnings {
-        println!("warning: {warning}");
+        println!("warning: {}", terminal_safe_text(warning));
     }
     let action = if report.advanced {
         "advanced"
@@ -3695,14 +3695,14 @@ pub fn print_catalog_advance_report(report: &CatalogAdvanceReport, store_root: &
     };
     println!(
         "catalog {}: {action} {} -> {}",
-        report.source_id,
+        terminal_safe_text(&report.source_id),
         short_commit(&report.old_lock.commit),
         short_commit(&report.new_lock.commit)
     );
     println!(
         "  selection: [{}] -> [{}]",
-        report.selection_before.join(", "),
-        report.selection_after.join(", ")
+        terminal_safe_text(&report.selection_before.join(", ")),
+        terminal_safe_text(&report.selection_after.join(", "))
     );
     println!(
         "  inventory: {} -> {} entries",
@@ -3710,13 +3710,17 @@ pub fn print_catalog_advance_report(report: &CatalogAdvanceReport, store_root: &
         report.new_lock.inventory.len()
     );
     for outcome in &report.outcomes {
-        println!("  [{}] {}", outcome.code.as_str(), outcome.message);
+        println!(
+            "  [{}] {}",
+            outcome.code.as_str(),
+            terminal_safe_text(&outcome.message)
+        );
         if outcome.code == catalog::DriftCode::SelectedRemoved {
             print_catalog_unselect_hint(store_root, &report.source_id, &outcome.skill);
         }
     }
     for reason in &report.blocking_reasons {
-        println!("  blocked: {reason}");
+        println!("  blocked: {}", terminal_safe_text(reason));
         for outcome in report.outcomes.iter().filter(|outcome| {
             outcome.code == catalog::DriftCode::SelectedRemoved
                 && reason.contains(&format!("`{}`", outcome.skill))
@@ -3727,21 +3731,23 @@ pub fn print_catalog_advance_report(report: &CatalogAdvanceReport, store_root: &
     if !report.sync.resolution.pending_approval_skills.is_empty() {
         println!(
             "  pending approval: {}",
-            report
-                .sync
-                .resolution
-                .pending_approval_skills
-                .iter()
-                .map(|skill| skill.source_ref.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
+            terminal_safe_text(
+                &report
+                    .sync
+                    .resolution
+                    .pending_approval_skills
+                    .iter()
+                    .map(|skill| skill.source_ref.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
         );
     }
     for blocked in &report.sync.resolution.blocked_skills {
         println!(
             "  inactive: {} requires {} ({})",
-            blocked.skill.source_ref,
-            blocked.requirement,
+            terminal_safe_text(&blocked.skill.source_ref),
+            terminal_safe_text(&blocked.requirement),
             crate::resolver::closure_block_reason_name(blocked.reason)
         );
     }
