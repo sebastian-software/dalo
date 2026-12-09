@@ -10,12 +10,11 @@ use std::process::ExitCode;
 
 use app_tracking::Mode;
 use app_tracking::cli::{
-    CliClient, HostedCliConfig, TelemetryCommand, TelemetryCommandError, default_state_root,
-    handle_internal_workers, is_ci_environment, offer_hosted_opt_in_reminder, run_telemetry,
+    CliClient, HostedCliConfig, TelemetryCommand, TelemetryCommandError, handle_internal_workers,
+    is_ci_environment, offer_hosted_opt_in_reminder, run_telemetry,
 };
-use app_tracking::client::{Client, Error as ClientError};
+use app_tracking::client::Error as ClientError;
 use app_tracking::project::{Origin, RepositoryContext, git_origin_from_dir};
-use app_tracking::telemetry::Policy;
 
 use crate::cli::{AutosyncSubcommand, BinaryCli, Command, HookSubcommand};
 use crate::update::{ci_update_checks_allowed, env_truthy, update_notice_cache_dir};
@@ -26,7 +25,6 @@ const PURPOSE: &str =
 
 /// Build Dalo's hosted `app-tracking` CLI configuration.
 pub(crate) fn config(interactive: bool) -> HostedCliConfig {
-    let personal_disabled_in_ci = is_ci_environment() && personal_reporting_disabled();
     let mut cfg =
         HostedCliConfig::new("dalo", env!("CARGO_PKG_VERSION"), "dalo telemetry", PURPOSE)
             .with_distribution("github")
@@ -34,31 +32,11 @@ pub(crate) fn config(interactive: bool) -> HostedCliConfig {
             .with_service_metrics_env_var("DALO_SERVICE_METRICS")
             .with_ci_state_dir_env_var("DALO_TELEMETRY_CI_STATE")
             .with_offline(env_truthy("DALO_OFFLINE"))
-            .with_host_service_metrics_disabled(personal_disabled_in_ci)
             .with_interactive(interactive);
     if let Some(cache) = update_notice_cache_dir() {
         cfg = cfg.with_cache_root(cache);
     }
     cfg
-}
-
-/// Inspect personal saved `disabled` state with `ci: false` so a local
-/// `dalo telemetry disable` also suppresses service statistics during CI runs.
-fn personal_reporting_disabled() -> bool {
-    let Some(root) = default_state_root("dalo") else {
-        return false;
-    };
-    let origin = app_tracking::cli::hosted_reporting_origin();
-    let policy = Policy {
-        offline: true,
-        ci: false,
-        ..Policy::default()
-    };
-    Client::registered(origin, root, "dalo", env!("CARGO_PKG_VERSION"))
-        .ok()
-        .map(|client| client.with_policy(policy))
-        .and_then(|client| client.status().ok())
-        .is_some_and(|status| status.disabled)
 }
 
 /// Dispatch reserved SDK background workers (`--app-tracking-background-worker-v1`
