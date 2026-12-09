@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.13.0](https://github.com/sebastian-software/dalo/compare/dalo-v1.12.0...dalo-v1.13.0) (2026-12-09)
+
+
+### Features
+
+* adopt app-tracking 0.11 telemetry and update statistics ([e8b7092](https://github.com/sebastian-software/dalo/commit/e8b709211a50e181d1a127b75b393ecc11ca19da))
+* **target:** add built-in Google Antigravity target ([e2883e4](https://github.com/sebastian-software/dalo/commit/e2883e4f47b48b6e96fda90b4acd3b60caf15d88))
+
 ## [1.12.0](https://github.com/sebastian-software/dalo/compare/dalo-v1.11.1...dalo-v1.12.0) (2026-12-07)
 
 
