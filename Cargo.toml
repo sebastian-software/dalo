@@ -15,7 +15,7 @@ categories = ["command-line-utilities", "development-tools"]
 exclude = [".github/", "docs/", "npm/", "site/", "video/"]
 
 [dependencies]
-app-tracking = { version = "0.11.0", features = ["clap"] }
+app-tracking = { version = "0.11.1", features = ["clap"] }
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 clap_mangen = "0.3"
