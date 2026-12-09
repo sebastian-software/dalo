@@ -11,10 +11,14 @@ Useful checks:
 - `dalo sync --check --json` renders the sync result and fails when materialization is blocked or incomplete.
 - `dalo source refresh <catalog> --check` checks catalog drift read-only and fails for changed, moved, or removed selected skills.
 
-Passive release checks are disabled automatically when the conventional `CI`
-environment variable is set. `DALO_OFFLINE=1` or `DALO_UPDATE_CHECK=never` can
-also disable them explicitly in other managed environments. Update-only checks
-use the shared app-tracking client and create no telemetry state. The opt-in
+In CI, interactive update notices are never printed. Instead, Dalo spawns a
+silent, non-blocking background update check through the shared `app-tracking`
+SDK worker using a separate CI cache subdirectory so CI pipelines never block
+or consume local notices. `DALO_OFFLINE=1`, `DALO_UPDATE_CHECK=never`,
+`DO_NOT_TRACK=1`, or `DALO_SERVICE_METRICS=off` disable CI checks explicitly.
+Optional CI usage reporting remains off unless explicitly authorized with
+`APP_TRACKING_CI=telemetry-v1`, an isolated private `DALO_TELEMETRY_CI_STATE`,
+and `dalo telemetry enable-ci`. The opt-in
 read-only Bunny probe is separate from the ordinary offline test suite:
 
 ```sh

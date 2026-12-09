@@ -187,6 +187,7 @@ test('passes only the persistent global npm launcher to the Rust binary', () => 
   );
   assert.equal(npmEnvironment.DALO_INSTALL_CHANNEL, 'npm');
   assert.equal(npmEnvironment.DALO_INVOKED_EXECUTABLE, globalLauncher);
+  assert.equal(npmEnvironment.APP_TRACKING_NPM_NODE_MAJOR, process.versions.node.split('.')[0]);
 
   const npxEnvironment = launcherEnvironment(
     { npm_command: 'exec', DALO_INVOKED_EXECUTABLE: '/stale/dalo' },
@@ -194,6 +195,7 @@ test('passes only the persistent global npm launcher to the Rust binary', () => 
   );
   assert.equal(npxEnvironment.DALO_INSTALL_CHANNEL, 'npx');
   assert.equal(npxEnvironment.DALO_INVOKED_EXECUTABLE, undefined);
+  assert.equal(npxEnvironment.APP_TRACKING_NPM_NODE_MAJOR, process.versions.node.split('.')[0]);
 });
 
 test('selects standard and npm proxy settings with lowercase precedence', () => {

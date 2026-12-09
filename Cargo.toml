@@ -15,10 +15,11 @@ categories = ["command-line-utilities", "development-tools"]
 exclude = [".github/", "docs/", "npm/", "site/", "video/"]
 
 [dependencies]
-app-tracking = "0.7.1"
+app-tracking = { version = "0.11.0", features = ["clap"] }
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 clap_mangen = "0.3"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
@@ -28,7 +29,10 @@ tempfile = "3"
 thiserror = "2"
 toml = "1.1"
 toml_edit = "0.25"
-ureq = { version = "3.4", default-features = false, features = ["rustls"] }
+ureq = { version = "3.6", default-features = false, features = [
+  "rustls-no-provider",
+  "rustls-webpki-roots",
+] }
 yaml_serde = "0.10"
 
 [dev-dependencies]

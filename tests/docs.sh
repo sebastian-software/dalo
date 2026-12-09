@@ -1011,7 +1011,11 @@ refute 'the site targets section still advertises an unverified target path' \
 # Keep existing command examples focused on their declared skills. The bundled
 # assistant's automatic setup is exercised explicitly below.
 export DALO_ASSISTANT_CHECK=never
+export DALO_UPDATE_CHECK=never
+export DALO_TELEMETRY=off
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/dalo-docs-test.XXXXXX")"
+export XDG_STATE_HOME="$test_root/state"
+unset DALO_TELEMETRY_CI_STATE APP_TRACKING_STATE_DIR APP_TRACKING_CI_STATE_DIR
 
 cleanup() {
   rm -rf "$test_root"

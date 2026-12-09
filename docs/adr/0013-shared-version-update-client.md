@@ -27,9 +27,26 @@ availability. Installation detection only selects upgrade guidance and does not
 partition checks or cache state. The
 [reference](../reference.md#update-notices) owns exact limits and cache layout.
 
-Existing disabled/offline/CI/JSON policies remain effective. The update-only
-client creates no telemetry identity, project hash, invocation count, or
-reporting queue. Future telemetry remains a separate opt-in integration.
+Existing disabled/offline/JSON policies remain effective. In CI, Dalo runs a
+silent, non-blocking background update check through the shared SDK worker
+with a separate CI cache subdirectory so CI requests never block pipelines or
+consume interactive local notices. When service statistics are allowed, eligible
+update requests supply the running stable version, OS platform, CI flag, npm
+launcher Node.js major when launched via npm/npx, and — while optional usage
+reporting remains undecided — a pseudonymous repository–device pair hash.
+Opting out (`DO_NOT_TRACK=1`, `DALO_SERVICE_METRICS=off`, `DALO_TELEMETRY=off`,
+`APP_TRACKING_TELEMETRY=off`, or `dalo telemetry disable`) stops service
+statistics and sends `DNT: 1` with a generic User-Agent while preserving update
+checks.
+
+Optional usage reporting uses the unified SDK client (`app-tracking` 0.11+)
+through [Dalo telemetry settings](../reference.md#optional-usage-reporting).
+The native executable owns invocation accounting across installation channels
+(including `dalo mcp` and npm/npx launches). The SDK owns consent, spaced
+interactive reminders, local aggregation, additional permissions (`history`,
+`publication`, `profile`), worktree-safe local Git origin discovery, and
+authenticated background delivery. CI authorization is separate from the
+personal profile and uses an isolated per-job state directory.
 
 ## Consequences
 

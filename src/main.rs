@@ -6,6 +6,9 @@ use dalo::term;
 
 fn main() -> ExitCode {
     sigpipe::reset();
+    if let Some(code) = dalo::telemetry::handle_workers(std::env::args_os().skip(1)) {
+        return code;
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("__delivery-sandbox")) {
         return match dalo::delivery::run_delivery_sandbox(std::env::args_os().skip(2).collect()) {
@@ -17,6 +20,7 @@ fn main() -> ExitCode {
         };
     }
     let binary = BinaryCli::parse();
+    dalo::telemetry::record_invocation(&binary);
     term::set_color_choice(binary.cli.color);
     let json = binary.cli.json;
     let store_root = binary.error_store_root();

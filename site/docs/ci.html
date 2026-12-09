@@ -110,10 +110,14 @@ a change reaches anyone&#39;s agent.</p>
 <li><code>dalo sync --check --json</code> renders the sync result and fails when materialization is blocked or incomplete.</li>
 <li><code>dalo source refresh &lt;catalog&gt; --check</code> checks catalog drift read-only and fails for changed, moved, or removed selected skills.</li>
 </ul>
-<p>Passive release checks are disabled automatically when the conventional <code>CI</code>
-environment variable is set. <code>DALO_OFFLINE=1</code> or <code>DALO_UPDATE_CHECK=never</code> can
-also disable them explicitly in other managed environments. Update-only checks
-use the shared app-tracking client and create no telemetry state. The opt-in
+<p>In CI, interactive update notices are never printed. Instead, Dalo spawns a
+silent, non-blocking background update check through the shared <code>app-tracking</code>
+SDK worker using a separate CI cache subdirectory so CI pipelines never block
+or consume local notices. <code>DALO_OFFLINE=1</code>, <code>DALO_UPDATE_CHECK=never</code>,
+<code>DO_NOT_TRACK=1</code>, or <code>DALO_SERVICE_METRICS=off</code> disable CI checks explicitly.
+Optional CI usage reporting remains off unless explicitly authorized with
+<code>APP_TRACKING_CI=telemetry-v1</code>, an isolated private <code>DALO_TELEMETRY_CI_STATE</code>,
+and <code>dalo telemetry enable-ci</code>. The opt-in
 read-only Bunny probe is separate from the ordinary offline test suite:</p>
 <pre><code class="language-sh">cargo test --locked --lib update::tests::live_bunny_version_client_smoke -- --ignored --nocapture
 </code></pre>
