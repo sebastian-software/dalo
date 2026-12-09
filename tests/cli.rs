@@ -8217,7 +8217,157 @@ fn target_detect_should_report_known_targets() {
         .success()
         .stdout(predicate::str::contains("\"id\": \"codex\""))
         .stdout(predicate::str::contains("\"id\": \"hermes\""))
-        .stdout(predicate::str::contains("\"id\": \"opencode\""));
+        .stdout(predicate::str::contains("\"id\": \"opencode\""))
+        .stdout(predicate::str::contains("\"id\": \"antigravity\""));
+}
+
+#[test]
+fn antigravity_target_should_detect_link_sync_deliver_assistant_and_report_health() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let home = temp_dir.path().join("home");
+    let expected_skills_dir = home.join(".gemini/config/skills");
+    std::fs::create_dir_all(&home).expect("home should be created");
+
+    dalo_command()
+        .env("HOME", &home)
+        .args(["--store"])
+        .arg(&store)
+        .arg("init")
+        .assert()
+        .success();
+
+    let detect_json = dalo_command()
+        .env("HOME", &home)
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "target", "detect"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let detect_report: serde_json::Value =
+        serde_json::from_slice(&detect_json).expect("detect output should be valid JSON");
+    let antigravity = detect_report["targets"]
+        .as_array()
+        .expect("targets should be an array")
+        .iter()
+        .find(|entry| entry["id"] == "antigravity")
+        .expect("antigravity target should be reported");
+    assert_eq!(antigravity["name"], "Google Antigravity");
+    assert_eq!(antigravity["support"], "supported");
+    assert_eq!(
+        antigravity["path"],
+        expected_skills_dir.to_string_lossy().as_ref()
+    );
+    assert_eq!(antigravity["exists"], false);
+    assert_eq!(antigravity["linked"], false);
+
+    // Linking antigravity creates ~/.gemini/config/skills and delivers the bundled assistant.
+    dalo_command()
+        .env("HOME", &home)
+        .env_remove("DALO_ASSISTANT_CHECK")
+        .args(["--store"])
+        .arg(&store)
+        .args(["target", "link", "antigravity"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("linked target antigravity"));
+
+    assert!(expected_skills_dir.is_dir());
+    let assistant_link = expected_skills_dir.join("dalo");
+    assert!(
+        std::fs::symlink_metadata(&assistant_link)
+            .expect("bundled assistant link should exist")
+            .file_type()
+            .is_symlink()
+    );
+
+    // Add a local skill and verify sync populates its symlink in ~/.gemini/config/skills.
+    let local_skill = store.join("local/skills/example-skill");
+    std::fs::create_dir_all(&local_skill).expect("local skill dir should be created");
+    std::fs::write(
+        local_skill.join("SKILL.md"),
+        "---\nname: example-skill\ndescription: Test skill for Antigravity target\n---\n# Example\n",
+    )
+    .expect("SKILL.md should be written");
+
+    dalo_command()
+        .env("HOME", &home)
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("target[antigravity]:"));
+
+    let skill_link = expected_skills_dir.join("example-skill");
+    assert!(
+        std::fs::symlink_metadata(&skill_link)
+            .expect("synced skill link should exist")
+            .file_type()
+            .is_symlink()
+    );
+
+    // Status and doctor report antigravity health cleanly.
+    let status_json = dalo_command()
+        .env("HOME", &home)
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "status"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let status_report: serde_json::Value =
+        serde_json::from_slice(&status_json).expect("status output should be valid JSON");
+    assert!(
+        status_report["targets"]
+            .as_array()
+            .expect("status targets should be an array")
+            .iter()
+            .any(|target| target["id"] == "antigravity" && target["exists"] == true)
+    );
+
+    let doctor_json = dalo_command()
+        .env("HOME", &home)
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "doctor"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let doctor_report: serde_json::Value =
+        serde_json::from_slice(&doctor_json).expect("doctor output should be valid JSON");
+    assert_eq!(doctor_report["summary"]["errors"], 0);
+    assert_eq!(doctor_report["summary"]["warnings"], 0);
+    assert!(
+        doctor_report["findings"]
+            .as_array()
+            .expect("findings should be an array")
+            .iter()
+            .any(|finding| {
+                finding["code"] == "target_exists"
+                    && finding["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains("target `antigravity` exists"))
+            })
+    );
+    assert!(
+        doctor_report["deliveries"]
+            .as_array()
+            .expect("deliveries should be an array")
+            .iter()
+            .any(|delivery| {
+                delivery["source_ref"] == "local:example-skill"
+                    && delivery["target_ids"] == serde_json::json!(["antigravity"])
+                    && delivery["blocked"] == false
+            })
+    );
 }
 
 #[test]

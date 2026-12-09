@@ -25,15 +25,18 @@ dalo target detect
 | `openclaw` | OpenClaw | supported | `2026.9.4` | 2026-09-17 | `~/.agents/skills` | `<workspace>/skills`, `<workspace>/.agents/skills` | yes, observed |
 | `hermes` | Hermes | supported | `v2026.9.14` (latest release) | 2026-09-17 | `~/.hermes/skills` | `.hermes/skills`, `.agents/skills`, after `hermes skills trust` | not verified on this date |
 | `opencode` | OpenCode | supported | `1.18.31` | 2026-09-17 | `~/.config/opencode/skills` | `.opencode/skills` | yes, observed |
+| `antigravity` | Google Antigravity | supported | `1.5.26` | 2026-12-09 | `~/.gemini/config/skills` | `.gemini/skills`, `.agents/skills`, `.agent/skills` | yes, native |
 | `generic` | any folder-based agent | supported | — | — | the path you pass | the path you pass | depends on the agent |
 
-Cursor has a built-in target; see [Cursor](#cursor) for verification details
-and project-level setup.
+Cursor and Google Antigravity have built-in targets; see [Cursor](#cursor) and
+[Google Antigravity](#google-antigravity) for verification details and
+project-level setup.
 
 Codex through OpenCode were verified on 2026-09-17 on macOS, in a throwaway
 `HOME` holding a single probe skill whose directory is a symlink to a directory
 elsewhere — the exact shape `dalo sync` produces. Cursor was verified separately
-on 2026-09-28; see its section below.
+on 2026-09-28, and Google Antigravity paths were verified against Antigravity
+`1.5.26` on 2026-12-09; see their sections below.
 
 ## Project-scoped folders
 
@@ -264,6 +267,67 @@ Cursor instruction-file target mapping, so use an explicit file. Dalo preserves
 user-authored content outside its managed block. See the
 [Cursor rules documentation](https://cursor.com/docs/rules) and the
 [instruction reference](reference.md).
+
+## Google Antigravity
+
+Default skill path:
+
+```text
+~/.gemini/config/skills
+```
+
+Link and verify:
+
+```sh
+dalo target link antigravity
+dalo status
+dalo sync
+ls -la ~/.gemini/config/skills
+```
+
+Google Antigravity uses `~/.gemini/config/skills` as its primary machine-local
+global skill root, distinct from legacy Gemini CLI (`~/.gemini/skills`). It
+ignores `~/.agents/skills` globally. Linking `antigravity` creates
+`~/.gemini/config/skills` when missing and populates symlinked skill
+directories there, which work natively across Antigravity CLI (`agy`),
+Antigravity IDE, and T3 Code's Antigravity provider (which links
+`~/.gemini/config/skills` into isolated session profiles automatically).
+
+For project-level skills, Antigravity walks hierarchically from the working
+directory to the repository root and reads `.gemini/skills/`, `.agents/skills/`,
+and `.agent/skills/`. A [project installation](projects.md) has no
+`antigravity` target yet; declaring the `codex` target (`.agents/skills`)
+already reaches Antigravity, or you can redirect a target to
+`/path/to/repo/.gemini/skills`.
+
+Antigravity reads both global (`~/.gemini/GEMINI.md` and `~/.gemini/AGENTS.md`)
+and workspace (`GEMINI.md` and `AGENTS.md`) instruction files. There is no
+native `--target antigravity` instruction-file mapping yet, so enable
+instruction packs against an explicit file instead:
+
+```sh
+dalo instructions enable <pack-ref> ~/.gemini/GEMINI.md
+# or:
+dalo instructions enable <pack-ref> ~/.gemini/AGENTS.md
+dalo instructions enable <pack-ref> ./AGENTS.md
+```
+
+Native plugin projection (`~/.gemini/config/plugins/<name>/plugin.json`),
+native hook sidecars (`hooks.json`), canonical agent adapters, and a native
+instruction-file target mapping are not wired for `antigravity` yet and remain
+separate follow-up work.
+
+How this row was verified: verified on 2026-12-09 against Antigravity CLI
+`1.5.26`, Antigravity's built-in `agy-customizations` documentation
+(`~/.gemini/config/` global customization root with `skills/<name>/SKILL.md`),
+and T3 Code's Antigravity provider configuration linking. Antigravity also
+supports `~/.gemini/antigravity-cli/skills` and an explicit manifest at
+`~/.gemini/config/skills.json`; symlinked skill directories under
+`~/.gemini/config/skills` work natively without manifest path-expansion issues.
+`dalo target detect` checks `~/.gemini/config/skills` for existence, while the
+bundled assistant also recognizes `~/.gemini/config`, `~/.gemini/antigravity`,
+`~/.gemini/antigravity-cli`, and `agy` on `PATH` when assessing an existing
+setup.
 
 ## Any other folder-based agent
 

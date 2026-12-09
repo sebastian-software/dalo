@@ -159,7 +159,8 @@ pub struct TargetUnlinkReport {
 /// [`registry`] is the source of truth; `link_hint_should_name_every_builtin`
 /// keeps this list and the CLI long help in step with it, so a newly supported
 /// target cannot be left out of the command Dalo tells people to run.
-pub const LINK_HINT_TARGETS: &str = "codex|claude|cursor|openclaw|hermes|opencode|generic";
+pub const LINK_HINT_TARGETS: &str =
+    "codex|claude|cursor|openclaw|hermes|opencode|antigravity|generic";
 
 /// Return the built-in target registry.
 #[must_use]
@@ -199,6 +200,12 @@ pub fn registry() -> &'static [TargetRegistryEntry] {
             id: "opencode",
             name: "OpenCode",
             default_path: Some("~/.config/opencode/skills"),
+            support: TargetSupport::Supported,
+        },
+        TargetRegistryEntry {
+            id: "antigravity",
+            name: "Google Antigravity",
+            default_path: Some("~/.gemini/config/skills"),
             support: TargetSupport::Supported,
         },
         TargetRegistryEntry {
@@ -893,7 +900,14 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "codex", "claude", "cursor", "openclaw", "hermes", "opencode", "generic",
+                "codex",
+                "claude",
+                "cursor",
+                "openclaw",
+                "hermes",
+                "opencode",
+                "antigravity",
+                "generic",
             ]
         );
     }
@@ -905,6 +919,28 @@ mod tests {
         assert_eq!(entry.name, "Cursor");
         assert_eq!(entry.default_path, Some("~/.cursor/skills"));
         assert_eq!(entry.support, TargetSupport::Supported);
+    }
+
+    #[test]
+    fn antigravity_target_should_use_the_verified_user_skill_directory() {
+        let entry = registry_entry("antigravity").expect("Antigravity should be a built-in target");
+
+        assert_eq!(entry.name, "Google Antigravity");
+        assert_eq!(entry.default_path, Some("~/.gemini/config/skills"));
+        assert_eq!(entry.support, TargetSupport::Supported);
+    }
+
+    #[test]
+    fn antigravity_instruction_target_should_fail_closed_until_verified() {
+        let error = resolve_instruction_files(&["antigravity".to_owned()])
+            .expect_err("antigravity has no verified single native instruction-file mapping");
+
+        assert!(
+            error
+                .to_string()
+                .contains("no verified native instruction-file mapping"),
+            "unexpected error: {error}"
+        );
     }
 
     #[test]

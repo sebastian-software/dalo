@@ -1122,7 +1122,7 @@ fn verification_baseline(target: &str) -> &'static str {
     match target {
         "codex" => "portable-skill-v1 + canonical-agent-codex-v1",
         "claude" => "portable-skill-v1 + canonical-agent-claude-v1",
-        "openclaw" | "hermes" | "opencode" | "generic" => {
+        "cursor" | "openclaw" | "hermes" | "opencode" | "antigravity" | "generic" => {
             "portable-skill-v1; no verified agent adapter"
         }
         _ => "unknown target; portable skill path only",

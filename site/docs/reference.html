@@ -514,6 +514,11 @@ dalo --json target detect
 <td>supported</td>
 </tr>
 <tr>
+<td><code>antigravity</code></td>
+<td><code>~/.gemini/config/skills</code></td>
+<td>supported</td>
+</tr>
+<tr>
 <td><code>generic</code></td>
 <td>none, path required</td>
 <td>supported</td>
@@ -525,7 +530,10 @@ behavior were verified against in the
 for Cursor&#39;s user-level skills, or pass a project&#39;s <code>.cursor/skills</code> directory
 as the target path. Cursor also reads <code>~/.agents/skills</code>, which the built-in
 <code>codex</code> target already covers. See the <a href="/docs/agents.html#cursor">Cursor verification</a>
-for invocation and safety results.</p>
+for invocation and safety results. Use <code>dalo target link antigravity</code> for
+Google Antigravity&#39;s user-level skills at <code>~/.gemini/config/skills</code> (distinct
+from legacy Gemini CLI <code>~/.gemini/skills</code>); see
+<a href="/docs/agents.html#google-antigravity">Google Antigravity</a>.</p>
 <p>Targets reported as <code>experimental</code> are not covered by the stability promise for
 a major version: their IDs, default paths, and behavior may change in any
 release. See <a href="/docs/compatibility.html#tier-2-experimental">Compatibility and stability</a>.</p>

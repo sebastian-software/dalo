@@ -185,6 +185,16 @@ agent therefore only works with Dalo if it follows a symlinked skill directory.<
 <td>yes, observed</td>
 </tr>
 <tr>
+<td><code>antigravity</code></td>
+<td>Google Antigravity</td>
+<td>supported</td>
+<td><code>1.5.26</code></td>
+<td>2026-12-09</td>
+<td><code>~/.gemini/config/skills</code></td>
+<td><code>.gemini/skills</code>, <code>.agents/skills</code>, <code>.agent/skills</code></td>
+<td>yes, native</td>
+</tr>
+<tr>
 <td><code>generic</code></td>
 <td>any folder-based agent</td>
 <td>supported</td>
@@ -195,12 +205,14 @@ agent therefore only works with Dalo if it follows a symlinked skill directory.<
 <td>depends on the agent</td>
 </tr>
 </tbody></table></div>
-<p>Cursor has a built-in target; see <a href="#cursor">Cursor</a> for verification details
-and project-level setup.</p>
+<p>Cursor and Google Antigravity have built-in targets; see <a href="#cursor">Cursor</a> and
+<a href="#google-antigravity">Google Antigravity</a> for verification details and
+project-level setup.</p>
 <p>Codex through OpenCode were verified on 2026-09-17 on macOS, in a throwaway
 <code>HOME</code> holding a single probe skill whose directory is a symlink to a directory
 elsewhere — the exact shape <code>dalo sync</code> produces. Cursor was verified separately
-on 2026-09-28; see its section below.</p>
+on 2026-09-28, and Google Antigravity paths were verified against Antigravity
+<code>1.5.26</code> on 2026-12-09; see their sections below.</p>
 <h2 id="project-scoped-folders"><a class="doc-anchor" href="#project-scoped-folders">Project-scoped folders</a></h2>
 <p>There are two ways to deliver skills into a repository&#39;s own agent folders.</p>
 <p><strong>A project installation</strong> is the reproducible one. The repository commits a
@@ -365,6 +377,53 @@ Cursor instruction-file target mapping, so use an explicit file. Dalo preserves
 user-authored content outside its managed block. See the
 <a href="https://cursor.com/docs/rules" rel="noopener">Cursor rules documentation</a> and the
 <a href="/docs/reference.html">instruction reference</a>.</p>
+<h2 id="google-antigravity"><a class="doc-anchor" href="#google-antigravity">Google Antigravity</a></h2>
+<p>Default skill path:</p>
+<pre><code class="language-text">~/.gemini/config/skills
+</code></pre>
+<p>Link and verify:</p>
+<pre><code class="language-sh">dalo target link antigravity
+dalo status
+dalo sync
+ls -la ~/.gemini/config/skills
+</code></pre>
+<p>Google Antigravity uses <code>~/.gemini/config/skills</code> as its primary machine-local
+global skill root, distinct from legacy Gemini CLI (<code>~/.gemini/skills</code>). It
+ignores <code>~/.agents/skills</code> globally. Linking <code>antigravity</code> creates
+<code>~/.gemini/config/skills</code> when missing and populates symlinked skill
+directories there, which work natively across Antigravity CLI (<code>agy</code>),
+Antigravity IDE, and T3 Code&#39;s Antigravity provider (which links
+<code>~/.gemini/config/skills</code> into isolated session profiles automatically).</p>
+<p>For project-level skills, Antigravity walks hierarchically from the working
+directory to the repository root and reads <code>.gemini/skills/</code>, <code>.agents/skills/</code>,
+and <code>.agent/skills/</code>. A <a href="/docs/projects.html">project installation</a> has no
+<code>antigravity</code> target yet; declaring the <code>codex</code> target (<code>.agents/skills</code>)
+already reaches Antigravity, or you can redirect a target to
+<code>/path/to/repo/.gemini/skills</code>.</p>
+<p>Antigravity reads both global (<code>~/.gemini/GEMINI.md</code> and <code>~/.gemini/AGENTS.md</code>)
+and workspace (<code>GEMINI.md</code> and <code>AGENTS.md</code>) instruction files. There is no
+native <code>--target antigravity</code> instruction-file mapping yet, so enable
+instruction packs against an explicit file instead:</p>
+<pre><code class="language-sh">dalo instructions enable &lt;pack-ref&gt; ~/.gemini/GEMINI.md
+# or:
+dalo instructions enable &lt;pack-ref&gt; ~/.gemini/AGENTS.md
+dalo instructions enable &lt;pack-ref&gt; ./AGENTS.md
+</code></pre>
+<p>Native plugin projection (<code>~/.gemini/config/plugins/&lt;name&gt;/plugin.json</code>),
+native hook sidecars (<code>hooks.json</code>), canonical agent adapters, and a native
+instruction-file target mapping are not wired for <code>antigravity</code> yet and remain
+separate follow-up work.</p>
+<p>How this row was verified: verified on 2026-12-09 against Antigravity CLI
+<code>1.5.26</code>, Antigravity&#39;s built-in <code>agy-customizations</code> documentation
+(<code>~/.gemini/config/</code> global customization root with <code>skills/&lt;name&gt;/SKILL.md</code>),
+and T3 Code&#39;s Antigravity provider configuration linking. Antigravity also
+supports <code>~/.gemini/antigravity-cli/skills</code> and an explicit manifest at
+<code>~/.gemini/config/skills.json</code>; symlinked skill directories under
+<code>~/.gemini/config/skills</code> work natively without manifest path-expansion issues.
+<code>dalo target detect</code> checks <code>~/.gemini/config/skills</code> for existence, while the
+bundled assistant also recognizes <code>~/.gemini/config</code>, <code>~/.gemini/antigravity</code>,
+<code>~/.gemini/antigravity-cli</code>, and <code>agy</code> on <code>PATH</code> when assessing an existing
+setup.</p>
 <h2 id="any-other-folder-based-agent"><a class="doc-anchor" href="#any-other-folder-based-agent">Any other folder-based agent</a></h2>
 <pre><code class="language-sh">dalo target link generic /path/to/agent/skills
 dalo sync
@@ -384,6 +443,7 @@ confirm a built-in target for another agent.</p>
       <li><a href="#hermes">Hermes</a></li>
       <li><a href="#opencode">OpenCode</a></li>
       <li><a href="#cursor">Cursor</a></li>
+      <li><a href="#google-antigravity">Google Antigravity</a></li>
       <li><a href="#any-other-folder-based-agent">Any other folder-based agent</a></li>
     </ul>
   </nav>

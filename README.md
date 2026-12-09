@@ -230,6 +230,7 @@ list of things Dalo deliberately does not protect against — read the
 | OpenClaw | `~/.agents/skills` |
 | Hermes | `~/.hermes/skills` |
 | OpenCode | `~/.config/opencode/skills` |
+| Google Antigravity | `~/.gemini/config/skills` |
 | Any folder-based agent | user-provided path |
 
 Every built-in target names the agent release it was verified against in the
