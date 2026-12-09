@@ -34,6 +34,7 @@ dalo target unlink cursor
 dalo target unlink openclaw
 dalo target unlink hermes
 dalo target unlink opencode
+dalo target unlink antigravity
 dalo target unlink generic
 ```
 
@@ -171,6 +172,7 @@ ls -la ~/.claude/skills
 ls -la ~/.cursor/skills
 ls -la ~/.hermes/skills
 ls -la ~/.config/opencode/skills
+ls -la ~/.gemini/config/skills
 ```
 
 Remove only broken symlinks that point into the deleted Dalo store. Leave real directories and project/user-authored files in place.

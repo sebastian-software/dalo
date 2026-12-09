@@ -37,13 +37,19 @@ before setup or migration.
 Start with paths reported by `target detect` and paths the user named. For an
 initial general assessment, inspect existing user-level `.agents/skills`,
 `.codex/skills`, `.claude/skills`, `.hermes/skills`, `.config/opencode/skills`,
-and `.cursor/skills` under the home directory, respecting discovered agent
-configuration such as `CODEX_HOME` or `XDG_CONFIG_HOME`. In the current project
-inspect existing `.agents/skills`, `.claude/skills`, `.opencode/skills`,
-`.hermes/skills`, and `.cursor/skills`. Include ancestor skill folders only up
-to the current repository root when the host discovers skills there. Do not
-search the entire home directory, other repositories, or plugin caches by
-default. A narrow maintenance request needs only its affected locations.
+`.cursor/skills`, and `.gemini/config/skills` under the home directory,
+respecting discovered agent configuration such as `CODEX_HOME` or
+`XDG_CONFIG_HOME`. For Google Antigravity, also recognize `~/.gemini/config`,
+`~/.gemini/antigravity`, `~/.gemini/antigravity-cli`, or `agy` on `PATH` as
+installation signals even before `~/.gemini/config/skills` exists, and note any
+entries in `~/.gemini/antigravity-cli/skills` or `~/.gemini/config/skills.json`
+without confusing them with legacy Gemini CLI (`~/.gemini/skills`). In the
+current project inspect existing `.agents/skills`, `.claude/skills`,
+`.opencode/skills`, `.hermes/skills`, `.cursor/skills`, `.gemini/skills`, and
+`.agent/skills`. Include ancestor skill folders only up to the current
+repository root when the host discovers skills there. Do not search the entire
+home directory, other repositories, or plugin caches by default. A narrow
+maintenance request needs only its affected locations.
 
 List skill entries using symlink-aware metadata (`lstat`/`readlink` or the host
 equivalent). Record each visible path, its scope, whether it is a real directory

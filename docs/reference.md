@@ -417,6 +417,7 @@ Built-in target IDs:
 | `openclaw` | `~/.agents/skills` | supported |
 | `hermes` | `~/.hermes/skills` | supported |
 | `opencode` | `~/.config/opencode/skills` | supported |
+| `antigravity` | `~/.gemini/config/skills` | supported |
 | `generic` | none, path required | supported |
 
 Each built-in target names the agent release its skill directory and symlink
@@ -425,7 +426,10 @@ behavior were verified against in the
 for Cursor's user-level skills, or pass a project's `.cursor/skills` directory
 as the target path. Cursor also reads `~/.agents/skills`, which the built-in
 `codex` target already covers. See the [Cursor verification](agents.md#cursor)
-for invocation and safety results.
+for invocation and safety results. Use `dalo target link antigravity` for
+Google Antigravity's user-level skills at `~/.gemini/config/skills` (distinct
+from legacy Gemini CLI `~/.gemini/skills`); see
+[Google Antigravity](agents.md#google-antigravity).
 
 Targets reported as `experimental` are not covered by the stability promise for
 a major version: their IDs, default paths, and behavior may change in any
