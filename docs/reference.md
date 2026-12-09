@@ -37,9 +37,18 @@ interactive initialization, and the versioned definition.
 | Variable | Purpose |
 | --- | --- |
 | `DALO_STORE` | Override the default store path; `--store` takes precedence. |
-| `DALO_GIT_TIMEOUT_SECS` | Positive timeout in seconds for every Git subprocess, including MCP reads. Invalid or zero values use the built-in defaults. |
-| `DALO_OFFLINE` | Disable passive update checks when set to a truthy value. |
-| `DALO_UPDATE_CHECK` | Set to `never` to disable passive update checks. |
+| `DALO_GIT_TIMEOUT_SECS` | Positive timeout in seconds for ordinary Git subprocesses, including MCP reads. Invalid or zero values use the built-in defaults. Optional reporting and update statistics use a separate short bound for local origin lookup. |
+| `DALO_OFFLINE` | Skip passive update checks and usage-reporting network requests, including deletion and permission syncs. |
+| `DALO_UPDATE_CHECK` | Set to `never` (also `off`, `false`, or `0`) to disable passive update checks locally and in CI. |
+| `DALO_TELEMETRY` | Set to `off` (also `0`, `false`, `no`, or `disabled`) to disable usage reporting and update service statistics while keeping update checks available. |
+| `DALO_SERVICE_METRICS` | Set to `off` (also `0`, `false`, `no`, or `disabled`) to opt out of aggregate update-request statistics while keeping update checks available. |
+| `DO_NOT_TRACK` | Set to `1` to stop usage collection, discard unsent usage, and opt out of aggregate service statistics (`DNT: 1`). Interactive update checks remain available. |
+| `APP_TRACKING_TELEMETRY` | `off` or any value other than `on` suppresses usage reporting and service statistics. `on` and an unset variable allow Dalo to evaluate the saved choice. |
+| `APP_TRACKING_SERVICE_STATISTICS` | Set to `off` (also `0`, `false`, `no`, or `disabled`) to opt out of aggregate update-request statistics across tools. |
+| `APP_TRACKING_CI` | `telemetry-v1` identifies the disclosure reviewed by a CI operator before running `dalo telemetry enable-ci`. |
+| `DALO_TELEMETRY_CI_STATE` | Absolute path to an existing private directory dedicated to the authorized CI job (also accepts `APP_TRACKING_CI_STATE_DIR`). |
+| `APP_TRACKING_STATE_DIR` | Override the default private reporting state directory. |
+| `APP_TRACKING_NPM_NODE_MAJOR` | Node.js major version passed by the npm/npx launcher for aggregate update-request statistics. |
 | `DALO_ASSISTANT_CHECK` | Set to `never` to disable automatic bundled assistant preparation and target delivery during setup/sync. Explicit assistant commands still work; an installed bundle remains eligible for ordinary sync. |
 | `DALO_INSTALL_CHANNEL` | Installation context set by a launcher so the update notice recommends the matching upgrade command. |
 | `NO_COLOR` | Disable ANSI color output when set. |
@@ -89,19 +98,25 @@ It does not guarantee that every downstream package is available. Homebrew,
 npm/npx, Cargo, Nix, Debian, mise, hosted-installer, and unknown installations
 remain eligible and keep installation-specific or generic upgrade guidance.
 
-Checks are skipped for `--json`, CI, noninteractive stderr, `DALO_OFFLINE=1`,
-and `DALO_UPDATE_CHECK=never` (also `off`, `false`, and `0`, case-insensitively).
-`assistant`, `plugin validate`, migration, completion, and manpage commands also
-skip checks. Global and project commands follow the same eligibility policy.
-The native CLI owns the check; npm wrappers pass installation context and do
-not perform a second passive check. Explicit `DALO_VERSION=latest` installer
-lookups remain a separate installation operation.
+Interactive notices are skipped for `--json`, noninteractive stderr,
+`DALO_OFFLINE=1`, and `DALO_UPDATE_CHECK=never` (also `off`, `false`, and `0`,
+case-insensitively). `assistant`, `telemetry`, `plugin validate`, migration,
+`hook dispatch`, `autosync run`, completion, and manpage commands also skip
+checks. In CI, Dalo runs a silent, non-blocking background update check via the
+shared SDK worker using a separate CI cache subdirectory (`ci/`) unless
+disabled by `DALO_UPDATE_CHECK`, `DALO_OFFLINE=1`, or a service-statistics
+opt-out. Global and project commands follow the same eligibility policy. The
+native CLI owns the check; npm wrappers pass installation context and Node.js
+major version and do not perform a second passive check. Explicit
+`DALO_VERSION=latest` installer lookups remain a separate installation
+operation.
 
-The check runs synchronously at the end of a successful command. One request
-has a total 200 ms network deadline, including DNS waiting, connection, TLS,
-headers, and body. Filesystem and scheduling overhead are additional; this is
-not an absolute process-time guarantee. No update worker must survive command
-exit. Network/cache failures leave stdout and exit status unchanged.
+Interactive checks run synchronously at the end of a successful command. One
+request has a total 200 ms network deadline, including DNS waiting, connection,
+TLS, headers, and body. Filesystem and scheduling overhead are additional; this
+is not an absolute process-time guarantee. CI checks hand off to a short-lived
+worker so pipelines never wait on version lookups. Network/cache failures leave
+stdout and exit status unchanged.
 
 A fresh result suppresses requests for at least one hour. Failed requests and
 stale results back off for 5, 10, 20, 40, then 60 minutes. Notices are offered
@@ -112,22 +127,95 @@ hour of publication. Dalo renders installation-aware guidance and never
 executes a command supplied by the service or replaces its own executable.
 
 The versioned update-only cache lives under
-`${XDG_CACHE_HOME:-~/.cache}/dalo/update-notices/app-tracking-v1`, with one JSON
-file and a stable lock file per tool/distribution/channel. The shared client's
-schema 1 stores release metadata, its resource URL and opaque ETag, next-check
-and retry state, and the last offered notice. Writes use atomic replacement;
-a nonblocking process lock coordinates checks and notices. A busy invocation
-returns immediately. Old `last-check` and `notified-*` files remain untouched
-and are no longer read. Deleting this advisory cache costs another check.
+`~/Library/Caches/dalo/update-notices/app-tracking-v1` on macOS or
+`${XDG_CACHE_HOME:-~/.cache}/dalo/update-notices/app-tracking-v1` on Linux (with
+`XDG_CACHE_HOME` honored on both), and CI checks use its `ci/` subdirectory.
+Each directory holds one JSON file and a stable lock file per
+tool/distribution/channel. The shared client's schema 1 stores release
+metadata, its resource URL and opaque ETag, next-check and retry state, and the
+last offered notice. Writes use atomic replacement; a nonblocking process lock
+coordinates checks and notices. A busy invocation returns immediately. Old
+`last-check` and `notified-*` files remain untouched and are no longer read.
+Deleting this advisory cache costs another check.
 
-No telemetry identity, repository URL/hash, invocation counter, or reporting
-queue is created or transmitted. The request contains only the public route,
-fixed client user agent, and an optional ETag. `DO_NOT_TRACK=1` additionally
-sends `DNT: 1` to opt out of aggregate service metrics while preserving update
-checks (empty, `0`, `false`, and `off` leave metrics enabled). The service may
-process ordinary transport metadata; update delivery is independent of future
-opt-in telemetry.
+The update client creates no telemetry reporting identity, invocation counter,
+or reporting queue. When aggregate service statistics are enabled, eligible
+update requests include a bounded `User-Agent` carrying the running stable
+version, OS platform, CI flag, and npm launcher Node.js major when available
+(`Dalo/<version> (<platform>; ci=<0|1>[; nodejs/<major>])`). While your
+optional usage-reporting decision is still undecided and service statistics are
+enabled, a due check in a Git checkout can also attach a pseudonymous SHA-256
+repository–device pair hash (`App-Tracking-Repository-Device`) derived locally
+from the OS machine ID and the normalized Git origin to count distinct pairs
+over a 30-day window; neither raw value is sent. Opting out via
+`DO_NOT_TRACK=1`, `DALO_SERVICE_METRICS=off`, `DALO_TELEMETRY=off`,
+`APP_TRACKING_TELEMETRY=off`, `APP_TRACKING_SERVICE_STATISTICS=off`, or
+`dalo telemetry disable` sends `DNT: 1` with a generic `User-Agent`, omits the
+pair hash, and preserves update checks. Enabling or declining usage reporting
+also removes the repository–device pair hash from future checks. The service
+may process ordinary transport metadata; update delivery remains independent of
+opt-in [usage reporting](#optional-usage-reporting).
 See [ADR 0013](adr/0013-shared-version-update-client.md).
+
+## Optional Usage Reporting
+
+Usage reporting is off by default. Dalo delegates its `telemetry` command tree
+and consent lifecycle to the shared `app-tracking` SDK (`0.11+`). After
+selected successful interactive commands (`status`, `sync`, `doctor`, `audit`,
+`plan`, `install`), Dalo may offer a spaced opt-in reminder
+(`yes`, `later` with 1/3/7/14/30/90-day delays, or `never`). Reminders never
+appear in CI, `--json`, `--dry-run`, offline runs, nonterminals, or after an
+existing grant, refusal, or withdrawal; the command that displayed the prompt
+remains outside any new grant.
+
+| Command | Effect |
+| --- | --- |
+| `dalo telemetry status` (`--json`) | Inspect usage reporting, additional permissions, queue counts, pending deletion, and whether service statistics and repository–device pairs are allowed. |
+| `dalo telemetry preview` | Print locally held counters and queued payloads as JSON, without credentials. |
+| `dalo telemetry enable [--accept]` | Review the disclosure and enable usage reporting interactively in a terminal, or confirm non-interactively with `--accept`. |
+| `dalo telemetry enable-ci` | Enable isolated CI reporting after setting `APP_TRACKING_CI=telemetry-v1` and a private `DALO_TELEMETRY_CI_STATE`. |
+| `dalo telemetry disable` | Withdraw usage reporting and optional scopes, discard unsent usage, and disable aggregate service statistics while keeping update checks working (`DNT: 1`). |
+| `dalo telemetry delete` | Stop reporting, discard unsent usage, and request authenticated deletion of retained server reports. Keep the local state until pending deletion clears. |
+| `dalo telemetry sync` | Synchronize pending additional-permission choices and hand off due background work. |
+| `dalo telemetry history <enable\|disable\|status\|sync>` | Manage separate opt-in permission for 24-month monthly summaries (`--accept` for non-interactive confirmation). |
+| `dalo telemetry publication <enable\|disable\|status\|sync>` | Manage separate opt-in permission to contribute to screened public monthly totals (requires usage and history grants). |
+| `dalo telemetry profile <enable\|disable\|status\|sync\|reset --all-tools>` | Manage separate opt-in permission for local cross-tool profile linking (excluded from CI) or reset all linked tools on this machine. |
+
+The SDK stores private per-tool reporting state under
+`~/Library/Application Support/dalo/app-tracking` on macOS or
+`${XDG_STATE_HOME:-~/.local/state}/dalo/app-tracking` on Linux (with
+`XDG_STATE_HOME` and `APP_TRACKING_STATE_DIR` honored on both). Shared profile
+linking uses the separate `sebastian-software/app-tracking` sibling directory.
+With consent, Dalo counts one invocation in the native executable, including
+calls from the npm/npx launcher and `dalo mcp`. Dry runs, `telemetry`,
+`assistant`, `completions`, `manpage`, `hook dispatch`, `autosync run`, and
+internal workers are excluded.
+
+Local aggregation records UTC day, tool version, and the allowlisted command
+category. Reports also include a random tool-scoped installation ID, batch ID,
+consent time, local or CI context, and categorical system information (OS
+family/version, executable architecture, CPU family, and Linux
+distribution/kernel version). When Dalo resolves a project with an unambiguous
+supported Git origin (respecting `extensions.worktreeConfig` with no config
+includes or URL rewrites), the SDK hashes its normalized origin locally. That
+hash is pseudonymous. Arguments, raw repository URLs, paths, skill names and
+contents, and credentials do not appear in usage payloads.
+
+With `DALO_OFFLINE=1`, consented usage can queue locally and deletion or
+permission changes stay pending. A later online invocation or `dalo telemetry
+sync` / `delete` can resume pending requests. Disabling collection leaves
+existing server reports subject to the published 90-day retention limit.
+
+CI reporting requires an operator to review the disclosure, set
+`APP_TRACKING_CI=telemetry-v1`, point `DALO_TELEMETRY_CI_STATE` (or
+`APP_TRACKING_CI_STATE_DIR`) at an existing private directory separate from
+personal state, and explicitly run `dalo telemetry enable-ci` in that CI
+environment. CI state lives in its own `ci/` scope and cannot reuse personal
+grants or identities. Ordinary CI commands never create a grant.
+
+See the [reporting explanation](https://app-tracking.sebastian-software.com/)
+and [privacy notice](https://sebastian-software.com/privacy#tool-usage-reports)
+for the controller, processors, retention, deletion, and rights.
 
 ## Command Reference
 

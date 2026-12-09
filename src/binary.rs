@@ -1531,8 +1531,20 @@ fn loopback_http_allowed(_uri: &Uri) -> bool {
 /// HTTP agent for one download: a global timeout, no automatic redirects, and
 /// Dalo's own user agent. Proxies follow `ureq`'s standard environment handling.
 fn download_agent() -> ureq::Agent {
+    #[expect(
+        deprecated,
+        reason = "Keep the ring fallback without adding AWS-LC build requirements"
+    )]
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| std::sync::Arc::new(rustls::crypto::ring::default_provider()));
     ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .unversioned_rustls_crypto_provider(provider)
+                    .build(),
+            )
             .timeout_global(Some(DOWNLOAD_TIMEOUT))
             .max_redirects(0)
             .max_redirects_will_error(false)

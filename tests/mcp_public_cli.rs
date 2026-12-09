@@ -28,6 +28,7 @@ fn exhaustively_match(command: Command) {
         Command::Audit(_) => (),
         Command::Approve(_) => (),
         Command::Instructions(_) => (),
+        Command::Telemetry(_) => (),
         Command::Completions(_) => (),
         Command::Manpage => (),
     }

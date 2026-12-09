@@ -109,6 +109,14 @@ function launcherEnvironment(baseEnv = process.env, launcherPath = '') {
   if (installChannel === 'npm' && launcherPath) {
     environment.DALO_INVOKED_EXECUTABLE = path.resolve(launcherPath);
   }
+  const nodeMajor = !process.versions.bun && !process.versions.deno
+    ? process.versions.node?.split('.')[0]
+    : undefined;
+  if (nodeMajor && /^[1-9][0-9]{0,2}$/.test(nodeMajor)) {
+    environment.APP_TRACKING_NPM_NODE_MAJOR = nodeMajor;
+  } else {
+    delete environment.APP_TRACKING_NPM_NODE_MAJOR;
+  }
   return environment;
 }
 

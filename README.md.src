@@ -310,23 +310,31 @@ nix profile install github:sebastian-software/dalo
 cargo install dalo
 ```
 
-### Update notices
+### Update notices and optional usage reporting
 
 Successful interactive commands use the shared `app-tracking` client to check
 for updates at most once per hour after a fresh response. A due check completes
 at the end of the command with a 200 ms network budget; a cached check makes no
 request. Notices include installation-specific upgrade instructions and are
 throttled to once per release per day. Network and cache failures remain
-advisory. JSON output, CI, noninteractive stderr, `DALO_OFFLINE=1`, and
-`DALO_UPDATE_CHECK=never` disable checks.
+advisory. JSON output, noninteractive stderr, `DALO_OFFLINE=1`, and
+`DALO_UPDATE_CHECK=never` skip interactive notices. In CI, Dalo runs a silent,
+non-blocking background check in a separate CI cache unless disabled by
+`DALO_UPDATE_CHECK=never`, `DALO_OFFLINE=1`, or a service-statistics opt-out.
 
 All installation channels use the same GitHub release version, delivered through
 app-tracking from the CDN-cached oss-metrics feed. Releases must be at least one
 hour old before they become eligible; CDN and client caching can add delay.
 Upgrade instructions still match Homebrew, npm/npx, Cargo, Nix, Debian, mise, or
-the hosted installer. These update-only requests send no installed version,
-installation ID, repository hash, or usage counter. Dalo never replaces its own
-executable.
+the hosted installer. Eligible update requests can contribute aggregate version,
+OS, CI, Node.js major, and (while usage reporting is undecided) pseudonymous
+repository–device counts; set `DO_NOT_TRACK=1`, `DALO_SERVICE_METRICS=off`, or
+run `dalo telemetry disable` to opt out while keeping update checks working.
+Dalo never replaces its own executable.
+
+Detailed usage reporting is off by default and controlled with `dalo telemetry`
+(`status`, `preview`, `enable`, `disable`, `delete`, `history`, `publication`,
+`profile`); see [Optional usage reporting](docs/reference.md#optional-usage-reporting).
 
 You can also ask your agent to install Dalo: dalo.sh publishes an
 [`llms.txt`](https://dalo.sh/llms.txt) index and an agent-oriented

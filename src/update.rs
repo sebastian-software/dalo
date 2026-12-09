@@ -8,9 +8,10 @@ use std::io::{IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+use app_tracking::project::Origin;
 use app_tracking::{Mode, Tool, UpdateClient};
 
-// Public, update-only service origin. The request carries no installed version or identity.
+// Public, update-only service origin. The request carries no telemetry reporting identity.
 const VERSION_ORIGIN: &str = "https://sebastian-app-tracking.b-cdn.net";
 const INSTALL_RECEIPT: &str = ".dalo-install-channel";
 
@@ -18,20 +19,56 @@ const INSTALL_RECEIPT: &str = ".dalo-install-channel";
 /// The shared client completes a due request synchronously with a 200 ms network
 /// deadline. It owns hourly caching, bounded retry backoff, and notice throttling.
 pub fn print_notice() {
-    if !update_checks_enabled() {
-        return;
+    let _ = check_updates(None, true, false);
+}
+
+/// Run an interactive update check (returning whether a notice was printed) or
+/// spawn the silent background CI update worker when running in CI.
+pub(crate) fn check_updates(
+    explicit_project: Option<PathBuf>,
+    allow_interactive: bool,
+    allow_ci: bool,
+) -> bool {
+    if update_checks_disabled_by_env(
+        env::var("DALO_UPDATE_CHECK").ok().as_deref(),
+        env_truthy("DALO_OFFLINE"),
+    ) {
+        return false;
+    }
+    if app_tracking::cli::is_ci_environment() {
+        if allow_ci {
+            let cfg = crate::telemetry::config(false);
+            if cfg.service_statistics_policy().service_statistics_allowed() {
+                let _ = cfg.spawn_ci_update_check(Mode::Enabled);
+            }
+        }
+        return false;
+    }
+    if !allow_interactive || !std::io::stderr().is_terminal() {
+        return false;
     }
     let Some(cache_dir) = update_notice_cache_dir() else {
-        return;
+        return false;
     };
     let executable = env::current_exe().ok();
     let channel = detect_install_channel(executable.as_deref());
-    if let Some(version) = check_notice_with_metrics(
+    let cfg = crate::telemetry::config(false);
+    let policy = cfg.service_statistics_policy();
+    let service_metrics = policy.service_statistics_allowed();
+    let allow_pair = policy.repository_device_statistics_allowed();
+    if let Some(version) = check_notice_with_origin(
         VERSION_ORIGIN,
         &cache_dir,
         env!("CARGO_PKG_VERSION"),
         Mode::Enabled,
-        !env_truthy("DO_NOT_TRACK"),
+        service_metrics,
+        || {
+            if allow_pair {
+                crate::telemetry::version_request_origin(explicit_project)
+            } else {
+                Origin::Unavailable
+            }
+        },
     ) {
         let _ = writeln!(
             std::io::stderr(),
@@ -43,9 +80,20 @@ pub fn print_notice() {
                 executable.as_deref()
             )
         );
+        return true;
     }
+    false
 }
 
+pub(crate) fn ci_update_checks_allowed() -> bool {
+    app_tracking::cli::is_ci_environment()
+        && !update_checks_disabled_by_env(
+            env::var("DALO_UPDATE_CHECK").ok().as_deref(),
+            env_truthy("DALO_OFFLINE"),
+        )
+}
+
+#[cfg(test)]
 fn check_notice_with_metrics(
     origin: &str,
     cache_dir: &Path,
@@ -53,11 +101,24 @@ fn check_notice_with_metrics(
     mode: Mode,
     service_metrics: bool,
 ) -> Option<String> {
+    check_notice_with_origin(origin, cache_dir, installed, mode, service_metrics, || {
+        Origin::Unavailable
+    })
+}
+
+fn check_notice_with_origin(
+    origin: &str,
+    cache_dir: &Path,
+    installed: &str,
+    mode: Mode,
+    service_metrics: bool,
+    repository_origin: impl FnOnce() -> Origin,
+) -> Option<String> {
     let tool = Tool::new("dalo", installed, "github", "stable").ok()?;
     UpdateClient::new(origin, cache_dir, tool)
         .ok()?
         .with_service_metrics(service_metrics)
-        .check(mode)
+        .check_with_repository_origin(mode, repository_origin)
         .ok()
         .flatten()
         .map(|update| update.latest_version)
@@ -86,31 +147,27 @@ fn render_notice(
     notice
 }
 
-fn update_checks_enabled() -> bool {
-    update_checks_enabled_for(
-        env::var("DALO_UPDATE_CHECK").ok().as_deref(),
-        std::io::stderr().is_terminal(),
-        env_truthy("CI"),
-        env_truthy("DALO_OFFLINE"),
-    )
-}
-
-fn update_checks_enabled_for(
-    setting: Option<&str>,
-    stderr_is_terminal: bool,
-    ci: bool,
-    offline: bool,
-) -> bool {
+fn update_checks_disabled_by_env(setting: Option<&str>, offline: bool) -> bool {
     let disabled = setting.is_some_and(|value| {
         matches!(
             value.to_ascii_lowercase().as_str(),
             "never" | "off" | "false" | "0"
         )
     });
-    !disabled && stderr_is_terminal && !ci && !offline
+    disabled || offline
 }
 
-fn env_truthy(name: &str) -> bool {
+#[cfg(test)]
+fn update_checks_enabled_for(
+    setting: Option<&str>,
+    stderr_is_terminal: bool,
+    ci: bool,
+    offline: bool,
+) -> bool {
+    !update_checks_disabled_by_env(setting, offline) && stderr_is_terminal && !ci
+}
+
+pub(crate) fn env_truthy(name: &str) -> bool {
     env::var(name)
         .map(|value| {
             !matches!(
@@ -121,12 +178,9 @@ fn env_truthy(name: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn update_notice_cache_dir() -> Option<PathBuf> {
-    env::var_os("XDG_CACHE_HOME")
-        .filter(|path| Path::new(path).is_absolute())
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .map(|cache| cache.join("dalo/update-notices/app-tracking-v1"))
+pub(crate) fn update_notice_cache_dir() -> Option<PathBuf> {
+    app_tracking::cli::default_cache_root("dalo")
+        .map(|cache| cache.join("update-notices/app-tracking-v1"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -445,7 +499,11 @@ mod tests {
             assert!(render_notice(&latest, "1.0.0", channel, None).contains(guidance));
             let request = request.recv().unwrap();
             assert!(request.starts_with("GET /v1/versions/dalo/github/stable HTTP/1.1\r\n"));
-            assert!(!request.contains("1.0.0"));
+            assert!(
+                request
+                    .to_ascii_lowercase()
+                    .contains("user-agent: dalo/1.0.0 (")
+            );
             assert!(!request.to_ascii_lowercase().contains("authorization:"));
             task.join().unwrap();
             // The now-closed endpoint cannot receive a second request; installation
@@ -461,14 +519,28 @@ mod tests {
             let (origin, request, task) =
                 endpoint(200, payload("github", 0, false), Duration::ZERO);
             assert_eq!(
-                check_notice_with_metrics(&origin, temp.path(), "1.0.0", Mode::Enabled, enabled)
-                    .as_deref(),
+                check_notice_with_origin(
+                    &origin,
+                    temp.path(),
+                    "1.0.0",
+                    Mode::Enabled,
+                    enabled,
+                    || Origin::Present("https://github.com/synthetic-org/synthetic-repo".into()),
+                )
+                .as_deref(),
                 Some("99.0.0")
             );
             let request = request.recv().unwrap().to_ascii_lowercase();
             assert_eq!(request.contains("dnt: 1\r\n"), !enabled);
             assert!(request.starts_with("get /v1/versions/dalo/github/stable http/1.1\r\n"));
-            assert!(!request.contains("1.0.0"));
+            if enabled {
+                assert!(request.contains("user-agent: dalo/1.0.0 ("));
+            } else {
+                assert!(request.contains("user-agent: app-tracking-update-client\r\n"));
+                assert!(!request.contains("1.0.0"));
+                assert!(!request.contains("app-tracking-repository-device:"));
+            }
+            assert!(!request.contains("synthetic-org"));
             assert!(!request.contains("authorization:"));
             task.join().unwrap();
             let mut files = fs::read_dir(temp.path())
@@ -582,7 +654,19 @@ mod tests {
             let distribution = "github";
             // Warm public metadata before exercising the CLI's stricter deadline.
             // No service state is changed and no fake release is published.
+            #[expect(
+                deprecated,
+                reason = "Keep the ring fallback without adding AWS-LC build requirements"
+            )]
+            let provider = rustls::crypto::CryptoProvider::get_default()
+                .cloned()
+                .unwrap_or_else(|| std::sync::Arc::new(rustls::crypto::ring::default_provider()));
             let preflight: ureq::Agent = ureq::Agent::config_builder()
+                .tls_config(
+                    ureq::tls::TlsConfig::builder()
+                        .unversioned_rustls_crypto_provider(provider)
+                        .build(),
+                )
                 .timeout_global(Some(Duration::from_secs(5)))
                 .build()
                 .into();
