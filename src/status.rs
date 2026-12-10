@@ -2366,12 +2366,26 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
         && (!migration.global_instructions_to_promote.is_empty()
             || !migration.instruction_deliveries.is_empty())
     {
+        let packs = migration.global_instructions_to_promote.len();
+        let deliveries = migration.instruction_deliveries.len();
+        let pack_label = if packs == 1 { "pack" } else { "packs" };
+        let delivery_label = if deliveries == 1 {
+            "delivery"
+        } else {
+            "deliveries"
+        };
+        let summary = match (packs, deliveries) {
+            (p, d) if p > 0 && d > 0 => format!(
+                "{p} global instruction {pack_label} to promote and {d} missing target {delivery_label}"
+            ),
+            (p, 0) => {
+                format!("{p} global instruction {pack_label} can be promoted to declarative config")
+            }
+            (0, d) => format!("{d} missing global instruction target {delivery_label}"),
+            _ => unreachable!(),
+        };
         println!(
-            "v2 migration: {} global instruction pack(s) can be unified across linked targets; run `{}` to review and apply",
-            migration
-                .global_instructions_to_promote
-                .len()
-                .max(migration.instruction_deliveries.len()),
+            "v2 migration: {summary}; run `{}` to review and apply",
             store::dalo_command(&report.store, "migrate-v2")
         );
     }

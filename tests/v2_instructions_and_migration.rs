@@ -227,6 +227,22 @@ fn migrate_v2_backs_up_promotes_legacy_global_packs_and_preserves_project_files(
         status_json["v2_migration"]["global_instructions_to_promote"][0],
         "local:team-comm"
     );
+    let status_text = String::from_utf8(
+        dalo_in(&home, &store)
+            .arg("status")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone(),
+    )
+    .unwrap();
+    assert!(
+        status_text.contains(
+            "v2 migration: 1 global instruction pack to promote and 1 missing target delivery"
+        ),
+        "expected distinct pack and delivery counts in status output:\n{status_text}"
+    );
 
     // Non-interactive migrate-v2 without --yes fails closed without mutating.
     dalo_in(&home, &store)
