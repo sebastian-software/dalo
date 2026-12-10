@@ -1100,16 +1100,32 @@ fn effect_supported(
             effect,
             HookEffect::Observe | HookEffect::AddContext | HookEffect::AllowDeny
         ),
-        (HookSubject::ToolCall, HookPhase::Before) => matches!(
-            effect,
-            HookEffect::Observe
-                | HookEffect::AddContext
-                | HookEffect::AllowDeny
-                | HookEffect::RewriteInput
-        ),
+        (HookSubject::ToolCall, HookPhase::Before) => {
+            if provider == HookProvider::Antigravity {
+                // Antigravity PreToolUse supports decision (allow/deny/ask) and
+                // argument overwrite, but has no separate context-injection channel.
+                matches!(
+                    effect,
+                    HookEffect::Observe | HookEffect::AllowDeny | HookEffect::RewriteInput
+                )
+            } else {
+                matches!(
+                    effect,
+                    HookEffect::Observe
+                        | HookEffect::AddContext
+                        | HookEffect::AllowDeny
+                        | HookEffect::RewriteInput
+                )
+            }
+        }
         (HookSubject::ToolCall, HookPhase::After) => {
-            matches!(effect, HookEffect::Observe | HookEffect::AddContext)
-                || (provider == HookProvider::Claude && effect == HookEffect::ReplaceOutput)
+            if provider == HookProvider::Antigravity {
+                // Antigravity PostToolUse expects `{}` and has no context/output channel.
+                effect == HookEffect::Observe
+            } else {
+                matches!(effect, HookEffect::Observe | HookEffect::AddContext)
+                    || (provider == HookProvider::Claude && effect == HookEffect::ReplaceOutput)
+            }
         }
         _ => false,
     }
@@ -1139,9 +1155,16 @@ fn error_visibility_supported(provider: HookProvider, descriptor: &HookDescripto
     if descriptor.subject == HookSubject::Session && descriptor.phase == HookPhase::End {
         return false;
     }
-    // Claude resumes a turn when Stop receives model context. Delivering a
-    // report/fail-open failure that way would introduce undeclared control.
-    !(provider == HookProvider::Claude
+    // Claude and Antigravity resume a turn when Stop receives continuation
+    // output. Delivering a report/fail-open failure that way would introduce
+    // undeclared control. Antigravity PostToolUse also expects `{}` only.
+    if provider == HookProvider::Antigravity
+        && descriptor.subject == HookSubject::ToolCall
+        && descriptor.phase == HookPhase::After
+    {
+        return false;
+    }
+    !(matches!(provider, HookProvider::Claude | HookProvider::Antigravity)
         && descriptor.subject == HookSubject::Workflow
         && descriptor.phase == HookPhase::CompletionAttempt
         && descriptor.failure_policy != HookFailurePolicy::FailClosed)

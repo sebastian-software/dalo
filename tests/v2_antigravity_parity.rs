@@ -226,9 +226,42 @@ blocking_scope = "matched_event"
         hooks_json["user-custom"]["PreInvocation"][0]["command"],
         "echo foreign"
     );
+    let projected_command = hooks_json["dalo"]["PreInvocation"][0]["command"]
+        .as_str()
+        .expect("expected dalo PreInvocation command in hooks.json");
+
+    // Execute the actual projected dispatcher command and verify native Antigravity output format.
+    let mut dispatch_cmd = std::process::Command::new("sh");
+    dispatch_cmd
+        .args(["-c", projected_command])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = dispatch_cmd.spawn().unwrap();
+    {
+        use std::io::Write;
+        let stdin = child.stdin.as_mut().unwrap();
+        stdin
+            .write_all(
+                br#"{"conversationId":"conv-1","hookEventName":"PreInvocation","cwd":"/tmp","lastUserInput":"hello"}"#,
+            )
+            .unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
     assert!(
-        hooks_json["dalo"]["PreInvocation"].is_array(),
-        "expected dalo PreInvocation hook in hooks.json: {hooks_json}"
+        output.status.success(),
+        "projected antigravity hook failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let dispatched: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        dispatched,
+        json!({
+            "injectSteps": [{
+                "systemMessage": { "systemMessage": "guarded" }
+            }]
+        }),
+        "expected Antigravity injectSteps output contract, got: {dispatched}"
     );
 }
 
