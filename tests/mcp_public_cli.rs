@@ -31,6 +31,7 @@ fn exhaustively_match(command: Command) {
         Command::Telemetry(_) => (),
         Command::Completions(_) => (),
         Command::Manpage => (),
+        Command::MigrateV2(_) => (),
     }
 }
 

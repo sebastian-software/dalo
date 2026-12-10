@@ -54,27 +54,32 @@ pub const AFTER_LONG_HELP: &str = "Mental model:\n  store   local database under
 /// new command is left out.
 const COMMAND_GROUPS: &[(&str, &[&str])] = &[
     ("Everyday", &["status", "sync", "next", "doctor"]),
+    (
+        "Agent stack",
+        &[
+            "plugin",
+            "instructions",
+            "hook",
+            "agent",
+            "mcp",
+            "plan",
+            "tool",
+            "binary",
+        ],
+    ),
     ("Trust", &["approve", "audit", "adopt", "resolve"]),
-    ("Setup", &["init", "target", "source", "assistant"]),
+    (
+        "Setup",
+        &["init", "target", "source", "assistant", "migrate-v2"],
+    ),
     (
         "Team and projects",
         &["team", "promote", "project", "install", "migrate"],
     ),
     (
-        "Packages",
-        &[
-            "plugin",
-            "tool",
-            "hook",
-            "binary",
-            "agent",
-            "plan",
-            "instructions",
-        ],
+        "Automation & settings",
+        &["autosync", "completions", "telemetry"],
     ),
-    ("Automation", &["autosync", "completions"]),
-    ("Settings", &["telemetry"]),
-    ("Beta", &["mcp"]),
 ];
 
 /// Render the top-level command list from the live subcommands, grouped by `COMMAND_GROUPS`.
@@ -151,8 +156,8 @@ fn help_template(commands: &str) -> String {
 #[command(name = "dalo")]
 #[command(
     version,
-    about = "Your team's agent skills, versioned like code.",
-    long_about = "Your team's agent skills, versioned like code.\n\nDalo keeps skills, standing instructions, and hooks in Git, resolves one approved set, and links it into the folders your agents already read.",
+    about = "Your team's agent stack, versioned like code.",
+    long_about = "Your team's agent stack, versioned like code.\n\nDalo keeps skills, standing instructions, hooks, agents, and MCP servers in Git, resolves one approved set, and delivers it to every linked agent.",
     after_help = "Start:    dalo                      creates ~/.dalo on first use and shows the next step\n          dalo target link <agent>  ->  dalo source add <id> <git-url>  ->  dalo sync\nSandbox:  export DALO_STORE=\"$(mktemp -d)/store\"; dalo init; dalo target link generic <path>\nMore:     dalo --help, dalo next, dalo doctor",
     after_long_help = AFTER_LONG_HELP
 )]
@@ -321,22 +326,13 @@ impl GlobalOptions {
     }
 }
 
-/// Binary command tree, including the opt-in MCP beta namespace.
+/// Binary command tree, including the integrated MCP namespace.
 #[doc(hidden)]
 pub fn binary_command() -> clap::Command {
-    fn beta(command: clap::Command) -> clap::Command {
-        let about = command
-            .get_about()
-            .map(ToString::to_string)
-            .unwrap_or_default();
-        command
-            .about(format!("{about} (beta)"))
-            .mut_subcommands(beta)
-    }
     let mcp_cli = crate::mcp::Cli::command();
     let mcp = clap::Command::new("mcp")
         .version(env!("CARGO_PKG_VERSION"))
-        .about("Manage MCP server definitions")
+        .about("Manage MCP server definitions across linked agents")
         .arg_required_else_help(true)
         .args(
             mcp_cli
@@ -346,7 +342,7 @@ pub fn binary_command() -> clap::Command {
         )
         .subcommands(mcp_cli.get_subcommands().cloned())
         .after_help(mcp_cli.get_after_help().cloned().unwrap_or_default());
-    let mut command = Cli::command().subcommand(beta(mcp));
+    let mut command = Cli::command().subcommand(mcp);
     let commands = grouped_commands_help(&command);
     command = command.help_template(help_template(&commands));
     command
@@ -639,8 +635,11 @@ pub enum Command {
         after_help = "Examples:\n  dalo approve list\n  dalo approve skill public:review-helper\n  dalo approve agent team:reviewer\n  dalo approve tool team:quality#tool:detector\n  dalo approve binary team:page-engine#binary:impeccino\n  dalo approve source team\n  dalo approve author public:maintainers\n  dalo approve org public:example-org\n  dalo approve revoke tool team:quality#tool:detector\n  dalo approve revoke binary team:page-engine#binary:impeccino"
     )]
     Approve(ApproveCommand),
-    /// Manage instruction packs rendered into instruction files.
+    /// Manage instruction packs rendered into linked targets or explicit files.
     Instructions(InstructionsCommand),
+    /// Migrate a Dalo 1.x store to the declarative 2.0 store model with backup and preview.
+    #[command(name = "migrate-v2")]
+    MigrateV2(MigrateV2Args),
     /// Control optional usage reporting, additional permissions, and service statistics.
     Telemetry(app_tracking::cli::TelemetryCommand),
     /// Generate shell completions.
@@ -794,6 +793,8 @@ pub enum HookProviderArg {
     Codex,
     /// Anthropic Claude Code.
     Claude,
+    /// Google Antigravity.
+    Antigravity,
 }
 
 impl From<HookProviderArg> for hook::HookProvider {
@@ -801,6 +802,7 @@ impl From<HookProviderArg> for hook::HookProvider {
         match value {
             HookProviderArg::Codex => Self::Codex,
             HookProviderArg::Claude => Self::Claude,
+            HookProviderArg::Antigravity => Self::Antigravity,
         }
     }
 }
@@ -863,17 +865,37 @@ pub struct PluginDeclineArgs {
     pub reason: String,
 }
 
+/// Arguments for guided `1.x -> 2.0` store migration.
+#[derive(Debug, Args)]
+pub struct MigrateV2Args {
+    /// Apply the migration non-interactively after reviewing the plan.
+    #[arg(long)]
+    pub yes: bool,
+}
+
 /// `instructions` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum InstructionsSubcommand {
-    /// Render a local or source-qualified instruction pack into a target file.
+    /// Enable an instruction pack globally across all linked targets (default), or into an explicit file / `--target`.
     Enable(InstructionsFileArgs),
-    /// Remove a pack's managed block from a target file.
+    /// Disable an instruction pack globally across all linked targets (default), or from an explicit file / `--target`.
     Disable(InstructionsFileArgs),
+    /// Promote legacy partial global instruction packs to the unified linked-target model with backup and confirmation.
+    Reconcile(InstructionsReconcileArgs),
     /// Keep an edited source-backed block as a local instruction pack.
     Adopt(InstructionsAdoptArgs),
     /// List active instruction packs recorded in the user lock.
     List,
+}
+
+/// Arguments for reconciling partial global instruction packs across linked targets.
+#[derive(Debug, Args)]
+pub struct InstructionsReconcileArgs {
+    /// Optional single pack ID or `<source>:<pack>` reference to reconcile.
+    pub pack: Option<String>,
+    /// Apply reconciliation non-interactively after reviewing the plan.
+    #[arg(long)]
+    pub yes: bool,
 }
 
 /// Arguments for adopting an edited instruction block.
@@ -892,21 +914,13 @@ pub struct InstructionsFileArgs {
     /// Local pack ID or source-qualified `<source>:<pack>` reference.
     pub pack: String,
 
-    /// Explicit target instruction file to render into.
-    #[arg(
-        value_name = "FILE",
-        required_unless_present = "targets",
-        conflicts_with = "targets"
-    )]
+    /// Optional explicit instruction file (for example `./AGENTS.md` in a project).
+    /// Omit both `FILE` and `--target` to apply globally across all linked targets.
+    #[arg(value_name = "FILE", conflicts_with = "targets")]
     pub file: Option<PathBuf>,
 
-    /// Verified logical agent target. Repeat to fan out to several agents.
-    #[arg(
-        long = "target",
-        value_name = "TARGET",
-        required_unless_present = "file",
-        conflicts_with = "file"
-    )]
+    /// Optional specific logical agent target override. Repeat to target several agents.
+    #[arg(long = "target", value_name = "TARGET", conflicts_with = "file")]
     pub targets: Vec<String>,
 }
 
@@ -1924,6 +1938,7 @@ fn run_cli_inner(cli: Cli) -> DaloResult<()> {
         Command::Audit(command) => run_audit(&options, command),
         Command::Approve(command) => run_approve(&options, command),
         Command::Instructions(command) => run_instructions(&options, command),
+        Command::MigrateV2(args) => run_migrate_v2(&options, None, args.yes),
         Command::Completions(_) | Command::Manpage | Command::Telemetry(_) => {
             unreachable!("handled before store resolution")
         }
@@ -2268,7 +2283,13 @@ fn run_agent(options: &GlobalOptions, command: AgentCommand) -> DaloResult<()> {
             }
             let record = agent::find_agent(&config.sources, &inventories, &args.agent)?;
             let providers = args.provider.map_or_else(
-                || vec![agent::AgentProvider::Claude, agent::AgentProvider::Codex],
+                || {
+                    vec![
+                        agent::AgentProvider::Claude,
+                        agent::AgentProvider::Codex,
+                        agent::AgentProvider::Antigravity,
+                    ]
+                },
                 |provider| vec![provider.into()],
             );
             let report = agent::AgentShowReport {
@@ -2655,7 +2676,8 @@ fn run_plugin_review(
                 decision.state,
                 plugin_review::ReviewDecisionState::Pending
                     | plugin_review::ReviewDecisionState::Invalidated
-            ) && decision.approval_value.is_some()
+            ) && (decision.approval_value.is_some()
+                || decision.kind == plugin_review::ReviewDecisionKind::InstructionRecommendation)
         })
         .collect::<Vec<_>>();
     if approvable.is_empty() {
@@ -2683,11 +2705,15 @@ fn run_plugin_review(
                 term::terminal_safe_text(hash)
             );
         }
+        let instruction_rec =
+            decision.kind == plugin_review::ReviewDecisionKind::InstructionRecommendation;
         if let Some(value) = &decision.approval_value {
             println!(
                 "  {}: {} = {}",
                 if agent_activation {
                     "identity approval"
+                } else if instruction_rec {
+                    "global activation"
                 } else {
                     "exact approval"
                 },
@@ -2713,6 +2739,8 @@ fn run_plugin_review(
         }
         let prompt = if agent_activation {
             "Approve the displayed source-qualified agent identity for ongoing activation? This grant may remain in effect after its content changes. [y/N/q] "
+        } else if decision.kind == plugin_review::ReviewDecisionKind::InstructionRecommendation {
+            "Enable this instruction pack globally across all linked targets? [y/N/q] "
         } else {
             "Approve only this displayed component contract? [y/N/q] "
         };
@@ -2763,6 +2791,12 @@ fn run_plugin_review(
             "  {} = {}",
             approval.scope,
             term::terminal_safe_text(&approval.value)
+        );
+    }
+    for instruction in committed.enabled_instructions {
+        println!(
+            "  instruction enabled globally = {}",
+            term::terminal_safe_text(&instruction)
         );
     }
     Ok(())
@@ -3450,7 +3484,7 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                 } else {
                     status::print_instruction_pack_report(&report);
                 }
-            } else {
+            } else if !args.targets.is_empty() {
                 let destinations = target::resolve_instruction_files(&args.targets)?;
                 let report = instructions::enable_pack_for_targets(
                     &paths,
@@ -3458,6 +3492,14 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                     &destinations,
                     options.dry_run,
                 )?;
+                if options.json {
+                    print_json(&report)?;
+                } else {
+                    print_instruction_pack_batch_report(&report);
+                }
+            } else {
+                let report =
+                    instructions::enable_pack_globally(&paths, &args.pack, options.dry_run)?;
                 if options.json {
                     print_json(&report)?;
                 } else {
@@ -3481,7 +3523,7 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                 } else {
                     status::print_instruction_pack_report(&report);
                 }
-            } else {
+            } else if !args.targets.is_empty() {
                 let destinations = target::resolve_instruction_files(&args.targets)?;
                 let report = instructions::disable_pack_for_targets(
                     &paths,
@@ -3494,8 +3536,19 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                 } else {
                     print_instruction_pack_batch_report(&report);
                 }
+            } else {
+                let report =
+                    instructions::disable_pack_globally(&paths, &args.pack, options.dry_run)?;
+                if options.json {
+                    print_json(&report)?;
+                } else {
+                    print_instruction_pack_batch_report(&report);
+                }
             }
             Ok(())
+        }
+        InstructionsSubcommand::Reconcile(args) => {
+            run_migrate_v2(options, args.pack.as_deref(), args.yes)
         }
         InstructionsSubcommand::Adopt(args) => {
             ensure_initialized(&paths)?;
@@ -3569,9 +3622,9 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
 }
 
 fn print_instruction_pack_batch_report(report: &instructions::InstructionPackBatchReport) {
+    let dry_run = if report.dry_run { " (dry-run)" } else { "" };
     for operation in &report.operations {
         let targets = operation.logical_targets.join(", ");
-        let dry_run = if report.dry_run { " (dry-run)" } else { "" };
         println!(
             "{}:{} -> {} [{}]: {}{}",
             report.source_id,
@@ -3584,6 +3637,139 @@ fn print_instruction_pack_batch_report(report: &instructions::InstructionPackBat
         if let Some(warning) = &operation.warning {
             println!("  warning: {}", status::compact_human_text(warning));
         }
+    }
+    if report.global && report.operations.is_empty() {
+        println!(
+            "{}:{}: recorded globally (no linked targets with a native global instruction file yet){}",
+            report.source_id, report.pack_id, dry_run
+        );
+    }
+    for skipped in &report.skipped_targets {
+        println!("note: skipped {}: {}", skipped.target_id, skipped.reason);
+    }
+}
+
+fn run_migrate_v2(options: &GlobalOptions, pack_filter: Option<&str>, yes: bool) -> DaloResult<()> {
+    let paths = store::StorePaths::new(options.store.clone());
+    ensure_initialized(&paths)?;
+    let _lock = if options.dry_run {
+        None
+    } else {
+        Some(store::StoreLock::acquire(&paths)?)
+    };
+
+    let plan = crate::store_migration::plan_v2_migration(&paths, pack_filter)?;
+    if !plan.needs_migration {
+        let report = crate::store_migration::StoreV2MigrationReport {
+            applied: false,
+            dry_run: options.dry_run,
+            backup_created: None,
+            plan,
+        };
+        if options.json {
+            print_json(&report)?;
+        } else {
+            println!("store is already up to date with the Dalo 2.0 declarative model");
+        }
+        return Ok(());
+    }
+
+    if options.dry_run {
+        let report = crate::store_migration::StoreV2MigrationReport {
+            applied: false,
+            dry_run: true,
+            backup_created: None,
+            plan,
+        };
+        if options.json {
+            print_json(&report)?;
+        } else {
+            print_v2_migration_plan(&report.plan);
+            println!("dry-run: no files were modified");
+        }
+        return Ok(());
+    }
+
+    if !yes {
+        if options.json {
+            let report = crate::store_migration::StoreV2MigrationReport {
+                applied: false,
+                dry_run: false,
+                backup_created: None,
+                plan,
+            };
+            print_json(&report)?;
+            return Err(DaloError::InvalidArgument {
+                reason:
+                    "store migration requires confirmation; review the plan and re-run with `--yes`"
+                        .to_owned(),
+            });
+        }
+        print_v2_migration_plan(&plan);
+        if !io::stdin().is_terminal() {
+            return Err(DaloError::InvalidArgument {
+                reason:
+                    "store migration requires confirmation; re-run interactively or pass `--yes`"
+                        .to_owned(),
+            });
+        }
+        use std::io::Write;
+        print!("Migrate store to Dalo 2.0? [y/N] ");
+        io::stdout().flush()?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            println!("migration cancelled; no files were modified");
+            return Ok(());
+        }
+    }
+
+    let report = crate::store_migration::apply_v2_migration(&paths, pack_filter, false)?;
+    if options.json {
+        print_json(&report)?;
+    } else {
+        if let Some(backup) = &report.backup_created {
+            println!("backup: {}", status::compact_human_path(backup));
+        }
+        print_v2_migration_plan(&report.plan);
+        println!("migrated store to Dalo 2.0");
+    }
+    Ok(())
+}
+
+fn print_v2_migration_plan(plan: &crate::store_migration::StoreV2MigrationPlan) {
+    println!(
+        "Dalo 2.0 store migration (config schema v{} -> v{}):",
+        plan.config_version_from, plan.config_version_to
+    );
+    if !plan.targets_to_declare.is_empty() {
+        println!(
+            "  declare linked targets in config.toml: {}",
+            plan.targets_to_declare.join(", ")
+        );
+    }
+    if !plan.global_instructions_to_promote.is_empty() {
+        println!(
+            "  promote global instruction packs: {}",
+            plan.global_instructions_to_promote.join(", ")
+        );
+    }
+    for delivery in &plan.instruction_deliveries {
+        println!(
+            "  render {} -> {} [{}]",
+            delivery.pack_ref,
+            status::compact_human_path(&delivery.target_file),
+            delivery.logical_targets.join(", ")
+        );
+    }
+    for skipped in &plan.skipped_targets {
+        println!("  skip {}: {}", skipped.target_id, skipped.reason);
+    }
+    for project_file in &plan.preserved_project_instructions {
+        println!(
+            "  keep project instruction file untouched: {}",
+            status::compact_human_path(project_file)
+        );
     }
 }
 
@@ -4288,9 +4474,24 @@ where
     }
     // Read the existing lock before mutating sources or targets. A malformed or
     // newer lock is recovery data, not an empty baseline we are allowed to
-    // overwrite after a successful materialization pass.
+    // overwrite after a successful materialization pass. In a declarative v3
+    // store where derived cache (`lock.toml` / `state.toml`) was cleared while
+    // `config.toml` + `approvals.toml` remain intact, rebuild cleanly from empty.
     let previous = if options.dry_run {
         None
+    } else if !paths.lock_file.exists()
+        && paths.config_file.exists()
+        && paths.approvals_file.exists()
+        && store::read_raw_config_version(&paths).ok() == Some(crate::config::CONFIG_VERSION)
+        && store::read_config(&paths)
+            .map(|cfg| !cfg.targets.is_empty())
+            .unwrap_or(false)
+    {
+        if !paths.state_file.exists() {
+            let state = store::read_state(&paths)?;
+            store::write_state(&paths, &state)?;
+        }
+        Some(lockfile::UserLock::empty())
     } else {
         Some(store::read_user_lock(&paths)?)
     };
@@ -4420,11 +4621,14 @@ where
             &report.resolution.active_skills,
             live.scans.iter().filter_map(|scan| scan.inventory.as_ref()),
         );
-        let instruction_sync = match instructions::refresh_active_packs(
+        let sync_state = store::read_state(&paths)?;
+        let instruction_sync = match instructions::sync_global_and_active_packs(
             &paths,
             &config.sources,
             &approvals.approvals,
             &lock_for_instructions.active_instruction_packs,
+            &config.instructions.global,
+            &sync_state.targets,
             &removed_manifest_source_ids,
             options.dry_run,
         ) {
