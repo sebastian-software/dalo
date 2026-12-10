@@ -20,6 +20,7 @@
 //! fields it cannot express as [`ImportGap`]s. Adoption and duplicate
 //! detection build on them.
 
+pub mod antigravity;
 pub mod claude;
 pub mod codex;
 mod discovery;
@@ -602,8 +603,12 @@ pub fn rendered_value(rendered: &Rendered) -> Value {
 
 /// The registry of adapters, in a stable order.
 pub fn registry() -> &'static [&'static dyn Adapter] {
-    // Claude Code is registered after Codex, so reports keep Codex first.
-    static ADAPTERS: [&dyn Adapter; 2] = [&codex::CodexAdapter, &claude::ClaudeAdapter];
+    // Claude Code is registered after Codex, so reports keep Codex first, followed by Claude and Antigravity.
+    static ADAPTERS: [&dyn Adapter; 3] = [
+        &codex::CodexAdapter,
+        &claude::ClaudeAdapter,
+        &antigravity::AntigravityAdapter,
+    ];
     &ADAPTERS
 }
 
@@ -664,11 +669,13 @@ mod tests {
 
     #[test]
     fn adapter_registry_should_look_up_supported_harnesses() {
-        assert_eq!(registry().len(), 2);
+        assert_eq!(registry().len(), 3);
         assert_eq!(registry()[0].harness(), Harness::Codex);
         assert_eq!(registry()[1].harness(), Harness::Claude);
+        assert_eq!(registry()[2].harness(), Harness::Antigravity);
         assert!(adapter_for(Harness::Codex).is_some());
         assert!(adapter_for(Harness::Claude).is_some());
+        assert!(adapter_for(Harness::Antigravity).is_some());
         assert_eq!(Scope::from_code("user"), Some(Scope::User));
         assert_eq!(Scope::from_code("project"), None);
         assert_eq!(Scope::User.as_str(), "user");

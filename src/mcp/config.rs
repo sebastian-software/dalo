@@ -126,6 +126,8 @@ impl SourceEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum Harness {
+    /// Google Antigravity (`~/.gemini/config/mcp_config.json`).
+    Antigravity,
     /// Claude Code.
     Claude,
     /// Codex.
@@ -133,14 +135,15 @@ pub enum Harness {
 }
 
 impl Harness {
-    /// Every known harness, in a stable order.
-    pub const ALL: [Harness; 2] = [Harness::Claude, Harness::Codex];
+    /// Every known harness, in alphabetical order matching `Ord` and `as_str()`.
+    pub const ALL: [Harness; 3] = [Harness::Antigravity, Harness::Claude, Harness::Codex];
 
     /// The stable string form.
     pub fn as_str(self) -> &'static str {
         match self {
             Harness::Claude => "claude",
             Harness::Codex => "codex",
+            Harness::Antigravity => "antigravity",
         }
     }
 }

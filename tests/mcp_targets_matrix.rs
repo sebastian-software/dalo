@@ -131,7 +131,7 @@ fn mcp_targets_should_select_sync_and_filter_four_roots_independently() {
     json_ok(&env, &["sync", "--all-targets", "--dry-run"]);
     assert_eq!(snapshot(env.root()), preview);
     let result = json_ok(&env, &["sync", "--all-targets"]);
-    assert_eq!(result["targets"].as_array().unwrap().len(), 6);
+    assert_eq!(result["targets"].as_array().unwrap().len(), 7);
     for (id, harness, root) in &roots {
         let file = root.join(if *harness == "claude" {
             ".claude.json"
@@ -262,7 +262,12 @@ fn legacy_conflicting_sources_should_hold_until_an_explicit_shared_choice() {
         "{preview:#}"
     );
     let held = json_ok(&env, &["sync"]);
-    for harness in held["harnesses"].as_array().unwrap() {
+    for harness in held["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|h| h["status"] != "not_present")
+    {
         assert_eq!(
             harness["entries"][0]["reason"], "source_unavailable",
             "{held:#}"
@@ -712,7 +717,7 @@ fn joint_adoption_all_targets_should_handle_four_roots_and_leave_empty_targets_u
     let before = snapshot(env.root());
     let preview = json_ok(&env, &args);
     assert_eq!(before, snapshot(env.root()));
-    assert_eq!(preview["targets"].as_array().unwrap().len(), 6);
+    assert_eq!(preview["targets"].as_array().unwrap().len(), 7);
     env.cmd()
         .args(adoption_apply_args(&args, &preview))
         .assert()

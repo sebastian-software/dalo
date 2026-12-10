@@ -872,7 +872,10 @@ fn unmanage_should_drop_records_and_harnesses() {
     let (code, value, _) = env.json(&["unmanage", "github"]);
     assert_eq!(code, 0, "{value:#}");
     assert_eq!(value["harnesses"], serde_json::json!(["codex"]));
-    assert_eq!(value["selection"], serde_json::json!(["claude"]));
+    assert_eq!(
+        value["selection"],
+        serde_json::json!(["antigravity", "claude"])
+    );
     assert_eq!(value["converted_from_all"], true);
     assert_eq!(value["selection_removed"], false);
     let config_text = fs::read_to_string(env.default_store().join("config.toml")).unwrap();
@@ -885,7 +888,10 @@ fn unmanage_should_drop_records_and_harnesses() {
         .unwrap();
     assert_eq!(
         selected["targets"].as_array().unwrap(),
-        &[toml::Value::from("default-claude")]
+        &[
+            toml::Value::from("default-antigravity"),
+            toml::Value::from("default-claude"),
+        ]
     );
 
     let (code, stdout, _) = env.text(&["unmanage", "demo-new", "--harness", "codex"]);

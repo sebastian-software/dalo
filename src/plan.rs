@@ -457,6 +457,7 @@ fn attach_hook_status_impl(
                     let provider = match provider_id {
                         "codex" => Some(HookProvider::Codex),
                         "claude" => Some(HookProvider::Claude),
+                        "antigravity" => Some(HookProvider::Antigravity),
                         _ => None,
                     };
                     let supported = provider.is_some_and(|provider| {
@@ -552,11 +553,11 @@ fn attach_hook_status_impl(
                             provider_id,
                             configured.and_then(|item| item.configured_hook_root()),
                         ) {
-                            ("codex" | "claude", Some(root)) => {
-                                let name = if provider_id == "codex" {
-                                    "hooks.json"
-                                } else {
+                            ("codex" | "claude" | "antigravity", Some(root)) => {
+                                let name = if provider_id == "claude" {
                                     "settings.json"
+                                } else {
+                                    "hooks.json"
                                 };
                                 format!("{} (Dalo-owned hook groups)", root.join(name).display())
                             }
@@ -565,6 +566,9 @@ fn attach_hook_status_impl(
                             }
                             ("claude", _) => {
                                 "~/.claude/settings.json (Dalo-owned hook groups)".to_owned()
+                            }
+                            ("antigravity", _) => {
+                                "~/.gemini/config/hooks.json (Dalo-owned hook groups)".to_owned()
                             }
                             _ => "no verified native hook sidecar".to_owned(),
                         },
@@ -1122,7 +1126,8 @@ fn verification_baseline(target: &str) -> &'static str {
     match target {
         "codex" => "portable-skill-v1 + canonical-agent-codex-v1",
         "claude" => "portable-skill-v1 + canonical-agent-claude-v1",
-        "cursor" | "openclaw" | "hermes" | "opencode" | "antigravity" | "generic" => {
+        "antigravity" => "portable-skill-v1 + canonical-agent-antigravity-v1",
+        "cursor" | "openclaw" | "hermes" | "opencode" | "generic" => {
             "portable-skill-v1; no verified agent adapter"
         }
         _ => "unknown target; portable skill path only",

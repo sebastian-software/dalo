@@ -925,6 +925,7 @@ mod tests {
             codex_home: Some(temp.path().join("codex").into_os_string()),
             path: Some(temp.path().join("empty-bin").into_os_string()),
             cwd: None,
+            antigravity_config_dir: None,
         };
         let mut warnings = Vec::new();
         let doctor = build(&paths, &env, &DoctorOptions { auth: true }, &mut warnings).unwrap();
@@ -981,6 +982,7 @@ mod tests {
             codex_home: Some(temp.path().join("codex").into_os_string()),
             path: Some(temp.path().join("empty-bin").into_os_string()),
             cwd: None,
+            antigravity_config_dir: None,
         };
         let mut warnings = Vec::new();
         let doctor = build(&paths, &env, &DoctorOptions { auth: false }, &mut warnings).unwrap();

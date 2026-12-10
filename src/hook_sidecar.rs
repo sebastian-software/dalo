@@ -159,7 +159,7 @@ pub fn plan_sidecar(
         });
     }
     if let Some(previous) = previous {
-        remove_owned_groups(&mut root, &previous.owned_hooks, path)?;
+        remove_owned_groups(&mut root, provider, &previous.owned_hooks, path)?;
     } else if contains_untracked_dalo_dispatcher(&root) {
         return Err(DaloError::StateError {
             reason: format!(
@@ -168,7 +168,7 @@ pub fn plan_sidecar(
             ),
         });
     }
-    append_owned_groups(&mut root, &projection.hooks)?;
+    append_owned_groups(&mut root, provider, &projection.hooks)?;
     let preserve_unowned = previous.is_none() && projection.hooks.is_empty();
     let desired_bytes = if preserve_unowned {
         observed_bytes.clone()
@@ -395,15 +395,27 @@ fn write_state(paths: &StorePaths, state: &HookSidecarStateFile) -> DaloResult<(
     write_atomic(&paths.hook_state_file, &bytes, || Ok(()))
 }
 
+fn sidecar_section_key(provider: HookProvider) -> &'static str {
+    match provider {
+        HookProvider::Codex | HookProvider::Claude => "hooks",
+        HookProvider::Antigravity => "dalo",
+    }
+}
+
 fn remove_owned_groups(
     root: &mut Value,
+    provider: HookProvider,
     owned: &BTreeMap<String, Vec<Value>>,
     path: &Path,
 ) -> DaloResult<()> {
+    let section_key = sidecar_section_key(provider);
     let Some(root_object) = root.as_object_mut() else {
         unreachable!("caller validates root object");
     };
-    let Some(hooks) = root_object.get_mut("hooks").and_then(Value::as_object_mut) else {
+    let Some(hooks) = root_object
+        .get_mut(section_key)
+        .and_then(Value::as_object_mut)
+    else {
         return Err(native_drift(path, "owned hooks section is missing"));
     };
     for (event, groups) in owned {
@@ -430,18 +442,23 @@ fn remove_owned_groups(
     }
     hooks.retain(|_, groups| groups.as_array().is_none_or(|groups| !groups.is_empty()));
     if hooks.is_empty() {
-        root_object.remove("hooks");
+        root_object.remove(section_key);
     }
     Ok(())
 }
 
-fn append_owned_groups(root: &mut Value, owned: &BTreeMap<String, Vec<Value>>) -> DaloResult<()> {
+fn append_owned_groups(
+    root: &mut Value,
+    provider: HookProvider,
+    owned: &BTreeMap<String, Vec<Value>>,
+) -> DaloResult<()> {
     if owned.is_empty() {
         return Ok(());
     }
+    let section_key = sidecar_section_key(provider);
     let root_object = root.as_object_mut().expect("caller validates root object");
     let hooks = root_object
-        .entry("hooks")
+        .entry(section_key)
         .or_insert_with(|| Value::Object(serde_json::Map::new()))
         .as_object_mut()
         .ok_or_else(|| DaloError::StateError {

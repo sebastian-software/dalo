@@ -81,7 +81,7 @@ fn each_save_boundary_should_recover_without_native_writes() {
             assert_eq!(fs::read(&paths.state).unwrap(), before_state);
         } else {
             let state = state::load(&paths).unwrap();
-            assert_eq!(state.records.len(), 1);
+            assert_eq!(state.records.len(), Harness::ALL.len() - 1);
             assert_eq!(state.releases.len(), 1);
         }
         if stop != ReleaseBoundary::Cleanup {
@@ -115,7 +115,7 @@ fn each_save_boundary_should_recover_without_native_writes() {
                 .selection("x")
                 .unwrap()
                 .harnesses,
-            HarnessSet::Only([Harness::Claude].into())
+            HarnessSet::Only([Harness::Antigravity, Harness::Claude].into())
         );
         assert_eq!(
             unmanage(
@@ -341,7 +341,10 @@ fn multi_target_retry_should_skip_completed_targets_and_survive_peer_saves() {
         .reason(),
         "not_managed"
     );
-    assert_eq!(state::load(&paths).unwrap().records.len(), 2);
+    assert_eq!(
+        state::load(&paths).unwrap().records.len(),
+        Harness::ALL.len()
+    );
     assert!(state::load(&scoped("one")).unwrap().records.is_empty());
     assert!(state::load(&scoped("two")).unwrap().records.is_empty());
 }
@@ -358,7 +361,7 @@ fn retry_should_keep_local_policy_and_permission_rule_disclosures() {
     });
     // Only Codex can carry local policy metadata.
     for (key, record) in &mut state.records {
-        if key.harness == Harness::Claude {
+        if key.harness != Harness::Codex {
             record.meta.policy_ownership =
                 crate::mcp::adapter::codex::ownership::PolicyOwnership::Managed;
         }
@@ -548,6 +551,6 @@ fn legacy_pending_release_should_survive_target_migration() {
             .selection("x")
             .unwrap()
             .harnesses,
-        HarnessSet::Only([Harness::Claude].into())
+        HarnessSet::Only([Harness::Antigravity, Harness::Claude].into())
     );
 }

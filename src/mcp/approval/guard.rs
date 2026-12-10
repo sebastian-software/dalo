@@ -187,9 +187,8 @@ impl GuardPolicy {
                 let check = policy::check_definition(Some(&rendered));
                 complete &= check.problems.is_empty();
                 guard.modes = check.policy;
-                let reach: BTreeSet<Harness> = Harness::ALL
-                    .iter()
-                    .copied()
+                let reach: BTreeSet<Harness> = [Harness::Codex, Harness::Claude]
+                    .into_iter()
                     .filter(|harness| neutral.reaches(*harness))
                     .collect();
                 if neutral.reaches(Harness::Claude) {
@@ -266,6 +265,7 @@ impl GuardPolicy {
                         let side = match client {
                             Harness::Codex => &old.codex,
                             Harness::Claude => &old.claude,
+                            Harness::Antigravity => return false,
                         };
                         side.grant(Some(tool)) == Grant::Allow
                     })

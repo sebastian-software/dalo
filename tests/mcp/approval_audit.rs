@@ -796,13 +796,19 @@ fn a_policy_change_in_a_git_source_should_be_held_until_reapproved() {
     let claude = fs::read_to_string(env.claude_config()).unwrap();
     let (code, value, err) = env.json(&["sync"]);
     assert_eq!(code, 0, "{value} {err}");
-    for harness in value["harnesses"].as_array().unwrap() {
+    let present_harnesses: Vec<_> = value["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|h| h["status"] != "not_present")
+        .collect();
+    for harness in &present_harnesses {
         let entry = &harness["entries"][0];
         assert_eq!(entry["name"], "web", "{value:#}");
         assert_eq!(entry["operation"], "held", "{value:#}");
         assert_eq!(entry["reason"], "pending_approval", "{value:#}");
     }
-    assert_eq!(value["harnesses"].as_array().unwrap().len(), 2);
+    assert_eq!(present_harnesses.len(), 2);
     assert_eq!(codex_config(&env), codex);
     assert_eq!(fs::read_to_string(env.claude_config()).unwrap(), claude);
 

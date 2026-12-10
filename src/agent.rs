@@ -897,7 +897,7 @@ fn is_valid_agent_name(value: &str) -> bool {
         && !value.contains("--")
 }
 
-/// Provider adapters implemented by this RFC's initial slice.
+/// Provider adapters for canonical portable agent profiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentProvider {
@@ -905,6 +905,8 @@ pub enum AgentProvider {
     Claude,
     /// OpenAI Codex's global subagent directory.
     Codex,
+    /// Google Antigravity's native agent projection.
+    Antigravity,
 }
 
 impl AgentProvider {
@@ -913,8 +915,11 @@ impl AgentProvider {
         match value {
             "claude" => Ok(Self::Claude),
             "codex" => Ok(Self::Codex),
+            "antigravity" => Ok(Self::Antigravity),
             _ => Err(DaloError::InvalidArgument {
-                reason: format!("unsupported agent provider `{value}`; expected claude or codex"),
+                reason: format!(
+                    "unsupported agent provider `{value}`; expected claude, codex, or antigravity"
+                ),
             }),
         }
     }
@@ -925,6 +930,7 @@ impl AgentProvider {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -932,7 +938,7 @@ impl AgentProvider {
     #[must_use]
     pub fn filename(self, name: &str) -> String {
         match self {
-            Self::Claude => format!("{name}.md"),
+            Self::Claude | Self::Antigravity => format!("{name}.md"),
             Self::Codex => format!("{name}.toml"),
         }
     }
@@ -1244,6 +1250,7 @@ pub fn compile(agent: &CanonicalAgent, provider: AgentProvider) -> AgentCompilat
     match provider {
         AgentProvider::Claude => compile_claude(agent, &mut findings),
         AgentProvider::Codex => compile_codex(agent, &mut findings),
+        AgentProvider::Antigravity => compile_antigravity(agent, &mut findings),
     }
     findings.sort_by(|left, right| left.field.cmp(&right.field));
     let overall = findings
@@ -1254,6 +1261,7 @@ pub fn compile(agent: &CanonicalAgent, provider: AgentProvider) -> AgentCompilat
     let bytes = (overall != CompatibilityResult::Blocked).then(|| match provider {
         AgentProvider::Claude => render_claude(agent),
         AgentProvider::Codex => render_codex(agent),
+        AgentProvider::Antigravity => render_antigravity(agent),
     });
     AgentCompilation {
         provider,
@@ -1365,6 +1373,25 @@ fn compile_codex(agent: &CanonicalAgent, findings: &mut Vec<CompatibilityFinding
         &["model", "model_reasoning_effort"],
         findings,
     );
+}
+
+fn compile_antigravity(agent: &CanonicalAgent, findings: &mut Vec<CompatibilityFinding>) {
+    if !agent.skills.is_empty() {
+        findings.push(CompatibilityFinding {
+            field: "skills".to_owned(),
+            result: CompatibilityResult::GuidanceOnly,
+            message: "Antigravity discovers skills progressively from ~/.gemini/config/skills; agent receives deterministic skill-use guidance".to_owned(),
+            native_mapping: Some("prompt".to_owned()),
+        });
+    }
+    if agent.tools.is_some() {
+        findings.push(blocked(
+            "tools.allow",
+            "Antigravity has no verified portable hard tool allowlist",
+        ));
+    }
+    add_unsupported_safety_boundaries(agent, findings, "Antigravity");
+    validate_overlay(agent, AgentProvider::Antigravity, &["model"], findings);
 }
 
 fn add_unsupported_safety_boundaries(
@@ -1498,6 +1525,49 @@ fn render_codex(agent: &CanonicalAgent) -> String {
     output
 }
 
+fn render_antigravity(agent: &CanonicalAgent) -> String {
+    let mut output = String::from("---\n");
+    output.push_str("name: ");
+    output.push_str(&yaml_string(&agent.name));
+    output.push('\n');
+    output.push_str("description: ");
+    output.push_str(&yaml_string(&agent.description));
+    output.push('\n');
+    if let Some(model) = overlay_string(agent, AgentProvider::Antigravity, "model")
+        .map(str::to_owned)
+        .or_else(|| antigravity_model(agent.model.profile).map(str::to_owned))
+    {
+        output.push_str("model: ");
+        output.push_str(&yaml_string(&model));
+        output.push('\n');
+    }
+    output.push_str("---\n");
+    output.push_str(&agent.prompt);
+    if !agent.skills.is_empty() {
+        if !output.ends_with('\n') {
+            output.push('\n');
+        }
+        output.push_str(
+            "\nRequired skills (must be available in the Antigravity skill directory):\n",
+        );
+        for skill in &agent.skills {
+            output.push_str("- Use `");
+            output.push_str(skill);
+            output.push_str("` when it applies.\n");
+        }
+    }
+    output
+}
+
+fn antigravity_model(intent: ModelProfile) -> Option<&'static str> {
+    match intent {
+        ModelProfile::Inherit => None,
+        ModelProfile::Fast => Some("flash"),
+        ModelProfile::Balanced => Some("inherit"),
+        ModelProfile::Deep => Some("pro"),
+    }
+}
+
 fn overlay_string<'a>(
     agent: &'a CanonicalAgent,
     provider: AgentProvider,
@@ -1542,6 +1612,12 @@ fn model_mapping(provider: AgentProvider, intent: ModelProfile) -> &'static str 
         (AgentProvider::Codex, ModelProfile::Deep) => {
             "Codex inherited model with high reasoning effort"
         }
+        (AgentProvider::Antigravity, ModelProfile::Inherit) => {
+            "Antigravity inherited/default model"
+        }
+        (AgentProvider::Antigravity, ModelProfile::Fast) => "Antigravity model flash",
+        (AgentProvider::Antigravity, ModelProfile::Balanced) => "Antigravity inherited model",
+        (AgentProvider::Antigravity, ModelProfile::Deep) => "Antigravity model pro",
     }
 }
 

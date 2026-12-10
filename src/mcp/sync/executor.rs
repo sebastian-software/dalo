@@ -934,6 +934,7 @@ fn widening(
     let applies = match harness {
         Harness::Claude => signal.rules,
         Harness::Codex => signal.entry,
+        Harness::Antigravity => false,
     };
     if !reaches || !applies {
         return None;

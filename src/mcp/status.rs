@@ -511,23 +511,27 @@ fn location_status(context: &Context<'_>, adapter: &dyn Adapter, scope: Scope) -
             }),
         });
     }
-    if context.options.auth
-        && let Some(read) = &read
-    {
-        let present: Vec<String> = status
-            .entries
-            .iter()
-            .filter(|entry| read.entries.contains_key(&entry.name))
-            .map(|entry| entry.name.clone())
-            .collect();
-        let states = login_states(adapter, context.env, &present);
-        for entry in &mut status.entries {
-            entry.login = Some(
-                states
-                    .get(&entry.name)
-                    .copied()
-                    .unwrap_or(LoginState::Unknown),
-            );
+    if context.options.auth {
+        if let Some(read) = &read {
+            let present: Vec<String> = status
+                .entries
+                .iter()
+                .filter(|entry| read.entries.contains_key(&entry.name))
+                .map(|entry| entry.name.clone())
+                .collect();
+            let states = login_states(adapter, context.env, &present);
+            for entry in &mut status.entries {
+                entry.login = Some(
+                    states
+                        .get(&entry.name)
+                        .copied()
+                        .unwrap_or(LoginState::Unknown),
+                );
+            }
+        } else {
+            for entry in &mut status.entries {
+                entry.login = Some(LoginState::Unknown);
+            }
         }
     }
     status

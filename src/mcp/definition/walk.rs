@@ -43,7 +43,7 @@ const OAUTH_KEYS: &[&str] = &["type", "client_id", "scopes", "client_secret_env"
 const BEARER_KEYS: &[&str] = &["type", "var", "oauth_supported"];
 const HEADER_KEYS: &[&str] = &["type", "header", "var"];
 const NONE_KEYS: &[&str] = &["type"];
-const HARNESS_KEYS: &[&str] = &["codex", "claude"];
+const HARNESS_KEYS: &[&str] = &["codex", "claude", "antigravity"];
 /// Override tables whose string values name environment variables rather
 /// than hold literals, so their keys skip the name heuristic when the value
 /// is a variable name.

@@ -36,6 +36,7 @@ pub fn default_id(harness: Harness) -> &'static str {
     match harness {
         Harness::Claude => "default-claude",
         Harness::Codex => "default-codex",
+        Harness::Antigravity => "default-antigravity",
     }
 }
 
@@ -47,6 +48,9 @@ impl Target {
             match self.harness {
                 Harness::Claude => env.claude_config_dir = Some(root.as_os_str().to_owned()),
                 Harness::Codex => env.codex_home = Some(root.as_os_str().to_owned()),
+                Harness::Antigravity => {
+                    env.antigravity_config_dir = Some(root.as_os_str().to_owned());
+                }
             }
         }
         env
@@ -114,6 +118,7 @@ fn harness(text: &str) -> Result<Harness> {
     match text {
         "claude" => Ok(Harness::Claude),
         "codex" => Ok(Harness::Codex),
+        "antigravity" => Ok(Harness::Antigravity),
         _ => Err(invalid(TargetError::HarnessInvalid)),
     }
 }

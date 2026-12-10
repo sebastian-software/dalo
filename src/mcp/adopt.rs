@@ -98,7 +98,8 @@ impl FromStr for Place {
         let harness = match harness {
             "claude" => Harness::Claude,
             "codex" => Harness::Codex,
-            _ => return Err("the harness must be `claude` or `codex`".to_owned()),
+            "antigravity" => Harness::Antigravity,
+            _ => return Err("the harness must be `claude`, `codex`, or `antigravity`".to_owned()),
         };
         let scope = match scope {
             "user" => ScopeKind::User,

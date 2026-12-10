@@ -32,6 +32,7 @@ impl Setup {
             codex_home: Some(root.path().join("codex").into_os_string()),
             claude_config_dir: Some(root.path().join("claude").into_os_string()),
             path: Some(root.path().join("bin").into_os_string()),
+            antigravity_config_dir: None,
         };
         let paths = StorePaths::new(root.path().join("store"));
         store::init(&paths, false).unwrap();

@@ -1129,7 +1129,11 @@ fn doctor_should_match_the_contract() {
         for check in value["checks"].as_array().unwrap() {
             assert_in(&checks, &check["check"], "check");
             assert_in(&severities, &check["severity"], "severity");
-            assert_in_or_null(&["claude", "codex"], &check["harness"], "harness");
+            assert_in_or_null(
+                &["antigravity", "claude", "codex"],
+                &check["harness"],
+                "harness",
+            );
         }
     };
     let env = TestEnv::new();

@@ -40,7 +40,7 @@ impl Fixture {
             target: root.join("skills"),
             instructions: root.join(match provider {
                 HookProvider::Claude => "CLAUDE.md",
-                HookProvider::Codex => "AGENTS.md",
+                HookProvider::Codex | HookProvider::Antigravity => "AGENTS.md",
             }),
             _temp: temp,
         };
@@ -120,6 +120,7 @@ blocking_scope = "matched_event"
         match self.provider {
             HookProvider::Claude => "claude",
             HookProvider::Codex => "codex",
+            HookProvider::Antigravity => "antigravity",
         }
     }
 
@@ -138,7 +139,7 @@ blocking_scope = "matched_event"
     fn sidecar(&self) -> PathBuf {
         self.provider_home.join(match self.provider {
             HookProvider::Claude => "settings.json",
-            HookProvider::Codex => "hooks.json",
+            HookProvider::Codex | HookProvider::Antigravity => "hooks.json",
         })
     }
 
@@ -182,6 +183,7 @@ blocking_scope = "matched_event"
         let projection_dir = match self.provider {
             HookProvider::Claude => self.target.clone(),
             HookProvider::Codex => self.target.parent().unwrap().join("plugins/dalo"),
+            HookProvider::Antigravity => self.target.parent().unwrap().join("plugins"),
         };
         let count = fs::read_dir(projection_dir).map_or(0, |entries| {
             entries
@@ -252,6 +254,7 @@ fn named_provider_targets_keep_independent_plugin_and_hook_ownership() {
                 match provider {
                     HookProvider::Claude => "CLAUDE_CONFIG_DIR",
                     HookProvider::Codex => "CODEX_HOME",
+                    HookProvider::Antigravity => "HOME",
                 },
                 &root,
             );
@@ -349,6 +352,10 @@ fn named_provider_targets_keep_independent_plugin_and_hook_ownership() {
             HookProvider::Codex => {
                 assert!(link.starts_with(root.join("plugins/dalo")));
                 assert_eq!(member["state"], "external");
+            }
+            HookProvider::Antigravity => {
+                assert!(link.starts_with(root.join("plugins")));
+                assert_eq!(member["state"], "packaged");
             }
         }
 
