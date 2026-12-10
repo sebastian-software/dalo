@@ -2109,11 +2109,16 @@ Resolution diagnostics use these codes when present in `status.resolution.diagno
 
 ## Store Layout
 
-Dalo 2.0 separates the store into **three declarative source-of-truth entries**
-you back up (`config.toml`, `approvals.toml`, and `local/`) and **derived
-caches** (`state.toml`, `lock.toml`, `source-lock.toml`, `sources/`, `audits/`,
-`generated/`, `tools/`, `hooks/`, `plugins/`) that `dalo sync` rebuilds from
-your config and approvals. See [ADR 0014](adr/0014-unified-agent-stack-and-declarative-store.md).
+Dalo 2.0 separates the core store into **three declarative source-of-truth
+entries** you back up (`config.toml`, `approvals.toml`, and `local/`) — plus
+**`mcp/`** (`mcp/config.toml`, `mcp/approvals.toml`, `mcp/local/`) if you use
+`dalo mcp` — and **derived caches** (`state.toml`, `lock.toml`,
+`source-lock.toml`, `sources/`, `audits/`, `generated/`, `tools/`, `hooks/`,
+`plugins/`) that `dalo sync` rebuilds from your config and approvals. Explicit
+file-scoped instruction bindings (such as `./AGENTS.md` enabled with an explicit
+file path) are tracked in `lock.toml` rather than `[instructions].global`;
+re-run `dalo instructions enable <pack> <file>` after clearing `lock.toml`.
+See [ADR 0014](adr/0014-unified-agent-stack-and-declarative-store.md).
 
 After `dalo init`, the store contains:
 

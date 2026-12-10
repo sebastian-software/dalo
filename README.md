@@ -215,10 +215,11 @@ list of things Dalo deliberately does not protect against — read the
   definitions across Claude Code, Codex, and Google Antigravity
   (`~/.gemini/config/mcp_config.json`) without touching unmanaged servers.
   [Command reference](docs/reference.md#dalo-mcp)
-- **Declarative 3-file store.** Back up `config.toml`, `approvals.toml`, and
-  `local/`; derived caches (`state.toml`, `lock.toml`) rebuild automatically on
-  `dalo sync`. Upgrading from 1.x? Run `dalo migrate-v2` for a guided migration
-  with an automatic backup. [Upgrading](docs/upgrading.md)
+- **Declarative store.** Back up `config.toml`, `approvals.toml`, and `local/`
+  (plus `mcp/` if you use `dalo mcp`); derived caches (`state.toml`,
+  `lock.toml`) rebuild automatically on `dalo sync`. Upgrading from 1.x? Run
+  `dalo migrate-v2` for a guided migration with an automatic backup.
+  [Upgrading](docs/upgrading.md)
 - **Updates through your agent.** Refresh tracking sources and review catalog or
   project pin changes; your agent or host chooses when.
   [Automate updates](docs/assistant.md#automate-updates)

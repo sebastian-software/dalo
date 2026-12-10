@@ -33,11 +33,17 @@ and MCP** — under a single declarative, target-driven store model.
      policies (`plugin_policy`).
   2. `approvals.toml` owns explicit security approvals and revocations.
   3. `local/` owns user-authored local Git content (skills, instructions,
-     agents, and MCP server definitions).
+     and canonical agents).
+  4. When `dalo mcp` is initialized, its sibling `mcp/` subtree
+     (`mcp/config.toml`, `mcp/approvals.toml`, `mcp/local/`) remains the
+     declarative store for MCP servers and should be included in backups
+     alongside `config.toml`, `approvals.toml`, and `local/`.
 - **Derived materialization cache:** `state.toml`, `lock.toml`, remote Git
   checkouts, generated derivations, hook/plugin projections, target symlinks,
-  and rendered managed instruction blocks are derived state that `dalo sync`
-  can rebuild deterministically from the three sources of truth above.
+  and rendered global managed instruction blocks are derived state that
+  `dalo sync` can rebuild deterministically from the sources of truth above
+  (explicit file-scoped instruction bindings such as `./AGENTS.md` remain
+  recorded in `lock.toml` and are not promoted into `[instructions].global`).
 - **Target-driven global instruction packs:**
   - `dalo instructions enable <pack>` (without a file path or `--target`)
     activates `<pack>` globally across all linked targets that have a verified

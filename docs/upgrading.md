@@ -32,7 +32,12 @@ What `dalo migrate-v2` does:
   and `approvals.toml` into `<store>/backup-v1/v1-<timestamp>/` before writing.
 - **Declarative targets (`config.toml` v3):** copies your linked targets from
   `state.toml` into `[[targets]]` in `config.toml`. Clearing `state.toml` and
-  `lock.toml` now rebuilds cleanly on the next `dalo sync`.
+  `lock.toml` now rebuilds cleanly on the next `dalo sync` for all declarative
+  sources, targets, and global instruction packs (explicit file-scoped bindings
+  such as `./AGENTS.md` live in `lock.toml` and need a fresh
+  `dalo instructions enable <pack> <file>` if `lock.toml` is deleted; if you use
+  `dalo mcp`, include `mcp/` alongside `config.toml`, `approvals.toml`, and
+  `local/` in backups).
 - **Global instruction packs:** promotes active packs that targeted native user
   instruction files (`~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md`,
   `~/.gemini/AGENTS.md`, `~/.config/opencode/AGENTS.md`) into
