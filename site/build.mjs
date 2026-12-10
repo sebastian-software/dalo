@@ -129,8 +129,8 @@ const PAGES = [
   {
     slug: "upgrading",
     group: "evaluate",
-    label: "Upgrading to 1.0",
-    summary: "Move a 0.x store to 1.0: what the first sync migrates, which spellings were removed, and how to recover.",
+    label: "Upgrading",
+    summary: "Upgrade a 1.x store to Dalo 2.0 with guided migration and backup, or move a 0.x store forward.",
   },
   {
     slug: "uninstall",
@@ -393,7 +393,7 @@ ${body}
           ${BRAND_MARK(30)}
           ${BRAND_WORD(14)}
         </a>
-        <p>Your team's agent skills, versioned like code. Built in Rust.</p>
+        <p>Your team's agent stack, versioned like code. Built in Rust.</p>
       </div>
       <nav class="footer-cols" aria-label="Footer">
         <div class="footer-col">

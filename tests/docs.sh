@@ -1280,7 +1280,7 @@ done
 mcp_values="$(awk '/^  "(allowed_values|audit_rules)": [{[]$/{on=1;next} on && /^  [}\]]/{on=0} on{print}' "$root/tests/mcp/fixtures/json-contract.json" |
   sed 's/"[a-z0-9_.]*": *\[//' | grep -o '"[^"]*"' | tr -d '"' | sort -u)"
 test -n "$mcp_values"
-mcp_reference_section="$(awk '/^## `dalo mcp` \(beta\)$/{on=1;next} on && /^## /{exit} on{print}' "$root/docs/reference.md")"
+mcp_reference_section="$(awk '/^## `dalo mcp`$/{on=1;next} on && /^## /{exit} on{print}' "$root/docs/reference.md")"
 test -n "$mcp_reference_section"
 for value in $mcp_values; do
   if ! printf '%s\n' "$value" | grep -Eq '^[a-z0-9]+(_[a-z0-9]+)*$'; then

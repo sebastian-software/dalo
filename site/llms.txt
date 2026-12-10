@@ -1,11 +1,14 @@
-# Dalo — Your team's agent skills, versioned like code
+# Dalo — Your team's agent stack, versioned like code
 
-> Dalo is a Rust CLI that keeps a team's AI-agent skills in Git: every skill is
-> versioned in a local store, one approved set is resolved deterministically,
-> a local security preflight and an explicit approval gate what may pass, and
-> the result is linked into the skill folders agents already read. It runs on
-> macOS and Linux (Windows through WSL), needs only `git` on the PATH, ships as
-> a single binary with no daemon, and is dual-licensed MIT OR Apache-2.0.
+> Dalo is a Rust CLI that keeps a team's AI-agent stack in Git — skills, global
+> instruction packs, canonical agents, native hooks, and MCP servers. Every item
+> is versioned in a declarative local store (`config.toml`, `approvals.toml`,
+> `local/`), one approved set is resolved deterministically, a local security
+> preflight and explicit approvals gate what may pass, and the result is
+> delivered natively into Claude Code, Codex, Google Antigravity, OpenCode,
+> Cursor, OpenClaw, Hermes, and any folder-based agent. It runs on macOS and
+> Linux (Windows through WSL), needs only `git` on the PATH, ships as a single
+> binary with no daemon, and is dual-licensed MIT OR Apache-2.0.
 
 Official identity: Dalo by Sebastian Software; website https://dalo.sh;
 source https://github.com/sebastian-software/dalo; Cargo package `dalo`;

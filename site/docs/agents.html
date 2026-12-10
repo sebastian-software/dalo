@@ -74,7 +74,7 @@
     <a href="/docs/security.html">Security overview</a>
     <a href="/docs/compatibility.html">Compatibility</a>
     <a href="/docs/comparison.html">Comparison</a>
-    <a href="/docs/upgrading.html">Upgrading to 1.0</a>
+    <a href="/docs/upgrading.html">Upgrading</a>
     <a href="/docs/uninstall.html">Uninstall</a>
   </nav>
   <details class="doc-menu">
@@ -94,7 +94,7 @@
       <a href="/docs/security.html">Security overview</a>
       <a href="/docs/compatibility.html">Compatibility</a>
       <a href="/docs/comparison.html">Comparison</a>
-      <a href="/docs/upgrading.html">Upgrading to 1.0</a>
+      <a href="/docs/upgrading.html">Upgrading</a>
       <a href="/docs/uninstall.html">Uninstall</a>
     </nav>
   </details>
@@ -335,6 +335,12 @@ ls -la ~/.config/opencode/skills
 <code>OPENCODE_DISABLE_EXTERNAL_SKILLS=1</code> is set, so a linked <code>claude</code> or <code>codex</code>
 target already reaches it. Link <code>opencode</code> when you want the resolved set in
 OpenCode&#39;s own directory.</p>
+<p>OpenCode also has a native user instruction file mapping in Dalo 2.0:
+<code>$OPENCODE_CONFIG_DIR/AGENTS.md</code> when <code>OPENCODE_CONFIG_DIR</code> is set, otherwise
+<code>$XDG_CONFIG_HOME/opencode/AGENTS.md</code> (defaulting to
+<code>~/.config/opencode/AGENTS.md</code>). Global instruction packs enabled with
+<code>dalo instructions enable &lt;pack-ref&gt;</code> deliver there automatically whenever
+<code>opencode</code> is linked.</p>
 <p>How this row was verified: ran <code>opencode --pure debug skill</code> with <code>HOME</code> pointed
 at the throwaway home. Both probe skills were listed with their symlinked
 locations, <code>&lt;HOME&gt;/.config/opencode/skills/dalo-probe/SKILL.md</code> and
@@ -400,19 +406,26 @@ and <code>.agent/skills/</code>. A <a href="/docs/projects.html">project install
 <code>antigravity</code> target yet; declaring the <code>codex</code> target (<code>.agents/skills</code>)
 already reaches Antigravity, or you can redirect a target to
 <code>/path/to/repo/.gemini/skills</code>.</p>
-<p>Antigravity reads both global (<code>~/.gemini/GEMINI.md</code> and <code>~/.gemini/AGENTS.md</code>)
-and workspace (<code>GEMINI.md</code> and <code>AGENTS.md</code>) instruction files. There is no
-native <code>--target antigravity</code> instruction-file mapping yet, so enable
-instruction packs against an explicit file instead:</p>
-<pre><code class="language-sh">dalo instructions enable &lt;pack-ref&gt; ~/.gemini/GEMINI.md
-# or:
-dalo instructions enable &lt;pack-ref&gt; ~/.gemini/AGENTS.md
-dalo instructions enable &lt;pack-ref&gt; ./AGENTS.md
-</code></pre>
-<p>Native plugin projection (<code>~/.gemini/config/plugins/&lt;name&gt;/plugin.json</code>),
-native hook sidecars (<code>hooks.json</code>), canonical agent adapters, and a native
-instruction-file target mapping are not wired for <code>antigravity</code> yet and remain
-separate follow-up work.</p>
+<p>Google Antigravity has full agent-stack parity in Dalo 2.0:</p>
+<ul>
+<li><strong>Skills:</strong> <code>~/.gemini/config/skills</code> (linked by <code>dalo target link antigravity</code>).</li>
+<li><strong>Global instruction packs:</strong> <code>~/.gemini/AGENTS.md</code> — the single canonical
+global instruction file for Antigravity (Dalo intentionally does not duplicate
+blocks into <code>~/.gemini/GEMINI.md</code> so Antigravity does not load the same rules
+twice). Global packs enabled via <code>dalo instructions enable &lt;pack-ref&gt;</code> deliver
+there automatically when <code>antigravity</code> is linked, or target it explicitly with
+<code>--target antigravity</code>.</li>
+<li><strong>Canonical agents and native plugins:</strong> projected into
+<code>~/.gemini/config/plugins/&lt;name&gt;/</code> with a root <code>plugin.json</code>, <code>skills/</code>, and
+compiled <code>agents/*.md</code> files.</li>
+<li><strong>Native hooks:</strong> reconciled into <code>~/.gemini/config/hooks.json</code> under Dalo&#39;s
+owned <code>&quot;dalo&quot;</code> section key (<code>PreToolUse</code>/<code>PostToolUse</code> grouped with <code>matcher</code>,
+<code>PreInvocation</code>/<code>Stop</code> as flat handler arrays), preserving all foreign hook
+entries.</li>
+<li><strong>MCP servers:</strong> managed by <code>dalo mcp</code> via direct, atomic edits to
+<code>~/.gemini/config/mcp_config.json</code> (<code>mcpServers</code> object), preserving all
+unmanaged servers.</li>
+</ul>
 <p>How this row was verified: verified on 2026-12-09 against Antigravity CLI
 <code>1.5.26</code>, Antigravity&#39;s built-in <code>agy-customizations</code> documentation
 (<code>~/.gemini/config/</code> global customization root with <code>skills/&lt;name&gt;/SKILL.md</code>),
@@ -457,7 +470,7 @@ confirm a built-in target for another agent.</p>
           <picture><source srcset="/assets/img/logo-dark.svg" media="(prefers-color-scheme: dark)" /><img class="brand-mark" src="/assets/img/logo.svg" width="34" height="30" alt="" /></picture>
           <img class="brand-word" src="/assets/img/wordmark.svg" width="55" height="14" alt="" />
         </a>
-        <p>Your team's agent skills, versioned like code. Built in Rust.</p>
+        <p>Your team's agent stack, versioned like code. Built in Rust.</p>
       </div>
       <nav class="footer-cols" aria-label="Footer">
         <div class="footer-col">

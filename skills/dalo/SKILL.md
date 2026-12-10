@@ -1,16 +1,19 @@
 ---
 name: dalo
-description: Manage agent skills and MCP servers through Dalo in conversation. Use for setup, inventory, migration from other installers, skill conflicts, sharing local skills, source updates, updating everything, and questions about MCP setup, server configuration, approvals, sync, or login in Claude Code and Codex.
+description: Manage your full agent stack (skills, global instruction packs, canonical agents, hooks, and MCP servers) through Dalo in conversation. Use for setup, inventory, Dalo 1.x to 2.0 store migration (`dalo migrate-v2`), migration from other installers, skill conflicts, sharing local skills, source updates, updating everything, and questions about MCP setup, approvals, sync, or login across Claude Code, Codex, Google Antigravity, OpenCode, Cursor, OpenClaw, and Hermes.
 ---
 
 # Dalo
 
-Help the user manage the skills their agent reads and the MCP servers their client uses. Translate their
+Help the user manage their agent stack — skills, global instruction packs,
+canonical agents, native hooks, and MCP servers — through Dalo. Translate their
 intent into Dalo operations, run those operations when authorized, and explain
 the result in the user's language. Keep command syntax in the background unless
 the user asks for it or must run a step themselves.
 
-Dalo keeps sources, approvals, and ownership in a store; agent skill folders
+Dalo 2.0 keeps declarative intent, approvals, and local content in three
+source-of-truth entries (`config.toml`, `approvals.toml`, and `local/`); derived
+caches (`state.toml`, `lock.toml`) rebuild on `dalo sync`, and agent folders
 are output targets. This skill supplies the conversation. The installed Dalo
 binary supplies resolution, auditing, adoption, and synchronization. No separate
 model, API key, MCP server, or background agent is needed.
@@ -63,15 +66,32 @@ Load only the additional guidance needed:
 | Update everything Dalo manages | [Whole-setup updates](references/maintenance.md#whole-setup-updates) |
 | Prepare updates for an agent or host automation | [Agent-run updates](references/maintenance.md#agent-run-updates) |
 
+When `status --json` reports `v2_migration` (`needs_migration: true`), inform
+the user that their store is still on the 1.x schema and offer a read-only
+preview (`dalo --store "$store" --dry-run --json migrate-v2`). Explain that
+`dalo migrate-v2` backs up the 1.x files under `<store>/backup-v1/`, moves
+targets and global native instruction packs into declarative `config.toml` v3,
+and leaves project-scoped instruction files untouched. Apply only after the
+user confirms (with `dalo --store "$store" migrate-v2 --yes`).
+
+For global instruction packs in Dalo 2.0, `dalo instructions enable <pack>`
+and `dalo instructions disable <pack>` default to all linked targets with a
+verified native user instruction file (`codex` -> `~/.codex/AGENTS.md`,
+`claude` -> `~/.claude/CLAUDE.md`, `antigravity` -> `~/.gemini/AGENTS.md`,
+`opencode` -> `~/.config/opencode/AGENTS.md`) and skip non-native targets
+without failing. Use an explicit `<file>` (such as `./AGENTS.md`) for
+project-scoped instructions, and `dalo instructions reconcile` to repair drift.
+
 ## MCP requests
 
-For general MCP questions, explain what Dalo manages and answer without setting
-anything up. For work on this installation, check `dalo mcp --help` for beta
-availability and keep the same explicit Dalo store or project scope. Use the
-`dalo-mcp` skill for server setup, adoption, definition review, sync, and client
-login guidance. When that skill is unavailable, use the installed MCP help and
-read-only reports such as `dalo mcp status --json` and `dalo mcp source list --json`.
-Offer `dalo mcp assistant install` if the user wants the dedicated guidance.
+For general MCP questions, explain what Dalo manages (Claude Code, Codex, and
+Google Antigravity `~/.gemini/config/mcp_config.json`) and answer without
+setting anything up. For work on this installation, check `dalo mcp --help` and
+keep the same explicit Dalo store or project scope. Use the `dalo-mcp` skill
+for server setup, adoption, definition review, sync, and client login guidance.
+When that skill is unavailable, use the installed MCP help and read-only reports
+such as `dalo mcp status --json` and `dalo mcp source list --json`. Offer
+`dalo mcp assistant install` if the user wants the dedicated guidance.
 
 A Dalo team source can also offer MCP definitions in `servers/*.toml`. Reuse
 its registration. MCP selection, definition approval, and client sync use the

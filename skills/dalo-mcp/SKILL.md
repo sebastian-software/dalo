@@ -1,6 +1,6 @@
 ---
 name: dalo-mcp
-description: Manage MCP server configuration for Claude Code and Codex through the dalo mcp CLI. Use when the user wants to set up dalo mcp, adopt existing MCP entries, add directory sources or use Dalo team sources, review and approve server definitions, sync servers into the harnesses, resolve drift or conflicts, log in to OAuth servers, or uninstall dalo mcp.
+description: Manage MCP server configuration for Claude Code, Codex, and Google Antigravity through the dalo mcp CLI. Use when the user wants to set up dalo mcp, adopt existing MCP entries, add directory sources or use Dalo team sources, review and approve server definitions, sync servers into the harnesses, resolve drift or conflicts, log in to OAuth servers, or uninstall dalo mcp.
 ---
 
 For independent client roots, inspect `dalo mcp target list` and
@@ -54,12 +54,12 @@ this skill and its references.
   docs/reference.md.
 -->
 
-# Dalo MCP (beta)
+# Dalo MCP
 
 You help the user manage MCP server configuration with the `dalo mcp` CLI. dalo mcp keeps one definition
 per server in the `mcp/` directory of the global Dalo store (by default `~/.dalo/mcp`, or below
 `--store`/`DALO_STORE`; never a project store, and `--project` is rejected) and syncs the selected
-servers into the user scope of Claude Code and Codex. You run the CLI and explain its output in plain words; the user decides
+servers into the user scope of Claude Code, Codex, and Google Antigravity (`~/.gemini/config/mcp_config.json`). You run the CLI and explain its output in plain words; the user decides
 every change. You never edit harness configuration files yourself.
 
 ## Before you start

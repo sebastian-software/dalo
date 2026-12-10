@@ -1637,59 +1637,98 @@ with the command that approves it, for example
 `binary <identity>: pending_approval (run: dalo approve binary <identity>)`.
 Skill approval never approves a binary; the binary keeps its own approval.
 
-### `dalo instructions enable <pack-ref> <file|--target agent...>`
+### `dalo instructions enable <pack-ref> [file|--target agent...]`
 
 Render a local pack from `local/instructions/<pack>.md`, or a source-backed pack
-selected as `<source>:<pack>`, into an instruction file as a managed block. The
-target file is created if missing. Enabling the same pack again is idempotent
-and refreshes the block. Source-backed packs must be tracked in a clean Git
-checkout; Dalo records the exact source commit and declared pack version in the
-user lock. Running `instructions enable` is the explicit activation boundary:
-discovering or refreshing a source never activates a new pack automatically.
+selected as `<source>:<pack>`, into instruction files as a managed block.
 
-Repeat `--target` to resolve one pack to several verified native user files in
-one operation. `codex` maps to `$CODEX_HOME/AGENTS.md` (default
-`~/.codex/AGENTS.md`) and `claude` maps to
-`$CLAUDE_CONFIG_DIR/CLAUDE.md` (default `~/.claude/CLAUDE.md`). Existing
-symlinks are resolved before planning, so aliases of the same physical file are
-written once. Targets without a verified mapping fail closed and require an
-explicit file.
+- **Default (no file and no `--target`):** enables `<pack-ref>` globally in
+  `config.toml` (`[instructions].global`) and delivers it to every linked target
+  that has a verified native user instruction file (`codex` ->
+  `$CODEX_HOME/AGENTS.md` / `~/.codex/AGENTS.md`, `claude` ->
+  `$CLAUDE_CONFIG_DIR/CLAUDE.md` / `~/.claude/CLAUDE.md`, `antigravity` ->
+  `~/.gemini/AGENTS.md`, `opencode` -> `$OPENCODE_CONFIG_DIR/AGENTS.md` /
+  `$XDG_CONFIG_HOME/opencode/AGENTS.md` / `~/.config/opencode/AGENTS.md`).
+  Linked targets without a native user instruction mapping (such as `cursor`,
+  `openclaw`, `hermes`, or `generic`) are reported as skipped without failing
+  the operation. Newly linked targets automatically receive all active global
+  packs on the next `dalo sync`.
+- **Explicit `--target <agent>...`:** deliver only to the listed native agent
+  targets (without recording the pack in `[instructions].global`).
+- **Explicit `<file>`:** deliver to one explicit file path (such as
+  `./AGENTS.md` for a project).
+
+The target file (and missing parent directory) is created if absent. Enabling
+the same pack again is idempotent and refreshes the block. Source-backed packs
+must be tracked in a clean Git checkout; Dalo records the exact source commit
+and declared pack version in the user lock. Running `instructions enable` (or
+selecting an instruction pack during `dalo plugin review`) is the explicit
+activation boundary: discovering or refreshing a source never activates a new
+pack automatically. Existing symlinks are resolved before planning, so aliases
+of the same physical file are written once.
 
 Examples:
 
 ```sh
-dalo instructions enable team-style ~/.codex/AGENTS.md
-dalo instructions enable company:engineering-defaults ~/.claude/CLAUDE.md
-dalo instructions enable company:engineering-defaults --target codex --target claude
+dalo instructions enable team-style
+dalo instructions enable company:engineering-defaults
+dalo instructions enable company:engineering-defaults --target codex --target antigravity
 dalo --dry-run instructions enable team-style ./AGENTS.md
 ```
 
-Explicit-file JSON output uses `InstructionPackReport`. Target-aware output uses
-`InstructionPackBatchReport` with `source_id`, `pack_id`, `dry_run`, and
-de-duplicated `operations[]`; every operation includes `logical_targets[]`, the
-effective physical `target`, `action`, and an optional `warning`.
+Explicit-file JSON output uses `InstructionPackReport`. Global and target-aware
+output uses `InstructionPackBatchReport` with `source_id`, `pack_id`, `global`,
+`dry_run`, de-duplicated `operations[]`, and `skipped_targets[]`; every
+operation includes `logical_targets[]`, the effective physical `target`,
+`action`, and an optional `warning`.
 
-### `dalo instructions disable <pack-ref> <file|--target agent...>`
+### `dalo instructions disable <pack-ref> [file|--target agent...]`
 
-Remove a pack's managed block from an instruction file and remove its active lock entry.
+Remove a pack's managed block from instruction files and remove its active lock
+entry. Without a file or `--target`, removes `<pack-ref>` from
+`config.toml`'s `[instructions].global` list and removes its managed blocks from
+every linked target with a native instruction file (while preserving user prose
+outside the block).
 
 Examples:
 
 ```sh
-dalo instructions disable team-style ~/.codex/AGENTS.md
-dalo instructions disable company:engineering-defaults ~/.claude/CLAUDE.md
+dalo instructions disable team-style
 dalo instructions disable company:engineering-defaults --target codex --target claude
 dalo --json instructions disable team-style ./AGENTS.md
 ```
 
-JSON output shape: `InstructionPackReport` with `source_id`, `pack_id`, `target`,
-`action`, `dry_run`, and an optional `warning` when recovery leaves a malformed
-target block untouched. Disabling a pack removes its lock entry even when its managed
-markers are malformed; the target file is left unchanged and the warning
-explains the remaining drift. Mutations abort if the target changed on disk
-after it was read. Target updates lock the opened inode and verify both its
-content and identity before and after writing, so a file replaced by another
-process is left untouched and the command fails safely.
+JSON output shape: `InstructionPackReport` (for an explicit file) or
+`InstructionPackBatchReport` (global or `--target`), with `source_id`,
+`pack_id`, `target`/`operations[]`, `action`, `dry_run`, and an optional
+`warning` when recovery leaves a malformed target block untouched. Disabling a
+pack removes its lock entry even when its managed markers are malformed; the
+target file is left unchanged and the warning explains the remaining drift.
+Mutations abort if the target changed on disk after it was read. Target updates
+lock the opened inode and verify both its content and identity before and after
+writing, so a file replaced by another process is left untouched and the
+command fails safely.
+
+### `dalo instructions reconcile [pack-ref] [--yes]`
+
+Check and repair drift between active global instruction packs in `config.toml`
+and linked native instruction files. Preview with `--dry-run`; pass `--yes` to
+apply non-interactively (otherwise interactive confirmation is required).
+
+### `dalo migrate-v2 [--yes]`
+
+Guided migration from a Dalo 1.x store (`config.toml` version 1 or 2) to the
+Dalo 2.0 declarative store (`config.toml` version 3).
+
+Before mutating the store, `dalo migrate-v2` backs up `config.toml`,
+`state.toml`, `lock.toml`, and `approvals.toml` into
+`<store>/backup-v1/v1-<timestamp>/`, copies linked targets into
+`config.toml`'s `[[targets]]`, promotes active global native-file instruction
+packs into `[instructions].global` (leaving explicit project files such as
+`./AGENTS.md` untouched), and delivers any missing global blocks to linked
+native targets. Preview with `dalo --dry-run migrate-v2` (or `--json`). Running
+without `--yes` requires interactive confirmation and fails closed when stdin is
+not a terminal.
 
 ### `dalo instructions adopt <source:pack> [file]`
 
@@ -1770,19 +1809,21 @@ dalo manpage > dalo.1
 
 Release archives include the generated man page. This command is also available for Cargo installs and local documentation setup.
 
-## `dalo mcp` (beta)
+## `dalo mcp`
 
-Manage Model Context Protocol (MCP) server definitions for Claude Code and Codex.
-Use `dalo mcp --help` for the MCP commands and flags. The MCP interface and its
-files are [Tier 2](compatibility.md#tier-2-experimental).
+Manage Model Context Protocol (MCP) server definitions for Claude Code, Codex,
+and Google Antigravity. Use `dalo mcp --help` for the MCP commands and flags.
+In Dalo 2.0, `dalo mcp` is part of the unified agent stack alongside skills,
+instructions, canonical agents, and hooks.
 
 MCP configuration, selections, approvals and ownership records live in the
 `mcp/` directory of the global Dalo store: `~/.dalo`, or the store selected
-with `--store` or `DALO_STORE`. Because `dalo mcp` writes user-level Claude Code
-and Codex configuration, it never uses a discovered project store, and it
+with `--store` or `DALO_STORE`. Because `dalo mcp` writes user-level Claude Code,
+Codex, and Google Antigravity (`~/.gemini/config/mcp_config.json`) configuration,
+it never uses a discovered project store, and it
 rejects `--project` with a usage error. A new MCP store uses schema 2
 for both `config.toml` and `state.toml`, including when you use only the default
-Claude Code and Codex configuration roots. MCP stores with schema 1, mixed
+Claude Code, Codex, and Antigravity configuration roots. MCP stores with schema 1, mixed
 versions or unknown schemas report an error before writing store state or
 client configuration.
 
@@ -2068,14 +2109,21 @@ Resolution diagnostics use these codes when present in `status.resolution.diagno
 
 ## Store Layout
 
+Dalo 2.0 separates the store into **three declarative source-of-truth entries**
+you back up (`config.toml`, `approvals.toml`, and `local/`) and **derived
+caches** (`state.toml`, `lock.toml`, `source-lock.toml`, `sources/`, `audits/`,
+`generated/`, `tools/`, `hooks/`, `plugins/`) that `dalo sync` rebuilds from
+your config and approvals. See [ADR 0014](adr/0014-unified-agent-stack-and-declarative-store.md).
+
 After `dalo init`, the store contains:
 
 | Path | Purpose |
 | --- | --- |
-| `config.toml` | User-authored config: settings and source list. |
-| `lock.toml` | Resolved user lock written by `sync` and instruction commands. |
-| `state.toml` | Internal target/materialization/protection state. |
-| `approvals.toml` | Local approval records. |
+| `config.toml` | User-authored declarative config (`version = 3`): settings, sources, linked targets, and global instruction packs. |
+| `approvals.toml` | Machine-local trust decisions and risk acceptances. |
+| `local/` | Local private Git source (`skills/`, `agents/`, `instructions/`, `plugins/`). |
+| `lock.toml` | Derived resolved user lock written by `sync` and instruction commands (rebuilt on `sync` if cleared). |
+| `state.toml` | Derived target/materialization/protection cache (reconstructed from `config.toml` targets on `sync` if cleared). |
 | `source-lock.toml` | Catalog source pins, selections, and inventory snapshots. |
 | `catalog-advance.toml` | Durable recovery record for an interrupted catalog advance; consumed during recovery. |
 | `.catalog.lock` | Catalog coordination lock while catalog operations run. |
@@ -2190,17 +2238,33 @@ that needs a decision. See
 
 ## `config.toml`
 
-Schema version: `version = 2`. A `version = 1` file is read and migrated
-forward on the next write.
+Schema version: `version = 3`. Older `version = 1` and `version = 2` files are
+read transparently; run `dalo migrate-v2` for a guided upgrade with automatic
+backup.
 
 Example:
 
 ```toml
-version = 2
+version = 3
 
 [settings]
 autosync = false
 sync_interval = "hourly"
+
+[[targets]]
+id = "codex"
+provider = "codex"
+path = "/Users/alex/.agents/skills"
+enabled = true
+
+[[targets]]
+id = "antigravity"
+provider = "antigravity"
+path = "/Users/alex/.gemini/config/skills"
+enabled = true
+
+[instructions]
+global = ["company:engineering-defaults"]
 
 [[sources]]
 id = "local"
@@ -2238,6 +2302,12 @@ Fields:
 | --- | --- |
 | `settings.autosync` | Whether `dalo autosync install` has configured a scheduler job. |
 | `settings.sync_interval` | Installed `hourly`, `daily`, or `weekly` schedule. |
+| `targets[].id` | Target ID (built-in provider ID or custom `--name`). |
+| `targets[].provider` | Provider ID (`codex`, `claude`, `cursor`, `openclaw`, `hermes`, `opencode`, `antigravity`, `generic`). |
+| `targets[].path` | Linked skill directory path. |
+| `targets[].enabled` | Whether the target receives materialized skills, global instructions, plugins, and hooks. |
+| `targets[].hook_root` | Optional explicit provider hook directory override for custom named targets. |
+| `instructions.global` | Source-qualified or local instruction pack refs delivered to every linked target with a native user instruction file. |
 | `sources[].id` | Stable source ID. |
 | `sources[].kind` | `local`, `team`, or `catalog`. |
 | `sources[].path` | Local filesystem path for the source root or checkout. |

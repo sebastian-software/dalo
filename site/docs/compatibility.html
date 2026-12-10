@@ -74,7 +74,7 @@
     <a href="/docs/security.html">Security overview</a>
     <a href="/docs/compatibility.html" aria-current="page">Compatibility</a>
     <a href="/docs/comparison.html">Comparison</a>
-    <a href="/docs/upgrading.html">Upgrading to 1.0</a>
+    <a href="/docs/upgrading.html">Upgrading</a>
     <a href="/docs/uninstall.html">Uninstall</a>
   </nav>
   <details class="doc-menu">
@@ -94,7 +94,7 @@
       <a href="/docs/security.html">Security overview</a>
       <a href="/docs/compatibility.html" aria-current="page">Compatibility</a>
       <a href="/docs/comparison.html">Comparison</a>
-      <a href="/docs/upgrading.html">Upgrading to 1.0</a>
+      <a href="/docs/upgrading.html">Upgrading</a>
       <a href="/docs/uninstall.html">Uninstall</a>
     </nav>
   </details>
@@ -227,19 +227,19 @@ version it does not support instead of guessing.</p>
 <td><a href="/docs/reference.html#configtoml"><code>config.toml</code></a></td>
 <td>store root</td>
 <td><code>version</code></td>
-<td><code>2</code> (version <code>1</code> is read and migrated forward)</td>
+<td><code>3</code> (versions <code>1</code> and <code>2</code> are read and migrated forward; <code>dalo migrate-v2</code> performs a guided upgrade with backup)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#statetoml"><code>state.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>2</code> (version <code>1</code> is read and migrated forward)</td>
+<td><code>2</code> (derived cache; version <code>1</code> is read and migrated forward; reconstructed from <code>config.toml</code> targets if cleared)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#locktoml"><code>lock.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>6</code> (versions <code>1</code>–<code>5</code> are read and migrated forward)</td>
+<td><code>6</code> (derived cache; versions <code>1</code>–<code>5</code> are read and migrated forward; rebuilt by <code>dalo sync</code>)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#approvalstoml"><code>approvals.toml</code></a></td>
@@ -450,10 +450,6 @@ appear.</p>
 </tr>
 </thead>
 <tbody><tr>
-<td>MCP management (beta), including its flags, exit codes, JSON output, and persisted MCP formats</td>
-<td><a href="/docs/reference.html#dalo-mcp-beta">MCP management</a></td>
-</tr>
-<tr>
 <td>The Portable Agent Packages specification, draft 0.1</td>
 <td><a href="/spec/0.1/"><code>docs/spec/README.md</code></a> — &quot;experimental author-facing profile&quot;, a proposal for interoperability, not an adopted standard</td>
 </tr>
@@ -462,10 +458,14 @@ appear.</p>
 <td><a href="/spec/0.1/compatibility.html"><code>docs/spec/compatibility.md</code></a> — evidence at pinned provider baselines, not a promise of equivalent semantics</td>
 </tr>
 <tr>
-<td>Targets whose <code>support</code> is <code>experimental</code> — no built-in target carries that level in 1.0</td>
+<td>Targets whose <code>support</code> is <code>experimental</code> — no built-in target carries that level</td>
 <td><a href="/docs/reference.html#dalo-target-detect"><code>dalo target detect</code></a> and its <code>TargetSupport</code> field</td>
 </tr>
 </tbody></table></div>
+<p>In Dalo 2.0, <a href="/docs/reference.html#dalo-mcp"><code>dalo mcp</code></a> graduated out of beta as part
+of the unified agent stack (Claude Code, Codex, and Google Antigravity). Its
+error <code>reason</code> field remains additive and open-ended so new refusal reasons can
+arrive in minor releases.</p>
 <p>Two distinctions are worth stating plainly:</p>
 <ul>
 <li>The <code>PLUGIN.toml</code> <strong>file format</strong> that Dalo reads is tier 1. The
@@ -791,7 +791,7 @@ every teammate, CI job, and automation runs a version that supports it. Later
           <picture><source srcset="/assets/img/logo-dark.svg" media="(prefers-color-scheme: dark)" /><img class="brand-mark" src="/assets/img/logo.svg" width="34" height="30" alt="" /></picture>
           <img class="brand-word" src="/assets/img/wordmark.svg" width="55" height="14" alt="" />
         </a>
-        <p>Your team's agent skills, versioned like code. Built in Rust.</p>
+        <p>Your team's agent stack, versioned like code. Built in Rust.</p>
       </div>
       <nav class="footer-cols" aria-label="Footer">
         <div class="footer-col">

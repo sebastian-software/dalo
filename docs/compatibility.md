@@ -81,9 +81,9 @@ version it does not support instead of guessing.
 
 | File | Location | Version field | Current |
 | --- | --- | --- | --- |
-| [`config.toml`](reference.md#configtoml) | store root | `version` | `2` (version `1` is read and migrated forward) |
-| [`state.toml`](reference.md#statetoml) | store root | `schema_version` | `2` (version `1` is read and migrated forward) |
-| [`lock.toml`](reference.md#locktoml) | store root | `schema_version` | `6` (versions `1`–`5` are read and migrated forward) |
+| [`config.toml`](reference.md#configtoml) | store root | `version` | `3` (versions `1` and `2` are read and migrated forward; `dalo migrate-v2` performs a guided upgrade with backup) |
+| [`state.toml`](reference.md#statetoml) | store root | `schema_version` | `2` (derived cache; version `1` is read and migrated forward; reconstructed from `config.toml` targets if cleared) |
+| [`lock.toml`](reference.md#locktoml) | store root | `schema_version` | `6` (derived cache; versions `1`–`5` are read and migrated forward; rebuilt by `dalo sync`) |
 | [`approvals.toml`](reference.md#approvalstoml) | store root | `schema_version` | `1` |
 | [`source-lock.toml`](reference.md#source-locktoml) | store root | `schema_version` | `3` (versions `1` and `2` are read and migrated forward) |
 | [`.dalo-bundle.toml`](reference.md#bundled-assistant-receipt) | `local/skills/dalo/` | `schema_version` | `1` |
@@ -185,10 +185,14 @@ appear.
 
 | Surface | Where it is labeled |
 | --- | --- |
-| MCP management (beta), including its flags, exit codes, JSON output, and persisted MCP formats | [MCP management](reference.md#dalo-mcp-beta) |
 | The Portable Agent Packages specification, draft 0.1 | [`docs/spec/README.md`](spec/README.md) — "experimental author-facing profile", a proposal for interoperability, not an adopted standard |
 | Provider plugin and hook projections (the native files under `plugins/` and `hooks/` in the store, and the provider mappings behind them) | [`docs/spec/compatibility.md`](spec/compatibility.md) — evidence at pinned provider baselines, not a promise of equivalent semantics |
-| Targets whose `support` is `experimental` — no built-in target carries that level in 1.0 | [`dalo target detect`](reference.md#dalo-target-detect) and its `TargetSupport` field |
+| Targets whose `support` is `experimental` — no built-in target carries that level | [`dalo target detect`](reference.md#dalo-target-detect) and its `TargetSupport` field |
+
+In Dalo 2.0, [`dalo mcp`](reference.md#dalo-mcp) graduated out of beta as part
+of the unified agent stack (Claude Code, Codex, and Google Antigravity). Its
+error `reason` field remains additive and open-ended so new refusal reasons can
+arrive in minor releases.
 
 Two distinctions are worth stating plainly:
 

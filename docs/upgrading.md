@@ -1,6 +1,68 @@
-# Upgrading to 1.0
+# Upgrading Dalo
 
-This page is for someone who already runs Dalo 0.x and is moving to 1.0. It
+This page covers upgrading from **1.x to 2.0** and from **0.x to 1.0**.
+
+## Upgrading from 1.x to 2.0
+
+Dalo 2.0 unifies the 5-pillar agent stack (**Skills, Instructions, Hooks, Agents,
+and MCP**), moves linked targets and global instruction packs into declarative
+`config.toml` (`version = 3`), graduates `dalo mcp` out of beta, and adds full
+Google Antigravity parity (`~/.gemini/AGENTS.md`, `~/.gemini/config/hooks.json`,
+canonical agents, native plugins, and `~/.gemini/config/mcp_config.json`).
+
+**How to migrate a 1.x store:**
+
+1. Install Dalo 2.0 and inspect what will change without writing anything:
+
+   ```sh
+   dalo status
+   dalo --dry-run migrate-v2
+   ```
+
+2. Run the guided migration (interactive confirmation by default, or pass
+   `--yes` in scripts):
+
+   ```sh
+   dalo migrate-v2
+   ```
+
+What `dalo migrate-v2` does:
+
+- **Automatic backup first:** copies `config.toml`, `state.toml`, `lock.toml`,
+  and `approvals.toml` into `<store>/backup-v1/v1-<timestamp>/` before writing.
+- **Declarative targets (`config.toml` v3):** copies your linked targets from
+  `state.toml` into `[[targets]]` in `config.toml`. Clearing `state.toml` and
+  `lock.toml` now rebuilds cleanly on the next `dalo sync`.
+- **Global instruction packs:** promotes active packs that targeted native user
+  instruction files (`~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md`,
+  `~/.gemini/AGENTS.md`, `~/.config/opencode/AGENTS.md`) into
+  `[instructions].global` in `config.toml`, and delivers any missing blocks to
+  your other linked native targets. Explicit project instruction files (such as
+  `./AGENTS.md`) stay file-scoped and untouched.
+- **No approvals lost:** existing `approvals.toml` records stay intact.
+
+What changed in Dalo 2.0 CLI behavior:
+
+- `dalo instructions enable <pack>` and `dalo instructions disable <pack>` now
+  default to **all linked targets** with a native user instruction file (you no
+  longer need to repeat `--target` or raw file paths for global packs; explicit
+  `<file>` and `--target` flags remain supported).
+- `dalo target unlink <target>` now also removes Dalo-owned managed global
+  instruction blocks from that target's native instruction file while keeping
+  all user-authored prose intact.
+- `dalo plugin review` now lets you enable a plugin's recommended instruction
+  packs globally in the same atomic review pass as tools and hooks.
+- `dalo mcp` is no longer marked `(beta)` and now supports Claude Code, Codex,
+  and Google Antigravity.
+
+To roll back a 2.0 migration, reinstall Dalo 1.x and restore the files from
+`<store>/backup-v1/v1-<timestamp>/`.
+
+---
+
+## Upgrading from 0.x to 1.0
+
+This section is for someone who still runs Dalo 0.x and is moving forward. It
 answers four questions: do I have to do anything, what does the first run
 print, which spellings are gone, and what happens if I have to go back.
 

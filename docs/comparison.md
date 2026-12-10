@@ -4,31 +4,32 @@ Three tools, three different jobs. Vercel's [skills.sh](https://skills.sh) and
 its `skills` CLI make it fast to discover and install a public skill into
 almost any agent. [agentfiles](https://github.com/Railly/agentfiles) gives you
 a visual place in Obsidian to browse and edit the skills, commands, and rules
-of many agents. Dalo manages the approved, reproducible skill set that a team
-delivers to its agents.
+of many agents. Dalo manages the approved, reproducible **agent stack** —
+skills, instruction packs, canonical agents, hooks, and MCP servers — that a
+team delivers to every agent on every machine.
 
 This page is a snapshot from September 2026 for the skills CLI (v1.6.0) and
-agentfiles (0.9.1); the Dalo column reflects Dalo 1.10 (October 2026). All
+agentfiles (0.9.1); the Dalo column reflects **Dalo 2.0** (December 2026). All
 three projects move quickly; if something here is out of date, please
 [open an issue](https://github.com/sebastian-software/dalo/issues).
 
 ## At a glance
 
-| | Dalo | skills.sh (`skills` CLI) | agentfiles |
+| | Dalo 2.0 | skills.sh (`skills` CLI) | agentfiles |
 | --- | --- | --- | --- |
 | Kind | CLI with a Rust library core | Node.js CLI plus public directory | Obsidian plugin (desktop) |
-| Main job | Team-wide, reviewed skill delivery | Discover and install skills | Browse and edit agent files visually |
+| Main job | Team-wide, reviewed agent stack delivery | Discover and install skills | Browse and edit agent files visually |
 | Sources | Git repositories, catalogs, private local source | GitHub, GitLab, any Git URL, local paths, archives | skills.sh search, GitHub default branch |
-| Delivery into agents | Symlinks from a Git-backed store | Canonical copy plus symlinks (or `--copy`) | Copies into each agent folder |
+| Delivery into agents | Symlinks, managed instruction blocks, native hook/MCP adapters from a declarative store | Canonical copy plus symlinks (or `--copy`) | Copies into each agent folder |
 | Version pinning | Lockfiles with exact commits | Branch or tag plus content hash | Records the commit, updates to latest `HEAD` |
 | Updates | Preview drift, then advance explicitly; your own team catalogs can opt in to following a branch | `skills update` pulls latest content | "Update all" pulls latest `HEAD` |
-| Scope | User-level store, or a pinned definition per repository | Project or global | One person's vault and machine |
-| Existing folders | Unmanaged files are never overwritten | Target folder is replaced | Target folder is replaced after install |
-| Review and trust | Security preflight, audits, per-skill approval or a reviewed project declaration | Audit pages on skills.sh | None built in |
-| Beyond skills | Instruction packs, portable plugins, approved tools and hooks | Skills only | Views commands, agents, and rules; installs skills only |
-| Agent coverage | 6 built-in targets plus any folder | About 80 agents | 17 tools |
+| Scope | Declarative user-level store (`config.toml`, `approvals.toml`, `local/`), or a pinned definition per repository | Project or global | One person's vault and machine |
+| Existing folders | Unmanaged files and user prose outside managed blocks are never overwritten | Target folder is replaced | Target folder is replaced after install |
+| Review and trust | Security preflight, audits, per-skill / plugin / MCP approval or a reviewed project declaration | Audit pages on skills.sh | None built in |
+| Beyond skills | Target-driven global instruction packs, canonical agents, portable plugins with approved tools & hooks, and MCP server sync | Skills only | Views commands, agents, and rules; installs skills only |
+| Agent coverage | 7 built-in targets (Codex, Claude Code, Cursor, OpenClaw, Hermes, OpenCode, Google Antigravity) plus any folder | About 80 agents | 17 tools |
 | Platforms | macOS (Apple Silicon), Linux; Windows through WSL | macOS, Linux, Windows | Obsidian desktop |
-| Telemetry | None | Anonymous, on by default, opt-out | None, according to its README |
+| Telemetry | Opt-in usage reporting + opt-out anonymous update stats (`DO_NOT_TRACK=1`) | Anonymous, on by default, opt-out | None, according to its README |
 | License | MIT or Apache-2.0 | MIT | MIT |
 
 ## skills.sh and the `skills` CLI
@@ -91,15 +92,38 @@ Where the model differs from Dalo:
 - **Replaces existing folders.** An existing target folder is moved aside and
   deleted once the new install succeeds.
 
+## Manual dotfiles, GNU Stow, and single-harness configs
+
+Many teams start by symlinking `~/.claude/` and `~/.codex/` from a dotfiles
+repository or GNU Stow package. That works for one person on one harness, and
+breaks down once a team mixes Claude Code, Codex, Cursor, OpenCode, and Google
+Antigravity:
+
+- **Shared files contain both team rules and personal notes.** Symlinking an
+  entire `AGENTS.md` or `CLAUDE.md` forces every developer to give up local
+  instructions. Dalo manages only its delimited blocks and leaves your prose
+  untouched.
+- **Native formats diverge.** Hooks (`settings.json` vs `hooks.json`),
+  canonical agents (Markdown vs TOML), and MCP servers (`~/.claude.json`,
+  `~/.codex/config.toml`, `~/.gemini/config/mcp_config.json`) do not share one
+  file format. Dalo compiles and reconciles each provider natively while
+  preserving unmanaged entries.
+- **No supply-chain boundary.** Dotfile symlinks pull third-party skills
+  straight into active agent folders. Dalo pins external catalogs to exact
+  commits, runs a deterministic security preflight, and holds unapproved skills,
+  tools, hooks, and MCP servers until you review them.
+
 ## When to use which
 
 - **Use skills.sh** to find skills and to try one quickly, especially on
   Windows or in an agent Dalo does not target yet.
 - **Use agentfiles** if you live in Obsidian and want to read and edit what
   all your agents are loading, in one visual place.
-- **Use Dalo** when skills are team knowledge: several people or machines need
-  the same reviewed set, upstream changes must not arrive silently, and local
-  experiments and hand-written agent files must stay untouched.
+- **Use Dalo** when your agent setup is team infrastructure: several people or
+  machines need the same reviewed stack of skills, instructions, agents, hooks,
+  and MCP servers across multiple harnesses, upstream changes must not arrive
+  silently, and local experiments and hand-written agent files must stay
+  untouched.
 
 They also combine. A repository you found on skills.sh is a normal Git
 repository, so Dalo can pin it as a catalog and deliver only the skills you
