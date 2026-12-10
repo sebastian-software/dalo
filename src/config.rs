@@ -1,14 +1,14 @@
 //! User configuration schema and validation.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::source::{SourceConfig, SourceKind};
 
-/// Current persisted config schema version.
-pub const CONFIG_VERSION: u32 = 2;
+/// Current persisted config schema version (Dalo 2.0 declarative store model).
+pub const CONFIG_VERSION: u32 = 3;
 
 /// User-authored dalo configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +20,14 @@ pub struct UserConfig {
     pub settings: Settings,
     /// Configured sources in priority order.
     pub sources: Vec<SourceConfig>,
+    /// Declaratively linked agent targets (canonical source of truth for
+    /// target materialization in Dalo 2.0; mirrored into `state.toml`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<ConfiguredTarget>,
+    /// Globally enabled instruction packs applied across all linked targets
+    /// with a verified native global instruction file.
+    #[serde(default, skip_serializing_if = "InstructionConfig::is_empty")]
+    pub instructions: InstructionConfig,
     /// Direct user plugin selections.
     #[serde(default)]
     pub plugins: PluginConfig,
@@ -36,6 +44,47 @@ pub struct UserConfig {
     /// whatever approvals or source trust exist in that store.
     #[serde(skip)]
     pub project_selections: Option<BTreeMap<String, ProjectSelection>>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Declarative target entry persisted in `config.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfiguredTarget {
+    /// Logical target ID (for example `claude`, `codex`, `antigravity`, or a named instance).
+    pub id: String,
+    /// Target skill directory path.
+    pub path: PathBuf,
+    /// Underlying provider ID when `id` is a distinct named instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// Pinned native configuration root for hook/plugin projections, when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_root: Option<PathBuf>,
+    /// Whether this target is active.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+/// Declarative global instruction pack selections persisted in `config.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct InstructionConfig {
+    /// Sorted canonical `<source>:<pack>` references enabled globally across
+    /// all linked targets with a verified native global instruction file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub global: Vec<String>,
+}
+
+impl InstructionConfig {
+    /// Return whether no global instruction packs are declared.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.global.is_empty()
+    }
 }
 
 /// One source's selectors and optional path root from a project declaration.
@@ -126,6 +175,8 @@ impl UserConfig {
                 declared_by: None,
                 declared_ref: None,
             }],
+            targets: Vec::new(),
+            instructions: InstructionConfig::default(),
             plugins: PluginConfig::default(),
             plugin_policy: Vec::new(),
             project_selections: None,

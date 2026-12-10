@@ -617,7 +617,15 @@ fn json_setup_installs_and_delivers_without_a_separate_request_or_general_sync()
     assert!(target.join("dalo/SKILL.md").is_file());
     assert!(target.join("dalo/references/setup.md").is_file());
     assert!(!target.join("unrelated").exists());
-    assert_eq!(fs::read(store.join("config.toml")).unwrap(), config);
+    let updated_config: dalo::config::UserConfig =
+        toml::from_str(&fs::read_to_string(store.join("config.toml")).unwrap()).unwrap();
+    let previous_config: dalo::config::UserConfig =
+        toml::from_str(std::str::from_utf8(&config).unwrap()).unwrap();
+    assert_eq!(updated_config.sources, previous_config.sources);
+    assert_eq!(updated_config.settings, previous_config.settings);
+    assert_eq!(updated_config.plugins, previous_config.plugins);
+    assert_eq!(updated_config.targets.len(), 1);
+    assert_eq!(updated_config.targets[0].id, "generic");
     assert_eq!(fs::read(store.join("approvals.toml")).unwrap(), approvals);
     let updated_lock: dalo::lockfile::UserLock =
         toml::from_str(&fs::read_to_string(store.join("lock.toml")).unwrap()).unwrap();

@@ -67,6 +67,7 @@ pub mod source;
 pub mod status;
 pub mod store;
 mod store_io;
+pub mod store_migration;
 pub mod target;
 pub mod team_manifest;
 // CLI plumbing: hidden from the rendered docs, not part of any contract.

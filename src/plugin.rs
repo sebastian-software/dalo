@@ -2889,6 +2889,8 @@ requirement = "optional"
                 sync_interval: None,
             },
             sources,
+            targets: Vec::new(),
+            instructions: crate::config::InstructionConfig::default(),
             plugins: PluginConfig {
                 direct: direct.iter().map(|value| (*value).to_owned()).collect(),
             },
