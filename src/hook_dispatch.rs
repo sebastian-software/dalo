@@ -560,6 +560,16 @@ fn render_native_output(
     }
     denials.extend(conflicts);
     let reason = denials.join("\n");
+    if provider == HookProvider::Antigravity {
+        return render_antigravity_output(
+            event,
+            context,
+            reason,
+            rewrite,
+            continuation,
+            user_messages,
+        );
+    }
     if event == "PreToolUse" {
         if !reason.is_empty() {
             let mut specific = json!({
@@ -643,6 +653,90 @@ fn render_native_output(
     }
 }
 
+fn render_antigravity_output(
+    event: &str,
+    context: Vec<String>,
+    reason: String,
+    rewrite: Option<Value>,
+    continuation: bool,
+    user_messages: Vec<String>,
+) -> Value {
+    match event {
+        "PreToolUse" => {
+            if !reason.is_empty() {
+                return json!({
+                    "decision": "deny",
+                    "reason": reason,
+                });
+            }
+            let mut output = json!({ "decision": "allow" });
+            if let Some(input) = rewrite {
+                output["overwrite"] = input;
+            }
+            if !user_messages.is_empty() {
+                output["reason"] = Value::String(user_messages.join("\n"));
+            }
+            output
+        }
+        "PostToolUse" => json!({}),
+        "PreInvocation" => {
+            let mut steps = Vec::new();
+            if !context.is_empty() {
+                steps.push(json!({
+                    "systemMessage": {
+                        "systemMessage": context.join("\n"),
+                    }
+                }));
+            }
+            if !user_messages.is_empty() {
+                steps.push(json!({
+                    "systemMessage": {
+                        "systemMessage": "",
+                        "metadata": {
+                            "user_markdown": user_messages.join("\n"),
+                        }
+                    }
+                }));
+            }
+            if !reason.is_empty() {
+                steps.push(json!({
+                    "errorMessage": {
+                        "userMessage": reason,
+                    }
+                }));
+                return json!({
+                    "terminationBehavior": "terminate",
+                    "injectSteps": steps,
+                });
+            }
+            if steps.is_empty() {
+                json!({})
+            } else {
+                json!({ "injectSteps": steps })
+            }
+        }
+        "Stop" => {
+            if continuation {
+                let mut output = json!({ "decision": "continue" });
+                let mut reasons = context;
+                reasons.extend(user_messages);
+                if !reasons.is_empty() {
+                    output["reason"] = Value::String(reasons.join("\n"));
+                }
+                output
+            } else if !reason.is_empty() {
+                json!({
+                    "decision": "continue",
+                    "reason": reason,
+                })
+            } else {
+                json!({})
+            }
+        }
+        _ => json!({}),
+    }
+}
+
 fn with_user_messages(mut output: Value, messages: Vec<String>) -> Value {
     if !messages.is_empty() {
         output["systemMessage"] = Value::String(messages.join("\n"));
@@ -667,7 +761,9 @@ fn session_end_failure(outputs: &BTreeMap<HookEffect, Vec<PortableHookResult>>) 
 
 fn extract_field(field: HookEventField, input: &Value) -> DaloResult<Option<String>> {
     let value = match field {
-        HookEventField::SessionId => input.get("session_id"),
+        HookEventField::SessionId => input
+            .get("session_id")
+            .or_else(|| input.get("conversationId")),
         HookEventField::SessionCwd => input.get("cwd"),
         HookEventField::SessionPermissionMode => input.get("permission_mode"),
         HookEventField::ActorKind => {
@@ -678,14 +774,21 @@ fn extract_field(field: HookEventField, input: &Value) -> DaloResult<Option<Stri
             }));
         }
         HookEventField::ActorId => input.get("agent_id"),
-        HookEventField::TranscriptPath => input.get("transcript_path"),
+        HookEventField::TranscriptPath => input
+            .get("transcript_path")
+            .or_else(|| input.get("transcriptPath")),
         HookEventField::SessionEndReason => input.get("reason"),
-        HookEventField::PromptText => input.get("prompt"),
+        HookEventField::PromptText => input.get("prompt").or_else(|| input.get("lastUserInput")),
         HookEventField::ToolCallId => input
             .get("tool_use_id")
-            .or_else(|| input.get("tool_call_id")),
-        HookEventField::ToolName => input.get("tool_name"),
-        HookEventField::WorkflowAlreadyContinued => input.get("stop_hook_active"),
+            .or_else(|| input.get("tool_call_id"))
+            .or_else(|| input.get("toolCall").and_then(|tc| tc.get("id"))),
+        HookEventField::ToolName => input
+            .get("tool_name")
+            .or_else(|| input.get("toolCall").and_then(|tc| tc.get("name"))),
+        HookEventField::WorkflowAlreadyContinued => input
+            .get("stop_hook_active")
+            .or_else(|| input.get("continuationActive")),
         HookEventField::WorkflowLastMessage => input.get("last_assistant_message"),
     };
     let Some(value) = value else {
@@ -1628,5 +1731,116 @@ matcher = { tool_names = ["Bash"] }
             output["hookSpecificOutput"]["permissionDecisionReason"],
             "blocked by Codex policy"
         );
+    }
+
+    #[test]
+    fn antigravity_native_output_matches_provider_contract() {
+        let context_out = render_native_output(
+            HookProvider::Antigravity,
+            "PreInvocation",
+            &BTreeMap::from([(
+                HookEffect::AddContext,
+                vec![PortableHookResult {
+                    hook: "local:p#hook:ctx".to_owned(),
+                    output: PortableHookOutput::AddContext {
+                        context: "check lint first".to_owned(),
+                    },
+                }],
+            )]),
+        );
+        assert_eq!(
+            context_out,
+            json!({
+                "injectSteps": [{
+                    "systemMessage": { "systemMessage": "check lint first" }
+                }]
+            })
+        );
+
+        let deny_prompt = render_native_output(
+            HookProvider::Antigravity,
+            "PreInvocation",
+            &BTreeMap::from([(
+                HookEffect::AllowDeny,
+                vec![PortableHookResult {
+                    hook: "local:p#hook:gate".to_owned(),
+                    output: PortableHookOutput::Deny {
+                        reason: "blocked prompt".to_owned(),
+                    },
+                }],
+            )]),
+        );
+        assert_eq!(deny_prompt["terminationBehavior"], "terminate");
+        assert_eq!(
+            deny_prompt["injectSteps"][0]["errorMessage"]["userMessage"],
+            "blocked prompt"
+        );
+
+        let pre_tool_deny = render_native_output(
+            HookProvider::Antigravity,
+            "PreToolUse",
+            &BTreeMap::from([(
+                HookEffect::AllowDeny,
+                vec![PortableHookResult {
+                    hook: "local:p#hook:tool".to_owned(),
+                    output: PortableHookOutput::Deny {
+                        reason: "unsafe command".to_owned(),
+                    },
+                }],
+            )]),
+        );
+        assert_eq!(
+            pre_tool_deny,
+            json!({ "decision": "deny", "reason": "unsafe command" })
+        );
+
+        let pre_tool_rewrite = render_native_output(
+            HookProvider::Antigravity,
+            "PreToolUse",
+            &BTreeMap::from([(
+                HookEffect::RewriteInput,
+                vec![PortableHookResult {
+                    hook: "local:p#hook:rewrite".to_owned(),
+                    output: PortableHookOutput::RewriteInput {
+                        input: json!({"CommandLine": "ls -la"}),
+                    },
+                }],
+            )]),
+        );
+        assert_eq!(
+            pre_tool_rewrite,
+            json!({ "decision": "allow", "overwrite": { "CommandLine": "ls -la" } })
+        );
+
+        let stop_continue = render_native_output(
+            HookProvider::Antigravity,
+            "Stop",
+            &BTreeMap::from([(
+                HookEffect::ContinueWorkflow,
+                vec![PortableHookResult {
+                    hook: "local:p#hook:cont".to_owned(),
+                    output: PortableHookOutput::ContinueWorkflow {
+                        reason: "tests still running".to_owned(),
+                    },
+                }],
+            )]),
+        );
+        assert_eq!(
+            stop_continue,
+            json!({ "decision": "continue", "reason": "tests still running" })
+        );
+
+        let post_tool = render_native_output(
+            HookProvider::Antigravity,
+            "PostToolUse",
+            &BTreeMap::from([(
+                HookEffect::Observe,
+                vec![PortableHookResult {
+                    hook: "local:p#hook:obs".to_owned(),
+                    output: PortableHookOutput::Allow,
+                }],
+            )]),
+        );
+        assert_eq!(post_tool, json!({}));
     }
 }
