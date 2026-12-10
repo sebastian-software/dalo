@@ -25,8 +25,10 @@ A source can group assets in an inert plugin package at
   ownership model; every projection is previewable with `dalo plan` before any
   provider state is written.
 - `dalo plugin review` walks the selected plugin and its dependency closure in
-  one session, asks separately for each pending skill, agent, tool, and hook
-  contract, and commits that explicit set through one atomic approval entry.
+  one session, asks separately for each pending skill, agent, instruction pack
+  (amended in [ADR 0014](0014-unified-agent-stack-and-declarative-store.md) for
+  Dalo 2.0), tool, and hook contract, and commits that explicit set through one
+  atomic review flow.
 - Manifests reject unknown fields, so an unsupported capability fails loudly
   instead of being ignored.
 
