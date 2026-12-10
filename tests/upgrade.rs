@@ -34,7 +34,7 @@ fn store_written_by_0_6_0_upgrades_without_manual_steps() {
         "approve skill public:launch-copy",
     );
     upgraded.assert_migrations_reported(&[
-        "`config.toml` is at schema version 1 and is read as 2",
+        "`config.toml` is at schema version 1 and is read as 3",
         "`source-lock.toml` is at schema version 2 and is read as 3",
     ]);
 }
@@ -42,7 +42,7 @@ fn store_written_by_0_6_0_upgrades_without_manual_steps() {
 #[test]
 fn store_written_by_0_9_2_upgrades_without_manual_steps() {
     let upgraded = upgrade("0.9.2");
-    upgraded.assert_migrations_reported(&["`config.toml` is at schema version 1 and is read as 2"]);
+    upgraded.assert_migrations_reported(&["`config.toml` is at schema version 1 and is read as 3"]);
 }
 
 #[test]
@@ -53,13 +53,8 @@ fn store_written_by_0_12_0_upgrades_without_manual_steps() {
 #[test]
 fn store_written_by_0_15_1_upgrades_without_manual_steps() {
     let upgraded = upgrade("0.15.1");
-    // The newest fixture is the control: every schema is already current, so a
-    // regression that starts migrating something unnecessarily shows up here.
-    assert!(
-        upgraded.pending_migrations().is_empty(),
-        "0.15.1 store should need no migration, reported: {:?}",
-        upgraded.pending_migrations()
-    );
+    // 0.15.1 wrote config.toml schema v2; Dalo 2.0 reads it as v3 until migrated.
+    upgraded.assert_migrations_reported(&["`config.toml` is at schema version 2 and is read as 3"]);
 }
 
 #[test]

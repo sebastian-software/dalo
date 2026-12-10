@@ -103,6 +103,10 @@ pub struct StatusReport {
     pub instruction_pack_overlaps: Vec<TopicOverlap>,
     /// Active instruction blocks that are missing, malformed, or stale.
     pub instruction_block_drifts: Vec<InstructionBlockDrift>,
+    /// Advisory Dalo 1.x -> 2.0 store migration / global instruction reconciliation plan,
+    /// populated only when the store has pending declarative v2 migration or partial global packs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub v2_migration: Option<crate::store_migration::StoreV2MigrationPlan>,
     /// Native scheduler installation and latest durable run state.
     pub autosync: AutosyncStatusReport,
     /// Enabled tracking team sources whose checkout has local changes, which
@@ -493,6 +497,10 @@ pub fn build_status_report(store_root: &Path) -> DaloResult<StatusReport> {
         last_run: None,
     });
 
+    let v2_migration = crate::store_migration::plan_v2_migration(&paths, None)
+        .ok()
+        .filter(|plan| plan.needs_migration);
+
     Ok(StatusReport {
         store: store_root.to_path_buf(),
         assistant,
@@ -520,6 +528,7 @@ pub fn build_status_report(store_root: &Path) -> DaloResult<StatusReport> {
         instruction_packs,
         instruction_pack_overlaps,
         instruction_block_drifts,
+        v2_migration,
         autosync,
         dirty_sources: Vec::new(),
     })
@@ -2352,6 +2361,19 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
             let state = if pack.enabled { "enabled" } else { "available" };
             println!("  {} ({state})", pack.pack_ref());
         }
+    }
+    if let Some(migration) = &report.v2_migration
+        && (!migration.global_instructions_to_promote.is_empty()
+            || !migration.instruction_deliveries.is_empty())
+    {
+        println!(
+            "v2 migration: {} global instruction pack(s) can be unified across linked targets; run `{}` to review and apply",
+            migration
+                .global_instructions_to_promote
+                .len()
+                .max(migration.instruction_deliveries.len()),
+            store::dalo_command(&report.store, "migrate-v2")
+        );
     }
 
     if !report.instruction_pack_overlaps.is_empty() {
@@ -4293,6 +4315,16 @@ pub fn print_target_unlink_report(report: &TargetUnlinkReport, store_root: &Path
         return;
     }
     println!("{} target {}", report.status.as_str(), report.target_id);
+    for op in &report.instruction_removals {
+        println!(
+            "instruction block -> {}: {}",
+            compact_human_path(&op.target),
+            op.action
+        );
+        if let Some(warning) = &op.warning {
+            println!("  warning: {}", compact_human_text(warning));
+        }
+    }
     if report.status == crate::target::TargetUnlinkStatus::Unlinked {
         println!(
             "note: owned symlinks remain; run `{}` to remove them",

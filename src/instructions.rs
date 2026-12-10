@@ -79,6 +79,10 @@ pub struct InstructionAdoptReport {
     pub dry_run: bool,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// Report from enabling or disabling one pack across logical agent targets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InstructionPackBatchReport {
@@ -88,6 +92,12 @@ pub struct InstructionPackBatchReport {
     pub source_id: String,
     /// De-duplicated physical destination operations.
     pub operations: Vec<InstructionTargetOperationReport>,
+    /// Linked targets skipped cleanly because they have no verified single native global instruction file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_targets: Vec<crate::target::SkippedInstructionTarget>,
+    /// Whether this operation updated the declarative global instruction set across all linked targets.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub global: bool,
     /// Whether the command ran as dry-run.
     pub dry_run: bool,
 }
@@ -132,6 +142,8 @@ pub struct InstructionSyncResult {
     pub operations: Vec<InstructionSyncOperation>,
     /// Packs deactivated because their manifest-derived source was removed.
     pub removal_operations: Vec<InstructionRemovalOperation>,
+    /// Linked targets skipped cleanly because they lack a verified single native global instruction file.
+    pub skipped_targets: Vec<crate::target::SkippedInstructionTarget>,
     /// Target snapshots retained until the companion user lock is committed.
     pub rollback: Option<InstructionRefreshRollback>,
 }
@@ -261,8 +273,158 @@ pub fn enable_pack_for_targets(
         pack_id: resolved.pack.id,
         source_id: resolved.source_id,
         operations,
+        skipped_targets: Vec::new(),
+        global: false,
         dry_run,
     })
+}
+
+/// Enable one instruction pack globally across all currently linked targets
+/// with verified native global instruction files, and persist that global
+/// intent declaratively in `config.toml` so future `dalo target link` + `dalo sync`
+/// runs deliver it automatically.
+pub fn enable_pack_globally(
+    paths: &StorePaths,
+    selector: &str,
+    dry_run: bool,
+) -> DaloResult<InstructionPackBatchReport> {
+    let resolved = resolve_pack(paths, selector)?;
+    let canonical = format!("{}:{}", resolved.source_id, resolved.pack.id);
+    let state = store::read_state(paths)?;
+    let linked = crate::target::resolve_linked_instruction_files(&state.targets)?;
+
+    let mut report = if linked.destinations.is_empty() {
+        InstructionPackBatchReport {
+            pack_id: resolved.pack.id,
+            source_id: resolved.source_id,
+            operations: Vec::new(),
+            skipped_targets: linked.skipped_targets,
+            global: true,
+            dry_run,
+        }
+    } else {
+        let mut batch = enable_pack_for_targets(paths, selector, &linked.destinations, dry_run)?;
+        batch.skipped_targets = linked.skipped_targets;
+        batch.global = true;
+        batch
+    };
+
+    if !dry_run {
+        let mut config = store::read_config(paths)?;
+        if !config.instructions.global.contains(&canonical) {
+            config.instructions.global.push(canonical);
+            config.instructions.global.sort();
+            config.instructions.global.dedup();
+            store::write_config(paths, &config)?;
+        }
+    }
+    report.global = true;
+    Ok(report)
+}
+
+/// Disable one instruction pack globally across all linked targets and any
+/// known native global instruction files, removing it from `config.toml` while
+/// leaving explicit project-file bindings (such as `./AGENTS.md`) intact.
+pub fn disable_pack_globally(
+    paths: &StorePaths,
+    selector: &str,
+    dry_run: bool,
+) -> DaloResult<InstructionPackBatchReport> {
+    let (source_id, pack_id) = parse_pack_selector(selector)?;
+    let canonical = format!("{source_id}:{pack_id}");
+    let state = store::read_state(paths)?;
+    let linked = crate::target::resolve_linked_instruction_files(&state.targets)?;
+    let lock = store::read_user_lock(paths)?;
+
+    let mut by_path = BTreeMap::<PathBuf, Vec<String>>::new();
+    for dest in &linked.destinations {
+        by_path
+            .entry(dest.path.clone())
+            .or_default()
+            .extend(dest.logical_targets.iter().cloned());
+    }
+    for entry in &lock.active_instruction_packs {
+        if entry.source_id == source_id
+            && entry.pack_id == pack_id
+            && crate::target::is_known_native_instruction_file(&entry.target)
+        {
+            let target_path = lock_entry_target_path(paths, &entry.target);
+            by_path
+                .entry(target_path)
+                .or_default()
+                .extend(entry.logical_targets.iter().cloned());
+        }
+    }
+    let destinations = by_path
+        .into_iter()
+        .map(|(path, mut logical_targets)| {
+            logical_targets.sort();
+            logical_targets.dedup();
+            crate::target::InstructionFileDestination {
+                logical_targets,
+                path,
+            }
+        })
+        .collect::<Vec<_>>();
+
+    let mut report = if destinations.is_empty() {
+        InstructionPackBatchReport {
+            pack_id,
+            source_id,
+            operations: Vec::new(),
+            skipped_targets: linked.skipped_targets,
+            global: true,
+            dry_run,
+        }
+    } else {
+        let mut batch = disable_pack_for_targets(paths, selector, &destinations, dry_run)?;
+        batch.skipped_targets = linked.skipped_targets;
+        batch.global = true;
+        batch
+    };
+
+    if !dry_run {
+        let mut config = store::read_config(paths)?;
+        let before = config.instructions.global.len();
+        config.instructions.global.retain(|entry| {
+            let entry_canonical = if entry.contains(':') {
+                entry.clone()
+            } else {
+                format!("local:{entry}")
+            };
+            entry_canonical != canonical
+        });
+        if config.instructions.global.len() != before {
+            store::write_config(paths, &config)?;
+        }
+    }
+    report.global = true;
+    Ok(report)
+}
+
+/// Remove Dalo-owned managed blocks for globally enabled instruction packs from
+/// one target's native global instruction file during `dalo target unlink`.
+pub(crate) fn remove_global_packs_from_target(
+    paths: &StorePaths,
+    global_packs: &[String],
+    target_id: &str,
+    native_file: &Path,
+    dry_run: bool,
+) -> DaloResult<Vec<InstructionTargetOperationReport>> {
+    let destination = [crate::target::InstructionFileDestination {
+        logical_targets: vec![target_id.to_owned()],
+        path: native_file.to_path_buf(),
+    }];
+    let mut operations = Vec::new();
+    for pack_ref in global_packs {
+        let batch = disable_pack_for_targets(paths, pack_ref, &destination, dry_run)?;
+        for op in batch.operations {
+            if op.action != "unchanged" || op.warning.is_some() {
+                operations.push(op);
+            }
+        }
+    }
+    Ok(operations)
 }
 
 /// Disable one pack across de-duplicated logical target destinations.
@@ -357,6 +519,8 @@ pub fn disable_pack_for_targets(
         pack_id,
         source_id,
         operations,
+        skipped_targets: Vec::new(),
+        global: false,
         dry_run,
     })
 }
@@ -643,8 +807,145 @@ pub fn refresh_active_packs(
         active_instruction_packs: updated,
         operations,
         removal_operations,
+        skipped_targets: Vec::new(),
         rollback,
     })
+}
+
+/// Reconcile existing active packs and materialize any globally enabled
+/// instruction packs (`config.instructions.global`) onto newly linked targets.
+#[allow(clippy::too_many_arguments)]
+pub fn sync_global_and_active_packs(
+    paths: &StorePaths,
+    sources: &[SourceConfig],
+    approvals: &[ApprovalRecord],
+    active: &[LockedInstructionPack],
+    global_packs: &[String],
+    linked_targets: &[crate::store::TargetState],
+    removed_source_ids: &BTreeSet<String>,
+    dry_run: bool,
+) -> DaloResult<InstructionSyncResult> {
+    let mut result = refresh_active_packs(
+        paths,
+        sources,
+        approvals,
+        active,
+        removed_source_ids,
+        dry_run,
+    )?;
+
+    if global_packs.is_empty() || crate::project::is_project_store(&paths.root) {
+        return Ok(result);
+    }
+
+    let linked = crate::target::resolve_linked_instruction_files(linked_targets)?;
+    result.skipped_targets = linked.skipped_targets;
+    if linked.destinations.is_empty() {
+        return Ok(result);
+    }
+
+    let mut missing_by_target =
+        BTreeMap::<PathBuf, Vec<(ResolvedInstructionPack, Vec<String>)>>::new();
+    for selector in global_packs {
+        let (source_id, _pack_id) = parse_pack_selector(selector)?;
+        if removed_source_ids.contains(&source_id) {
+            continue;
+        }
+        let resolved = resolve_pack(paths, selector)?;
+        for destination in &linked.destinations {
+            let target_path = normalize_target_path(&destination.path)?;
+            if let Some(existing) = result.active_instruction_packs.iter_mut().find(|entry| {
+                entry.source_id == resolved.source_id
+                    && entry.pack_id == resolved.pack.id
+                    && targets_match(entry, &target_path)
+            }) {
+                existing.logical_targets = destination.logical_targets.clone();
+                continue;
+            }
+            missing_by_target
+                .entry(target_path)
+                .or_default()
+                .push((resolved.clone(), destination.logical_targets.clone()));
+        }
+    }
+
+    if missing_by_target.is_empty() {
+        sort_instruction_lock_entries(&mut result.active_instruction_packs);
+        return Ok(result);
+    }
+
+    let mut prepared = Vec::with_capacity(missing_by_target.len());
+    let mut target_locks = Vec::with_capacity(missing_by_target.len());
+    for (target, packs) in missing_by_target {
+        target_locks.push(acquire_target_lock(paths, &target)?);
+        let snapshot = target_snapshot(&target)?;
+        let existing = snapshot.content.clone().unwrap_or_default();
+        let mut rendered = existing.clone();
+        for (resolved, logical_targets) in packs {
+            let marker = marker_id(&resolved.source_id, &resolved.pack.id);
+            rendered = render_pack_block(&rendered, &marker, &resolved.pack.body)?;
+            let commit_label = resolved.commit.clone().unwrap_or_default();
+            result.active_instruction_packs.push(LockedInstructionPack {
+                pack_id: resolved.pack.id.clone(),
+                target: target.clone(),
+                logical_targets,
+                source_id: resolved.source_id.clone(),
+                commit: resolved.commit.clone(),
+                version: resolved.pack.version.clone(),
+            });
+            result.operations.push(InstructionSyncOperation {
+                source_id: resolved.source_id,
+                pack_id: resolved.pack.id,
+                target: target.clone(),
+                action: if dry_run {
+                    "planned".to_owned()
+                } else {
+                    "enabled".to_owned()
+                },
+                previous_commit: String::new(),
+                commit: commit_label,
+            });
+        }
+        prepared.push(PreparedInstructionMutation {
+            logical_targets: Vec::new(),
+            target,
+            snapshot,
+            rendered: (rendered != existing).then_some(rendered),
+            action: "enabled".to_owned(),
+            warning: None,
+        });
+    }
+
+    sort_instruction_lock_entries(&mut result.active_instruction_packs);
+    result.operations.sort_by(|left, right| {
+        left.target
+            .cmp(&right.target)
+            .then_with(|| left.source_id.cmp(&right.source_id))
+            .then_with(|| left.pack_id.cmp(&right.pack_id))
+    });
+
+    if !dry_run {
+        let written = apply_prepared_target_writes(prepared.as_mut_slice())?;
+        match &mut result.rollback {
+            Some(existing_rollback) => {
+                let offset = existing_rollback.prepared.len();
+                existing_rollback.prepared.extend(prepared);
+                existing_rollback
+                    .written
+                    .extend(written.into_iter().map(|(index, id)| (index + offset, id)));
+                existing_rollback._target_locks.extend(target_locks);
+            }
+            None => {
+                result.rollback = Some(InstructionRefreshRollback {
+                    prepared,
+                    written,
+                    _target_locks: target_locks,
+                });
+            }
+        }
+    }
+
+    Ok(result)
 }
 
 /// Remove active managed blocks and lock entries for sources being deleted.
@@ -1364,7 +1665,7 @@ pub fn read_local_pack(paths: &StorePaths, pack_id: &str) -> DaloResult<Instruct
     read_pack_from_dir(&paths.local_instructions_dir, pack_id)
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct ResolvedInstructionPack {
     pack: InstructionPack,
     source_id: String,
@@ -2281,6 +2582,9 @@ where
                 snapshot.target.display()
             ),
         })?;
+    if snapshot.identity.is_none() && !parent.exists() {
+        fs::create_dir_all(parent)?;
+    }
     let temp_file = stage_target_content(parent, content, attributes.as_ref(), &restore_ownership)?;
     before_replace()?;
     let operations = TargetReplacementOperations {

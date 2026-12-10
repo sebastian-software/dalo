@@ -79,6 +79,27 @@ pub struct InstructionFileDestination {
     pub path: PathBuf,
 }
 
+/// One linked target skipped during global instruction resolution because it has
+/// no verified single native global instruction file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SkippedInstructionTarget {
+    /// Logical target ID.
+    pub target_id: String,
+    /// Underlying provider ID.
+    pub provider_id: String,
+    /// Human-readable explanation.
+    pub reason: String,
+}
+
+/// Resolution of global instruction-file destinations across all linked targets.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct LinkedInstructionResolution {
+    /// De-duplicated physical destinations for linked targets with native support.
+    pub destinations: Vec<InstructionFileDestination>,
+    /// Linked targets skipped cleanly because they lack a verified global instruction file.
+    pub skipped_targets: Vec<SkippedInstructionTarget>,
+}
+
 /// Target link status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -152,6 +173,10 @@ pub struct TargetUnlinkReport {
     pub target_id: String,
     /// Unlink status.
     pub status: TargetUnlinkStatus,
+    /// Managed global instruction blocks removed (or planned for removal) from
+    /// this target's native global instruction file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instruction_removals: Vec<crate::instructions::InstructionTargetOperationReport>,
 }
 
 /// Built-in target IDs as the `target link` hints spell them.
@@ -217,13 +242,9 @@ pub fn registry() -> &'static [TargetRegistryEntry] {
     ]
 }
 
-/// Resolve logical agent targets to verified native user-level instruction files.
-///
-/// Physical destinations are de-duplicated after resolving existing symlinks.
-/// Targets without a verified native mapping fail closed instead of guessing.
-pub fn resolve_instruction_files(
-    target_ids: &[String],
-) -> DaloResult<Vec<InstructionFileDestination>> {
+/// Resolve the verified native user-level instruction file for one built-in provider,
+/// returning `Ok(None)` for targets without a verified single global Markdown file.
+pub fn native_instruction_file_for_provider(provider_id: &str) -> DaloResult<Option<PathBuf>> {
     let default_config_dir = |name: &str| {
         env::var_os("HOME")
             .map(PathBuf::from)
@@ -232,30 +253,96 @@ pub fn resolve_instruction_files(
                 reason: "HOME is required to resolve native instruction files".to_owned(),
             })
     };
-    let mut destinations = BTreeMap::<PathBuf, Vec<String>>::new();
 
-    for target_id in target_ids {
-        registry_entry(target_id)?;
-        let path = match target_id.as_str() {
-            "codex" => match env::var_os("CODEX_HOME") {
+    let path = match provider_id {
+        "codex" => Some(
+            match env::var_os("CODEX_HOME") {
                 Some(path) => PathBuf::from(path),
                 None => default_config_dir(".codex")?,
             }
             .join("AGENTS.md"),
-            "claude" => match env::var_os("CLAUDE_CONFIG_DIR") {
+        ),
+        "claude" => Some(
+            match env::var_os("CLAUDE_CONFIG_DIR") {
                 Some(path) => PathBuf::from(path),
                 None => default_config_dir(".claude")?,
             }
             .join("CLAUDE.md"),
-            _ => {
-                return Err(DaloError::InvalidArgument {
-                    reason: format!(
-                        "target `{target_id}` has no verified native instruction-file mapping; use an explicit file instead"
-                    ),
-                });
+        ),
+        "antigravity" => Some(default_config_dir(".gemini")?.join("AGENTS.md")),
+        "opencode" => Some(
+            if let Some(path) = env::var_os("OPENCODE_CONFIG_DIR").filter(|p| !p.is_empty()) {
+                PathBuf::from(path)
+            } else if let Some(xdg) = env::var_os("XDG_CONFIG_HOME").filter(|p| !p.is_empty()) {
+                PathBuf::from(xdg).join("opencode")
+            } else {
+                default_config_dir(".config")?.join("opencode")
             }
+            .join("AGENTS.md"),
+        ),
+        _ => None,
+    };
+
+    path.map(|candidate| Ok(store::comparable_path(&store::absolute_path(&candidate)?)))
+        .transpose()
+}
+
+/// Resolve the native global instruction file for one linked target state,
+/// honoring named instance roots where applicable.
+pub fn native_instruction_file_for_target(target: &TargetState) -> DaloResult<Option<PathBuf>> {
+    let provider = target.provider_id();
+    if target.id == provider {
+        return native_instruction_file_for_provider(provider);
+    }
+    let file_name = match provider {
+        "claude" => "CLAUDE.md",
+        "codex" | "antigravity" | "opencode" => "AGENTS.md",
+        _ => return Ok(None),
+    };
+    let Some(root) = target.configured_hook_root() else {
+        return native_instruction_file_for_provider(provider);
+    };
+    let candidate = root.join(file_name);
+    Ok(Some(store::comparable_path(&store::absolute_path(
+        &candidate,
+    )?)))
+}
+
+/// Return whether `path` matches any built-in provider's verified native global
+/// instruction file (used to distinguish global target bindings from project files).
+#[must_use]
+pub fn is_known_native_instruction_file(path: &Path) -> bool {
+    let comparable = store::absolute_path(path)
+        .map(|abs| store::comparable_path(&abs))
+        .unwrap_or_else(|_| store::comparable_path(path));
+    for provider in ["codex", "claude", "antigravity", "opencode"] {
+        if let Ok(Some(native)) = native_instruction_file_for_provider(provider)
+            && native == comparable
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Resolve logical agent targets to verified native user-level instruction files.
+///
+/// Physical destinations are de-duplicated after resolving existing symlinks.
+/// Targets without a verified native mapping fail closed instead of guessing.
+pub fn resolve_instruction_files(
+    target_ids: &[String],
+) -> DaloResult<Vec<InstructionFileDestination>> {
+    let mut destinations = BTreeMap::<PathBuf, Vec<String>>::new();
+
+    for target_id in target_ids {
+        registry_entry(target_id)?;
+        let Some(path) = native_instruction_file_for_provider(target_id)? else {
+            return Err(DaloError::InvalidArgument {
+                reason: format!(
+                    "target `{target_id}` has no verified native instruction-file mapping; use an explicit file instead"
+                ),
+            });
         };
-        let path = store::comparable_path(&store::absolute_path(&path)?);
         destinations
             .entry(path)
             .or_default()
@@ -273,6 +360,57 @@ pub fn resolve_instruction_files(
             }
         })
         .collect())
+}
+
+/// Resolve verified native global instruction destinations across all enabled linked targets.
+///
+/// Targets without a verified single global Markdown instruction file are reported
+/// in `skipped_targets` rather than failing the operation.
+pub fn resolve_linked_instruction_files(
+    targets: &[TargetState],
+) -> DaloResult<LinkedInstructionResolution> {
+    let mut destinations = BTreeMap::<PathBuf, Vec<String>>::new();
+    let mut skipped_targets = Vec::new();
+
+    for target in targets.iter().filter(|target| target.enabled) {
+        let provider_id = target.provider_id();
+        match native_instruction_file_for_target(target)? {
+            Some(path) => {
+                destinations
+                    .entry(path)
+                    .or_default()
+                    .push(target.id.clone());
+            }
+            None => {
+                skipped_targets.push(SkippedInstructionTarget {
+                    target_id: target.id.clone(),
+                    provider_id: provider_id.to_owned(),
+                    reason: format!(
+                        "target `{}` has no verified native global instruction file",
+                        target.id
+                    ),
+                });
+            }
+        }
+    }
+
+    skipped_targets.sort_by(|left, right| left.target_id.cmp(&right.target_id));
+    let destinations = destinations
+        .into_iter()
+        .map(|(path, mut logical_targets)| {
+            logical_targets.sort();
+            logical_targets.dedup();
+            InstructionFileDestination {
+                logical_targets,
+                path,
+            }
+        })
+        .collect();
+
+    Ok(LinkedInstructionResolution {
+        destinations,
+        skipped_targets,
+    })
 }
 
 /// Detect target paths and current link state.
@@ -431,6 +569,7 @@ pub fn link_named_target(
             remove_created_target_directories(&created_dirs);
             return Err(error);
         }
+        store::sync_config_targets_from_state(&paths, &state)?;
         updated
     };
 
@@ -538,16 +677,24 @@ pub(crate) fn validate_target_state(
 }
 
 pub(crate) fn default_hook_root(provider: &str) -> Option<PathBuf> {
-    let (key, fallback) = match provider {
-        "codex" => ("CODEX_HOME", ".codex"),
-        "claude" => ("CLAUDE_CONFIG_DIR", ".claude"),
-        _ => return None,
-    };
-    env::var_os(key).map(PathBuf::from).or_else(|| {
-        env::var_os("HOME")
+    match provider {
+        "codex" => env::var_os("CODEX_HOME").map(PathBuf::from).or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|home| home.join(".codex"))
+        }),
+        "claude" => env::var_os("CLAUDE_CONFIG_DIR")
             .map(PathBuf::from)
-            .map(|home| home.join(fallback))
-    })
+            .or_else(|| {
+                env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .map(|home| home.join(".claude"))
+            }),
+        "antigravity" => env::var_os("HOME")
+            .map(PathBuf::from)
+            .map(|home| home.join(".gemini").join("config")),
+        _ => None,
+    }
 }
 
 fn missing_target_directories(path: &Path) -> Vec<PathBuf> {
@@ -600,7 +747,8 @@ fn remove_created_target_directories(created: &[PathBuf]) {
     }
 }
 
-/// Unlink a target from state without removing target files.
+/// Unlink a target from state and remove Dalo-owned global instruction blocks
+/// from its native global instruction file when no other linked target shares it.
 pub fn unlink_target(
     store_root: &Path,
     target_id: &str,
@@ -612,7 +760,43 @@ pub fn unlink_target(
         registry_entry(target_id)?;
     }
     let original_len = state.targets.len();
-    let linked = state.targets.iter().any(|target| target.id == target_id);
+    let removed_target = state
+        .targets
+        .iter()
+        .find(|target| target.id == target_id)
+        .cloned();
+    let linked = removed_target.is_some();
+
+    let mut instruction_removals = Vec::new();
+    if let Some(target_to_remove) = &removed_target
+        && !crate::project::is_project_store(&paths.root)
+        && paths.config_file.exists()
+        && let Ok(Some(native_file)) = native_instruction_file_for_target(target_to_remove)
+    {
+        let still_shared = state
+            .targets
+            .iter()
+            .filter(|other| other.id != target_id && other.enabled)
+            .any(|other| {
+                native_instruction_file_for_target(other)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|other_file| other_file == native_file)
+            });
+        if !still_shared {
+            let config = store::read_config(&paths)?;
+            if !config.instructions.global.is_empty() {
+                instruction_removals = crate::instructions::remove_global_packs_from_target(
+                    &paths,
+                    &config.instructions.global,
+                    target_id,
+                    &native_file,
+                    dry_run,
+                )?;
+            }
+        }
+    }
+
     let status = if dry_run {
         if linked {
             TargetUnlinkStatus::Planned
@@ -625,6 +809,7 @@ pub fn unlink_target(
             .map_err(|reason| DaloError::StateError { reason })?;
         state.rebuild_materialization_dirs_for_removal()?;
         store::write_state(&paths, &state)?;
+        store::sync_config_targets_from_state(&paths, &state)?;
 
         if state.targets.len() == original_len {
             TargetUnlinkStatus::Missing
@@ -636,6 +821,7 @@ pub fn unlink_target(
     Ok(TargetUnlinkReport {
         target_id: target_id.to_owned(),
         status,
+        instruction_removals,
     })
 }
 
@@ -931,9 +1117,36 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_instruction_target_should_fail_closed_until_verified() {
-        let error = resolve_instruction_files(&["antigravity".to_owned()])
-            .expect_err("antigravity has no verified single native instruction-file mapping");
+    fn antigravity_and_opencode_instruction_targets_resolve_to_verified_global_files() {
+        let resolved =
+            resolve_instruction_files(&["antigravity".to_owned(), "opencode".to_owned()])
+                .expect("antigravity and opencode have verified global instruction files");
+
+        assert_eq!(resolved.len(), 2);
+        let antigravity = resolved
+            .iter()
+            .find(|dest| dest.logical_targets == vec!["antigravity"])
+            .expect("antigravity destination should exist");
+        assert!(
+            antigravity.path.ends_with(".gemini/AGENTS.md"),
+            "unexpected antigravity path: {}",
+            antigravity.path.display()
+        );
+        let opencode = resolved
+            .iter()
+            .find(|dest| dest.logical_targets == vec!["opencode"])
+            .expect("opencode destination should exist");
+        assert!(
+            opencode.path.ends_with("opencode/AGENTS.md"),
+            "unexpected opencode path: {}",
+            opencode.path.display()
+        );
+    }
+
+    #[test]
+    fn cursor_instruction_target_remains_fail_closed() {
+        let error = resolve_instruction_files(&["cursor".to_owned()])
+            .expect_err("cursor has no verified single global markdown instruction file");
 
         assert!(
             error

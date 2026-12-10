@@ -764,6 +764,26 @@ pub(crate) fn read_state_for_target_recovery(paths: &StorePaths) -> DaloResult<S
 
 fn read_state_inner(paths: &StorePaths, validate_targets: bool) -> DaloResult<StateFile> {
     if !paths.state_file.exists() {
+        if paths.config_file.exists()
+            && paths.approvals_file.exists()
+            && read_raw_config_version(paths).ok() == Some(CONFIG_VERSION)
+        {
+            let config = read_config(paths)?;
+            if !config.targets.is_empty() {
+                let state = state_from_configured_targets(&config.targets)?;
+                if validate_targets {
+                    crate::target::validate_target_state(
+                        &state,
+                        !crate::project::is_project_store(&paths.root),
+                    )
+                    .map_err(|reason| DaloError::CorruptState {
+                        path: paths.config_file.clone(),
+                        reason,
+                    })?;
+                }
+                return Ok(state);
+            }
+        }
         return Err(DaloError::StoreNotInitialized {
             path: paths.root.clone(),
         });
@@ -851,6 +871,106 @@ fn migrate_protected_skills(state: &mut StateFile) {
     state.protected_skills = migrated;
 }
 
+/// Read the raw persisted schema version of `config.toml` without upgrading it in memory.
+pub fn read_raw_config_version(paths: &StorePaths) -> DaloResult<u32> {
+    if !paths.config_file.exists() {
+        return Err(DaloError::StoreNotInitialized {
+            path: paths.root.clone(),
+        });
+    }
+    let content = fs::read_to_string(&paths.config_file)?;
+    let config: UserConfig = parse_store_toml(&paths.config_file, &content)?;
+    Ok(config.version)
+}
+
+/// Convert `StateFile` targets into declarative `config.toml` target entries.
+#[must_use]
+pub fn configured_targets_from_state(state: &StateFile) -> Vec<crate::config::ConfiguredTarget> {
+    state
+        .targets
+        .iter()
+        .map(|target| {
+            let provider = target
+                .extra
+                .get("instance_provider")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned);
+            let config_root = target.pinned_hook_root().map(Path::to_path_buf);
+            crate::config::ConfiguredTarget {
+                id: target.id.clone(),
+                path: target.path.clone(),
+                provider,
+                config_root,
+                enabled: target.enabled,
+            }
+        })
+        .collect()
+}
+
+/// Reconstruct a derived `StateFile` from declarative `config.toml` targets.
+pub fn state_from_configured_targets(
+    targets: &[crate::config::ConfiguredTarget],
+) -> DaloResult<StateFile> {
+    let mut state = StateFile {
+        schema_version: STATE_SCHEMA_VERSION,
+        targets: Vec::with_capacity(targets.len()),
+        materialization_dirs: Vec::new(),
+        owned_skills: Vec::new(),
+        protected_skills: Vec::new(),
+        extra: BTreeMap::new(),
+    };
+    for target in targets {
+        let canonical_path = target
+            .path
+            .canonicalize()
+            .unwrap_or_else(|_| target.path.clone());
+        let mut extra = BTreeMap::new();
+        if let Some(provider) = &target.provider {
+            extra.insert(
+                "instance_provider".to_owned(),
+                toml::Value::String(provider.clone()),
+            );
+        }
+        if let Some(config_root) = &target.config_root
+            && let Some(raw) = config_root.to_str()
+        {
+            extra.insert(
+                "instance_config_root".to_owned(),
+                toml::Value::String(raw.to_owned()),
+            );
+        }
+        state.targets.push(TargetState {
+            id: target.id.clone(),
+            path: target.path.clone(),
+            canonical_path,
+            enabled: target.enabled,
+            extra,
+        });
+    }
+    if !state.targets.is_empty() {
+        state.rebuild_materialization_dirs()?;
+    }
+    Ok(state)
+}
+
+/// Mirror `state.targets` into declarative `config.toml` when the user config exists
+/// and this is not a project store.
+pub(crate) fn sync_config_targets_from_state(
+    paths: &StorePaths,
+    state: &StateFile,
+) -> DaloResult<()> {
+    if !paths.config_file.exists() || crate::project::is_project_store(&paths.root) {
+        return Ok(());
+    }
+    let mut config = read_config(paths)?;
+    let configured = configured_targets_from_state(state);
+    if config.targets != configured {
+        config.targets = configured;
+        write_config(paths, &config)?;
+    }
+    Ok(())
+}
+
 /// Read the initialized user config.
 pub fn read_config(paths: &StorePaths) -> DaloResult<UserConfig> {
     #[cfg(test)]
@@ -864,15 +984,15 @@ pub fn read_config(paths: &StorePaths) -> DaloResult<UserConfig> {
 
     let content = fs::read_to_string(&paths.config_file)?;
     let mut config: UserConfig = parse_store_toml(&paths.config_file, &content)?;
-    if config.version != 1 && config.version != CONFIG_VERSION {
+    if !(1..=CONFIG_VERSION).contains(&config.version) {
         return Err(DaloError::UnsupportedSchema {
             path: paths.config_file.clone(),
             version: config.version,
             supported: CONFIG_VERSION,
         });
     }
-    // Version 1 had no plugin selection fields. Its in-memory representation is
-    // losslessly upgraded; the next normal config mutation persists version 2.
+    // Versions 1 and 2 upgrade losslessly in memory; explicit v2 migration or
+    // subsequent config writes persist schema version 3.
     config.version = CONFIG_VERSION;
     ensure_unique_source_ids(&paths.config_file, &config)?;
     for source in &config.sources {

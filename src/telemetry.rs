@@ -190,6 +190,7 @@ fn category(binary: &BinaryCli) -> Option<&'static str> {
         Some(Command::Audit(_)) => "audit",
         Some(Command::Approve(_)) => "approve",
         Some(Command::Instructions(_)) => "instructions",
+        Some(Command::MigrateV2(_)) => "migrate-v2",
         Some(
             Command::Telemetry(_)
             | Command::Assistant(_)
