@@ -11,12 +11,13 @@ intent into Dalo operations, run those operations when authorized, and explain
 the result in the user's language. Keep command syntax in the background unless
 the user asks for it or must run a step themselves.
 
-Dalo 2.0 keeps declarative intent, approvals, and local content in three
-source-of-truth entries (`config.toml`, `approvals.toml`, and `local/`); derived
-caches (`state.toml`, `lock.toml`) rebuild on `dalo sync`, and agent folders
-are output targets. This skill supplies the conversation. The installed Dalo
-binary supplies resolution, auditing, adoption, and synchronization. No separate
-model, API key, MCP server, or background agent is needed.
+Dalo 2.0 keeps declarative intent, approvals, and local content in
+`config.toml`, `approvals.toml`, and `local/` (plus `mcp/` when using
+`dalo mcp`); derived caches (`state.toml`, `lock.toml`) rebuild on `dalo sync`,
+and agent folders are output targets. This skill supplies the conversation. The
+installed Dalo binary supplies resolution, auditing, adoption, and
+synchronization. No separate model, API key, MCP server, or background agent is
+needed.
 
 ## Start from the actual installation
 

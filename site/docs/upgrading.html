@@ -126,7 +126,12 @@ dalo --dry-run migrate-v2
 and <code>approvals.toml</code> into <code>&lt;store&gt;/backup-v1/v1-&lt;timestamp&gt;/</code> before writing.</li>
 <li><strong>Declarative targets (<code>config.toml</code> v3):</strong> copies your linked targets from
 <code>state.toml</code> into <code>[[targets]]</code> in <code>config.toml</code>. Clearing <code>state.toml</code> and
-<code>lock.toml</code> now rebuilds cleanly on the next <code>dalo sync</code>.</li>
+<code>lock.toml</code> now rebuilds cleanly on the next <code>dalo sync</code> for all declarative
+sources, targets, and global instruction packs (explicit file-scoped bindings
+such as <code>./AGENTS.md</code> live in <code>lock.toml</code> and need a fresh
+<code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> if <code>lock.toml</code> is deleted; if you use
+<code>dalo mcp</code>, include <code>mcp/</code> alongside <code>config.toml</code>, <code>approvals.toml</code>, and
+<code>local/</code> in backups).</li>
 <li><strong>Global instruction packs:</strong> promotes active packs that targeted native user
 instruction files (<code>~/.codex/AGENTS.md</code>, <code>~/.claude/CLAUDE.md</code>,
 <code>~/.gemini/AGENTS.md</code>, <code>~/.config/opencode/AGENTS.md</code>) into

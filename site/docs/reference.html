@@ -2267,11 +2267,16 @@ the resolved commit comes from <code>source-lock.toml</code>; a differing checko
 is preserved in output so drift remains visible.</p>
 <p>Resolution diagnostics use these codes when present in <code>status.resolution.diagnostics</code>: <code>pending_approval</code>, <code>local_override</code>, <code>shadowed</code>, <code>required_expanded</code>, <code>cross_source_require</code>, <code>required_blocked</code>, <code>legacy_bare_approval</code>, <code>audit_failed</code>, <code>blocked_winner_alternate_available</code>, and <code>undeclared_project_skill</code>. Each JSON entry has <code>code</code>, a human-readable <code>message</code>, and optional <code>source_ref</code>. <code>blocked_winner_alternate_available</code> is advisory: its <code>source_ref</code> identifies the approved alternate, while <code>required_blocked</code> identifies the blocked winner and remains the check-blocking diagnostic. <code>undeclared_project_skill</code> appears only for a project store: it names a skill outside the declaration&#39;s selectors and their required closure, which is held back and makes <code>--check</code> fail. For recovery steps, see <a href="/docs/troubleshooting.html">Troubleshooting and FAQ</a>.</p>
 <h2 id="store-layout"><a class="doc-anchor" href="#store-layout">Store Layout</a></h2>
-<p>Dalo 2.0 separates the store into <strong>three declarative source-of-truth entries</strong>
-you back up (<code>config.toml</code>, <code>approvals.toml</code>, and <code>local/</code>) and <strong>derived
-caches</strong> (<code>state.toml</code>, <code>lock.toml</code>, <code>source-lock.toml</code>, <code>sources/</code>, <code>audits/</code>,
-<code>generated/</code>, <code>tools/</code>, <code>hooks/</code>, <code>plugins/</code>) that <code>dalo sync</code> rebuilds from
-your config and approvals. See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-unified-agent-stack-and-declarative-store.md" rel="noopener">ADR 0014</a>.</p>
+<p>Dalo 2.0 separates the core store into <strong>three declarative source-of-truth
+entries</strong> you back up (<code>config.toml</code>, <code>approvals.toml</code>, and <code>local/</code>) — plus
+<strong><code>mcp/</code></strong> (<code>mcp/config.toml</code>, <code>mcp/approvals.toml</code>, <code>mcp/local/</code>) if you use
+<code>dalo mcp</code> — and <strong>derived caches</strong> (<code>state.toml</code>, <code>lock.toml</code>,
+<code>source-lock.toml</code>, <code>sources/</code>, <code>audits/</code>, <code>generated/</code>, <code>tools/</code>, <code>hooks/</code>,
+<code>plugins/</code>) that <code>dalo sync</code> rebuilds from your config and approvals. Explicit
+file-scoped instruction bindings (such as <code>./AGENTS.md</code> enabled with an explicit
+file path) are tracked in <code>lock.toml</code> rather than <code>[instructions].global</code>;
+re-run <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> after clearing <code>lock.toml</code>.
+See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-unified-agent-stack-and-declarative-store.md" rel="noopener">ADR 0014</a>.</p>
 <p>After <code>dalo init</code>, the store contains:</p>
 <div class="doc-table"><table>
 <thead>
