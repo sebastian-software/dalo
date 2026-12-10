@@ -769,20 +769,18 @@ fn read_state_inner(paths: &StorePaths, validate_targets: bool) -> DaloResult<St
             && read_raw_config_version(paths).ok() == Some(CONFIG_VERSION)
         {
             let config = read_config(paths)?;
-            if !config.targets.is_empty() {
-                let state = state_from_configured_targets(&config.targets)?;
-                if validate_targets {
-                    crate::target::validate_target_state(
-                        &state,
-                        !crate::project::is_project_store(&paths.root),
-                    )
-                    .map_err(|reason| DaloError::CorruptState {
-                        path: paths.config_file.clone(),
-                        reason,
-                    })?;
-                }
-                return Ok(state);
+            let state = state_from_configured_targets(&config.targets)?;
+            if validate_targets {
+                crate::target::validate_target_state(
+                    &state,
+                    !crate::project::is_project_store(&paths.root),
+                )
+                .map_err(|reason| DaloError::CorruptState {
+                    path: paths.config_file.clone(),
+                    reason,
+                })?;
             }
+            return Ok(state);
         }
         return Err(DaloError::StoreNotInitialized {
             path: paths.root.clone(),
@@ -809,6 +807,34 @@ fn read_state_inner(paths: &StorePaths, validate_targets: bool) -> DaloResult<St
         })
     {
         return Err(DaloError::CorruptState { path: paths.state_file.clone(), reason: "schema 1 contains a reserved named-target field; remove or rename it before migration".to_owned() });
+    }
+    // In a declarative v3 store, `config.toml`'s `[[targets]]` are authoritative
+    // when declared, while `state.toml` retains ownership/materialization caches.
+    if paths.config_file.exists()
+        && read_raw_config_version(paths).ok() == Some(CONFIG_VERSION)
+        && let Ok(config) = read_config(paths)
+        && !config.targets.is_empty()
+    {
+        let existing_extras = state
+            .targets
+            .iter()
+            .map(|t| (t.id.clone(), t.extra.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut declared_targets = state_from_configured_targets(&config.targets)?.targets;
+        for target in &mut declared_targets {
+            if let Some(extra) = existing_extras.get(&target.id) {
+                for (key, value) in extra {
+                    target
+                        .extra
+                        .entry(key.clone())
+                        .or_insert_with(|| value.clone());
+                }
+            }
+        }
+        if state.targets != declared_targets {
+            state.targets = declared_targets;
+            state.rebuild_materialization_dirs()?;
+        }
     }
     if validate_targets {
         crate::target::validate_target_state(

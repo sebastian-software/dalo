@@ -276,3 +276,276 @@ fn migrate_v2_backs_up_promotes_legacy_global_packs_and_preserves_project_files(
             .contains("Repo-local guidance.")
     );
 }
+
+#[test]
+fn migrate_v2_preserves_edited_existing_block_and_only_delivers_planned_targets() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let store = home.join(".dalo");
+    fs::create_dir_all(&home).unwrap();
+
+    dalo_in(&home, &store).arg("init").assert().success();
+    dalo_in(&home, &store)
+        .args(["target", "link", "codex"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["target", "link", "claude"])
+        .assert()
+        .success();
+
+    fs::write(
+        store.join("local/instructions/style.md"),
+        "Original house style.\n",
+    )
+    .unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", "--target", "codex"])
+        .assert()
+        .success();
+
+    // Manually edit the already-active Codex block.
+    let codex_agents = home.join(".codex/AGENTS.md");
+    let edited = fs::read_to_string(&codex_agents)
+        .unwrap()
+        .replace("Original house style.", "User-edited house style.");
+    fs::write(&codex_agents, &edited).unwrap();
+
+    // Downgrade config.toml to legacy v2.
+    let mut legacy =
+        dalo::store::read_config(&dalo::store::StorePaths::new(store.clone())).unwrap();
+    legacy.version = 2;
+    legacy.targets.clear();
+    legacy.instructions.global.clear();
+    dalo::store::write_config(&dalo::store::StorePaths::new(store.clone()), &legacy).unwrap();
+
+    let preview: Value = serde_json::from_slice(
+        &dalo_in(&home, &store)
+            .args(["--dry-run", "--json", "migrate-v2"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout,
+    )
+    .unwrap();
+    let deliveries = preview["plan"]["instruction_deliveries"]
+        .as_array()
+        .unwrap();
+    assert_eq!(deliveries.len(), 1);
+    assert!(
+        deliveries[0]["target_file"]
+            .as_str()
+            .unwrap()
+            .ends_with(".claude/CLAUDE.md")
+    );
+
+    dalo_in(&home, &store)
+        .args(["migrate-v2", "--yes"])
+        .assert()
+        .success();
+
+    // Codex's manually edited block was NOT overwritten.
+    assert_eq!(fs::read_to_string(&codex_agents).unwrap(), edited);
+    // Claude received the planned delivery.
+    assert!(
+        fs::read_to_string(home.join(".claude/CLAUDE.md"))
+            .unwrap()
+            .contains("Original house style.")
+    );
+}
+
+#[test]
+fn sync_does_not_deadlock_when_rolling_out_second_global_pack_on_same_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let store = home.join(".dalo");
+    fs::create_dir_all(&home).unwrap();
+
+    dalo_in(&home, &store).arg("init").assert().success();
+    dalo_in(&home, &store)
+        .args(["target", "link", "codex"])
+        .assert()
+        .success();
+
+    fs::write(store.join("local/instructions/pack-a.md"), "Rule A.\n").unwrap();
+    fs::write(store.join("local/instructions/pack-b.md"), "Rule B.\n").unwrap();
+
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "pack-a"])
+        .assert()
+        .success();
+
+    // Declare a second global pack directly in config.toml so `sync` both refreshes
+    // pack-a and materializes pack-b onto `~/.codex/AGENTS.md` in one run.
+    let paths = dalo::store::StorePaths::new(store.clone());
+    let mut cfg = dalo::store::read_config(&paths).unwrap();
+    cfg.instructions.global.push("local:pack-b".to_owned());
+    dalo::store::write_config(&paths, &cfg).unwrap();
+
+    dalo_in(&home, &store).arg("sync").assert().success();
+
+    let codex_agents = fs::read_to_string(home.join(".codex/AGENTS.md")).unwrap();
+    assert!(codex_agents.contains("Rule A."));
+    assert!(codex_agents.contains("Rule B."));
+}
+
+#[test]
+fn cache_rebuild_supports_empty_targets_and_sync_honors_config_target_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let store = home.join(".dalo");
+    fs::create_dir_all(&home).unwrap();
+
+    dalo_in(&home, &store).arg("init").assert().success();
+    fs::remove_file(store.join("state.toml")).unwrap();
+    fs::remove_file(store.join("lock.toml")).unwrap();
+
+    // Rebuilding derived caches must work even with zero linked targets.
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(store.join("state.toml").exists());
+    assert!(store.join("lock.toml").exists());
+
+    // Link codex, then disable it declaratively in config.toml while state.toml still exists.
+    dalo_in(&home, &store)
+        .args(["target", "link", "codex"])
+        .assert()
+        .success();
+    let paths = dalo::store::StorePaths::new(store.clone());
+    let mut cfg = dalo::store::read_config(&paths).unwrap();
+    cfg.targets[0].enabled = false;
+    dalo::store::write_config(&paths, &cfg).unwrap();
+
+    dalo_in(&home, &store).arg("sync").assert().success();
+    let state = dalo::store::read_state(&paths).unwrap();
+    assert_eq!(state.targets.len(), 1);
+    assert!(!state.targets[0].enabled);
+}
+
+#[test]
+fn source_remove_cleans_global_instruction_refs_for_subsequent_sync() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let store = home.join(".dalo");
+    let repo = temp.path().join("team-repo");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(repo.join("instructions")).unwrap();
+    fs::write(repo.join("instructions/rules.md"), "Team rule.\n").unwrap();
+
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(git(&["init", "-q", "-b", "main"]));
+    assert!(git(&["add", "."]));
+    assert!(git(&[
+        "-c",
+        "commit.gpgSign=false",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-qm",
+        "init",
+    ]));
+
+    dalo_in(&home, &store).arg("init").assert().success();
+    dalo_in(&home, &store)
+        .args(["target", "link", "codex"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["source", "add", "team"])
+        .arg(&repo)
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "team:rules"])
+        .assert()
+        .success();
+
+    dalo_in(&home, &store)
+        .args(["source", "remove", "team"])
+        .assert()
+        .success();
+
+    let cfg = dalo::store::read_config(&dalo::store::StorePaths::new(store.clone())).unwrap();
+    assert!(
+        !cfg.instructions.global.iter().any(|p| p == "team:rules"),
+        "expected team:rules to be cleaned from config.instructions.global: {:?}",
+        cfg.instructions.global
+    );
+
+    // Next sync must succeed cleanly without `unknown source`.
+    dalo_in(&home, &store).arg("sync").assert().success();
+}
+
+#[test]
+fn plugin_review_prevalidates_instruction_packs_before_writing_any_change() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let store = home.join(".dalo");
+    fs::create_dir_all(&home).unwrap();
+
+    dalo_in(&home, &store).arg("init").assert().success();
+    dalo_in(&home, &store)
+        .args(["target", "link", "codex"])
+        .assert()
+        .success();
+
+    fs::create_dir_all(store.join("local/skills/s1")).unwrap();
+    fs::write(
+        store.join("local/skills/s1/SKILL.md"),
+        "---\nname: s1\ndescription: Skill one.\n---\nBody.\n",
+    )
+    .unwrap();
+    fs::write(store.join("local/instructions/good.md"), "Good pack.\n").unwrap();
+    // Invalid nested Dalo managed-block marker inside the second instruction pack.
+    fs::write(
+        store.join("local/instructions/bad.md"),
+        "<!-- dalo:start nested -->\nInvalid marker.\n",
+    )
+    .unwrap();
+    let plugin_dir = store.join("local/plugins/two-packs");
+    fs::create_dir_all(&plugin_dir).unwrap();
+    fs::write(
+        plugin_dir.join("PLUGIN.toml"),
+        r#"schema_version = 1
+[plugin]
+name = "two-packs"
+description = "Plugin with one valid and one invalid recommended instruction pack"
+members = [
+  { ref = "skill:s1", requirement = "required" },
+  { ref = "instruction:good", requirement = "recommended" },
+  { ref = "instruction:bad", requirement = "recommended" },
+]
+"#,
+    )
+    .unwrap();
+
+    dalo_in(&home, &store)
+        .args(["plugin", "select", "local:two-packs"])
+        .assert()
+        .success();
+
+    let config_before = fs::read_to_string(store.join("config.toml")).unwrap();
+    // Answer yes to both instruction packs and yes to commit.
+    dalo_in(&home, &store)
+        .args(["plugin", "review", "local:two-packs"])
+        .write_stdin("y\ny\ny\n")
+        .assert()
+        .failure();
+
+    // Neither config.toml nor ~/.codex/AGENTS.md should have partial writes from `good`.
+    assert_eq!(
+        fs::read_to_string(store.join("config.toml")).unwrap(),
+        config_before
+    );
+    assert!(!home.join(".codex/AGENTS.md").exists());
+}

@@ -6,7 +6,7 @@
 //! Derived cache files (`state.toml`, `lock.toml`, target symlinks, managed
 //! instruction blocks) can be rebuilt deterministically via `dalo sync`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -267,12 +267,34 @@ pub fn apply_v2_migration(
     config.instructions.global.dedup();
     store::write_config(paths, &config)?;
 
-    let mut packs_to_deliver = BTreeSet::new();
+    let mut deliveries_by_pack =
+        BTreeMap::<String, Vec<crate::target::InstructionFileDestination>>::new();
+    let mut target_files_to_backup = BTreeSet::new();
     for delivery in &plan.instruction_deliveries {
-        packs_to_deliver.insert(delivery.pack_ref.clone());
+        deliveries_by_pack
+            .entry(delivery.pack_ref.clone())
+            .or_default()
+            .push(crate::target::InstructionFileDestination {
+                logical_targets: delivery.logical_targets.clone(),
+                path: delivery.target_file.clone(),
+            });
+        target_files_to_backup.insert(delivery.target_file.clone());
     }
-    for pack_ref in &packs_to_deliver {
-        instructions::enable_pack_globally(paths, pack_ref, false)?;
+    if !target_files_to_backup.is_empty() {
+        let targets_backup_dir = plan.backup_dir.join("targets");
+        for (idx, file) in target_files_to_backup.iter().enumerate() {
+            if file.is_file() {
+                fs::create_dir_all(&targets_backup_dir)?;
+                let name = file
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "instructions.md".to_owned());
+                fs::copy(file, targets_backup_dir.join(format!("{idx:02}-{name}")))?;
+            }
+        }
+    }
+    for (pack_ref, destinations) in &deliveries_by_pack {
+        instructions::enable_pack_for_targets(paths, pack_ref, destinations, false)?;
     }
 
     Ok(StoreV2MigrationReport {
