@@ -180,6 +180,7 @@ pub struct InstructionSourceRemovalResult {
 pub struct InstructionRefreshRollback {
     prepared: Vec<PreparedInstructionMutation>,
     written: Vec<(usize, TargetIdentity)>,
+    locked_paths: BTreeSet<PathBuf>,
     _target_locks: Vec<TargetLock>,
 }
 
@@ -797,9 +798,14 @@ pub fn refresh_active_packs(
         None
     } else {
         let written = apply_prepared_target_writes(prepared.as_mut_slice())?;
+        let locked_paths = target_locks
+            .iter()
+            .map(|lock| lock.lock_path.clone())
+            .collect();
         Some(InstructionRefreshRollback {
             prepared,
             written,
+            locked_paths,
             _target_locks: target_locks,
         })
     };
@@ -877,7 +883,14 @@ pub fn sync_global_and_active_packs(
     let mut prepared = Vec::with_capacity(missing_by_target.len());
     let mut target_locks = Vec::with_capacity(missing_by_target.len());
     for (target, packs) in missing_by_target {
-        target_locks.push(acquire_target_lock(paths, &target)?);
+        let lock_path = target_lock_path(paths, &target);
+        let already_locked = result
+            .rollback
+            .as_ref()
+            .is_some_and(|rollback| rollback.locked_paths.contains(&lock_path));
+        if !already_locked {
+            target_locks.push(acquire_target_lock(paths, &target)?);
+        }
         let snapshot = target_snapshot(&target)?;
         let existing = snapshot.content.clone().unwrap_or_default();
         let mut rendered = existing.clone();
@@ -933,12 +946,20 @@ pub fn sync_global_and_active_packs(
                 existing_rollback
                     .written
                     .extend(written.into_iter().map(|(index, id)| (index + offset, id)));
+                existing_rollback
+                    .locked_paths
+                    .extend(target_locks.iter().map(|lock| lock.lock_path.clone()));
                 existing_rollback._target_locks.extend(target_locks);
             }
             None => {
+                let locked_paths = target_locks
+                    .iter()
+                    .map(|lock| lock.lock_path.clone())
+                    .collect();
                 result.rollback = Some(InstructionRefreshRollback {
                     prepared,
                     written,
+                    locked_paths,
                     _target_locks: target_locks,
                 });
             }
@@ -1025,9 +1046,14 @@ pub fn remove_active_packs_for_sources(
         None
     } else {
         let written = apply_prepared_target_writes(prepared.as_mut_slice())?;
+        let locked_paths = target_locks
+            .iter()
+            .map(|lock| lock.lock_path.clone())
+            .collect();
         Some(InstructionRefreshRollback {
             prepared,
             written,
+            locked_paths,
             _target_locks: target_locks,
         })
     };
@@ -2423,24 +2449,32 @@ fn target_attributes(metadata: &fs::Metadata) -> TargetAttributes {
 /// Dalo store so missing targets can be serialized before their first write.
 #[derive(Debug)]
 struct TargetLock {
+    lock_path: PathBuf,
     _file: fs::File,
 }
 
-fn acquire_target_lock(paths: &StorePaths, target: &Path) -> DaloResult<TargetLock> {
+fn target_lock_path(paths: &StorePaths, target: &Path) -> PathBuf {
     let digest = Sha256::digest(target.to_string_lossy().as_bytes());
     let suffix = digest
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let path = paths.root.join(format!(".target-{suffix}.lock"));
+    paths.root.join(format!(".target-{suffix}.lock"))
+}
+
+fn acquire_target_lock(paths: &StorePaths, target: &Path) -> DaloResult<TargetLock> {
+    let lock_path = target_lock_path(paths, target);
     let file = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(path)?;
+        .open(&lock_path)?;
     file.lock()?;
-    Ok(TargetLock { _file: file })
+    Ok(TargetLock {
+        lock_path,
+        _file: file,
+    })
 }
 
 fn target_snapshot(target: &Path) -> DaloResult<TargetSnapshot> {
@@ -3765,6 +3799,7 @@ mod tests {
         let rollback = InstructionRefreshRollback {
             prepared,
             written,
+            locked_paths: BTreeSet::new(),
             _target_locks: Vec::new(),
         };
 

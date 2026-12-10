@@ -363,6 +363,9 @@ pub fn commit(
                     .expect("pending tool approval value"),
             )?;
         }
+        if decision.kind == ReviewDecisionKind::InstructionRecommendation {
+            crate::instructions::enable_pack_globally(&paths, &decision.component, true)?;
+        }
     }
 
     let mut approvals = store::read_approvals(&paths)?;

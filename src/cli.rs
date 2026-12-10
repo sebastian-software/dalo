@@ -4483,9 +4483,6 @@ where
         && paths.config_file.exists()
         && paths.approvals_file.exists()
         && store::read_raw_config_version(&paths).ok() == Some(crate::config::CONFIG_VERSION)
-        && store::read_config(&paths)
-            .map(|cfg| !cfg.targets.is_empty())
-            .unwrap_or(false)
     {
         if !paths.state_file.exists() {
             let state = store::read_state(&paths)?;
@@ -5709,6 +5706,13 @@ fn run_source_remove(
     let removed_source_ids = std::iter::once(plan.report.source_id.clone())
         .chain(plan.report.cascaded_sources.iter().cloned())
         .collect::<std::collections::BTreeSet<_>>();
+    plan.config.instructions.global.retain(|selector| {
+        let source_id = selector
+            .split_once(':')
+            .map(|(source, _)| source)
+            .unwrap_or("local");
+        !removed_source_ids.contains(source_id)
+    });
     let instruction_removal = match instructions::remove_active_packs_for_sources(
         paths,
         &previous_user_lock.active_instruction_packs,
