@@ -22,6 +22,8 @@ use crate::tool::{self, ToolState};
 pub const CODEX_HOOK_BASELINE: &str = "0.147.0";
 /// Claude Code release against which every fixture claim was verified.
 pub const CLAUDE_HOOK_BASELINE: &str = "2.1.233";
+/// Google Antigravity release against which every fixture claim was verified.
+pub const ANTIGRAVITY_HOOK_BASELINE: &str = "1.5.26";
 
 /// Stable approval scope for exact hook contracts.
 pub const APPROVAL_SCOPE: &str = "hook";
@@ -333,7 +335,7 @@ fn validate_identity_shape(value: &str) -> DaloResult<()> {
     }
 }
 
-/// Provider adapters covered by the first hook contract.
+/// Provider adapters covered by the verified hook contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HookProvider {
@@ -341,6 +343,8 @@ pub enum HookProvider {
     Codex,
     /// Anthropic Claude Code.
     Claude,
+    /// Google Antigravity (`~/.gemini/config/hooks.json`).
+    Antigravity,
 }
 
 impl HookProvider {
@@ -350,6 +354,7 @@ impl HookProvider {
         match self {
             Self::Codex => CODEX_HOOK_BASELINE,
             Self::Claude => CLAUDE_HOOK_BASELINE,
+            Self::Antigravity => ANTIGRAVITY_HOOK_BASELINE,
         }
     }
 }
@@ -1151,16 +1156,26 @@ fn native_event(
         (HookProvider::Codex, HookSubject::Session, HookPhase::End)
         | (HookProvider::Claude, HookSubject::Session, HookPhase::End) => Some("SessionEnd"),
         (HookProvider::Codex, HookSubject::Workflow, HookPhase::CompletionAttempt)
-        | (HookProvider::Claude, HookSubject::Workflow, HookPhase::CompletionAttempt) => {
+        | (HookProvider::Claude, HookSubject::Workflow, HookPhase::CompletionAttempt)
+        | (HookProvider::Antigravity, HookSubject::Workflow, HookPhase::CompletionAttempt) => {
             Some("Stop")
         }
         (HookProvider::Codex, HookSubject::UserPrompt, HookPhase::Before)
         | (HookProvider::Claude, HookSubject::UserPrompt, HookPhase::Before) => {
             Some("UserPromptSubmit")
         }
+        (HookProvider::Antigravity, HookSubject::UserPrompt, HookPhase::Before) => {
+            Some("PreInvocation")
+        }
         (HookProvider::Codex, HookSubject::ToolCall, HookPhase::Before)
-        | (HookProvider::Claude, HookSubject::ToolCall, HookPhase::Before) => Some("PreToolUse"),
-        (HookProvider::Codex, HookSubject::ToolCall, HookPhase::After) => Some("PostToolUse"),
+        | (HookProvider::Claude, HookSubject::ToolCall, HookPhase::Before)
+        | (HookProvider::Antigravity, HookSubject::ToolCall, HookPhase::Before) => {
+            Some("PreToolUse")
+        }
+        (HookProvider::Codex, HookSubject::ToolCall, HookPhase::After)
+        | (HookProvider::Antigravity, HookSubject::ToolCall, HookPhase::After) => {
+            Some("PostToolUse")
+        }
         (HookProvider::Claude, HookSubject::ToolCall, HookPhase::After) => {
             Some("PostToolUse|PostToolUseFailure")
         }
@@ -1429,6 +1444,7 @@ pub fn compile_native_projection(
             match provider {
                 HookProvider::Codex => "codex".to_owned(),
                 HookProvider::Claude => "claude".to_owned(),
+                HookProvider::Antigravity => "antigravity".to_owned(),
             },
             "--projection".to_owned(),
             fingerprint.clone(),
@@ -1454,13 +1470,30 @@ pub fn compile_native_projection(
                     "timeout": timeout_seconds,
                 })
             }
+            HookProvider::Antigravity => {
+                let mut posix = vec![crate::error::shell_quote_path(dalo_executable)];
+                posix.extend(arguments.iter().map(|argument| shell_quote_data(argument)));
+                json!({
+                    "type": "command",
+                    "command": posix.join(" "),
+                    "timeout": timeout_seconds,
+                })
+            }
         };
-        let mut group = serde_json::Map::new();
-        if let Some(matcher) = matcher {
-            group.insert("matcher".to_owned(), Value::String(matcher));
+        if provider == HookProvider::Antigravity
+            && !matches!(event.as_str(), "PreToolUse" | "PostToolUse")
+        {
+            hooks.entry(event).or_default().push(handler);
+        } else {
+            let mut group = serde_json::Map::new();
+            if let Some(matcher) = matcher {
+                group.insert("matcher".to_owned(), Value::String(matcher));
+            } else if provider == HookProvider::Antigravity {
+                group.insert("matcher".to_owned(), Value::String("*".to_owned()));
+            }
+            group.insert("hooks".to_owned(), Value::Array(vec![handler]));
+            hooks.entry(event).or_default().push(Value::Object(group));
         }
-        group.insert("hooks".to_owned(), Value::Array(vec![handler]));
-        hooks.entry(event).or_default().push(Value::Object(group));
     }
     Ok(NativeHookProjection {
         provider,
@@ -1753,6 +1786,14 @@ matcher = { tool_names = ["Bash"] }
         assert_fixture_document(
             include_str!("../tests/fixtures/hooks/claude-2.1.233.json"),
             HookProvider::Claude,
+        );
+    }
+
+    #[test]
+    fn antigravity_adapter_fixtures_match_verified_contract() {
+        assert_fixture_document(
+            include_str!("../tests/fixtures/hooks/antigravity-1.5.26.json"),
+            HookProvider::Antigravity,
         );
     }
 

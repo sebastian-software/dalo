@@ -379,6 +379,7 @@ fn parse_origin(entry: &Entry, field: &str) -> Parse<AdoptedFrom> {
     let harness = match string(items, "harness", &format!("{field}.harness"), offset)? {
         "codex" => Harness::Codex,
         "claude" => Harness::Claude,
+        "antigravity" => Harness::Antigravity,
         _ => return corrupt(format!("{field}.harness"), offset),
     };
     let root = match find(items, "root") {
@@ -523,6 +524,7 @@ fn parse_record(
     let harness = match string(entries, "harness", &format!("{field}.harness"), offset)? {
         "codex" => Harness::Codex,
         "claude" => Harness::Claude,
+        "antigravity" => Harness::Antigravity,
         _ => return corrupt(format!("{field}.harness"), position("harness")),
     };
     let scope = Scope::from_code(string(entries, "scope", &format!("{field}.scope"), offset)?)

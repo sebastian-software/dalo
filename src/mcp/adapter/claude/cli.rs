@@ -749,6 +749,7 @@ mod tests {
             codex_home: None,
             path: Some(bin.into_os_string()),
             claude_config_dir: None,
+            antigravity_config_dir: None,
         };
         let runner = ProcessRunner::default();
         let projects = BTreeSet::new();

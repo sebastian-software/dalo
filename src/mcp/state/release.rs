@@ -39,7 +39,7 @@ impl Release {
                 && sorted_unique(values)
                 && values
                     .iter()
-                    .all(|h| matches!(h.as_str(), "claude" | "codex"))
+                    .all(|h| matches!(h.as_str(), "antigravity" | "claude" | "codex"))
         };
         let selection = |values: &Option<Vec<String>>| {
             values

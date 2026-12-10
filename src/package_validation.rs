@@ -109,6 +109,8 @@ pub fn validate_with_source_id(
             declared_by: None,
             declared_ref: None,
         }],
+        targets: Vec::new(),
+        instructions: crate::config::InstructionConfig::default(),
         plugins: crate::config::PluginConfig {
             direct: plugin_inventory
                 .plugins
@@ -586,6 +588,7 @@ fn provider_status(
         provider: match provider {
             HookProvider::Claude => "claude".to_owned(),
             HookProvider::Codex => "codex".to_owned(),
+            HookProvider::Antigravity => "antigravity".to_owned(),
         },
         baseline: provider.baseline().to_owned(),
         scope: "hooks".to_owned(),

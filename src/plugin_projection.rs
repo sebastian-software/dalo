@@ -175,11 +175,9 @@ pub fn reconcile(
         } else {
             &plugins.plugins
         };
-    for target in state
-        .targets
-        .iter()
-        .filter(|target| target.enabled && matches!(target.provider_id(), "codex" | "claude"))
-    {
+    for target in state.targets.iter().filter(|target| {
+        target.enabled && matches!(target.provider_id(), "codex" | "claude" | "antigravity")
+    }) {
         for plugin in projected_plugins
             .iter()
             .filter(|plugin| matches!(plugin.state, PluginState::Selected | PluginState::Blocked))
@@ -460,20 +458,25 @@ fn render_package(
                 copy_package_tree(&skill.path, &root.join(&relative))?;
                 components.push(packaged_component(identity, kind, relative, &skill.path)?);
             }
-            "agent" if provider == "claude" => {
+            "agent" if matches!(provider, "claude" | "antigravity") => {
                 let record = inventories.iter().flat_map(|inventory| &inventory.agents)
                     .find(|agent| agent.source_ref == identity)
                     .ok_or_else(|| state_error(format!("active agent `{identity}` is absent from inventory")))?;
-                let compilation = agent::compile_record(record, AgentProvider::Claude);
+                let agent_provider = if provider == "antigravity" {
+                    AgentProvider::Antigravity
+                } else {
+                    AgentProvider::Claude
+                };
+                let compilation = agent::compile_record(record, agent_provider);
                 let bytes = compilation.bytes.ok_or_else(|| state_error(format!(
-                    "agent `{identity}` cannot be represented safely for Claude: {}", compilation.overall
+                    "agent `{identity}` cannot be represented safely for {provider}: {}", compilation.overall
                 )))?;
                 let relative = format!("agents/{}.md", record.slot_name);
                 write_file(&root.join(&relative), bytes.as_bytes())?;
                 components.push(PluginProjectionComponent {
                     identity: identity.to_owned(), kind: kind.to_owned(),
                     native_path: Some(relative), content_hash: Some(hash_bytes(bytes.as_bytes())),
-                    state: "packaged".to_owned(), diagnostic: "compiled by the reviewed Claude agent adapter".to_owned(),
+                    state: "packaged".to_owned(), diagnostic: format!("compiled by the reviewed {provider} agent adapter"),
                 });
             }
             "agent" => components.push(PluginProjectionComponent {
@@ -493,11 +496,11 @@ fn render_package(
         }
     }
     append_active_components(plugin, tools, hooks, &mut components);
-    let manifest_dir = root.join(if provider == "codex" {
-        ".codex-plugin"
-    } else {
-        ".claude-plugin"
-    });
+    let manifest_dir = match provider {
+        "codex" => root.join(".codex-plugin"),
+        "antigravity" => root.to_path_buf(),
+        _ => root.join(".claude-plugin"),
+    };
     fs::create_dir_all(&manifest_dir)?;
     let authored = authored_plugin(inventories, &plugin.source_ref);
     let version = format!("0.0.0+dalo.{}", &plugin.package_hash[..12]);
@@ -654,6 +657,7 @@ fn baseline(provider: &str) -> &'static str {
     match provider {
         "codex" => "codex-plugin-v1",
         "claude" => "claude-plugin-v1",
+        "antigravity" => "antigravity-plugin-v1",
         _ => "unsupported",
     }
 }
@@ -678,7 +682,10 @@ fn install_path(provider: &str, skills_path: &Path, name: &str) -> DaloResult<Pa
     }
     let parent = skills_path
         .parent()
-        .ok_or_else(|| state_error("Codex skills target has no parent directory".to_owned()))?;
+        .ok_or_else(|| state_error(format!("{provider} skills target has no parent directory")))?;
+    if provider == "antigravity" {
+        return Ok(parent.join("plugins").join(name));
+    }
     Ok(parent.join("plugins/dalo").join(name))
 }
 

@@ -498,7 +498,7 @@ pub fn entry_view(harness: Harness, raw: &RawEntry, imported: Option<&Imported>)
         };
     };
     let (transport, approval_policy) = match harness {
-        Harness::Claude => (claude_view(object, &mut builder), None),
+        Harness::Claude | Harness::Antigravity => (claude_view(object, &mut builder), None),
         Harness::Codex => (codex_view(object, &mut builder), native_policy_view(object)),
     };
     let url = object.get("url").and_then(Value::as_str).map(visible_url);

@@ -163,11 +163,13 @@ pub fn policy_notes(server: &str, policy: &ToolPolicy, harness: Harness) -> Vec<
     let client = match harness {
         Harness::Claude => "Claude Code",
         Harness::Codex => "Codex",
+        Harness::Antigravity => "Google Antigravity",
     };
     if !policy.reaches(harness) {
         let fallback = match harness {
             Harness::Claude => "Claude Code's own permission settings govern the tool",
             Harness::Codex => "the server default mode or the tool annotations govern the tool",
+            Harness::Antigravity => "Antigravity's own permission settings govern the tool",
         };
         return policy
             .tools

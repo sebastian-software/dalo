@@ -258,6 +258,7 @@ pub fn unmanage_with(
         .filter_map(|s| match s.as_str() {
             "claude" => Some(Harness::Claude),
             "codex" => Some(Harness::Codex),
+            "antigravity" => Some(Harness::Antigravity),
             _ => None,
         })
         .collect();

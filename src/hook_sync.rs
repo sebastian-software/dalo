@@ -152,7 +152,7 @@ fn reconcile_with_loaded_hooks(
     let mut active_sidecars = Vec::new();
     let mut versions = std::collections::BTreeMap::new();
     for target in &state.targets {
-        if !matches!(target.provider_id(), "codex" | "claude") {
+        if !matches!(target.provider_id(), "codex" | "claude" | "antigravity") {
             continue;
         }
         let facts = provider_facts(target, &mut versions)?;
@@ -192,6 +192,7 @@ fn reconcile_with_loaded_hooks(
             target: match provider {
                 HookProvider::Codex => "codex",
                 HookProvider::Claude => "claude",
+                HookProvider::Antigravity => "antigravity",
             }
             .to_owned(),
             provider,
@@ -581,6 +582,25 @@ fn provider_facts(
                 version,
                 runtime_available,
                 hooks_enabled,
+                plugin_hooks_allowed: true,
+            })
+        }
+        "antigravity" => {
+            let (runtime_available, version) = if target.enabled {
+                versions
+                    .entry("antigravity".to_owned())
+                    .or_insert_with(|| provider_version("agy", "agy "))
+                    .clone()
+            } else {
+                (false, None)
+            };
+            Ok(ProviderFacts {
+                target: target.id.clone(),
+                provider: HookProvider::Antigravity,
+                sidecar: root.join("hooks.json"),
+                version,
+                runtime_available,
+                hooks_enabled: true,
                 plugin_hooks_allowed: true,
             })
         }

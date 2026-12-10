@@ -117,6 +117,9 @@ pub struct Environment {
     /// empty", which Claude Code treats differently from unset (see
     /// [`Environment::claude_config_file`]).
     pub claude_config_dir: Option<OsString>,
+    /// Optional explicit Google Antigravity configuration directory override
+    /// (defaults to `$HOME/.gemini/config`).
+    pub antigravity_config_dir: Option<OsString>,
 }
 
 impl Environment {
@@ -129,7 +132,21 @@ impl Environment {
             codex_home: std::env::var_os("CODEX_HOME"),
             path: std::env::var_os("PATH"),
             claude_config_dir: std::env::var_os("CLAUDE_CONFIG_DIR"),
+            antigravity_config_dir: None,
         }
+    }
+
+    /// Resolves Google Antigravity's global MCP config file (`~/.gemini/config/mcp_config.json`).
+    pub fn antigravity_config_file(&self) -> Result<PathBuf> {
+        if let Some(dir) = self
+            .antigravity_config_dir
+            .as_ref()
+            .filter(|v| !v.is_empty())
+        {
+            return Ok(PathBuf::from(dir).join("mcp_config.json"));
+        }
+        let home = self.home()?;
+        Ok(home.join(".gemini").join("config").join("mcp_config.json"))
     }
 
     /// Resolves `CLAUDE_CONFIG_DIR`: `None` when unset or empty; a relative

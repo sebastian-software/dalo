@@ -68,7 +68,17 @@ fn owned_entries_should_be_removed_after_a_read_only_preview() {
     env.write_local("github", &stdio("github", "npx"));
     env.write_local("tools", &stdio("tools", "x"));
     ok(&env, &["select", "github", "--harness", "codex"]);
-    ok(&env, &["select", "tools"]);
+    ok(
+        &env,
+        &[
+            "select",
+            "tools",
+            "--harness",
+            "claude",
+            "--harness",
+            "codex",
+        ],
+    );
     ok(&env, &["sync"]);
     assert!(claude_servers(&env)["tools"].is_object());
 
