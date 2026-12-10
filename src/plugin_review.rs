@@ -191,9 +191,12 @@ pub struct PluginReviewCommit {
     pub review_token: String,
     /// Exact separately scoped values added to the approval ledger.
     pub granted: Vec<ApprovalRecord>,
+    /// Instruction packs globally enabled across linked targets in this review session.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub enabled_instructions: Vec<String>,
     /// Displayed pending decisions the user declined or skipped.
     pub declined: Vec<String>,
-    /// Whether the approval ledger changed.
+    /// Whether the approval ledger or global instruction set changed.
     pub changed: bool,
 }
 
@@ -364,8 +367,14 @@ pub fn commit(
 
     let mut approvals = store::read_approvals(&paths)?;
     let mut granted = Vec::new();
+    let mut enabled_instructions = Vec::new();
     for id in selected {
         let decision = pending[id.as_str()];
+        if decision.kind == ReviewDecisionKind::InstructionRecommendation {
+            crate::instructions::enable_pack_globally(&paths, &decision.component, false)?;
+            enabled_instructions.push(decision.component.clone());
+            continue;
+        }
         let record = ApprovalRecord::granted(
             decision
                 .approval_scope
@@ -401,8 +410,9 @@ pub fn commit(
     Ok(PluginReviewCommit {
         root_plugin: current.root_plugin,
         review_token: expected_token.to_owned(),
-        changed: !granted.is_empty(),
+        changed: !granted.is_empty() || !enabled_instructions.is_empty(),
         granted,
+        enabled_instructions,
         declined,
     })
 }
@@ -504,7 +514,10 @@ fn member_decision(
     } else if member.reference.starts_with("agent:") {
         (ReviewDecisionKind::AgentActivation, Some("agent"))
     } else {
-        (ReviewDecisionKind::InstructionRecommendation, None)
+        (
+            ReviewDecisionKind::InstructionRecommendation,
+            Some("instruction"),
+        )
     };
     let approval_value = scope.and(member.resolved_ref.clone());
     let approval_reused = scope.is_some_and(|scope| {
@@ -589,9 +602,15 @@ fn member_decision(
     } else {
         facts.push(fact(
             "activation",
-            "recommendation only; plugin review never enables instruction packs",
+            "enables instruction pack globally across linked targets on commit (Dalo 2.0)",
         ));
-        state = ReviewDecisionState::Inactive;
+        if member.state == PluginComponentState::Active {
+            state = ReviewDecisionState::Reused;
+        } else if member.resolved_ref.is_some() {
+            state = ReviewDecisionState::Pending;
+        } else {
+            state = ReviewDecisionState::Blocked;
+        }
     }
     let targets = target_facts(plan, plugin, &member.reference, &component);
     ReviewDecision {

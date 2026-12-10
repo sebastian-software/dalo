@@ -313,7 +313,7 @@ requirement = "required"
         3
     );
     assert!(decisions.iter().any(|decision| {
-        decision["kind"] == "instruction_recommendation" && decision["state"] == "inactive"
+        decision["kind"] == "instruction_recommendation" && decision["state"] == "pending"
     }));
     assert_eq!(
         std::fs::read(store.join("approvals.toml")).unwrap(),
@@ -377,13 +377,14 @@ requirement = "required"
         approvals_before
     );
 
-    // Seven approvable decisions: skill, three agents, tool, and two hooks,
-    // followed by one explicit transaction confirmation.
+    // Seven approvable decisions (skill, three agents, tool, two hooks) plus
+    // one optional recommended instruction pack (answered `n` here so only the
+    // seven exact approval records are tested), followed by transaction confirm.
     let interaction = dalo_command()
         .args(["--store"])
         .arg(&store)
         .args(["plugin", "review", "team:review-suite"])
-        .write_stdin("y\ny\ny\ny\ny\ny\ny\ny\n")
+        .write_stdin("y\ny\ny\ny\nn\ny\ny\ny\ny\n")
         .assert()
         .success()
         .get_output()
@@ -4531,7 +4532,7 @@ fn help_should_group_commands_and_share_one_tagline_and_start_story() {
         let help = String::from_utf8(output).expect("help should be UTF-8");
 
         assert!(
-            help.starts_with("Your team's agent skills, versioned like code.\n"),
+            help.starts_with("Your team's agent stack, versioned like code.\n"),
             "{args:?} should open with the one tagline:\n{help}"
         );
         assert!(
@@ -22171,7 +22172,7 @@ requirement = "required"
         .stdout(predicate::str::contains("unchanged"));
     let config =
         std::fs::read_to_string(store.join("config.toml")).expect("config should be readable");
-    assert!(config.contains("version = 2"));
+    assert!(config.contains("version = 3"));
     assert!(!config.contains("direct = [\"local:demo\"]"));
     assert!(config.contains("rule_id = \"skip-demo\""));
 }

@@ -77,7 +77,7 @@ fn dry_should_run_and_help_do_not_create_stores() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("beta"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Usage: dalo mcp sync"));
     assert_eq!(fs::read_dir(home.path()).unwrap().count(), 0);
 }
 
