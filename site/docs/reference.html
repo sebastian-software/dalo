@@ -74,7 +74,7 @@
     <a href="/docs/security.html">Security overview</a>
     <a href="/docs/compatibility.html">Compatibility</a>
     <a href="/docs/comparison.html">Comparison</a>
-    <a href="/docs/upgrading.html">Upgrading to 1.0</a>
+    <a href="/docs/upgrading.html">Upgrading</a>
     <a href="/docs/uninstall.html">Uninstall</a>
   </nav>
   <details class="doc-menu">
@@ -94,7 +94,7 @@
       <a href="/docs/security.html">Security overview</a>
       <a href="/docs/compatibility.html">Compatibility</a>
       <a href="/docs/comparison.html">Comparison</a>
-      <a href="/docs/upgrading.html">Upgrading to 1.0</a>
+      <a href="/docs/upgrading.html">Upgrading</a>
       <a href="/docs/uninstall.html">Uninstall</a>
     </nav>
   </details>
@@ -1539,47 +1539,82 @@ declares: <code>binary &lt;identity&gt;: ready</code> when it is ready, and othe
 with the command that approves it, for example
 <code>binary &lt;identity&gt;: pending_approval (run: dalo approve binary &lt;identity&gt;)</code>.
 Skill approval never approves a binary; the binary keeps its own approval.</p>
-<h3 id="dalo-instructions-enable-pack-ref-file--target-agent"><a class="doc-anchor" href="#dalo-instructions-enable-pack-ref-file--target-agent"><code>dalo instructions enable &lt;pack-ref&gt; &lt;file|--target agent...&gt;</code></a></h3>
+<h3 id="dalo-instructions-enable-pack-ref-file--target-agent"><a class="doc-anchor" href="#dalo-instructions-enable-pack-ref-file--target-agent"><code>dalo instructions enable &lt;pack-ref&gt; [file|--target agent...]</code></a></h3>
 <p>Render a local pack from <code>local/instructions/&lt;pack&gt;.md</code>, or a source-backed pack
-selected as <code>&lt;source&gt;:&lt;pack&gt;</code>, into an instruction file as a managed block. The
-target file is created if missing. Enabling the same pack again is idempotent
-and refreshes the block. Source-backed packs must be tracked in a clean Git
-checkout; Dalo records the exact source commit and declared pack version in the
-user lock. Running <code>instructions enable</code> is the explicit activation boundary:
-discovering or refreshing a source never activates a new pack automatically.</p>
-<p>Repeat <code>--target</code> to resolve one pack to several verified native user files in
-one operation. <code>codex</code> maps to <code>$CODEX_HOME/AGENTS.md</code> (default
-<code>~/.codex/AGENTS.md</code>) and <code>claude</code> maps to
-<code>$CLAUDE_CONFIG_DIR/CLAUDE.md</code> (default <code>~/.claude/CLAUDE.md</code>). Existing
-symlinks are resolved before planning, so aliases of the same physical file are
-written once. Targets without a verified mapping fail closed and require an
-explicit file.</p>
+selected as <code>&lt;source&gt;:&lt;pack&gt;</code>, into instruction files as a managed block.</p>
+<ul>
+<li><strong>Default (no file and no <code>--target</code>):</strong> enables <code>&lt;pack-ref&gt;</code> globally in
+<code>config.toml</code> (<code>[instructions].global</code>) and delivers it to every linked target
+that has a verified native user instruction file (<code>codex</code> -&gt;
+<code>$CODEX_HOME/AGENTS.md</code> / <code>~/.codex/AGENTS.md</code>, <code>claude</code> -&gt;
+<code>$CLAUDE_CONFIG_DIR/CLAUDE.md</code> / <code>~/.claude/CLAUDE.md</code>, <code>antigravity</code> -&gt;
+<code>~/.gemini/AGENTS.md</code>, <code>opencode</code> -&gt; <code>$OPENCODE_CONFIG_DIR/AGENTS.md</code> /
+<code>$XDG_CONFIG_HOME/opencode/AGENTS.md</code> / <code>~/.config/opencode/AGENTS.md</code>).
+Linked targets without a native user instruction mapping (such as <code>cursor</code>,
+<code>openclaw</code>, <code>hermes</code>, or <code>generic</code>) are reported as skipped without failing
+the operation. Newly linked targets automatically receive all active global
+packs on the next <code>dalo sync</code>.</li>
+<li><strong>Explicit <code>--target &lt;agent&gt;...</code>:</strong> deliver only to the listed native agent
+targets (without recording the pack in <code>[instructions].global</code>).</li>
+<li><strong>Explicit <code>&lt;file&gt;</code>:</strong> deliver to one explicit file path (such as
+<code>./AGENTS.md</code> for a project).</li>
+</ul>
+<p>The target file (and missing parent directory) is created if absent. Enabling
+the same pack again is idempotent and refreshes the block. Source-backed packs
+must be tracked in a clean Git checkout; Dalo records the exact source commit
+and declared pack version in the user lock. Running <code>instructions enable</code> (or
+selecting an instruction pack during <code>dalo plugin review</code>) is the explicit
+activation boundary: discovering or refreshing a source never activates a new
+pack automatically. Existing symlinks are resolved before planning, so aliases
+of the same physical file are written once.</p>
 <p>Examples:</p>
-<pre><code class="language-sh">dalo instructions enable team-style ~/.codex/AGENTS.md
-dalo instructions enable company:engineering-defaults ~/.claude/CLAUDE.md
-dalo instructions enable company:engineering-defaults --target codex --target claude
+<pre><code class="language-sh">dalo instructions enable team-style
+dalo instructions enable company:engineering-defaults
+dalo instructions enable company:engineering-defaults --target codex --target antigravity
 dalo --dry-run instructions enable team-style ./AGENTS.md
 </code></pre>
-<p>Explicit-file JSON output uses <code>InstructionPackReport</code>. Target-aware output uses
-<code>InstructionPackBatchReport</code> with <code>source_id</code>, <code>pack_id</code>, <code>dry_run</code>, and
-de-duplicated <code>operations[]</code>; every operation includes <code>logical_targets[]</code>, the
-effective physical <code>target</code>, <code>action</code>, and an optional <code>warning</code>.</p>
-<h3 id="dalo-instructions-disable-pack-ref-file--target-agent"><a class="doc-anchor" href="#dalo-instructions-disable-pack-ref-file--target-agent"><code>dalo instructions disable &lt;pack-ref&gt; &lt;file|--target agent...&gt;</code></a></h3>
-<p>Remove a pack&#39;s managed block from an instruction file and remove its active lock entry.</p>
+<p>Explicit-file JSON output uses <code>InstructionPackReport</code>. Global and target-aware
+output uses <code>InstructionPackBatchReport</code> with <code>source_id</code>, <code>pack_id</code>, <code>global</code>,
+<code>dry_run</code>, de-duplicated <code>operations[]</code>, and <code>skipped_targets[]</code>; every
+operation includes <code>logical_targets[]</code>, the effective physical <code>target</code>,
+<code>action</code>, and an optional <code>warning</code>.</p>
+<h3 id="dalo-instructions-disable-pack-ref-file--target-agent"><a class="doc-anchor" href="#dalo-instructions-disable-pack-ref-file--target-agent"><code>dalo instructions disable &lt;pack-ref&gt; [file|--target agent...]</code></a></h3>
+<p>Remove a pack&#39;s managed block from instruction files and remove its active lock
+entry. Without a file or <code>--target</code>, removes <code>&lt;pack-ref&gt;</code> from
+<code>config.toml</code>&#39;s <code>[instructions].global</code> list and removes its managed blocks from
+every linked target with a native instruction file (while preserving user prose
+outside the block).</p>
 <p>Examples:</p>
-<pre><code class="language-sh">dalo instructions disable team-style ~/.codex/AGENTS.md
-dalo instructions disable company:engineering-defaults ~/.claude/CLAUDE.md
+<pre><code class="language-sh">dalo instructions disable team-style
 dalo instructions disable company:engineering-defaults --target codex --target claude
 dalo --json instructions disable team-style ./AGENTS.md
 </code></pre>
-<p>JSON output shape: <code>InstructionPackReport</code> with <code>source_id</code>, <code>pack_id</code>, <code>target</code>,
-<code>action</code>, <code>dry_run</code>, and an optional <code>warning</code> when recovery leaves a malformed
-target block untouched. Disabling a pack removes its lock entry even when its managed
-markers are malformed; the target file is left unchanged and the warning
-explains the remaining drift. Mutations abort if the target changed on disk
-after it was read. Target updates lock the opened inode and verify both its
-content and identity before and after writing, so a file replaced by another
-process is left untouched and the command fails safely.</p>
+<p>JSON output shape: <code>InstructionPackReport</code> (for an explicit file) or
+<code>InstructionPackBatchReport</code> (global or <code>--target</code>), with <code>source_id</code>,
+<code>pack_id</code>, <code>target</code>/<code>operations[]</code>, <code>action</code>, <code>dry_run</code>, and an optional
+<code>warning</code> when recovery leaves a malformed target block untouched. Disabling a
+pack removes its lock entry even when its managed markers are malformed; the
+target file is left unchanged and the warning explains the remaining drift.
+Mutations abort if the target changed on disk after it was read. Target updates
+lock the opened inode and verify both its content and identity before and after
+writing, so a file replaced by another process is left untouched and the
+command fails safely.</p>
+<h3 id="dalo-instructions-reconcile-pack-ref---yes"><a class="doc-anchor" href="#dalo-instructions-reconcile-pack-ref---yes"><code>dalo instructions reconcile [pack-ref] [--yes]</code></a></h3>
+<p>Check and repair drift between active global instruction packs in <code>config.toml</code>
+and linked native instruction files. Preview with <code>--dry-run</code>; pass <code>--yes</code> to
+apply non-interactively (otherwise interactive confirmation is required).</p>
+<h3 id="dalo-migrate-v2---yes"><a class="doc-anchor" href="#dalo-migrate-v2---yes"><code>dalo migrate-v2 [--yes]</code></a></h3>
+<p>Guided migration from a Dalo 1.x store (<code>config.toml</code> version 1 or 2) to the
+Dalo 2.0 declarative store (<code>config.toml</code> version 3).</p>
+<p>Before mutating the store, <code>dalo migrate-v2</code> backs up <code>config.toml</code>,
+<code>state.toml</code>, <code>lock.toml</code>, and <code>approvals.toml</code> into
+<code>&lt;store&gt;/backup-v1/v1-&lt;timestamp&gt;/</code>, copies linked targets into
+<code>config.toml</code>&#39;s <code>[[targets]]</code>, promotes active global native-file instruction
+packs into <code>[instructions].global</code> (leaving explicit project files such as
+<code>./AGENTS.md</code> untouched), and delivers any missing global blocks to linked
+native targets. Preview with <code>dalo --dry-run migrate-v2</code> (or <code>--json</code>). Running
+without <code>--yes</code> requires interactive confirmation and fails closed when stdin is
+not a terminal.</p>
 <h3 id="dalo-instructions-adopt-sourcepack-file"><a class="doc-anchor" href="#dalo-instructions-adopt-sourcepack-file"><code>dalo instructions adopt &lt;source:pack&gt; [file]</code></a></h3>
 <p>Keep a manually edited, active team or catalog instruction block as a new local
 pack. Preview first:</p>
@@ -1633,17 +1668,19 @@ dalo completions fish &gt; dalo.fish
 <pre><code class="language-sh">dalo manpage &gt; dalo.1
 </code></pre>
 <p>Release archives include the generated man page. This command is also available for Cargo installs and local documentation setup.</p>
-<h2 id="dalo-mcp-beta"><a class="doc-anchor" href="#dalo-mcp-beta"><code>dalo mcp</code> (beta)</a></h2>
-<p>Manage Model Context Protocol (MCP) server definitions for Claude Code and Codex.
-Use <code>dalo mcp --help</code> for the MCP commands and flags. The MCP interface and its
-files are <a href="/docs/compatibility.html#tier-2-experimental">Tier 2</a>.</p>
+<h2 id="dalo-mcp"><a class="doc-anchor" href="#dalo-mcp"><code>dalo mcp</code></a></h2>
+<p>Manage Model Context Protocol (MCP) server definitions for Claude Code, Codex,
+and Google Antigravity. Use <code>dalo mcp --help</code> for the MCP commands and flags.
+In Dalo 2.0, <code>dalo mcp</code> is part of the unified agent stack alongside skills,
+instructions, canonical agents, and hooks.</p>
 <p>MCP configuration, selections, approvals and ownership records live in the
 <code>mcp/</code> directory of the global Dalo store: <code>~/.dalo</code>, or the store selected
-with <code>--store</code> or <code>DALO_STORE</code>. Because <code>dalo mcp</code> writes user-level Claude Code
-and Codex configuration, it never uses a discovered project store, and it
+with <code>--store</code> or <code>DALO_STORE</code>. Because <code>dalo mcp</code> writes user-level Claude Code,
+Codex, and Google Antigravity (<code>~/.gemini/config/mcp_config.json</code>) configuration,
+it never uses a discovered project store, and it
 rejects <code>--project</code> with a usage error. A new MCP store uses schema 2
 for both <code>config.toml</code> and <code>state.toml</code>, including when you use only the default
-Claude Code and Codex configuration roots. MCP stores with schema 1, mixed
+Claude Code, Codex, and Antigravity configuration roots. MCP stores with schema 1, mixed
 versions or unknown schemas report an error before writing store state or
 client configuration.</p>
 <p>A server has one source choice per MCP store. In a schema 2 selection,
@@ -2230,6 +2267,11 @@ the resolved commit comes from <code>source-lock.toml</code>; a differing checko
 is preserved in output so drift remains visible.</p>
 <p>Resolution diagnostics use these codes when present in <code>status.resolution.diagnostics</code>: <code>pending_approval</code>, <code>local_override</code>, <code>shadowed</code>, <code>required_expanded</code>, <code>cross_source_require</code>, <code>required_blocked</code>, <code>legacy_bare_approval</code>, <code>audit_failed</code>, <code>blocked_winner_alternate_available</code>, and <code>undeclared_project_skill</code>. Each JSON entry has <code>code</code>, a human-readable <code>message</code>, and optional <code>source_ref</code>. <code>blocked_winner_alternate_available</code> is advisory: its <code>source_ref</code> identifies the approved alternate, while <code>required_blocked</code> identifies the blocked winner and remains the check-blocking diagnostic. <code>undeclared_project_skill</code> appears only for a project store: it names a skill outside the declaration&#39;s selectors and their required closure, which is held back and makes <code>--check</code> fail. For recovery steps, see <a href="/docs/troubleshooting.html">Troubleshooting and FAQ</a>.</p>
 <h2 id="store-layout"><a class="doc-anchor" href="#store-layout">Store Layout</a></h2>
+<p>Dalo 2.0 separates the store into <strong>three declarative source-of-truth entries</strong>
+you back up (<code>config.toml</code>, <code>approvals.toml</code>, and <code>local/</code>) and <strong>derived
+caches</strong> (<code>state.toml</code>, <code>lock.toml</code>, <code>source-lock.toml</code>, <code>sources/</code>, <code>audits/</code>,
+<code>generated/</code>, <code>tools/</code>, <code>hooks/</code>, <code>plugins/</code>) that <code>dalo sync</code> rebuilds from
+your config and approvals. See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-unified-agent-stack-and-declarative-store.md" rel="noopener">ADR 0014</a>.</p>
 <p>After <code>dalo init</code>, the store contains:</p>
 <div class="doc-table"><table>
 <thead>
@@ -2240,19 +2282,23 @@ is preserved in output so drift remains visible.</p>
 </thead>
 <tbody><tr>
 <td><code>config.toml</code></td>
-<td>User-authored config: settings and source list.</td>
-</tr>
-<tr>
-<td><code>lock.toml</code></td>
-<td>Resolved user lock written by <code>sync</code> and instruction commands.</td>
-</tr>
-<tr>
-<td><code>state.toml</code></td>
-<td>Internal target/materialization/protection state.</td>
+<td>User-authored declarative config (<code>version = 3</code>): settings, sources, linked targets, and global instruction packs.</td>
 </tr>
 <tr>
 <td><code>approvals.toml</code></td>
-<td>Local approval records.</td>
+<td>Machine-local trust decisions and risk acceptances.</td>
+</tr>
+<tr>
+<td><code>local/</code></td>
+<td>Local private Git source (<code>skills/</code>, <code>agents/</code>, <code>instructions/</code>, <code>plugins/</code>).</td>
+</tr>
+<tr>
+<td><code>lock.toml</code></td>
+<td>Derived resolved user lock written by <code>sync</code> and instruction commands (rebuilt on <code>sync</code> if cleared).</td>
+</tr>
+<tr>
+<td><code>state.toml</code></td>
+<td>Derived target/materialization/protection cache (reconstructed from <code>config.toml</code> targets on <code>sync</code> if cleared).</td>
 </tr>
 <tr>
 <td><code>source-lock.toml</code></td>
@@ -2457,14 +2503,30 @@ several of these shapes at once. <code>dalo doctor</code> prints one
 that needs a decision. See
 <a href="/docs/compatibility.html#upgrade-and-downgrade">Upgrade and downgrade</a>.</p>
 <h2 id="configtoml"><a class="doc-anchor" href="#configtoml"><code>config.toml</code></a></h2>
-<p>Schema version: <code>version = 2</code>. A <code>version = 1</code> file is read and migrated
-forward on the next write.</p>
+<p>Schema version: <code>version = 3</code>. Older <code>version = 1</code> and <code>version = 2</code> files are
+read transparently; run <code>dalo migrate-v2</code> for a guided upgrade with automatic
+backup.</p>
 <p>Example:</p>
-<pre><code class="language-toml">version = 2
+<pre><code class="language-toml">version = 3
 
 [settings]
 autosync = false
 sync_interval = &quot;hourly&quot;
+
+[[targets]]
+id = &quot;codex&quot;
+provider = &quot;codex&quot;
+path = &quot;/Users/alex/.agents/skills&quot;
+enabled = true
+
+[[targets]]
+id = &quot;antigravity&quot;
+provider = &quot;antigravity&quot;
+path = &quot;/Users/alex/.gemini/config/skills&quot;
+enabled = true
+
+[instructions]
+global = [&quot;company:engineering-defaults&quot;]
 
 [[sources]]
 id = &quot;local&quot;
@@ -2510,6 +2572,30 @@ selection = [&quot;review-helper&quot;]
 <tr>
 <td><code>settings.sync_interval</code></td>
 <td>Installed <code>hourly</code>, <code>daily</code>, or <code>weekly</code> schedule.</td>
+</tr>
+<tr>
+<td><code>targets[].id</code></td>
+<td>Target ID (built-in provider ID or custom <code>--name</code>).</td>
+</tr>
+<tr>
+<td><code>targets[].provider</code></td>
+<td>Provider ID (<code>codex</code>, <code>claude</code>, <code>cursor</code>, <code>openclaw</code>, <code>hermes</code>, <code>opencode</code>, <code>antigravity</code>, <code>generic</code>).</td>
+</tr>
+<tr>
+<td><code>targets[].path</code></td>
+<td>Linked skill directory path.</td>
+</tr>
+<tr>
+<td><code>targets[].enabled</code></td>
+<td>Whether the target receives materialized skills, global instructions, plugins, and hooks.</td>
+</tr>
+<tr>
+<td><code>targets[].hook_root</code></td>
+<td>Optional explicit provider hook directory override for custom named targets.</td>
+</tr>
+<tr>
+<td><code>instructions.global</code></td>
+<td>Source-qualified or local instruction pack refs delivered to every linked target with a native user instruction file.</td>
 </tr>
 <tr>
 <td><code>sources[].id</code></td>
@@ -3546,7 +3632,7 @@ PR URL when created.</p>
       <li><a href="#update-notices">Update Notices</a></li>
       <li><a href="#optional-usage-reporting">Optional Usage Reporting</a></li>
       <li><a href="#command-reference">Command Reference</a></li>
-      <li><a href="#dalo-mcp-beta"><code>dalo mcp</code> (beta)</a></li>
+      <li><a href="#dalo-mcp"><code>dalo mcp</code></a></li>
       <li><a href="#exit-codes">Exit Codes</a></li>
       <li><a href="#json-output-shapes">JSON Output Shapes</a></li>
       <li><a href="#store-layout">Store Layout</a></li>
@@ -3580,7 +3666,7 @@ PR URL when created.</p>
           <picture><source srcset="/assets/img/logo-dark.svg" media="(prefers-color-scheme: dark)" /><img class="brand-mark" src="/assets/img/logo.svg" width="34" height="30" alt="" /></picture>
           <img class="brand-word" src="/assets/img/wordmark.svg" width="55" height="14" alt="" />
         </a>
-        <p>Your team's agent skills, versioned like code. Built in Rust.</p>
+        <p>Your team's agent stack, versioned like code. Built in Rust.</p>
       </div>
       <nav class="footer-cols" aria-label="Footer">
         <div class="footer-col">

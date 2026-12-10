@@ -74,7 +74,7 @@
     <a href="/docs/security.html">Security overview</a>
     <a href="/docs/compatibility.html">Compatibility</a>
     <a href="/docs/comparison.html" aria-current="page">Comparison</a>
-    <a href="/docs/upgrading.html">Upgrading to 1.0</a>
+    <a href="/docs/upgrading.html">Upgrading</a>
     <a href="/docs/uninstall.html">Uninstall</a>
   </nav>
   <details class="doc-menu">
@@ -94,7 +94,7 @@
       <a href="/docs/security.html">Security overview</a>
       <a href="/docs/compatibility.html">Compatibility</a>
       <a href="/docs/comparison.html" aria-current="page">Comparison</a>
-      <a href="/docs/upgrading.html">Upgrading to 1.0</a>
+      <a href="/docs/upgrading.html">Upgrading</a>
       <a href="/docs/uninstall.html">Uninstall</a>
     </nav>
   </details>
@@ -104,10 +104,11 @@
 its <code>skills</code> CLI make it fast to discover and install a public skill into
 almost any agent. <a href="https://github.com/Railly/agentfiles" rel="noopener">agentfiles</a> gives you
 a visual place in Obsidian to browse and edit the skills, commands, and rules
-of many agents. Dalo manages the approved, reproducible skill set that a team
-delivers to its agents.</p>
+of many agents. Dalo manages the approved, reproducible <strong>agent stack</strong> —
+skills, instruction packs, canonical agents, hooks, and MCP servers — that a
+team delivers to every agent on every machine.</p>
 <p>This page is a snapshot from September 2026 for the skills CLI (v1.6.0) and
-agentfiles (0.9.1); the Dalo column reflects Dalo 1.10 (October 2026). All
+agentfiles (0.9.1); the Dalo column reflects <strong>Dalo 2.0</strong> (December 2026). All
 three projects move quickly; if something here is out of date, please
 <a href="https://github.com/sebastian-software/dalo/issues" rel="noopener">open an issue</a>.</p>
 <h2 id="at-a-glance"><a class="doc-anchor" href="#at-a-glance">At a glance</a></h2>
@@ -115,7 +116,7 @@ three projects move quickly; if something here is out of date, please
 <thead>
 <tr>
 <th></th>
-<th>Dalo</th>
+<th>Dalo 2.0</th>
 <th>skills.sh (<code>skills</code> CLI)</th>
 <th>agentfiles</th>
 </tr>
@@ -128,7 +129,7 @@ three projects move quickly; if something here is out of date, please
 </tr>
 <tr>
 <td>Main job</td>
-<td>Team-wide, reviewed skill delivery</td>
+<td>Team-wide, reviewed agent stack delivery</td>
 <td>Discover and install skills</td>
 <td>Browse and edit agent files visually</td>
 </tr>
@@ -140,7 +141,7 @@ three projects move quickly; if something here is out of date, please
 </tr>
 <tr>
 <td>Delivery into agents</td>
-<td>Symlinks from a Git-backed store</td>
+<td>Symlinks, managed instruction blocks, native hook/MCP adapters from a declarative store</td>
 <td>Canonical copy plus symlinks (or <code>--copy</code>)</td>
 <td>Copies into each agent folder</td>
 </tr>
@@ -158,31 +159,31 @@ three projects move quickly; if something here is out of date, please
 </tr>
 <tr>
 <td>Scope</td>
-<td>User-level store, or a pinned definition per repository</td>
+<td>Declarative user-level store (<code>config.toml</code>, <code>approvals.toml</code>, <code>local/</code>), or a pinned definition per repository</td>
 <td>Project or global</td>
 <td>One person&#39;s vault and machine</td>
 </tr>
 <tr>
 <td>Existing folders</td>
-<td>Unmanaged files are never overwritten</td>
+<td>Unmanaged files and user prose outside managed blocks are never overwritten</td>
 <td>Target folder is replaced</td>
 <td>Target folder is replaced after install</td>
 </tr>
 <tr>
 <td>Review and trust</td>
-<td>Security preflight, audits, per-skill approval or a reviewed project declaration</td>
+<td>Security preflight, audits, per-skill / plugin / MCP approval or a reviewed project declaration</td>
 <td>Audit pages on skills.sh</td>
 <td>None built in</td>
 </tr>
 <tr>
 <td>Beyond skills</td>
-<td>Instruction packs, portable plugins, approved tools and hooks</td>
+<td>Target-driven global instruction packs, canonical agents, portable plugins with approved tools &amp; hooks, and MCP server sync</td>
 <td>Skills only</td>
 <td>Views commands, agents, and rules; installs skills only</td>
 </tr>
 <tr>
 <td>Agent coverage</td>
-<td>6 built-in targets plus any folder</td>
+<td>7 built-in targets (Codex, Claude Code, Cursor, OpenClaw, Hermes, OpenCode, Google Antigravity) plus any folder</td>
 <td>About 80 agents</td>
 <td>17 tools</td>
 </tr>
@@ -194,7 +195,7 @@ three projects move quickly; if something here is out of date, please
 </tr>
 <tr>
 <td>Telemetry</td>
-<td>None</td>
+<td>Opt-in usage reporting + opt-out anonymous update stats (<code>DO_NOT_TRACK=1</code>)</td>
 <td>Anonymous, on by default, opt-out</td>
 <td>None, according to its README</td>
 </tr>
@@ -260,15 +261,37 @@ step; it is built for one person&#39;s vault and machine.</li>
 <li><strong>Replaces existing folders.</strong> An existing target folder is moved aside and
 deleted once the new install succeeds.</li>
 </ul>
+<h2 id="manual-dotfiles-gnu-stow-and-single-harness-configs"><a class="doc-anchor" href="#manual-dotfiles-gnu-stow-and-single-harness-configs">Manual dotfiles, GNU Stow, and single-harness configs</a></h2>
+<p>Many teams start by symlinking <code>~/.claude/</code> and <code>~/.codex/</code> from a dotfiles
+repository or GNU Stow package. That works for one person on one harness, and
+breaks down once a team mixes Claude Code, Codex, Cursor, OpenCode, and Google
+Antigravity:</p>
+<ul>
+<li><strong>Shared files contain both team rules and personal notes.</strong> Symlinking an
+entire <code>AGENTS.md</code> or <code>CLAUDE.md</code> forces every developer to give up local
+instructions. Dalo manages only its delimited blocks and leaves your prose
+untouched.</li>
+<li><strong>Native formats diverge.</strong> Hooks (<code>settings.json</code> vs <code>hooks.json</code>),
+canonical agents (Markdown vs TOML), and MCP servers (<code>~/.claude.json</code>,
+<code>~/.codex/config.toml</code>, <code>~/.gemini/config/mcp_config.json</code>) do not share one
+file format. Dalo compiles and reconciles each provider natively while
+preserving unmanaged entries.</li>
+<li><strong>No supply-chain boundary.</strong> Dotfile symlinks pull third-party skills
+straight into active agent folders. Dalo pins external catalogs to exact
+commits, runs a deterministic security preflight, and holds unapproved skills,
+tools, hooks, and MCP servers until you review them.</li>
+</ul>
 <h2 id="when-to-use-which"><a class="doc-anchor" href="#when-to-use-which">When to use which</a></h2>
 <ul>
 <li><strong>Use skills.sh</strong> to find skills and to try one quickly, especially on
 Windows or in an agent Dalo does not target yet.</li>
 <li><strong>Use agentfiles</strong> if you live in Obsidian and want to read and edit what
 all your agents are loading, in one visual place.</li>
-<li><strong>Use Dalo</strong> when skills are team knowledge: several people or machines need
-the same reviewed set, upstream changes must not arrive silently, and local
-experiments and hand-written agent files must stay untouched.</li>
+<li><strong>Use Dalo</strong> when your agent setup is team infrastructure: several people or
+machines need the same reviewed stack of skills, instructions, agents, hooks,
+and MCP servers across multiple harnesses, upstream changes must not arrive
+silently, and local experiments and hand-written agent files must stay
+untouched.</li>
 </ul>
 <p>They also combine. A repository you found on skills.sh is a normal Git
 repository, so Dalo can pin it as a catalog and deliver only the skills you
@@ -303,6 +326,7 @@ and <code>src/marketplace.ts</code> in <a href="https://github.com/Railly/agentf
       <li><a href="#at-a-glance">At a glance</a></li>
       <li><a href="#skillssh-and-the-skills-cli">skills.sh and the <code>skills</code> CLI</a></li>
       <li><a href="#agentfiles">agentfiles</a></li>
+      <li><a href="#manual-dotfiles-gnu-stow-and-single-harness-configs">Manual dotfiles, GNU Stow, and single-harness configs</a></li>
       <li><a href="#when-to-use-which">When to use which</a></li>
       <li><a href="#sources">Sources</a></li>
     </ul>
@@ -317,7 +341,7 @@ and <code>src/marketplace.ts</code> in <a href="https://github.com/Railly/agentf
           <picture><source srcset="/assets/img/logo-dark.svg" media="(prefers-color-scheme: dark)" /><img class="brand-mark" src="/assets/img/logo.svg" width="34" height="30" alt="" /></picture>
           <img class="brand-word" src="/assets/img/wordmark.svg" width="55" height="14" alt="" />
         </a>
-        <p>Your team's agent skills, versioned like code. Built in Rust.</p>
+        <p>Your team's agent stack, versioned like code. Built in Rust.</p>
       </div>
       <nav class="footer-cols" aria-label="Footer">
         <div class="footer-col">

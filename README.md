@@ -9,7 +9,7 @@
 
 # Dalo
 
-**Your team's agent skills, versioned like code.**
+**Your team's agent stack, versioned like code.**
 
 [![Powered by Sebastian Software](https://img.shields.io/badge/Powered_by-Sebastian_Software-005164?style=flat)](https://oss.sebastian-software.com) [![Crates.io](https://img.shields.io/crates/v/dalo.svg)](https://crates.io/crates/dalo)
 [![npm](https://img.shields.io/npm/v/getdalo.svg)](https://www.npmjs.com/package/getdalo)
@@ -17,10 +17,11 @@
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![MSRV](https://img.shields.io/badge/rust-1.94%2B-orange.svg)](Cargo.toml)
 
-One reviewed set of skills, instructions, and hooks, synced into every agent on
-every machine. Ask your agent, or use the CLI. Dalo keeps it all in Git,
-resolves one approved set, and delivers it to the folders Claude Code, Codex,
-Cursor, and other agents already read.
+One reviewed stack of **skills, global instructions, canonical agents, hooks,
+and MCP servers**, synced into every agent on every machine. Ask your agent, or
+use the CLI. Dalo keeps your declarative setup in Git, resolves one approved
+set, and delivers it natively to Claude Code, Codex, Google Antigravity,
+OpenCode, Cursor, OpenClaw, Hermes, and any folder-based agent.
 
 Just ask: tell your agent what to install, update, or fix. It handles the
 commands and explains the result, while Dalo enforces its approval and
@@ -204,14 +205,26 @@ list of things Dalo deliberately does not protect against — read the
 - **Project installations.** Commit a `dalo-project.toml`, and every clone
   restores the same pinned skills with `dalo install`.
   [Project installations](docs/projects.md)
-- **Instruction packs.** Share conventions as managed blocks in agent
-  instruction files, leaving the rest of each file yours.
+- **Target-driven global instruction packs.** Enable a pack once
+  (`dalo instructions enable <pack>`) and Dalo renders managed blocks into
+  every linked target's native instruction file (`~/.codex/AGENTS.md`,
+  `~/.claude/CLAUDE.md`, `~/.gemini/AGENTS.md`, `~/.config/opencode/AGENTS.md`),
+  leaving your own prose untouched and cleaning up cleanly on `target unlink`.
   [Agent integration](docs/agents.md)
+- **MCP servers (`dalo mcp`).** Version, review, approve, and sync MCP server
+  definitions across Claude Code, Codex, and Google Antigravity
+  (`~/.gemini/config/mcp_config.json`) without touching unmanaged servers.
+  [Command reference](docs/reference.md#dalo-mcp)
+- **Declarative 3-file store.** Back up `config.toml`, `approvals.toml`, and
+  `local/`; derived caches (`state.toml`, `lock.toml`) rebuild automatically on
+  `dalo sync`. Upgrading from 1.x? Run `dalo migrate-v2` for a guided migration
+  with an automatic backup. [Upgrading](docs/upgrading.md)
 - **Updates through your agent.** Refresh tracking sources and review catalog or
   project pin changes; your agent or host chooses when.
   [Automate updates](docs/assistant.md#automate-updates)
-- **Portable plugins.** Group skills, agents, and instructions in one package,
-  with tools and hooks behind separate approvals.
+- **Portable plugins.** Group skills, canonical agents, and recommended
+  instruction packs in one package, with tools and hooks behind separate
+  approvals in one review pass.
   [Plugins, tools, and hooks](docs/plugins.md)
 - **Adopt and promote.** Copy a skill an agent wrote into your local source,
   then open a team pull request with `dalo promote`.
@@ -242,9 +255,12 @@ repository's `.cursor/skills` folder.
 
 [skills.sh](https://skills.sh) is great for discovering public skills and
 installing them into almost any agent. [agentfiles](https://github.com/Railly/agentfiles)
-puts your agents' files into an Obsidian UI. Dalo covers the team side: exact
-commit pins and explicit approval. Find a skill on skills.sh, then let Dalo pin
-and deliver it. See the [full comparison](https://dalo.sh/docs/comparison.html).
+puts your agents' files into an Obsidian UI. Manual dotfiles or GNU Stow work
+for one harness until shared `AGENTS.md` files, hooks, and MCP schemas diverge.
+Dalo 2.0 covers the team side across the whole agent stack — exact commit pins,
+explicit approval, managed instruction blocks, native hooks, and MCP sync. Find
+a skill on skills.sh, then let Dalo pin and deliver it. See the
+[full comparison](https://dalo.sh/docs/comparison.html).
 
 ## Installation
 
@@ -354,7 +370,7 @@ For manual archives, upgrades, shell completions, and removal, see the
 - [Team repository guide](docs/team.md)
 - [Command reference](docs/reference.md)
 - [Compatibility and stability](docs/compatibility.md)
-- [Upgrading to 1.0](docs/upgrading.md)
+- [Upgrading (1.x to 2.0 & 0.x to 1.0)](docs/upgrading.md)
 - [Plugins, tools, and hooks](docs/plugins.md)
 - [Portable Agent Packages — experimental specification](docs/spec/README.md)
 - [Agent integration](docs/agents.md)

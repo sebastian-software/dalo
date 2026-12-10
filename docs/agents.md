@@ -214,6 +214,13 @@ OpenCode also reads `~/.claude/skills` and `~/.agents/skills` unless
 target already reaches it. Link `opencode` when you want the resolved set in
 OpenCode's own directory.
 
+OpenCode also has a native user instruction file mapping in Dalo 2.0:
+`$OPENCODE_CONFIG_DIR/AGENTS.md` when `OPENCODE_CONFIG_DIR` is set, otherwise
+`$XDG_CONFIG_HOME/opencode/AGENTS.md` (defaulting to
+`~/.config/opencode/AGENTS.md`). Global instruction packs enabled with
+`dalo instructions enable <pack-ref>` deliver there automatically whenever
+`opencode` is linked.
+
 How this row was verified: ran `opencode --pure debug skill` with `HOME` pointed
 at the throwaway home. Both probe skills were listed with their symlinked
 locations, `<HOME>/.config/opencode/skills/dalo-probe/SKILL.md` and
@@ -300,22 +307,25 @@ and `.agent/skills/`. A [project installation](projects.md) has no
 already reaches Antigravity, or you can redirect a target to
 `/path/to/repo/.gemini/skills`.
 
-Antigravity reads both global (`~/.gemini/GEMINI.md` and `~/.gemini/AGENTS.md`)
-and workspace (`GEMINI.md` and `AGENTS.md`) instruction files. There is no
-native `--target antigravity` instruction-file mapping yet, so enable
-instruction packs against an explicit file instead:
+Google Antigravity has full agent-stack parity in Dalo 2.0:
 
-```sh
-dalo instructions enable <pack-ref> ~/.gemini/GEMINI.md
-# or:
-dalo instructions enable <pack-ref> ~/.gemini/AGENTS.md
-dalo instructions enable <pack-ref> ./AGENTS.md
-```
-
-Native plugin projection (`~/.gemini/config/plugins/<name>/plugin.json`),
-native hook sidecars (`hooks.json`), canonical agent adapters, and a native
-instruction-file target mapping are not wired for `antigravity` yet and remain
-separate follow-up work.
+- **Skills:** `~/.gemini/config/skills` (linked by `dalo target link antigravity`).
+- **Global instruction packs:** `~/.gemini/AGENTS.md` — the single canonical
+  global instruction file for Antigravity (Dalo intentionally does not duplicate
+  blocks into `~/.gemini/GEMINI.md` so Antigravity does not load the same rules
+  twice). Global packs enabled via `dalo instructions enable <pack-ref>` deliver
+  there automatically when `antigravity` is linked, or target it explicitly with
+  `--target antigravity`.
+- **Canonical agents and native plugins:** projected into
+  `~/.gemini/config/plugins/<name>/` with a root `plugin.json`, `skills/`, and
+  compiled `agents/*.md` files.
+- **Native hooks:** reconciled into `~/.gemini/config/hooks.json` under Dalo's
+  owned `"dalo"` section key (`PreToolUse`/`PostToolUse` grouped with `matcher`,
+  `PreInvocation`/`Stop` as flat handler arrays), preserving all foreign hook
+  entries.
+- **MCP servers:** managed by `dalo mcp` via direct, atomic edits to
+  `~/.gemini/config/mcp_config.json` (`mcpServers` object), preserving all
+  unmanaged servers.
 
 How this row was verified: verified on 2026-12-09 against Antigravity CLI
 `1.5.26`, Antigravity's built-in `agy-customizations` documentation

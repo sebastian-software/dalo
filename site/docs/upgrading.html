@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Upgrading to 1.0 · Dalo documentation</title>
-  <meta name="description" content="Move a 0.x store to 1.0: what the first sync migrates, which spellings were removed, and how to recover." />
+  <title>Upgrading Dalo · Dalo documentation</title>
+  <meta name="description" content="Upgrade a 1.x store to Dalo 2.0 with guided migration and backup, or move a 0.x store forward." />
   <link rel="canonical" href="https://dalo.sh/docs/upgrading.html" />
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0a1330" media="(prefers-color-scheme: dark)" />
   <meta property="og:type" content="article" />
   <meta property="og:site_name" content="Dalo" />
   <meta property="og:url" content="https://dalo.sh/docs/upgrading.html" />
-  <meta property="og:title" content="Upgrading to 1.0 · Dalo documentation" />
-  <meta property="og:description" content="Move a 0.x store to 1.0: what the first sync migrates, which spellings were removed, and how to recover." />
+  <meta property="og:title" content="Upgrading Dalo · Dalo documentation" />
+  <meta property="og:description" content="Upgrade a 1.x store to Dalo 2.0 with guided migration and backup, or move a 0.x store forward." />
   <meta property="og:image" content="https://dalo.sh/assets/img/og.png" />
   <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/assets/img/favicon.ico" sizes="any" />
@@ -74,11 +74,11 @@
     <a href="/docs/security.html">Security overview</a>
     <a href="/docs/compatibility.html">Compatibility</a>
     <a href="/docs/comparison.html">Comparison</a>
-    <a href="/docs/upgrading.html" aria-current="page">Upgrading to 1.0</a>
+    <a href="/docs/upgrading.html" aria-current="page">Upgrading</a>
     <a href="/docs/uninstall.html">Uninstall</a>
   </nav>
   <details class="doc-menu">
-    <summary><span class="doc-menu-label">Documentation</span> <span class="doc-menu-current">Upgrading to 1.0</span></summary>
+    <summary><span class="doc-menu-label">Documentation</span> <span class="doc-menu-current">Upgrading</span></summary>
     <nav class="doc-menu-nav" aria-label="Documentation">
       <a href="/docs/">Overview</a>
       <a href="/docs/five-minutes.html">Five minutes</a>
@@ -94,13 +94,66 @@
       <a href="/docs/security.html">Security overview</a>
       <a href="/docs/compatibility.html">Compatibility</a>
       <a href="/docs/comparison.html">Comparison</a>
-      <a href="/docs/upgrading.html" aria-current="page">Upgrading to 1.0</a>
+      <a href="/docs/upgrading.html" aria-current="page">Upgrading</a>
       <a href="/docs/uninstall.html">Uninstall</a>
     </nav>
   </details>
   <article class="doc-body">
-<h1 id="upgrading-to-10">Upgrading to 1.0</h1>
-<p>This page is for someone who already runs Dalo 0.x and is moving to 1.0. It
+<h1 id="upgrading-dalo">Upgrading Dalo</h1>
+<p>This page covers upgrading from <strong>1.x to 2.0</strong> and from <strong>0.x to 1.0</strong>.</p>
+<h2 id="upgrading-from-1x-to-20"><a class="doc-anchor" href="#upgrading-from-1x-to-20">Upgrading from 1.x to 2.0</a></h2>
+<p>Dalo 2.0 unifies the 5-pillar agent stack (<strong>Skills, Instructions, Hooks, Agents,
+and MCP</strong>), moves linked targets and global instruction packs into declarative
+<code>config.toml</code> (<code>version = 3</code>), graduates <code>dalo mcp</code> out of beta, and adds full
+Google Antigravity parity (<code>~/.gemini/AGENTS.md</code>, <code>~/.gemini/config/hooks.json</code>,
+canonical agents, native plugins, and <code>~/.gemini/config/mcp_config.json</code>).</p>
+<p><strong>How to migrate a 1.x store:</strong></p>
+<ol>
+<li><p>Install Dalo 2.0 and inspect what will change without writing anything:</p>
+<pre><code class="language-sh">dalo status
+dalo --dry-run migrate-v2
+</code></pre>
+</li>
+<li><p>Run the guided migration (interactive confirmation by default, or pass
+<code>--yes</code> in scripts):</p>
+<pre><code class="language-sh">dalo migrate-v2
+</code></pre>
+</li>
+</ol>
+<p>What <code>dalo migrate-v2</code> does:</p>
+<ul>
+<li><strong>Automatic backup first:</strong> copies <code>config.toml</code>, <code>state.toml</code>, <code>lock.toml</code>,
+and <code>approvals.toml</code> into <code>&lt;store&gt;/backup-v1/v1-&lt;timestamp&gt;/</code> before writing.</li>
+<li><strong>Declarative targets (<code>config.toml</code> v3):</strong> copies your linked targets from
+<code>state.toml</code> into <code>[[targets]]</code> in <code>config.toml</code>. Clearing <code>state.toml</code> and
+<code>lock.toml</code> now rebuilds cleanly on the next <code>dalo sync</code>.</li>
+<li><strong>Global instruction packs:</strong> promotes active packs that targeted native user
+instruction files (<code>~/.codex/AGENTS.md</code>, <code>~/.claude/CLAUDE.md</code>,
+<code>~/.gemini/AGENTS.md</code>, <code>~/.config/opencode/AGENTS.md</code>) into
+<code>[instructions].global</code> in <code>config.toml</code>, and delivers any missing blocks to
+your other linked native targets. Explicit project instruction files (such as
+<code>./AGENTS.md</code>) stay file-scoped and untouched.</li>
+<li><strong>No approvals lost:</strong> existing <code>approvals.toml</code> records stay intact.</li>
+</ul>
+<p>What changed in Dalo 2.0 CLI behavior:</p>
+<ul>
+<li><code>dalo instructions enable &lt;pack&gt;</code> and <code>dalo instructions disable &lt;pack&gt;</code> now
+default to <strong>all linked targets</strong> with a native user instruction file (you no
+longer need to repeat <code>--target</code> or raw file paths for global packs; explicit
+<code>&lt;file&gt;</code> and <code>--target</code> flags remain supported).</li>
+<li><code>dalo target unlink &lt;target&gt;</code> now also removes Dalo-owned managed global
+instruction blocks from that target&#39;s native instruction file while keeping
+all user-authored prose intact.</li>
+<li><code>dalo plugin review</code> now lets you enable a plugin&#39;s recommended instruction
+packs globally in the same atomic review pass as tools and hooks.</li>
+<li><code>dalo mcp</code> is no longer marked <code>(beta)</code> and now supports Claude Code, Codex,
+and Google Antigravity.</li>
+</ul>
+<p>To roll back a 2.0 migration, reinstall Dalo 1.x and restore the files from
+<code>&lt;store&gt;/backup-v1/v1-&lt;timestamp&gt;/</code>.</p>
+<hr>
+<h2 id="upgrading-from-0x-to-10"><a class="doc-anchor" href="#upgrading-from-0x-to-10">Upgrading from 0.x to 1.0</a></h2>
+<p>This section is for someone who still runs Dalo 0.x and is moving forward. It
 answers four questions: do I have to do anything, what does the first run
 print, which spellings are gone, and what happens if I have to go back.</p>
 <blockquote>
@@ -381,6 +434,8 @@ the command that clears it.</li>
   <nav class="doc-toc" aria-label="On this page">
     <p class="doc-toc-h">On this page</p>
     <ul>
+      <li><a href="#upgrading-from-1x-to-20">Upgrading from 1.x to 2.0</a></li>
+      <li><a href="#upgrading-from-0x-to-10">Upgrading from 0.x to 1.0</a></li>
       <li><a href="#supported-upgrade-paths">Supported upgrade paths</a></li>
       <li><a href="#what-the-first-run-does">What the first run does</a></li>
       <li><a href="#removed-flags-spellings-and-platforms">Removed flags, spellings, and platforms</a></li>
@@ -399,7 +454,7 @@ the command that clears it.</li>
           <picture><source srcset="/assets/img/logo-dark.svg" media="(prefers-color-scheme: dark)" /><img class="brand-mark" src="/assets/img/logo.svg" width="34" height="30" alt="" /></picture>
           <img class="brand-word" src="/assets/img/wordmark.svg" width="55" height="14" alt="" />
         </a>
-        <p>Your team's agent skills, versioned like code. Built in Rust.</p>
+        <p>Your team's agent stack, versioned like code. Built in Rust.</p>
       </div>
       <nav class="footer-cols" aria-label="Footer">
         <div class="footer-col">
