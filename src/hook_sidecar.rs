@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::error::{DaloError, DaloResult};
+use crate::error::{DaloError, DaloResult, IoResultExt};
 use crate::hook::{HookProvider, NativeHookProjection};
 use crate::store::StorePaths;
 use crate::store_io::{self, Persist};
@@ -484,13 +484,20 @@ fn read_state(paths: &StorePaths) -> DaloResult<HookSidecarStateFile> {
             schema_version: SIDECAR_STATE_SCHEMA_VERSION,
             entries: Vec::new(),
         }),
-        Err(error) => Err(error.into()),
+        Err(error) => Err(DaloError::IoAt {
+            op: "read",
+            path: paths.hook_state_file.clone(),
+            source: error,
+        }),
     }
 }
 
 fn write_state(paths: &StorePaths, state: &HookSidecarStateFile) -> DaloResult<()> {
     let mut bytes = serde_json::to_vec_pretty(state)?;
     bytes.push(b'\n');
+    if fs::read(&paths.hook_state_file).is_ok_and(|existing| existing == bytes) {
+        return Ok(());
+    }
     write_atomic(&paths.hook_state_file, &bytes, || Ok(()))
 }
 
@@ -943,21 +950,28 @@ fn write_atomic(
     let parent = path.parent().ok_or_else(|| DaloError::InvalidArgument {
         reason: format!("sidecar path `{}` has no parent", path.display()),
     })?;
-    fs::create_dir_all(parent)?;
+    fs::create_dir_all(parent).io_context("create directory", parent)?;
     store_io::write_atomic(
         path,
         bytes,
         None,
         Persist::Replace,
         |_| before_persist(),
-        DaloError::from,
+        |source| DaloError::IoAt {
+            op: "write",
+            path: path.to_path_buf(),
+            source,
+        },
     )??;
     Ok(())
 }
 
 fn sync_parent(path: &Path) -> DaloResult<()> {
     if let Some(parent) = path.parent() {
-        fs::File::open(parent)?.sync_all()?;
+        fs::File::open(parent)
+            .io_context("open directory", parent)?
+            .sync_all()
+            .io_context("sync directory", parent)?;
     }
     Ok(())
 }

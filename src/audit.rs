@@ -964,7 +964,7 @@ fn audit_snapshot_with_candidate(
 /// errors still propagate, so a cache miss can never hide a failed audit.
 fn unusable_cached_report(error: &DaloError) -> bool {
     match error {
-        DaloError::Io(error) => matches!(
+        DaloError::Io(error) | DaloError::IoAt { source: error, .. } => matches!(
             error.kind(),
             std::io::ErrorKind::NotFound
                 | std::io::ErrorKind::PermissionDenied
@@ -976,7 +976,11 @@ fn unusable_cached_report(error: &DaloError) -> bool {
 }
 
 fn report_not_found(error: &DaloError) -> bool {
-    matches!(error, DaloError::Io(error) if error.kind() == std::io::ErrorKind::NotFound)
+    matches!(
+        error,
+        DaloError::Io(error) | DaloError::IoAt { source: error, .. }
+            if error.kind() == std::io::ErrorKind::NotFound
+    )
 }
 
 /// Retain a persisted report when all durable audit content is unchanged.

@@ -23,17 +23,30 @@ const TIMING_PAIRS: usize = 5;
 /// for how this number was chosen.
 const NOOP_SYNC_RATIO_BOUND: f64 = 6.0;
 
-/// Git subprocesses a no-op `sync` may spawn, as `fixed + per_source * sources`.
+/// Git subprocesses a no-op `sync` may spawn, split between tracking and
+/// pinned sources:
+/// `fixed + per_tracking * team_sources + per_pinned * catalogs`.
 ///
-/// A no-op `sync` resolves the head commit of every enabled source, and for
-/// every tracking team source additionally checks the working tree, reads
-/// `core.sshCommand`, fetches, and compares against the upstream ref. That is
-/// five calls per tracking source plus one `rev-parse HEAD` per source, so the
-/// smoke scenario spawns 21 and the reference scenario 41. The bound below
-/// allows 29 and 54 respectively: enough headroom for an added call, tight
-/// enough that a re-clone or a second scan per source fails the test.
-const NOOP_SYNC_GIT_CALLS_PER_SOURCE: usize = 5;
-const NOOP_SYNC_GIT_CALLS_FIXED: usize = 4;
+/// A no-op `sync` resolves the head commit of every enabled source (`1` call
+/// each, including the built-in local source). Each tracking team source
+/// additionally checks the working tree (`status`), resolves the remote URL
+/// (`ls-remote --get-url`), checks `core.sshCommand`, fetches, and compares
+/// against the upstream ref (`rev-parse @{upstream}` and `rev-list --count`) —
+/// `7` calls per tracking source and `1` per pinned catalog.
+///
+/// The smoke scenario (3 team, 2 catalogs, 1 local) spawns `24` calls (bound
+/// `26`) and the reference scenario (6 team, 4 catalogs, 1 local) spawns `47`
+/// calls (bound `49`). Splitting the budget ensures a tracking-only store is
+/// bounded accurately without pinned catalogs pulling the average down.
+const NOOP_SYNC_GIT_CALLS_PER_TRACKING_SOURCE: usize = 7;
+const NOOP_SYNC_GIT_CALLS_PER_PINNED_SOURCE: usize = 1;
+const NOOP_SYNC_GIT_CALLS_FIXED: usize = 3;
+
+fn noop_sync_git_budget(spec: ScenarioSpec) -> usize {
+    NOOP_SYNC_GIT_CALLS_FIXED
+        + NOOP_SYNC_GIT_CALLS_PER_TRACKING_SOURCE * spec.team_sources
+        + NOOP_SYNC_GIT_CALLS_PER_PINNED_SOURCE * spec.catalogs
+}
 
 fn median(mut samples: Vec<Duration>) -> Duration {
     assert!(!samples.is_empty(), "median needs at least one sample");
@@ -126,13 +139,36 @@ fn noop_sync_stays_within_git_subprocess_budget() {
     let scenario = Scenario::build(ScenarioSpec::smoke());
     run(&scenario, &["sync"]);
     let invocations = git_invocations(&scenario, &["sync"]);
-    let allowed =
-        NOOP_SYNC_GIT_CALLS_FIXED + NOOP_SYNC_GIT_CALLS_PER_SOURCE * scenario.spec.sources();
+    let allowed = noop_sync_git_budget(scenario.spec);
     assert!(
         invocations.len() <= allowed,
-        "no-op sync spawned {} git subprocesses for {} sources, above the bound of {allowed}:\n{}",
+        "no-op sync spawned {} git subprocesses for {} tracking + {} catalog sources, above the bound of {allowed}:\n{}",
         invocations.len(),
-        scenario.spec.sources(),
+        scenario.spec.team_sources,
+        scenario.spec.catalogs,
+        invocations.join("\n"),
+    );
+}
+
+#[test]
+fn noop_sync_tracking_only_stays_within_git_subprocess_budget() {
+    let spec = ScenarioSpec {
+        team_sources: 3,
+        skills_per_team_source: 2,
+        catalogs: 0,
+        skills_per_catalog: 0,
+        selected_per_catalog: 0,
+        targets: 1,
+    };
+    let scenario = Scenario::build(spec);
+    run(&scenario, &["sync"]);
+    let invocations = git_invocations(&scenario, &["sync"]);
+    let allowed = noop_sync_git_budget(spec);
+    assert!(
+        invocations.len() <= allowed,
+        "no-op sync spawned {} git subprocesses for {} tracking-only sources, above the bound of {allowed}:\n{}",
+        invocations.len(),
+        spec.team_sources,
         invocations.join("\n"),
     );
 }

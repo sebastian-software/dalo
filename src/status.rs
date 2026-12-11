@@ -1277,25 +1277,36 @@ pub fn print_init_report(report: &InitReport, next: Option<&NextActionReport>) {
 
 /// Print a compact, state-aware entry-point report.
 pub fn print_next_action_report(report: &NextActionReport) {
+    let mut stdout = std::io::stdout().lock();
+    let _ = write_next_action_report(&mut stdout, report);
+}
+
+/// Write a compact, state-aware entry-point report to `writer`.
+pub fn write_next_action_report(
+    writer: &mut impl std::io::Write,
+    report: &NextActionReport,
+) -> std::io::Result<()> {
     let paths = HumanPathContext::store_only(&report.store);
-    println!("Dalo");
-    println!("  store: {}", paths.root(&report.store));
-    println!(
+    writeln!(writer, "Dalo")?;
+    writeln!(writer, "  store: {}", paths.root(&report.store))?;
+    writeln!(
+        writer,
         "  initialized: {}",
         if report.initialized { "yes" } else { "no" }
-    );
-    println!("  linked targets: {}", report.linked_targets);
-    println!("  sources: {}", report.sources);
-    println!("  active skills: {}", report.active_skills);
-    println!("  pending approvals: {}", report.pending_approvals);
-    println!();
+    )?;
+    writeln!(writer, "  linked targets: {}", report.linked_targets)?;
+    writeln!(writer, "  sources: {}", report.sources)?;
+    writeln!(writer, "  active skills: {}", report.active_skills)?;
+    writeln!(writer, "  pending approvals: {}", report.pending_approvals)?;
+    writeln!(writer)?;
     if let Some(command) = &report.command {
-        println!("{}: {command}", term::next_label("Next"));
-        println!("  {}", paths.text(&report.message));
+        writeln!(writer, "{}: {command}", term::next_label("Next"))?;
+        writeln!(writer, "  {}", paths.text(&report.message))?;
     } else {
-        println!("All synced ✓");
-        println!("  {}", paths.text(&report.message));
+        writeln!(writer, "All synced ✓")?;
+        writeln!(writer, "  {}", paths.text(&report.message))?;
     }
+    Ok(())
 }
 
 /// Print local approval records and persisted risk acceptances.
@@ -2462,6 +2473,16 @@ fn print_delivery_reports(
     paths: &HumanPathContext,
     suppressed_paths: &BTreeSet<&Path>,
 ) {
+    let mut stdout = std::io::stdout().lock();
+    let _ = write_delivery_reports(&mut stdout, deliveries, paths, suppressed_paths);
+}
+
+fn write_delivery_reports(
+    writer: &mut impl std::io::Write,
+    deliveries: &[SkillDeliveryReport],
+    paths: &HumanPathContext,
+    suppressed_paths: &BTreeSet<&Path>,
+) -> std::io::Result<()> {
     let visible = deliveries
         .iter()
         .filter(|delivery| {
@@ -2470,16 +2491,17 @@ fn print_delivery_reports(
         })
         .collect::<Vec<_>>();
     if visible.is_empty() {
-        return;
+        return Ok(());
     }
-    println!("skill delivery:");
+    writeln!(writer, "skill delivery:")?;
     for delivery in visible {
         let provider = delivery.provider.as_deref().unwrap_or("-");
         let artifact = delivery
             .artifact_path
             .as_ref()
             .map_or_else(|| "-".to_owned(), |path| paths.path(path));
-        println!(
+        writeln!(
+            writer,
             "  {} targets={} mode={} provider={} artifact={}{}",
             delivery.source_ref,
             delivery.target_ids.join(","),
@@ -2487,20 +2509,21 @@ fn print_delivery_reports(
             provider,
             artifact,
             if delivery.blocked { " blocked" } else { "" }
-        );
+        )?;
         if let Some(reason) = &delivery.reason {
-            println!("    {reason}");
+            writeln!(writer, "    {reason}")?;
         }
         if let Some(output) = &delivery.planned_output {
-            println!("    planned output: {}", output.display());
+            writeln!(writer, "    planned output: {}", output.display())?;
         }
         if let Some(cache_state) = delivery.cache_state {
-            println!("    generated cache: {}", cache_state.as_str());
+            writeln!(writer, "    generated cache: {}", cache_state.as_str())?;
         }
         if let Some(derivation_hash) = &delivery.derivation_hash {
-            println!("    derivation: sha256:{derivation_hash}");
+            writeln!(writer, "    derivation: sha256:{derivation_hash}")?;
         }
     }
+    Ok(())
 }
 
 /// Format a Unix timestamp (seconds) as a UTC calendar time such as
@@ -3339,85 +3362,117 @@ pub(crate) fn terminal_safe_text(value: &str) -> String {
 
 /// Print a source removal report.
 pub fn print_source_remove_report(report: &SourceRemoveReport) {
+    let mut stdout = std::io::stdout().lock();
+    let _ = write_source_remove_report(&mut stdout, report);
+}
+
+/// Write a source removal report to `writer`.
+pub fn write_source_remove_report(
+    writer: &mut impl std::io::Write,
+    report: &SourceRemoveReport,
+) -> std::io::Result<()> {
     let verb = if report.dry_run {
         "would remove"
     } else {
         "removed"
     };
-    println!("{verb} source {}", report.source_id);
+    writeln!(writer, "{verb} source {}", report.source_id)?;
     if report.kept_checkout {
-        println!(
+        writeln!(
+            writer,
             "  checkout: retained {} (move or remove it before re-adding source `{}`)",
             report.checkout_path.display(),
             report.source_id
-        );
+        )?;
     } else if report.cleanup_warnings.is_empty() {
         let action = if report.dry_run {
             "would remove"
         } else {
             "removed"
         };
-        println!("  checkout: {action} {}", report.checkout_path.display());
+        writeln!(
+            writer,
+            "  checkout: {action} {}",
+            report.checkout_path.display()
+        )?;
     } else {
-        println!(
+        writeln!(
+            writer,
             "  checkout: cleanup incomplete {}",
             report.checkout_path.display()
-        );
+        )?;
     }
     if !report.cascaded_sources.is_empty() {
-        println!(
+        writeln!(
+            writer,
             "  manifest-derived sources: {}",
             report.cascaded_sources.join(", ")
-        );
+        )?;
     }
     if report.dry_run {
-        println!("  approvals: would remove {}", report.removed_approvals);
-        println!(
+        writeln!(
+            writer,
+            "  approvals: would remove {}",
+            report.removed_approvals
+        )?;
+        writeln!(
+            writer,
             "  catalog lock: would remove {}",
             report.removed_catalog_lock
-        );
+        )?;
     } else {
-        println!("  approvals removed: {}", report.removed_approvals);
-        println!("  catalog lock removed: {}", report.removed_catalog_lock);
+        writeln!(writer, "  approvals removed: {}", report.removed_approvals)?;
+        writeln!(
+            writer,
+            "  catalog lock removed: {}",
+            report.removed_catalog_lock
+        )?;
     }
     if !report.deactivated_skills.is_empty() {
-        println!("  deactivated skills:");
+        writeln!(writer, "  deactivated skills:")?;
         for skill in &report.deactivated_skills {
-            println!("    {skill}");
+            writeln!(writer, "    {skill}")?;
         }
     }
     if !report.deactivated_instruction_packs.is_empty() {
-        println!("  deactivated instruction packs:");
+        writeln!(writer, "  deactivated instruction packs:")?;
         for operation in &report.deactivated_instruction_packs {
             let verb = if report.dry_run {
                 "would remove"
             } else {
                 operation.action.as_str()
             };
-            println!(
+            writeln!(
+                writer,
                 "    {verb:<12} {}:{} -> {}",
                 operation.source_id,
                 operation.pack_id,
                 operation.target.display()
-            );
+            )?;
             if let Some(warning) = &operation.warning {
-                println!("      warning: {warning}");
+                writeln!(writer, "      warning: {warning}")?;
             }
         }
     }
     if !report.reconciled_links.is_empty() {
-        println!("  reconciled links:");
+        writeln!(writer, "  reconciled links:")?;
         for link in &report.reconciled_links {
-            println!("    {:<11} {}", link.kind.as_str(), link.path.display());
+            writeln!(
+                writer,
+                "    {:<11} {}",
+                link.kind.as_str(),
+                link.path.display()
+            )?;
         }
     }
     for warning in &report.cleanup_warnings {
-        println!("  warning: {warning}");
+        writeln!(writer, "  warning: {warning}")?;
     }
-    println!("  affected artifacts:");
+    writeln!(writer, "  affected artifacts:")?;
     for path in &report.affected_paths {
-        println!("    {}", path.display());
+        writeln!(writer, "    {}", path.display())?;
     }
+    Ok(())
 }
 
 /// Print a human-readable source list report.
@@ -4104,20 +4159,30 @@ pub fn print_remove_owned_report(report: &RemoveOwnedReport) {
 
 /// Print a human-readable doctor report.
 pub fn print_doctor_report(report: &DoctorReport) {
+    let mut stdout = std::io::stdout().lock();
+    let _ = write_doctor_report(&mut stdout, report);
+}
+
+/// Write a human-readable doctor report to `writer`.
+pub fn write_doctor_report(
+    writer: &mut impl std::io::Write,
+    report: &DoctorReport,
+) -> std::io::Result<()> {
     let paths = HumanPathContext::for_doctor(report);
-    println!("dalo store: {}", paths.root(&report.store));
-    print_delivery_reports(&report.deliveries, &paths, &BTreeSet::new());
-    println!(
+    writeln!(writer, "dalo store: {}", paths.root(&report.store))?;
+    write_delivery_reports(writer, &report.deliveries, &paths, &BTreeSet::new())?;
+    writeln!(
+        writer,
         "summary: errors={} warnings={} info={} ok={}",
         report.summary.errors, report.summary.warnings, report.summary.info, report.summary.ok
-    );
+    )?;
     for finding in report
         .findings
         .iter()
         .filter(|finding| doctor_finding_is_printed(finding))
     {
         for line in doctor_finding_lines(finding, &paths) {
-            println!("{line}");
+            writeln!(writer, "{line}")?;
         }
     }
     let omitted = report
@@ -4126,17 +4191,20 @@ pub fn print_doctor_report(report: &DoctorReport) {
         .filter(|finding| !doctor_finding_is_printed(finding))
         .count();
     if omitted > 0 {
-        println!(
+        writeln!(
+            writer,
             "details: {omitted} ok {} omitted; use --json for the full report",
             if omitted == 1 { "finding" } else { "findings" }
-        );
+        )?;
     }
     if report.summary.errors > 0 {
-        println!(
+        writeln!(
+            writer,
             "hint: rerun `{}` to exit non-zero on errors",
             store::dalo_command(&report.store, "doctor --check")
-        );
+        )?;
     }
+    Ok(())
 }
 
 /// Whether a finding is shown in text mode.
@@ -5300,5 +5368,67 @@ matcher = { tool_names = ["Write"] }
             "{note}"
         );
         assert!(!note.contains('\u{1b}'), "{note}");
+    }
+
+    #[test]
+    fn writer_renderers_format_next_action_and_doctor_reports_without_stdout() {
+        let store = PathBuf::from("/tmp/dalo-writer-test");
+        let next_report = NextActionReport {
+            store: store.clone(),
+            initialized: true,
+            linked_targets: 1,
+            sources: 2,
+            active_skills: 3,
+            pending_approvals: 0,
+            state: NextActionState::SyncNeeded,
+            command: Some("dalo sync".to_owned()),
+            message: "Sync changes into targets.".to_owned(),
+        };
+        let mut next_buf = Vec::new();
+        write_next_action_report(&mut next_buf, &next_report).unwrap();
+        let next_text = String::from_utf8(next_buf).unwrap();
+        assert!(next_text.contains("initialized: yes"), "{next_text}");
+        assert!(next_text.contains("active skills: 3"), "{next_text}");
+        assert!(next_text.contains("dalo sync"), "{next_text}");
+
+        let doctor_report = DoctorReport {
+            store: store.clone(),
+            summary: crate::doctor::DoctorSummary {
+                errors: 1,
+                warnings: 0,
+                info: 0,
+                ok: 1,
+            },
+            findings: vec![
+                crate::doctor::DoctorFinding {
+                    code: DoctorCode::StoreExists,
+                    severity: DoctorSeverity::Ok,
+                    message: "store is initialized".to_owned(),
+                    next_command: None,
+                    inventory_warnings: Vec::new(),
+                },
+                crate::doctor::DoctorFinding {
+                    code: DoctorCode::SourceMissing,
+                    severity: DoctorSeverity::Error,
+                    message: "source checkout is missing".to_owned(),
+                    next_command: Some("dalo sync".to_owned()),
+                    inventory_warnings: Vec::new(),
+                },
+            ],
+            deliveries: Vec::new(),
+            installation_plan: None,
+        };
+        let mut doctor_buf = Vec::new();
+        write_doctor_report(&mut doctor_buf, &doctor_report).unwrap();
+        let doctor_text = String::from_utf8(doctor_buf).unwrap();
+        assert!(
+            doctor_text.contains("summary: errors=1 warnings=0 info=0 ok=1"),
+            "{doctor_text}"
+        );
+        assert!(
+            doctor_text.contains("details: 1 ok finding omitted"),
+            "{doctor_text}"
+        );
+        assert!(doctor_text.contains("doctor --check"), "{doctor_text}");
     }
 }

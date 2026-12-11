@@ -1,9 +1,10 @@
 //! Focused command-line contract tests for store-independent package validation.
 
+mod common;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use assert_cmd::Command;
 use serde_json::Value;
 
 fn source_root() -> PathBuf {
@@ -12,8 +13,7 @@ fn source_root() -> PathBuf {
 
 #[test]
 fn human_validation_separates_provider_capability_from_authorization() {
-    let output = Command::cargo_bin("dalo")
-        .unwrap()
+    let output = common::dalo_command()
         .args(["plugin", "validate"])
         .arg(source_root())
         .output()
@@ -26,8 +26,7 @@ fn human_validation_separates_provider_capability_from_authorization() {
 
 #[test]
 fn validate_json_works_without_an_initialized_store() {
-    let output = Command::cargo_bin("dalo")
-        .unwrap()
+    let output = common::dalo_command()
         .args(["--json", "plugin", "validate"])
         .arg(source_root())
         .env("DALO_STORE", "/path/that/does/not/exist")
@@ -64,8 +63,7 @@ fn validate_is_read_only_and_does_not_run_handlers() {
     )
     .unwrap();
 
-    let output = Command::cargo_bin("dalo")
-        .unwrap()
+    let output = common::dalo_command()
         .args(["--json", "plugin", "validate"])
         .arg(temp.path())
         .output()
@@ -86,8 +84,7 @@ fn validate_reports_invalid_packages_on_stdout_and_returns_failure() {
     fs::create_dir_all(&package).unwrap();
     fs::write(package.join("PLUGIN.toml"), "schema_version = 99\n").unwrap();
 
-    let output = Command::cargo_bin("dalo")
-        .unwrap()
+    let output = common::dalo_command()
         .args(["--json", "plugin", "validate"])
         .arg(temp.path())
         .output()

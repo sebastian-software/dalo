@@ -725,7 +725,11 @@ fn create_target_directories(path: &Path) -> DaloResult<Vec<PathBuf>> {
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => {
                 remove_created_target_directories(&created);
-                return Err(error.into());
+                return Err(DaloError::IoAt {
+                    op: "create directory",
+                    path: candidate,
+                    source: error,
+                });
             }
         }
     }

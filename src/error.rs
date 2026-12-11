@@ -358,6 +358,18 @@ pub enum DaloError {
     #[error(transparent)]
     Io(#[from] io::Error),
 
+    /// Filesystem I/O failed at a known path.
+    #[error("could not {op} `{path}`: {source}")]
+    IoAt {
+        /// Short verb phrase describing the failed operation (for example `read` or `write`).
+        op: &'static str,
+        /// Path the operation targeted.
+        path: PathBuf,
+        /// Underlying operating-system error.
+        #[source]
+        source: io::Error,
+    },
+
     /// Writing command output to stdout failed for a reason other than a
     /// broken pipe.
     #[error("could not write the command output: {0}")]
@@ -506,7 +518,7 @@ impl DaloError {
             Self::TomlSerialize(_) | Self::Json(_) | Self::OutputWrite(_) => {
                 DaloExitCode::ExpectedFailure
             }
-            Self::Io(_) => DaloExitCode::EnvironmentProblem,
+            Self::Io(_) | Self::IoAt { .. } => DaloExitCode::EnvironmentProblem,
             Self::Mcp(error) => error.exit_class(),
         }
     }
@@ -578,6 +590,21 @@ fn levenshtein_distance(left: &str, right: &str) -> usize {
     }
 
     previous[right.len()]
+}
+
+/// Attach an operation label and target path to a raw `io::Result`.
+pub(crate) trait IoResultExt<T> {
+    fn io_context(self, op: &'static str, path: impl Into<PathBuf>) -> DaloResult<T>;
+}
+
+impl<T> IoResultExt<T> for io::Result<T> {
+    fn io_context(self, op: &'static str, path: impl Into<PathBuf>) -> DaloResult<T> {
+        self.map_err(|source| DaloError::IoAt {
+            op,
+            path: path.into(),
+            source,
+        })
+    }
 }
 
 /// Public process exit code policy.
@@ -1115,6 +1142,23 @@ mod tests {
     fn output_write_failures_should_use_expected_failure_exit_code() {
         let error = DaloError::OutputWrite(io::Error::from(io::ErrorKind::StorageFull));
         assert_eq!(error.exit_code(), DaloExitCode::ExpectedFailure);
+    }
+
+    #[test]
+    fn io_at_should_preserve_operation_path_and_exit_code() {
+        let result: DaloResult<()> = Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "permission denied",
+        ))
+        .io_context("read", "/tmp/store/approvals.toml");
+        let error = result.unwrap_err();
+        assert_eq!(error.exit_code(), DaloExitCode::EnvironmentProblem);
+        assert!(
+            error
+                .to_string()
+                .contains("could not read `/tmp/store/approvals.toml`"),
+            "{error}"
+        );
     }
 
     #[test]

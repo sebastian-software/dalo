@@ -14,6 +14,23 @@ const launcher = path.join(__dirname, '..', 'bin', 'dalo.js');
 const supported = (process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch))
   || (process.platform === 'darwin' && process.arch === 'arm64');
 
+test('ships both dual-license files in the npm package matching repository root', async () => {
+  const pkg = require('../package.json');
+  const npmRoot = path.join(__dirname, '..');
+  const repoRoot = path.join(npmRoot, '..');
+  for (const licenseFile of ['LICENSE-APACHE', 'LICENSE-MIT']) {
+    assert.ok(
+      pkg.files.includes(licenseFile),
+      `npm/package.json files must include ${licenseFile}`
+    );
+    const [npmText, rootText] = await Promise.all([
+      fs.readFile(path.join(npmRoot, licenseFile), 'utf8'),
+      fs.readFile(path.join(repoRoot, licenseFile), 'utf8')
+    ]);
+    assert.equal(npmText, rootText, `npm/${licenseFile} must match root ${licenseFile}`);
+  }
+});
+
 test('rejects unsupported Node versions before loading the launcher', () => {
   for (const version of ['20.19.0', '22.18.0']) {
     const script = `Object.defineProperty(process.versions, 'node', { value: '${version}' }); require(${JSON.stringify(launcher)});`;

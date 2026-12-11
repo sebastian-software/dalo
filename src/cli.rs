@@ -443,7 +443,7 @@ fn run_mcp(cli: &Cli, mut mcp: crate::mcp::Cli) -> DaloResult<()> {
     use crate::mcp::error::{Error, TargetError};
     let parent_store = cli.mcp_store().map_err(|error| match error {
         DaloError::StorePath { .. } => Error::HomeUnset,
-        DaloError::Io(_) => Error::CurrentDirUnavailable,
+        DaloError::Io(_) | DaloError::IoAt { .. } => Error::CurrentDirUnavailable,
         _ => Error::StorePathInvalid {
             path: cli.store.clone().unwrap_or_default(),
         },
@@ -3877,6 +3877,8 @@ fn assistant_on_use(options: &GlobalOptions, discover: bool) {
             observe_assistant(&before);
             print_assistant_setup(&paths, &after);
         }
+        // Transient store-lock contention is never a standing notice.
+        Err(DaloError::StoreLocked { .. }) => {}
         // A setup error in an initialized store is a standing state like a
         // blocked bundle; before the store exists there is nothing to remember
         // it in, so it is reported every time.
@@ -6012,14 +6014,17 @@ fn rollback_remove(
 
 /// Trigger a named source-removal failpoint for integration tests.
 ///
-/// The hook exists solely to exercise every transaction boundary. It is inert
-/// unless the test-only environment variable names the exact boundary.
+/// The hook exists solely to exercise every transaction boundary. It is compiled
+/// only for tests, debug builds, or when the `failpoints` Cargo feature is enabled.
 fn source_remove_boundary(boundary: &str) -> DaloResult<()> {
+    #[cfg(any(test, debug_assertions, feature = "failpoints"))]
     if std::env::var("DALO_SOURCE_REMOVE_FAIL_AT").ok().as_deref() == Some(boundary) {
         return Err(DaloError::CheckFailed {
             reason: format!("injected source-removal failure at {boundary}"),
         });
     }
+    #[cfg(not(any(test, debug_assertions, feature = "failpoints")))]
+    let _ = boundary;
     Ok(())
 }
 

@@ -14,6 +14,10 @@ keywords = ["ai", "agents", "skills", "cli", "symlink"]
 categories = ["command-line-utilities", "development-tools"]
 exclude = [".github/", "docs/", "npm/", "site/", "video/"]
 
+[features]
+# Enables test-only transaction failpoint environment variables in release builds.
+failpoints = []
+
 [dependencies]
 app-tracking = { version = "0.11.1", features = ["clap"] }
 clap = { version = "4", features = ["derive"] }
