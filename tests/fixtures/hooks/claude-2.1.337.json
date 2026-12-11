@@ -1,8 +1,8 @@
 [
   {
-    "id": "codex-session-end-observe",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-session-end-observe",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "session",
     "phase": "end",
     "effect": "observe",
@@ -17,9 +17,9 @@
     "expected": "exact"
   },
   {
-    "id": "codex-completion-continue",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-completion-continue",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "workflow",
     "phase": "completion_attempt",
     "effect": "continue_workflow",
@@ -34,9 +34,9 @@
     "expected": "mapped"
   },
   {
-    "id": "codex-prompt-deny",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-prompt-deny",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "user_prompt",
     "phase": "before",
     "effect": "allow_deny",
@@ -51,9 +51,9 @@
     "expected": "mapped"
   },
   {
-    "id": "codex-pre-tool-allow",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-pre-tool-allow",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "tool_call",
     "phase": "before",
     "effect": "allow_deny",
@@ -68,9 +68,9 @@
     "expected": "mapped"
   },
   {
-    "id": "codex-pre-tool-deny-bypass-mode",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-pre-tool-deny-bypass-mode",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "tool_call",
     "phase": "before",
     "effect": "allow_deny",
@@ -85,9 +85,9 @@
     "expected": "mapped"
   },
   {
-    "id": "codex-pre-tool-rewrite",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-pre-tool-rewrite",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "tool_call",
     "phase": "before",
     "effect": "rewrite_input",
@@ -102,12 +102,12 @@
     "expected": "mapped"
   },
   {
-    "id": "codex-post-tool-observe",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-post-tool-replace",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "tool_call",
     "phase": "after",
-    "effect": "observe",
+    "effect": "replace_output",
     "requirement": "optional",
     "failure_policy": "report",
     "hooks_enabled": true,
@@ -115,13 +115,13 @@
     "actor": "root",
     "tool_path": "covered_local",
     "permission_mode": "default",
-    "behavior": "observe",
+    "behavior": "replace",
     "expected": "mapped"
   },
   {
-    "id": "codex-timeout-required-gate",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-timeout-required-gate",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "tool_call",
     "phase": "before",
     "effect": "allow_deny",
@@ -136,9 +136,9 @@
     "expected": "blocked"
   },
   {
-    "id": "codex-malformed-optional-observer",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-malformed-optional-observer",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "tool_call",
     "phase": "after",
     "effect": "observe",
@@ -153,9 +153,9 @@
     "expected": "guidance_only"
   },
   {
-    "id": "codex-hooks-disabled",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-hooks-disabled",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "workflow",
     "phase": "completion_attempt",
     "effect": "continue_workflow",
@@ -170,9 +170,9 @@
     "expected": "blocked"
   },
   {
-    "id": "codex-managed-hooks-only",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-managed-policy-excludes-plugin-hooks",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "tool_call",
     "phase": "before",
     "effect": "allow_deny",
@@ -187,9 +187,9 @@
     "expected": "blocked"
   },
   {
-    "id": "codex-hosted-tool-uncovered",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-end-conversation-uncovered",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "tool_call",
     "phase": "before",
     "effect": "allow_deny",
@@ -198,15 +198,15 @@
     "hooks_enabled": true,
     "plugin_hooks_allowed": true,
     "actor": "root",
-    "tool_path": "hosted",
+    "tool_path": "uncovered",
     "permission_mode": "default",
     "behavior": "deny",
     "expected": "blocked"
   },
   {
-    "id": "codex-specialized-tool-uncovered-optional",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-uncovered-tool-optional-observation",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "tool_call",
     "phase": "after",
     "effect": "observe",
@@ -221,9 +221,9 @@
     "expected": "unsupported"
   },
   {
-    "id": "codex-session-end-subagent-unavailable",
-    "provider": "codex",
-    "provider_version": "0.147.0",
+    "id": "claude-session-end-subagent-unavailable",
+    "provider": "claude",
+    "provider_version": "2.1.337",
     "subject": "session",
     "phase": "end",
     "effect": "observe",

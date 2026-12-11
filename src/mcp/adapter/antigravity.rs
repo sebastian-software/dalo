@@ -28,7 +28,7 @@ use crate::mcp::store::{self, Environment};
 use crate::process::{ProcessRunner, find_program};
 
 /// The Antigravity versions this adapter was verified against.
-pub const VERIFIED_VERSIONS: &[&str] = &["1.5.26"];
+pub const VERIFIED_VERSIONS: &[&str] = &["1.5.26", "1.5.27"];
 
 /// Program name of the Antigravity CLI, looked up on `PATH`.
 pub const PROGRAM: &str = "agy";

@@ -2,7 +2,7 @@
   {
     "id": "antigravity-session-end-unsupported-optional",
     "provider": "antigravity",
-    "provider_version": "1.5.26",
+    "provider_version": "1.5.27",
     "subject": "session",
     "phase": "end",
     "effect": "observe",
@@ -19,7 +19,7 @@
   {
     "id": "antigravity-completion-continue",
     "provider": "antigravity",
-    "provider_version": "1.5.26",
+    "provider_version": "1.5.27",
     "subject": "workflow",
     "phase": "completion_attempt",
     "effect": "continue_workflow",
@@ -36,7 +36,7 @@
   {
     "id": "antigravity-pre-invocation-deny",
     "provider": "antigravity",
-    "provider_version": "1.5.26",
+    "provider_version": "1.5.27",
     "subject": "user_prompt",
     "phase": "before",
     "effect": "allow_deny",
@@ -53,7 +53,7 @@
   {
     "id": "antigravity-pre-tool-allow",
     "provider": "antigravity",
-    "provider_version": "1.5.26",
+    "provider_version": "1.5.27",
     "subject": "tool_call",
     "phase": "before",
     "effect": "allow_deny",
@@ -70,7 +70,7 @@
   {
     "id": "antigravity-post-tool-observe",
     "provider": "antigravity",
-    "provider_version": "1.5.26",
+    "provider_version": "1.5.27",
     "subject": "tool_call",
     "phase": "after",
     "effect": "observe",
@@ -104,7 +104,7 @@
   {
     "id": "antigravity-pre-tool-timeout-blocked",
     "provider": "antigravity",
-    "provider_version": "1.5.26",
+    "provider_version": "1.5.27",
     "subject": "tool_call",
     "phase": "before",
     "effect": "allow_deny",

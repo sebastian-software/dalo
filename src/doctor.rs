@@ -353,15 +353,27 @@ pub fn run_doctor(store_root: &Path) -> DoctorReport {
         tool_report.as_ref(),
     ) {
         (Some(config), Some(approvals), Some(inventories), Some(tools)) => {
-            crate::hook::list_from_inventories_with_head_cache(
+            match crate::hook::list_from_inventories_with_head_cache(
                 &paths,
                 &config.sources,
                 &approvals.approvals,
                 inventories,
                 &tools.tools,
                 &mut source_head_cache,
-            )
-            .ok()
+            ) {
+                Ok(report) => Some(report),
+                Err(error) => {
+                    findings.push(finding_error(
+                        DoctorCode::HookNativeConflict,
+                        format!("hook inventory failed: {error}"),
+                        Some(
+                            "review `dalo status` and repair the malformed hook metadata or store state"
+                                .to_owned(),
+                        ),
+                    ));
+                    None
+                }
+            }
         }
         _ => None,
     };
@@ -581,11 +593,52 @@ fn check_hook_targets(
     let Some(hooks) = hook_report else {
         return;
     };
-    let Ok(reports) =
-        crate::hook_sync::reconcile_with_hooks(paths, state, &selected, &hooks.hooks, true)
-    else {
-        return;
-    };
+    let reports =
+        match crate::hook_sync::reconcile_with_hooks(paths, state, &selected, &hooks.hooks, true) {
+            Ok(reports) => reports,
+            Err(error) => {
+                findings.push(finding_error(
+                DoctorCode::HookNativeConflict,
+                format!("native hook sidecar reconciliation failed: {error}"),
+                Some(
+                    "review `dalo status` and repair or remove the malformed hook ownership state"
+                        .to_owned(),
+                ),
+            ));
+                return;
+            }
+        };
+    if let Ok(recorded) = crate::hook_sidecar::recorded_dispatcher_executables(paths) {
+        for (provider, sidecar, executable) in recorded {
+            if !executable.is_file() {
+                findings.push(finding_error(
+                    DoctorCode::HookNativeConflict,
+                    format!(
+                        "{provider:?} hook sidecar `{}` references missing dalo executable `{}`",
+                        sidecar.display(),
+                        executable.display()
+                    ),
+                    Some(
+                        "run `dalo sync` from a persistent Dalo installation to refresh native hook sidecars"
+                            .to_owned(),
+                    ),
+                ));
+            } else if crate::autosync::version_managed_executable(&executable) {
+                findings.push(finding_warning(
+                    DoctorCode::HookNativeConflict,
+                    format!(
+                        "{provider:?} hook sidecar `{}` references version-managed executable `{}`",
+                        sidecar.display(),
+                        executable.display()
+                    ),
+                    Some(
+                        "run `dalo sync` through a persistent symlink or launcher so upgrades do not break hooks"
+                            .to_owned(),
+                    ),
+                ));
+            }
+        }
+    }
     for report in reports {
         use crate::hook_sync::HookTargetState;
         match report.state {
@@ -3333,5 +3386,74 @@ mod tests {
             extra: Default::default(),
         }];
         store::write_state(&paths, &state).expect("state should be written");
+    }
+
+    #[test]
+    fn doctor_reports_malformed_hook_ownership_state_as_error() {
+        let temp = tempfile::tempdir().expect("tempdir should exist");
+        let store = temp.path().join("store");
+        store::init_store(store.clone(), false).expect("store should initialize");
+        let paths = StorePaths::new(store.clone());
+        std::fs::create_dir_all(&paths.hooks_dir).expect("hooks dir should exist");
+        std::fs::write(&paths.hook_state_file, "{not json").expect("corrupt state should write");
+
+        let report = run_doctor(&store);
+        assert!(
+            report.findings.iter().any(|finding| {
+                finding.severity == DoctorSeverity::Error
+                    && finding.code == DoctorCode::HookNativeConflict
+                    && finding.message.contains("hook")
+            }),
+            "expected hook state error finding, got: {:?}",
+            report.findings
+        );
+    }
+
+    #[test]
+    fn doctor_reports_missing_recorded_hook_dispatcher_executable() {
+        let temp = tempfile::tempdir().expect("tempdir should exist");
+        let store = temp.path().join("store");
+        store::init_store(store.clone(), false).expect("store should initialize");
+        let paths = StorePaths::new(store.clone());
+        std::fs::create_dir_all(&paths.hooks_dir).expect("hooks dir should exist");
+        let missing_bin = temp.path().join("removed-cache/dalo");
+        let sidecar = temp.path().join("claude/settings.json");
+        std::fs::write(
+            &paths.hook_state_file,
+            serde_json::to_vec_pretty(&serde_json::json!({
+                "schema_version": 1,
+                "entries": [{
+                    "provider": "claude",
+                    "path": sidecar,
+                    "projection_fingerprint": "11".repeat(32),
+                    "applied_file_hash": "22".repeat(32),
+                    "created_file": true,
+                    "owned_hooks": {
+                        "PreToolUse": [{
+                            "matcher": "Bash",
+                            "hooks": [{
+                                "type": "command",
+                                "command": missing_bin,
+                                "args": ["--store", store, "hook", "dispatch"],
+                                "timeout": 9
+                            }]
+                        }]
+                    }
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let report = run_doctor(&store);
+        assert!(
+            report.findings.iter().any(|finding| {
+                finding.severity == DoctorSeverity::Error
+                    && finding.code == DoctorCode::HookNativeConflict
+                    && finding.message.contains("missing dalo executable")
+            }),
+            "expected missing dispatcher executable error, got: {:?}",
+            report.findings
+        );
     }
 }

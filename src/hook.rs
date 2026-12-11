@@ -19,11 +19,11 @@ use crate::store::{self, ApprovalRecord, StorePaths};
 use crate::tool::{self, ToolState};
 
 /// Codex release against which every fixture claim was verified.
-pub const CODEX_HOOK_BASELINE: &str = "0.147.0";
+pub const CODEX_HOOK_BASELINE: &str = "0.175.0";
 /// Claude Code release against which every fixture claim was verified.
-pub const CLAUDE_HOOK_BASELINE: &str = "2.1.233";
+pub const CLAUDE_HOOK_BASELINE: &str = "2.1.337";
 /// Google Antigravity release against which every fixture claim was verified.
-pub const ANTIGRAVITY_HOOK_BASELINE: &str = "1.5.26";
+pub const ANTIGRAVITY_HOOK_BASELINE: &str = "1.5.27";
 
 /// Stable approval scope for exact hook contracts.
 pub const APPROVAL_SCOPE: &str = "hook";
@@ -347,6 +347,21 @@ pub enum HookProvider {
     Antigravity,
 }
 
+/// Compatibility classification for a provider runtime version relative to the
+/// verified fixture baseline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderVersionSupport {
+    /// Exact match with the verified fixture baseline.
+    ExactBaseline,
+    /// Newer patch or minor release within the same major version as the
+    /// verified baseline. Accepted without stripping hooks, with an
+    /// informational note.
+    CompatibleNewer,
+    /// Older than the verified baseline, a different major version, or not a
+    /// parseable `major.minor.patch` version.
+    Unsupported,
+}
+
 impl HookProvider {
     /// Exact release baseline owned by the executable fixtures.
     #[must_use]
@@ -357,6 +372,53 @@ impl HookProvider {
             Self::Antigravity => ANTIGRAVITY_HOOK_BASELINE,
         }
     }
+
+    /// Classify an observed provider version against the verified baseline.
+    ///
+    /// Exact baseline matches return [`ProviderVersionSupport::ExactBaseline`].
+    /// Newer minor or patch releases in the same major version return
+    /// [`ProviderVersionSupport::CompatibleNewer`]. Older releases, major
+    /// version bumps, and unparseable strings return
+    /// [`ProviderVersionSupport::Unsupported`].
+    #[must_use]
+    pub fn check_version(self, version: &str) -> ProviderVersionSupport {
+        if version == self.baseline() {
+            return ProviderVersionSupport::ExactBaseline;
+        }
+        let Some((obs_major, obs_minor, obs_patch)) = parse_semver_triple(version) else {
+            return ProviderVersionSupport::Unsupported;
+        };
+        let Some((base_major, base_minor, base_patch)) = parse_semver_triple(self.baseline())
+        else {
+            return ProviderVersionSupport::Unsupported;
+        };
+        if obs_major == base_major && (obs_minor, obs_patch) >= (base_minor, base_patch) {
+            ProviderVersionSupport::CompatibleNewer
+        } else {
+            ProviderVersionSupport::Unsupported
+        }
+    }
+
+    /// Whether an observed provider version is accepted for hook projection.
+    #[must_use]
+    pub fn is_supported_version(self, version: &str) -> bool {
+        !matches!(
+            self.check_version(version),
+            ProviderVersionSupport::Unsupported
+        )
+    }
+}
+
+fn parse_semver_triple(raw: &str) -> Option<(u64, u64, u64)> {
+    let core = raw.split('+').next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
 }
 
 /// Portable semantic subject, independent of provider event names.
@@ -983,11 +1045,14 @@ pub fn parse_fixtures(document: &str) -> Result<Vec<AdapterFixture>, serde_json:
 pub fn evaluate_fixture(fixture: &AdapterFixture) -> AdapterFixtureResult {
     let native_event =
         native_event(fixture.provider, fixture.subject, fixture.phase).map(str::to_owned);
-    let (compatibility, reason) = if fixture.provider_version != fixture.provider.baseline() {
+    let (compatibility, reason) = if !fixture
+        .provider
+        .is_supported_version(&fixture.provider_version)
+    {
         (
             HookCompatibility::UnverifiedVersion,
             format!(
-                "provider {} differs from verified baseline {}",
+                "provider {} is outside supported range for verified baseline {} (same major, >= baseline)",
                 fixture.provider_version,
                 fixture.provider.baseline()
             ),
@@ -1321,10 +1386,10 @@ pub fn compile_native_projection(
     dalo_executable: &Path,
     statuses: &[HookStatusReport],
 ) -> DaloResult<NativeHookProjection> {
-    if provider_version != provider.baseline() {
+    if !provider.is_supported_version(provider_version) {
         return Err(DaloError::StateError {
             reason: format!(
-                "{provider:?} version `{provider_version}` is unverified; expected `{}`",
+                "{provider:?} version `{provider_version}` is unverified; requires at least `{}` within the same major version",
                 provider.baseline()
             ),
         });
@@ -1799,7 +1864,7 @@ matcher = { tool_names = ["Bash"] }
     #[test]
     fn codex_adapter_fixtures_match_verified_contract() {
         assert_fixture_document(
-            include_str!("../tests/fixtures/hooks/codex-0.147.0.json"),
+            include_str!("../tests/fixtures/hooks/codex-0.175.0.json"),
             HookProvider::Codex,
         );
     }
@@ -1807,7 +1872,7 @@ matcher = { tool_names = ["Bash"] }
     #[test]
     fn claude_adapter_fixtures_match_verified_contract() {
         assert_fixture_document(
-            include_str!("../tests/fixtures/hooks/claude-2.1.233.json"),
+            include_str!("../tests/fixtures/hooks/claude-2.1.337.json"),
             HookProvider::Claude,
         );
     }
@@ -1815,33 +1880,51 @@ matcher = { tool_names = ["Bash"] }
     #[test]
     fn antigravity_adapter_fixtures_match_verified_contract() {
         assert_fixture_document(
-            include_str!("../tests/fixtures/hooks/antigravity-1.5.26.json"),
+            include_str!("../tests/fixtures/hooks/antigravity-1.5.27.json"),
             HookProvider::Antigravity,
         );
     }
 
     #[test]
     fn version_drift_downgrades_an_enforcement_claim() {
-        let fixture = AdapterFixture {
-            id: "version-drift".to_owned(),
-            provider: HookProvider::Codex,
-            provider_version: "0.148.0".to_owned(),
-            subject: HookSubject::ToolCall,
-            phase: HookPhase::Before,
-            effect: HookEffect::AllowDeny,
-            requirement: HookRequirement::Required,
-            failure_policy: HookFailurePolicy::FailClosed,
-            hooks_enabled: true,
-            plugin_hooks_allowed: true,
-            actor: HookActor::Root,
-            tool_path: ToolPathCoverage::CoveredLocal,
-            permission_mode: FixturePermissionMode::Default,
-            behavior: FixtureBehavior::Deny,
-            expected: HookCompatibility::UnverifiedVersion,
-        };
-        let result = evaluate_fixture(&fixture);
-        assert_eq!(result.compatibility, HookCompatibility::UnverifiedVersion);
-        assert!(!result.enforcement_satisfied);
+        for unsupported in ["0.174.0", "1.0.0", "not-a-version"] {
+            let fixture = AdapterFixture {
+                id: "version-drift".to_owned(),
+                provider: HookProvider::Codex,
+                provider_version: unsupported.to_owned(),
+                subject: HookSubject::ToolCall,
+                phase: HookPhase::Before,
+                effect: HookEffect::AllowDeny,
+                requirement: HookRequirement::Required,
+                failure_policy: HookFailurePolicy::FailClosed,
+                hooks_enabled: true,
+                plugin_hooks_allowed: true,
+                actor: HookActor::Root,
+                tool_path: ToolPathCoverage::CoveredLocal,
+                permission_mode: FixturePermissionMode::Default,
+                behavior: FixtureBehavior::Deny,
+                expected: HookCompatibility::UnverifiedVersion,
+            };
+            let result = evaluate_fixture(&fixture);
+            assert_eq!(result.compatibility, HookCompatibility::UnverifiedVersion);
+            assert!(!result.enforcement_satisfied);
+        }
+        assert_eq!(
+            HookProvider::Codex.check_version("0.175.0"),
+            ProviderVersionSupport::ExactBaseline
+        );
+        assert_eq!(
+            HookProvider::Codex.check_version("0.176.2"),
+            ProviderVersionSupport::CompatibleNewer
+        );
+        assert_eq!(
+            HookProvider::Claude.check_version("2.2.0"),
+            ProviderVersionSupport::CompatibleNewer
+        );
+        assert_eq!(
+            HookProvider::Claude.check_version("3.0.0"),
+            ProviderVersionSupport::Unsupported
+        );
     }
 
     #[test]
@@ -2170,15 +2253,27 @@ matcher = { tool_names = ["Bash"] }
     #[test]
     fn unverified_provider_version_blocks_projection() {
         let (_temp, paths, _package) = approval_fixture();
-        let error = compile_native_projection(
+        for bad_version in ["0.148.0", "1.0.0"] {
+            let error = compile_native_projection(
+                &paths,
+                HookProvider::Codex,
+                bad_version,
+                Path::new("/usr/bin/dalo"),
+                &[],
+            )
+            .expect_err("unsupported version must block");
+            assert!(error.to_string().contains("unverified"));
+        }
+        // Newer minor/patch within the same major version is accepted.
+        let newer = compile_native_projection(
             &paths,
             HookProvider::Codex,
-            "0.148.0",
+            "0.176.0",
             Path::new("/usr/bin/dalo"),
             &[],
         )
-        .expect_err("version drift must block");
-        assert!(error.to_string().contains("unverified"));
+        .expect("newer minor within same major should compile");
+        assert_eq!(newer.provider_version, "0.176.0");
     }
 
     #[test]

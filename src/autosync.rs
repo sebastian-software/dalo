@@ -298,13 +298,20 @@ pub fn install(
 }
 
 fn scheduler_executable() -> DaloResult<PathBuf> {
+    resolve_stable_executable("autosync")
+}
+
+/// Resolve a persistent Dalo executable path suitable for writing into
+/// out-of-band native config files (autosync schedulers, hook sidecars).
+pub(crate) fn resolve_stable_executable(feature: &str) -> DaloResult<PathBuf> {
     let current = env::current_exe()?;
     let invoked = env::args_os().next().map(PathBuf::from);
     let launcher = env::var_os(INVOKED_EXECUTABLE_ENV).map(PathBuf::from);
     let cwd = env::current_dir()?;
     let search_path = env::var_os("PATH");
     let install_channel = env::var("DALO_INSTALL_CHANNEL").ok();
-    select_scheduler_executable(
+    select_stable_executable(
+        feature,
         &current,
         invoked.as_deref(),
         launcher.as_deref(),
@@ -314,7 +321,28 @@ fn scheduler_executable() -> DaloResult<PathBuf> {
     )
 }
 
+#[cfg(test)]
 fn select_scheduler_executable(
+    current: &Path,
+    invoked: Option<&Path>,
+    launcher: Option<&Path>,
+    cwd: &Path,
+    search_path: Option<&OsStr>,
+    install_channel: Option<&str>,
+) -> DaloResult<PathBuf> {
+    select_stable_executable(
+        "autosync",
+        current,
+        invoked,
+        launcher,
+        cwd,
+        search_path,
+        install_channel,
+    )
+}
+
+pub(crate) fn select_stable_executable(
+    feature: &str,
     current: &Path,
     invoked: Option<&Path>,
     launcher: Option<&Path>,
@@ -324,8 +352,9 @@ fn select_scheduler_executable(
 ) -> DaloResult<PathBuf> {
     if install_channel == Some("npx") {
         return Err(DaloError::StateError {
-            reason: "autosync cannot use the temporary npx launcher; install getdalo globally with `npm install --global getdalo`, or use another persistent Dalo installation"
-                .to_owned(),
+            reason: format!(
+                "{feature} cannot use the temporary npx launcher; install getdalo globally with `npm install --global getdalo`, or use another persistent Dalo installation"
+            ),
         });
     }
     if install_channel == Some("npm") {
@@ -333,19 +362,20 @@ fn select_scheduler_executable(
             .and_then(|path| resolve_invoked_path(path, cwd, search_path))
             .filter(|path| executable_available(path))
             .ok_or_else(|| DaloError::StateError {
-                reason: "autosync could not resolve the persistent npm launcher; reinstall getdalo globally and retry"
-                    .to_owned(),
+                reason: format!(
+                    "{feature} could not resolve the persistent npm launcher; reinstall getdalo globally and retry"
+                ),
             })?;
-        return stable_executable(launcher);
+        return stable_executable(feature, launcher);
     }
 
     if let Some(candidate) = invoked
         .and_then(|path| resolve_invoked_path(path, cwd, search_path))
         .filter(|path| executable_available(path) && same_executable(path, current))
     {
-        return stable_executable(candidate);
+        return stable_executable(feature, candidate);
     }
-    stable_executable(current.to_path_buf())
+    stable_executable(feature, current.to_path_buf())
 }
 
 fn resolve_invoked_path(
@@ -381,11 +411,11 @@ fn same_executable(candidate: &Path, current: &Path) -> bool {
     )
 }
 
-fn stable_executable(executable: PathBuf) -> DaloResult<PathBuf> {
+fn stable_executable(feature: &str, executable: PathBuf) -> DaloResult<PathBuf> {
     if version_managed_executable(&executable) {
         return Err(DaloError::StateError {
             reason: format!(
-                "autosync resolved the version-managed executable `{}`; invoke Dalo through a persistent symlink or launcher and retry",
+                "{feature} resolved the version-managed executable `{}`; invoke Dalo through a persistent symlink or launcher and retry",
                 executable.display()
             ),
         });
@@ -393,7 +423,7 @@ fn stable_executable(executable: PathBuf) -> DaloResult<PathBuf> {
     Ok(executable)
 }
 
-fn version_managed_executable(executable: &Path) -> bool {
+pub(crate) fn version_managed_executable(executable: &Path) -> bool {
     let components = executable
         .components()
         .filter_map(|component| component.as_os_str().to_str())
@@ -407,6 +437,9 @@ fn version_managed_executable(executable: &Path) -> bool {
     .any(|cellar| executable.starts_with(cellar))
         || components.windows(2).any(|pair| pair == [".npm", "_npx"])
         || components.windows(2).any(|pair| pair == [".cache", "dalo"])
+        || components.windows(3).any(|triple| {
+            triple[0] == "mise" && triple[1] == "installs" && triple[2].contains("dalo")
+        })
 }
 
 fn schedule_from_str(value: &str) -> Option<AutosyncSchedule> {

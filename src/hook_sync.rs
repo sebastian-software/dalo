@@ -19,7 +19,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use crate::error::{DaloError, DaloResult};
 use crate::hook::{
     HookFallback, HookProvider, HookRequirement, HookStatusReport, HookTrustState,
-    NativeHookProjection, compile_native_projection,
+    NativeHookProjection, ProviderVersionSupport, compile_native_projection,
 };
 use crate::hook_sidecar::{self, HookSidecarAction};
 use crate::store::{StateFile, StorePaths};
@@ -147,37 +147,53 @@ fn reconcile_with_loaded_hooks(
     if crate::project::is_project_store(&paths.root) {
         return Ok(Vec::new());
     }
-    let executable = env::current_exe()?;
     let mut reports = Vec::new();
     let mut active_sidecars = Vec::new();
     let mut versions = std::collections::BTreeMap::new();
+    let mut resolved_executable: Option<Result<PathBuf, String>> = None;
     for target in &state.targets {
         if !matches!(target.provider_id(), "codex" | "claude" | "antigravity") {
             continue;
         }
-        let facts = provider_facts(target, &mut versions)?;
+        let selected = if target.enabled {
+            hooks
+                .iter()
+                .filter(|status| {
+                    selected_plugins.iter().any(|plugin| {
+                        status
+                            .hook
+                            .source_ref
+                            .starts_with(&format!("{plugin}#hook:"))
+                    })
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+        let needs_runtime_probe = target.enabled
+            && selected
+                .iter()
+                .any(|status| status.state == HookTrustState::Ready);
+        let facts = provider_facts(target, needs_runtime_probe, &mut versions)?;
         active_sidecars.push(facts.sidecar.clone());
         if !target.enabled {
             continue;
         }
-        let selected = hooks
-            .iter()
-            .filter(|status| {
-                selected_plugins.iter().any(|plugin| {
-                    status
-                        .hook
-                        .source_ref
-                        .starts_with(&format!("{plugin}#hook:"))
+        let executable = if needs_runtime_probe && facts.hooks_enabled && facts.plugin_hooks_allowed
+        {
+            resolved_executable
+                .get_or_insert_with(|| {
+                    crate::autosync::resolve_stable_executable("hook sidecars")
+                        .map_err(|error| error.to_string())
                 })
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        reports.push(reconcile_target(
-            paths,
-            &facts,
-            &executable,
-            &selected,
-            dry_run,
+                .as_deref()
+                .map_err(String::as_str)
+        } else {
+            Ok(Path::new("dalo"))
+        };
+        reports.push(reconcile_target_resolved(
+            paths, &facts, executable, &selected, dry_run,
         ));
     }
     for (provider, sidecar) in hook_sidecar::owned_sidecars(paths)? {
@@ -203,7 +219,8 @@ fn reconcile_with_loaded_hooks(
             plugin_hooks_allowed: true,
         };
         let mut warnings = Vec::new();
-        let result = remove_owned_projection(paths, &facts, &executable, dry_run, &mut warnings);
+        let result =
+            remove_owned_projection(paths, &facts, Path::new("dalo"), dry_run, &mut warnings);
         let mut target = match result {
             Ok(action) => report(
                 &facts,
@@ -226,10 +243,21 @@ fn reconcile_with_loaded_hooks(
     Ok(reports)
 }
 
+#[cfg(test)]
 fn reconcile_target(
     paths: &StorePaths,
     facts: &ProviderFacts,
     executable: &Path,
+    selected: &[HookStatusReport],
+    dry_run: bool,
+) -> HookTargetReport {
+    reconcile_target_resolved(paths, facts, Ok(executable), selected, dry_run)
+}
+
+fn reconcile_target_resolved(
+    paths: &StorePaths,
+    facts: &ProviderFacts,
+    executable: Result<&Path, &str>,
     selected: &[HookStatusReport],
     dry_run: bool,
 ) -> HookTargetReport {
@@ -240,15 +268,16 @@ fn reconcile_target(
     target
 }
 
-/// [`reconcile_target`], collecting the warnings of the applied writes.
+/// [`reconcile_target_resolved`], collecting the warnings of the applied writes.
 fn reconcile_target_with(
     paths: &StorePaths,
     facts: &ProviderFacts,
-    executable: &Path,
+    executable: Result<&Path, &str>,
     selected: &[HookStatusReport],
     dry_run: bool,
     warnings: &mut Vec<String>,
 ) -> HookTargetReport {
+    let fallback_exe = Path::new("dalo");
     let unavailable_required = selected.iter().find(|status| {
         status.hook.descriptor.requirement == HookRequirement::Required
             && status.state != HookTrustState::Ready
@@ -267,7 +296,7 @@ fn reconcile_target_with(
             paths,
             facts.provider,
             facts.provider.baseline(),
-            executable,
+            fallback_exe,
             &[],
         )
         .expect("empty baseline projection is always representable");
@@ -328,8 +357,14 @@ fn reconcile_target_with(
             },
         );
     }
+    let executable = match executable {
+        Ok(executable) => executable,
+        Err(reason) => {
+            return report(facts, HookTargetState::Blocked, None, 0, dry_run, reason);
+        }
+    };
     if !facts.runtime_available {
-        let action = match remove_owned_projection(paths, facts, executable, dry_run, warnings) {
+        let action = match remove_owned_projection(paths, facts, fallback_exe, dry_run, warnings) {
             Ok(action) => Some(action),
             Err(error) => {
                 return report(facts, HookTargetState::Conflict, None, 0, dry_run, &error);
@@ -345,7 +380,7 @@ fn reconcile_target_with(
         );
     }
     let Some(version) = facts.version.as_deref() else {
-        let action = match remove_owned_projection(paths, facts, executable, dry_run, warnings) {
+        let action = match remove_owned_projection(paths, facts, fallback_exe, dry_run, warnings) {
             Ok(action) => Some(action),
             Err(error) => {
                 return report(facts, HookTargetState::Conflict, None, 0, dry_run, &error);
@@ -360,8 +395,9 @@ fn reconcile_target_with(
             "provider version could not be determined",
         );
     };
-    if version != facts.provider.baseline() {
-        let action = match remove_owned_projection(paths, facts, executable, dry_run, warnings) {
+    let version_support = facts.provider.check_version(version);
+    if version_support == ProviderVersionSupport::Unsupported {
+        let action = match remove_owned_projection(paths, facts, fallback_exe, dry_run, warnings) {
             Ok(action) => Some(action),
             Err(error) => {
                 return report(facts, HookTargetState::Conflict, None, 0, dry_run, &error);
@@ -374,7 +410,7 @@ fn reconcile_target_with(
             0,
             dry_run,
             &format!(
-                "provider version `{version}` differs from verified baseline `{}`",
+                "provider version `{version}` is outside supported range for verified baseline `{}` (requires >= baseline within the same major version)",
                 facts.provider.baseline()
             ),
         );
@@ -424,6 +460,19 @@ fn reconcile_target_with(
             && status.state != HookTrustState::Ready
             && status.hook.descriptor.fallback == Some(HookFallback::Omit)
     });
+    let base_diagnostic = if omitted_optional {
+        "ready hooks projected; unavailable optional hooks explicitly omitted"
+    } else {
+        "native hook sidecar matches the approved portable projection"
+    };
+    let diagnostic = if version_support == ProviderVersionSupport::CompatibleNewer {
+        format!(
+            "{base_diagnostic} (provider version `{version}` is newer than verified baseline `{}`)",
+            facts.provider.baseline()
+        )
+    } else {
+        base_diagnostic.to_owned()
+    };
     report(
         facts,
         if dry_run && action != Some(HookSidecarAction::Noop) {
@@ -434,11 +483,7 @@ fn reconcile_target_with(
         action,
         ready.len(),
         dry_run,
-        if omitted_optional {
-            "ready hooks projected; unavailable optional hooks explicitly omitted"
-        } else {
-            "native hook sidecar matches the approved portable projection"
-        },
+        &diagnostic,
     )
 }
 
@@ -518,6 +563,7 @@ pub(crate) fn warning_lines(target: &HookTargetReport) -> impl Iterator<Item = S
 
 fn provider_facts(
     target: &crate::store::TargetState,
+    needs_runtime_probe: bool,
     versions: &mut std::collections::BTreeMap<String, (bool, Option<String>)>,
 ) -> DaloResult<ProviderFacts> {
     let root = target
@@ -542,14 +588,15 @@ fn provider_facts(
                 .and_then(|value| value.get("allow_managed_hooks_only"))
                 .and_then(toml::Value::as_bool)
                 .unwrap_or(false);
-            let (runtime_available, version) = if target.enabled {
-                versions
-                    .entry("codex".to_owned())
-                    .or_insert_with(|| provider_version("codex", "codex-cli "))
-                    .clone()
-            } else {
-                (false, None)
-            };
+            let (runtime_available, version) =
+                if needs_runtime_probe && hooks_enabled && !managed_only {
+                    versions
+                        .entry("codex".to_owned())
+                        .or_insert_with(|| provider_version("codex", "codex-cli "))
+                        .clone()
+                } else {
+                    (false, None)
+                };
             Ok(ProviderFacts {
                 target: target.id.clone(),
                 provider: HookProvider::Codex,
@@ -567,7 +614,7 @@ fn provider_facts(
                 .and_then(|value| value.get("disableAllHooks"))
                 .and_then(serde_json::Value::as_bool)
                 != Some(true);
-            let (runtime_available, version) = if target.enabled {
+            let (runtime_available, version) = if needs_runtime_probe && hooks_enabled {
                 versions
                     .entry("claude".to_owned())
                     .or_insert_with(|| provider_version("claude", ""))
@@ -586,7 +633,7 @@ fn provider_facts(
             })
         }
         "antigravity" => {
-            let (runtime_available, version) = if target.enabled {
+            let (runtime_available, version) = if needs_runtime_probe {
                 versions
                     .entry("antigravity".to_owned())
                     .or_insert_with(|| provider_version("agy", "agy "))
@@ -1057,5 +1104,34 @@ mod tests {
             std::fs::read(&tampered_sidecar).unwrap(),
             tampered.as_bytes()
         );
+    }
+
+    #[test]
+    fn reconcile_target_accepts_newer_same_major_version_with_note() {
+        let (temp, paths) = fixture();
+        let executable = std::env::current_exe().unwrap();
+        let ready = status(HookTrustState::Ready);
+        let sidecar = temp.path().join("codex/hooks.json");
+
+        let newer = reconcile_target(
+            &paths,
+            &facts(sidecar.clone(), true, Some("0.176.1")),
+            &executable,
+            std::slice::from_ref(&ready),
+            false,
+        );
+        assert_eq!(newer.state, HookTargetState::Ready, "{newer:?}");
+        assert_eq!(newer.action, Some(HookSidecarAction::Create));
+        assert!(newer.diagnostic.contains("newer than verified baseline"));
+        assert!(sidecar.is_file());
+
+        let major_jump = reconcile_target(
+            &paths,
+            &facts(temp.path().join("major/hooks.json"), true, Some("1.0.0")),
+            &executable,
+            std::slice::from_ref(&ready),
+            true,
+        );
+        assert_eq!(major_jump.state, HookTargetState::UnverifiedVersion);
     }
 }
