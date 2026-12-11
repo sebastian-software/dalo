@@ -1240,7 +1240,7 @@ git -C "$team_repo" init -q -b main
 (
   cd "$team_repo"
   "$dalo" team init company --name 'Company Skills'
-  "$dalo" team catalog add marketing "$upstream" --version "$upstream_first" --skill +copywriting
+  "$dalo" team catalog add marketing "$upstream" --ref "$upstream_first" --skill +copywriting
   "$dalo" team show | grep -Fq "version=$upstream_first"
   "$dalo" --dry-run team catalog update marketing --from main | grep -Fq 'would update'
   grep -Fq "version = \"$upstream_first\"" dalo.toml

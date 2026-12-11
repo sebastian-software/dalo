@@ -403,8 +403,8 @@ request, not a push. From their own machine, a teammate previews and then
 submits one local skill:
 
 ```sh
-dalo --dry-run promote review-helper --target company
-dalo promote review-helper --target company
+dalo --dry-run promote review-helper --to company
+dalo promote review-helper --to company
 ```
 
 Dalo audits the skill, commits only that skill on a fresh `dalo/promote-*`
@@ -420,10 +420,10 @@ other change. Details and the blocked cases are in the
 
 - [ ] `dalo team init <id> --name "<name>"` in the repository
 - [ ] team skills under `skills/<name>/SKILL.md`
-- [ ] each external catalog added with `--version <commit>` and explicit filters
+- [ ] each external catalog added with `--ref <commit>` and explicit filters
 - [ ] pins advanced through `dalo --dry-run team catalog update <id> --from <ref>` first
 - [ ] `dalo.toml` committed and pushed
 - [ ] teammates told the one `dalo source add <id> <git-url>` line
 - [ ] teammates know approvals are theirs to grant
-- [ ] teammates know `dalo promote <skill> --target <id>` proposes a local skill
+- [ ] teammates know `dalo promote <skill> --to <id>` proposes a local skill
       as a pull request

@@ -362,30 +362,31 @@ dalo --dry-run team init company
 An existing manifest with the same source ID is left unchanged. A different ID
 is never overwritten. JSON output shape: `TeamManifestMutationReport`.
 
-### `dalo team catalog add <id> <git-url-or-path> --version <revision> [--path <directory>] [--track]`
+### `dalo team catalog add <id> <git-url-or-path> --ref <revision> [--path <directory>] [--namespace <prefix>] [--track]`
 
 Add an external skill set to the team manifest, pinned by default. Repeat `--skill` for
 include/exclude filters; omitting it means all skills.
 
 ```sh
 dalo team catalog add marketing https://github.com/coreyhaines31/marketingskills.git \
-  --version 0123456789abcdef0123456789abcdef01234567 \
+  --ref 0123456789abcdef0123456789abcdef01234567 \
   --skill +copywriting \
   --skill +launch \
   --skill -seo-audit
 ```
 
-Use `--priority <number>` to override the derived default. JSON output shape:
+Use `--priority <number>` to override the derived default, and `--namespace <prefix>`
+to prefix every selected skill slot delivered from this catalog. JSON output shape:
 `TeamManifestMutationReport`.
 
 Use `--path <directory>` to acquire only a repository-relative skill directory.
-This requires a full lowercase commit ID in `--version` and upgrades the team
+This requires a full lowercase commit ID in `--ref` and upgrades the team
 manifest to schema version 2. Sync uses a shallow, blob-filtered sparse checkout
 and fails if the Git server cannot provide the pinned commit and filtering.
 
-Use `--track --version <branch>` for explicit fast-forward branch tracking on
+Use `--track --ref <branch>` for explicit fast-forward branch tracking on
 every real sync. This upgrades the manifest to schema version 3 and conflicts
-with `--path`. Without `--track`, symbolic versions retain their resolved local
+with `--path`. Without `--track`, symbolic refs retain their resolved local
 pin until the declaration changes. See [branch tracking](team.md#follow-a-first-party-branch-on-each-sync).
 
 ### `dalo team catalog skills <id> [filter]...`
@@ -582,7 +583,7 @@ dalo --json target unlink generic
 
 JSON output shape: `TargetUnlinkReport`.
 
-### `dalo source add <id> <git-url-or-path> [--namespace <prefix>] [--ref <git-ref>] [--subpath <directory>]`
+### `dalo source add <id> <git-url-or-path> [--namespace <prefix>] [--ref <git-ref>] [--path <directory>]`
 
 Add a trusted team source, clone it into `sources/<id>/checkout`, configure it
 with `update_policy = "track"`, and run a deterministic security preflight for
@@ -590,7 +591,7 @@ every discovered skill. Source IDs must be a single path component using only
 letters, digits, `.`, `_`, and `-`; `.` and `..` are rejected.
 Local paths are supported; relative paths resolve against the current working
 directory.
-`--subpath` scans only a directory inside the checkout. It must be a non-empty
+`--path` scans only a directory inside the checkout. It must be a non-empty
 relative path without `..` traversal; missing directories and symlinks that
 escape the checkout block scanning. `--ref` resolves a branch, tag, or commit
 to an exact detached commit and sets `update_policy = "pin"`; omit it to track
@@ -602,7 +603,7 @@ Examples:
 ```sh
 dalo source add platform git@github.com:example/platform-skills.git
 dalo source add company git@github.com:example/company-skills.git --namespace company
-dalo source add platform git@github.com:example/monorepo.git --ref v1.2.0 --subpath tools/skills
+dalo source add platform git@github.com:example/monorepo.git --ref v1.2.0 --path tools/skills
 dalo --dry-run source add team https://github.com/example/team-skills.git
 ```
 
@@ -3159,16 +3160,16 @@ Create a review-first contribution from one local skill to an explicitly selecte
 GitHub.com team repository:
 
 ```sh
-dalo --dry-run promote review-helper --target company
-dalo promote review-helper --target company
+dalo --dry-run promote review-helper --to company
+dalo promote review-helper --to company
 # If you cannot push to the team repository:
-dalo promote review-helper --target community --fork
+dalo promote review-helper --to community --fork
 # Explicitly promote changes to this skill from the team's working tree:
-dalo promote review-helper --target company --from-dirty
+dalo promote review-helper --to company --from-dirty
 ```
 
 `<skill>` is a unique slot name or stable skill ID in the built-in local source.
-`--target` names a directly configured Dalo team repository. The destination is
+`--to` names a directly configured Dalo team repository. The destination is
 `skills/<slot-name>` at the repository root. Existing destinations block local
 source additions. `--from-dirty` can update the selected existing team skill (or
 add it if the directory is new), but only when the checkout's base commit matches

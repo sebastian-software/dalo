@@ -145,8 +145,8 @@ repository, use Dalo's review-first promotion flow. First check `dalo promote
 supports directly configured GitHub.com team repositories.
 
 ```sh
-dalo --dry-run promote <skill> --target <team>
-dalo promote <skill> --target <team>
+dalo --dry-run promote <skill> --to <team>
+dalo promote <skill> --to <team>
 ```
 
 The preview is local and does not fetch or write. Read its selected skill,

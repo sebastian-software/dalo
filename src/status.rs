@@ -1058,7 +1058,37 @@ impl HumanPathContext {
     }
 
     fn text(&self, value: &str) -> String {
-        let mut rendered = terminal_safe_text(value);
+        let safe = terminal_safe_text(value);
+        // Preserve exact real paths inside backtick-quoted runnable commands
+        // (such as `git -C '/path/...' status` or `dalo --store '/path' ...`)
+        // while still compacting prose paths to `store:/...` and `~/...`.
+        let mut out = String::with_capacity(safe.len());
+        let mut rest = safe.as_str();
+        while let Some(open) = rest.find('`') {
+            out.push_str(&self.compact_prose(&rest[..open]));
+            let after_open = &rest[open + 1..];
+            if let Some(close) = after_open.find('`') {
+                let inside = &after_open[..close];
+                out.push('`');
+                if is_runnable_command_span(inside) {
+                    out.push_str(inside);
+                } else {
+                    out.push_str(&self.compact_prose(inside));
+                }
+                out.push('`');
+                rest = &after_open[close + 1..];
+            } else {
+                out.push('`');
+                out.push_str(&self.compact_prose(after_open));
+                return out;
+            }
+        }
+        out.push_str(&self.compact_prose(rest));
+        out
+    }
+
+    fn compact_prose(&self, value: &str) -> String {
+        let mut rendered = value.to_owned();
         for root in &self.roots {
             rendered = replace_path_root(
                 &rendered,
@@ -1086,6 +1116,16 @@ impl HumanPathContext {
 #[must_use]
 pub fn compact_human_path(path: &Path) -> String {
     HumanPathContext::home_only().path(path)
+}
+
+fn is_runnable_command_span(span: &str) -> bool {
+    let trimmed = span.trim_start();
+    trimmed.starts_with("git ")
+        || trimmed.starts_with("dalo ")
+        || trimmed.starts_with("$EDITOR ")
+        || trimmed.starts_with("rm ")
+        || trimmed.starts_with("mv ")
+        || trimmed.starts_with("cp ")
 }
 
 /// Render human-facing text with the current user's home directory compacted.

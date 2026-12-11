@@ -409,8 +409,8 @@ is ready to move into the reviewed team repository. When it is, `promote` opens
 a pull request against that repository instead of pushing to it:
 
 ```sh
-dalo --dry-run promote release-notes --target company
-dalo promote release-notes --target company
+dalo --dry-run promote release-notes --to company
+dalo promote release-notes --to company
 ```
 
 `company` is the ID of the team source. The real run needs an authenticated

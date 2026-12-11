@@ -29,7 +29,7 @@ in trust, not in mechanics:
 
 | Command | Meaning | Update policy |
 | --- | --- | --- |
-| [`dalo source add`](reference.md#dalo-source-add-id-git-url-or-path---namespace-prefix---ref-git-ref---subpath-directory) | A team source you vouch for | `track` |
+| [`dalo source add`](reference.md#dalo-source-add-id-git-url-or-path---namespace-prefix---ref-git-ref---path-directory) | A team source you vouch for | `track` |
 | [`dalo source add-catalog`](reference.md#dalo-source-add-catalog-id-git-url-or-path---namespace-prefix) | An untrusted catalog of offers | `pin` |
 
 Both clone into the store and run the deterministic preflight for every
@@ -455,7 +455,7 @@ skill; it does not make running third-party instructions safe.
 - **Review catalog pins in pull requests.** A team `dalo.toml` pins each
   external catalog to an exact revision. Treat a version bump like a dependency
   bump: read the diff of the skills it brings in, not just the version line.
-- **Pin commits, not branches.** `dalo team catalog add --version <commit>` and
+- **Pin commits, not branches.** `dalo team catalog add --ref <commit>` and
   `dalo team catalog version <id> <commit>` accept a full commit SHA. A branch
   name means whatever it means tomorrow.
 - **Keep approvals personal.** `approvals.toml` lives in each person's own

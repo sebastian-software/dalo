@@ -246,6 +246,11 @@ pub fn enable_pack_for_targets(
         });
     }
     let mut lock = store::read_user_lock(paths)?;
+    let rendered_block_hash = Some(block_sha256(&render_pack_managed_block_with_line_ending(
+        &marker_id,
+        &resolved.pack.body,
+        "\n",
+    )?));
     for mutation in &prepared {
         lock.active_instruction_packs.retain(|entry| {
             !(entry.source_id == resolved.source_id
@@ -259,6 +264,7 @@ pub fn enable_pack_for_targets(
             source_id: resolved.source_id.clone(),
             commit: resolved.commit.clone(),
             version: resolved.pack.version.clone(),
+            rendered_block_hash: rendered_block_hash.clone(),
         });
     }
     sort_instruction_lock_entries(&mut lock.active_instruction_packs);
@@ -536,7 +542,10 @@ struct PendingPackRefresh {
 
 #[derive(Debug)]
 enum PendingPackRefreshProvenance {
-    Local,
+    Local {
+        updated_entry_index: usize,
+        recorded_block_hash: Option<String>,
+    },
     Source {
         updated_entry_index: usize,
         previous_commit: String,
@@ -585,7 +594,18 @@ pub fn refresh_active_packs(
         }
         let (old_body, pack, provenance) = if entry.source_id == "local" {
             let pack = read_local_pack(paths, &entry.pack_id)?;
-            (pack.body.clone(), pack, PendingPackRefreshProvenance::Local)
+            let updated_entry_index = active[..entry_index]
+                .iter()
+                .filter(|candidate| !removed_source_ids.contains(&candidate.source_id))
+                .count();
+            (
+                pack.body.clone(),
+                pack,
+                PendingPackRefreshProvenance::Local {
+                    updated_entry_index,
+                    recorded_block_hash: entry.rendered_block_hash.clone(),
+                },
+            )
         } else {
             let source = sources
                 .iter()
@@ -722,7 +742,14 @@ pub fn refresh_active_packs(
                         &refresh.old_body,
                         line_ending,
                     )?;
-            if actual != expected && !needs_metadata_migration {
+            let local_matches_recorded_render = matches!(
+                &refresh.provenance,
+                PendingPackRefreshProvenance::Local {
+                    recorded_block_hash: Some(recorded_hash),
+                    ..
+                } if block_sha256(actual) == *recorded_hash
+            );
+            if actual != expected && !needs_metadata_migration && !local_matches_recorded_render {
                 return Err(DaloError::StateError {
                     reason: format!(
                         "managed block for `{}` in `{}` changed outside Dalo; run `dalo status` and review or re-enable the pack",
@@ -733,7 +760,9 @@ pub fn refresh_active_packs(
             }
 
             let source_changed = match &refresh.provenance {
-                PendingPackRefreshProvenance::Local => false,
+                PendingPackRefreshProvenance::Local { .. } => {
+                    actual != expected && local_matches_recorded_render
+                }
                 PendingPackRefreshProvenance::Source {
                     previous_commit,
                     commit,
@@ -746,27 +775,65 @@ pub fn refresh_active_packs(
                     &refresh.pack.body,
                     line_ending,
                 )?;
+                let next_hash = Some(block_sha256(&next_block));
                 rendered = render_pack_block(&rendered, &marker, &refresh.pack.body)?;
-                if let PendingPackRefreshProvenance::Source {
-                    updated_entry_index,
-                    previous_commit,
-                    commit,
-                } = refresh.provenance
-                {
-                    updated[updated_entry_index].commit = Some(commit.clone());
-                    updated[updated_entry_index].version = refresh.pack.version.clone();
-                    operations.push(InstructionSyncOperation {
-                        source_id: entry.source_id.clone(),
-                        pack_id: entry.pack_id.clone(),
-                        target: target.clone(),
-                        action: if next_block == actual {
-                            "unchanged".to_owned()
-                        } else {
-                            "refreshed".to_owned()
-                        },
+                match refresh.provenance {
+                    PendingPackRefreshProvenance::Source {
+                        updated_entry_index,
                         previous_commit,
                         commit,
-                    });
+                    } => {
+                        updated[updated_entry_index].commit = Some(commit.clone());
+                        updated[updated_entry_index].version = refresh.pack.version.clone();
+                        updated[updated_entry_index].rendered_block_hash = next_hash;
+                        operations.push(InstructionSyncOperation {
+                            source_id: entry.source_id.clone(),
+                            pack_id: entry.pack_id.clone(),
+                            target: target.clone(),
+                            action: if next_block == actual {
+                                "unchanged".to_owned()
+                            } else {
+                                "refreshed".to_owned()
+                            },
+                            previous_commit,
+                            commit,
+                        });
+                    }
+                    PendingPackRefreshProvenance::Local {
+                        updated_entry_index,
+                        ..
+                    } => {
+                        updated[updated_entry_index].version = refresh.pack.version.clone();
+                        updated[updated_entry_index].rendered_block_hash = next_hash;
+                        operations.push(InstructionSyncOperation {
+                            source_id: entry.source_id.clone(),
+                            pack_id: entry.pack_id.clone(),
+                            target: target.clone(),
+                            action: if next_block == actual {
+                                "unchanged".to_owned()
+                            } else {
+                                "refreshed".to_owned()
+                            },
+                            previous_commit: String::new(),
+                            commit: String::new(),
+                        });
+                    }
+                }
+            } else {
+                // Backfill missing rendered_block_hash for existing lock entries
+                // that already match the current rendering.
+                let updated_entry_index = match refresh.provenance {
+                    PendingPackRefreshProvenance::Local {
+                        updated_entry_index,
+                        ..
+                    }
+                    | PendingPackRefreshProvenance::Source {
+                        updated_entry_index,
+                        ..
+                    } => updated_entry_index,
+                };
+                if updated[updated_entry_index].rendered_block_hash.is_none() {
+                    updated[updated_entry_index].rendered_block_hash = Some(block_sha256(actual));
                 }
             }
         }
@@ -897,6 +964,9 @@ pub fn sync_global_and_active_packs(
         for (resolved, logical_targets) in packs {
             let marker = marker_id(&resolved.source_id, &resolved.pack.id);
             rendered = render_pack_block(&rendered, &marker, &resolved.pack.body)?;
+            let rendered_block_hash = Some(block_sha256(
+                &render_pack_managed_block_with_line_ending(&marker, &resolved.pack.body, "\n")?,
+            ));
             let commit_label = resolved.commit.clone().unwrap_or_default();
             result.active_instruction_packs.push(LockedInstructionPack {
                 pack_id: resolved.pack.id.clone(),
@@ -905,6 +975,7 @@ pub fn sync_global_and_active_packs(
                 source_id: resolved.source_id.clone(),
                 commit: resolved.commit.clone(),
                 version: resolved.pack.version.clone(),
+                rendered_block_hash,
             });
             result.operations.push(InstructionSyncOperation {
                 source_id: resolved.source_id,
@@ -1560,9 +1631,9 @@ fn append_block(content: &str, block: &str, line_ending: &str) -> String {
     format!("{content}{separator}{block}{line_ending}")
 }
 
-/// Remove `pack_id`'s managed block, preserving content outside it. A single
-/// separating newline on each side of the block is also dropped so removal leaves
-/// no blank gap where the block used to be.
+/// Remove `pack_id`'s managed block, preserving content outside it. The
+/// separating blank line added by `append_block` is mirrored back out so
+/// `enable` followed by `disable` round-trips byte-identically.
 pub fn remove_block(content: &str, pack_id: &str) -> DaloResult<String> {
     let Some((start_idx, end_idx)) = find_block(content, pack_id)? else {
         return Ok(content.to_owned());
@@ -1573,14 +1644,37 @@ pub fn remove_block(content: &str, pack_id: &str) -> DaloResult<String> {
     let after_raw = &content[end_idx..];
     let (after, _) = strip_line_ending_prefix(after_raw, line_ending);
     Ok(match (before.is_empty(), after.is_empty()) {
-        (true, _) => after.to_owned(),
-        (_, true) if before_had_line_ending => format!("{before}{line_ending}"),
-        (_, true) => before.to_owned(),
-        _ if before.ends_with(line_ending) || after.starts_with(line_ending) => {
+        (true, true) => String::new(),
+        (true, false) => {
+            let (after_trimmed, _) = strip_line_ending_prefix(after, line_ending);
+            after_trimmed.to_owned()
+        }
+        (false, true) => {
+            if before_had_line_ending {
+                if before.ends_with(line_ending) {
+                    before.to_owned()
+                } else {
+                    format!("{before}{line_ending}")
+                }
+            } else {
+                before.to_owned()
+            }
+        }
+        (false, false) if before.ends_with(line_ending) || after.starts_with(line_ending) => {
             format!("{before}{after}")
         }
-        _ => format!("{before}{line_ending}{after}"),
+        (false, false) => format!("{before}{line_ending}{after}"),
     })
+}
+
+fn block_sha256(block: &str) -> String {
+    use sha2::{Digest, Sha256};
+
+    let normalized = block.replace("\r\n", "\n");
+    Sha256::digest(normalized.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn line_ending_for(content: &str) -> &'static str {
@@ -1991,6 +2085,9 @@ where
                 && entry.pack_id == pack.id
                 && targets_match(entry, &target))
         });
+        let rendered_block_hash = Some(block_sha256(&render_pack_managed_block_with_line_ending(
+            &marker_id, &pack.body, "\n",
+        )?));
         lock.active_instruction_packs.push(LockedInstructionPack {
             pack_id: pack.id.clone(),
             target: target.clone(),
@@ -1998,6 +2095,7 @@ where
             source_id: resolved.source_id.clone(),
             commit: resolved.commit,
             version: pack.version,
+            rendered_block_hash,
         });
         sort_instruction_lock_entries(&mut lock.active_instruction_packs);
         let written_identity = write_target_if_unchanged(&snapshot, &rendered)?;
@@ -2218,6 +2316,7 @@ where
             .clone(),
         commit: None,
         version: Some("1".to_owned()),
+        rendered_block_hash: Some(block_sha256(&local_block)),
     };
     sort_instruction_lock_entries(&mut lock.active_instruction_packs);
     let result = match sync_target_parent(&paths.local_instructions_dir)
@@ -4326,6 +4425,7 @@ mod tests {
             source_id: "local".to_owned(),
             commit: None,
             version: None,
+            rendered_block_hash: None,
         }];
 
         let packs = discover_packs(&paths, &[], &active);
@@ -4582,5 +4682,73 @@ mod tests {
         };
         assert_eq!(actual, pack_id);
         assert!(reason.contains("body contains dalo managed-block marker"));
+    }
+
+    #[test]
+    fn enable_then_disable_round_trips_byte_identically() {
+        let original = "# Mine\nkeep me\n";
+        let rendered = render_block(original, PACK, "Be nice.").expect("render should succeed");
+        let removed = remove_block(&rendered, PACK).expect("remove should succeed");
+        assert_eq!(removed, original);
+
+        let crlf_original = "# Mine\r\nkeep me\r\n";
+        let crlf_rendered =
+            render_block(crlf_original, PACK, "Be nice.").expect("render should succeed");
+        let crlf_removed = remove_block(&crlf_rendered, PACK).expect("remove should succeed");
+        assert_eq!(crlf_removed, crlf_original);
+    }
+
+    #[test]
+    fn editing_local_pack_refreshes_cleanly_while_target_tamper_blocks() {
+        let temp = tempfile::tempdir().expect("tempdir should exist");
+        let store = temp.path().join("store");
+        store::init_store(store.clone(), false).expect("store should initialize");
+        let paths = StorePaths::new(store);
+        let pack_file = paths.local_instructions_dir.join("nice.md");
+        fs::create_dir_all(&paths.local_instructions_dir).expect("instructions dir should exist");
+        fs::write(&pack_file, "Be nice.\n").expect("pack should write");
+
+        let target = temp.path().join("AGENTS.md");
+        fs::write(&target, "# Mine\n").expect("target should write");
+        enable_pack(&paths, "nice", &target, false).expect("enable should succeed");
+
+        // Edit the local pack file (not the target file): sync must refresh cleanly.
+        fs::write(&pack_file, "Be very nice.\n").expect("pack edit should write");
+        let lock = store::read_user_lock(&paths).expect("lock should read");
+        let config = store::read_config(&paths).expect("config should read");
+        let synced = refresh_active_packs(
+            &paths,
+            &config.sources,
+            &[],
+            &lock.active_instruction_packs,
+            &BTreeSet::new(),
+            false,
+        )
+        .expect("local pack edit should refresh cleanly");
+        assert!(
+            fs::read_to_string(&target)
+                .unwrap()
+                .contains("Be very nice.")
+        );
+        assert_eq!(synced.operations.len(), 1);
+        assert_eq!(synced.operations[0].action, "refreshed");
+        let active_after = synced.active_instruction_packs;
+        drop(synced.rollback);
+
+        // Tamper directly with the managed block in the target file: sync must fail closed.
+        let tampered = fs::read_to_string(&target)
+            .unwrap()
+            .replace("Be very nice.", "Tampered outside Dalo.");
+        fs::write(&target, tampered).expect("tamper should write");
+        let err = refresh_active_packs(
+            &paths,
+            &config.sources,
+            &[],
+            &active_after,
+            &BTreeSet::new(),
+            false,
+        )
+        .expect_err("target tampering must still fail closed");
+        assert!(err.to_string().contains("changed outside Dalo"), "{err}");
     }
 }

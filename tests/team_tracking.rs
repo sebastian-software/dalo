@@ -61,7 +61,7 @@ impl TrackingFixture {
             cmd.current_dir(&team)
                 .args(["team", "catalog", "add", id])
                 .arg(&upstream)
-                .args(["--version", "main", "--namespace", id]);
+                .args(["--ref", "main", "--namespace", id]);
             if id == "floating" {
                 cmd.arg("--track");
             }
@@ -372,7 +372,7 @@ fn tracking_catalog_schema_and_branch_validation_fail_before_installation() {
             .current_dir(&team)
             .args(["team", "catalog", "add", "test"])
             .arg(&upstream)
-            .args(["--version", branch, "--track"])
+            .args(["--ref", branch, "--track"])
             .assert()
             .failure();
     }

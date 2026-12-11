@@ -44,7 +44,7 @@ impl Fixture {
             .current_dir(&team)
             .args(["team", "catalog", "add", "marketing"])
             .arg(&catalog)
-            .args(["--version", &old_pin, "--skill", "+copy"])
+            .args(["--ref", &old_pin, "--skill", "+copy"])
             .assert()
             .success();
         let manifest = fs::read_to_string(team.join("dalo.toml")).unwrap();

@@ -6,7 +6,7 @@ dalo mcp reads definitions (`servers/<name>.toml`, one per server) from two kind
   `dalo mcp source add <path> --id <id> --priority <n> --dry-run --json` (then without `--dry-run`).
   They are read in place and need no approval;
 - inherited sources: Dalo team repositories registered with core Dalo
-  (`dalo source add <id> <url-or-path>`, optionally with `--subpath`). They appear by themselves in
+  (`dalo source add <id> <url-or-path>`, optionally with `--path`). They appear by themselves in
   `dalo mcp source list --json` with an id `dalo-<hash>`, kind `git` and priority 1, and are
   read-only here: dalo mcp never fetches, writes or removes them. Core Dalo updates their checkout.
 
