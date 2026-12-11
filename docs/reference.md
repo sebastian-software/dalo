@@ -38,6 +38,7 @@ interactive initialization, and the versioned definition.
 | --- | --- |
 | `DALO_STORE` | Override the default store path; `--store` takes precedence. |
 | `DALO_GIT_TIMEOUT_SECS` | Positive timeout in seconds for ordinary Git subprocesses, including MCP reads. Invalid or zero values use the built-in defaults. Optional reporting and update statistics use a separate short bound for local origin lookup. |
+| `DALO_GENERATOR_TIMEOUT_SECS` | Positive timeout in seconds for sandboxed `DELIVERY.toml` generator builds (default `120`). Invalid or zero values fall back to `120`. |
 | `DALO_OFFLINE` | Skip passive update checks and usage-reporting network requests, including deletion and permission syncs. |
 | `DALO_UPDATE_CHECK` | Set to `never` (also `off`, `false`, or `0`) to disable passive update checks locally and in CI. |
 | `DALO_TELEMETRY` | Set to `off` (also `0`, `false`, `no`, or `disabled`) to disable usage reporting and update service statistics while keeping update checks available. |
@@ -51,6 +52,7 @@ interactive initialization, and the versioned definition.
 | `APP_TRACKING_NPM_NODE_MAJOR` | Node.js major version passed by the npm/npx launcher for aggregate update-request statistics. |
 | `DALO_ASSISTANT_CHECK` | Set to `never` to disable automatic bundled assistant preparation and target delivery during setup/sync. Explicit assistant commands still work; an installed bundle remains eligible for ordinary sync. |
 | `DALO_INSTALL_CHANNEL` | Installation context set by a launcher so the update notice recommends the matching upgrade command. |
+| `DALO_INVOKED_EXECUTABLE` | Internal variable set by wrapper launchers (such as the npm package) so autosync and sidecars record the stable launcher path rather than a cached binary path. |
 | `NO_COLOR` | Disable ANSI color output when set. |
 | `DALO_TARGET` | Installer-only release target override. A non-empty value takes precedence over platform detection; see [installer target variables](../site/install.md#installer-environment-variables). |
 
@@ -2951,10 +2953,16 @@ fully enforced, Dalo does not run the generator.
 
 This is not a general read-confinement boundary: a generator can read files its
 OS user can read, including the native runtime files that executable tools
-need. Linux Landlock network controls do not cover UDP or UNIX-domain sockets.
+need. On Linux, Landlock ABI v4 does not cover UDP, abstract UNIX sockets, or
+`connect()` to existing pathname UNIX-domain sockets (such as a user D-Bus /
+systemd user session bus, `docker.sock`, or `ssh-agent`), so the write and
+execution boundary does not hold against UNIX-socket IPC to user service
+managers or daemons reachable by the same OS user.
 Treat a generated-delivery approval as permission to run the exact staged tool
 closure within these stated write and network limits, not as permission for
 arbitrary code or as proof that its inputs are confidential.
+Generator execution uses a bounded timeout of 120 seconds by default, which can
+be overridden with `DALO_GENERATOR_TIMEOUT_SECS`.
 
 Generated delivery has two independent approvals:
 

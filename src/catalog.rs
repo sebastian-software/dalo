@@ -1897,6 +1897,7 @@ pub fn recover_pending_catalog_advance(paths: &StorePaths) -> DaloResult<()> {
 }
 
 fn catalog_advance_boundary(boundary: &str) -> DaloResult<()> {
+    #[cfg(any(test, debug_assertions, feature = "failpoints"))]
     if std::env::var("DALO_CATALOG_ADVANCE_FAIL_AT")
         .ok()
         .as_deref()
@@ -1906,10 +1907,13 @@ fn catalog_advance_boundary(boundary: &str) -> DaloResult<()> {
             reason: format!("injected catalog-advance failure at {boundary}"),
         });
     }
+    #[cfg(not(any(test, debug_assertions, feature = "failpoints")))]
+    let _ = boundary;
     Ok(())
 }
 
 fn catalog_advance_hard_interrupt(boundary: &str) {
+    #[cfg(any(test, debug_assertions, feature = "failpoints"))]
     if std::env::var("DALO_CATALOG_ADVANCE_ABORT_AT")
         .ok()
         .as_deref()
@@ -1917,6 +1921,8 @@ fn catalog_advance_hard_interrupt(boundary: &str) {
     {
         std::process::abort();
     }
+    #[cfg(not(any(test, debug_assertions, feature = "failpoints")))]
+    let _ = boundary;
 }
 
 fn catalog_inventory_at_commit(

@@ -368,12 +368,12 @@ Two things to carry over to your own store:
 
 - **Remote sources add network time on every `sync`.** A no-op `sync` still
   fetches each tracking team source, and it spawns one Git subprocess per
-  source for the head commit plus four more per tracking source for the
-  working-tree check, the SSH configuration, the fetch, and the upstream
-  comparison — 41 Git subprocesses for the scenario above. Against local
-  repositories those are nearly free. Against remote ones, the round trips
-  dominate everything in the table. Read commands are unaffected: `status`,
-  `status --json`, and `doctor` never fetch.
+  source for the head commit plus six more per tracking source for the
+  working-tree check, the remote transport check, the SSH configuration, the
+  fetch, and the upstream comparison — 47 Git subprocesses for the scenario
+  above. Against local repositories those are nearly free. Against remote ones,
+  the round trips dominate everything in the table. Read commands are
+  unaffected: `status`, `status --json`, and `doctor` never fetch.
 - **Cost grows with sources and skills, not with time.** A store that has been
   in use for a year is no slower than a fresh one of the same size.
 

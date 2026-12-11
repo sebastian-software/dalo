@@ -618,4 +618,13 @@ for validation_document in "$pr_template" "$contributing"; do
   }
 done
 
+# Integration tests must invoke the binary through tests/common/mod.rs so they
+# inherit the isolated HOME, XDG dirs, and DALO_TELEMETRY=off environment.
+bare_cargo_bin_matches="$(grep -rn 'Command::cargo_bin(' "$root/tests" --include='*.rs' | grep -v "^$root/tests/common/" || true)"
+if [ -n "$bare_cargo_bin_matches" ]; then
+  echo 'bare Command::cargo_bin( found outside tests/common/; use common::dalo_command() instead:' >&2
+  printf '%s\n' "$bare_cargo_bin_matches" >&2
+  exit 1
+fi
+
 echo "workflow checks passed"

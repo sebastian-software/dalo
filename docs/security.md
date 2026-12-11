@@ -310,7 +310,7 @@ an operating-system sandbox that every descendant process inherits.
 
 | Platform | Mechanism | Filesystem | Network |
 | --- | --- | --- | --- |
-| Linux | Landlock, ABI v4, fully enforced | Writes only below the one delivery staging directory | TCP connect and bind denied |
+| Linux | Landlock, ABI v4, fully enforced | Direct writes only below the one delivery staging directory (does not block IPC over existing pathname UNIX sockets) | TCP connect and bind denied (UDP and UNIX-domain sockets not restricted) |
 | macOS | Seatbelt (`sandbox-exec`) with a generated profile | Writes only below the one delivery staging directory | All network denied |
 | Anything else | None available | — | Generator execution is refused |
 
@@ -329,8 +329,14 @@ Its limits, stated plainly:
 - **It is not a read boundary.** The generator can read whatever its OS user can
   read. Do not treat a generated delivery as proof that its inputs stayed
   private.
-- **Linux network control is TCP-only.** Landlock does not cover UDP or
-  UNIX-domain sockets.
+- **Linux Landlock does not restrict UDP or UNIX-domain sockets.** Landlock
+  ABI v4 blocks direct writes outside the staging directory and blocks TCP
+  connect and bind, but it does not restrict UDP, signals, abstract UNIX
+  sockets, or `connect()` to existing pathname UNIX-domain sockets (such as a
+  user D-Bus / systemd user session bus, `docker.sock`, or `ssh-agent`). On
+  Linux, the write and execution boundary therefore does not hold against
+  UNIX-socket IPC to user service managers or daemons reachable by the same OS
+  user.
 - **It covers generated delivery, not hooks.** A hook handler runs with a
   cleared environment, its own process group, and a bounded timeout, but not
   inside Landlock or Seatbelt. Approving a hook is permission to run that exact

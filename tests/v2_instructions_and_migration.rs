@@ -1,18 +1,17 @@
 //! End-to-end tests for Dalo 2.0 unified target-driven instruction packs,
 //! declarative store rebuild, and guided 1.x -> 2.0 store migration.
 
+mod common;
+
 use std::fs;
 use std::path::Path;
 
-use assert_cmd::Command;
 use serde_json::Value;
 use tempfile::TempDir;
 
-fn dalo_in(home: &Path, store: &Path) -> Command {
-    let mut cmd = Command::cargo_bin("dalo").expect("dalo binary should build");
+fn dalo_in(home: &Path, store: &Path) -> common::DaloCommand {
+    let mut cmd = common::dalo_command();
     cmd.env("HOME", home)
-        .env("DALO_TELEMETRY", "off")
-        .env("DALO_UPDATE_CHECK", "never")
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CODEX_HOME")
         .env_remove("OPENCODE_CONFIG_DIR")

@@ -16,7 +16,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{CONFIG_VERSION, UserConfig};
-use crate::error::{DaloError, DaloResult, shell_quote_path};
+use crate::error::{DaloError, DaloResult, IoResultExt, shell_quote_path};
 use crate::git;
 use crate::lockfile::{USER_LOCK_SCHEMA_VERSION, UserLock};
 use crate::store_io::{self, Persist, sync_directory};
@@ -789,7 +789,7 @@ fn read_state_inner(paths: &StorePaths, validate_targets: bool) -> DaloResult<St
         });
     }
 
-    let content = fs::read_to_string(&paths.state_file)?;
+    let content = fs::read_to_string(&paths.state_file).io_context("read", &paths.state_file)?;
     let mut state: StateFile =
         toml::from_str(&content).map_err(|error| DaloError::CorruptState {
             path: paths.state_file.clone(),
@@ -908,7 +908,7 @@ pub fn read_raw_config_version(paths: &StorePaths) -> DaloResult<u32> {
             path: paths.root.clone(),
         });
     }
-    let content = fs::read_to_string(&paths.config_file)?;
+    let content = fs::read_to_string(&paths.config_file).io_context("read", &paths.config_file)?;
     let config: UserConfig = parse_store_toml(&paths.config_file, &content)?;
     Ok(config.version)
 }
@@ -1012,7 +1012,7 @@ pub fn read_config(paths: &StorePaths) -> DaloResult<UserConfig> {
         });
     }
 
-    let content = fs::read_to_string(&paths.config_file)?;
+    let content = fs::read_to_string(&paths.config_file).io_context("read", &paths.config_file)?;
     let mut config: UserConfig = parse_store_toml(&paths.config_file, &content)?;
     if !(1..=CONFIG_VERSION).contains(&config.version) {
         return Err(DaloError::UnsupportedSchema {
@@ -1176,7 +1176,7 @@ pub fn read_user_lock(paths: &StorePaths) -> DaloResult<UserLock> {
         });
     }
 
-    let content = fs::read_to_string(&paths.lock_file)?;
+    let content = fs::read_to_string(&paths.lock_file).io_context("read", &paths.lock_file)?;
     let mut lock: UserLock = parse_store_toml(&paths.lock_file, &content)?;
     if !matches!(lock.schema_version, 1..=5) && lock.schema_version != USER_LOCK_SCHEMA_VERSION {
         return Err(DaloError::UnsupportedSchema {
@@ -1221,7 +1221,8 @@ pub fn read_approvals(paths: &StorePaths) -> DaloResult<ApprovalsFile> {
         });
     }
 
-    let content = fs::read_to_string(&paths.approvals_file)?;
+    let content =
+        fs::read_to_string(&paths.approvals_file).io_context("read", &paths.approvals_file)?;
     let approvals: ApprovalsFile = parse_store_toml(&paths.approvals_file, &content)?;
     if approvals.schema_version != APPROVALS_SCHEMA_VERSION {
         return Err(DaloError::UnsupportedSchema {
@@ -1554,13 +1555,20 @@ where
     }
 
     let content = toml::to_string_pretty(value)?;
+    if fs::read(path).is_ok_and(|existing| existing == content.as_bytes()) {
+        return Ok(());
+    }
     store_io::write_atomic(
         path,
         content.as_bytes(),
         None,
         Persist::Replace,
         |_| Ok(()),
-        DaloError::Io,
+        |source| DaloError::IoAt {
+            op: "write",
+            path: path.to_path_buf(),
+            source,
+        },
     )??;
     Ok(())
 }
@@ -2485,6 +2493,42 @@ mod tests {
             fs::read_to_string(&paths.state_file).unwrap(),
             state_before,
             "init must not wipe forward-incompatible state.toml"
+        );
+    }
+
+    #[test]
+    fn write_toml_atomic_should_skip_unchanged_rewrites() {
+        use std::os::unix::fs::MetadataExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let store = temp.path().join("store");
+        init_store(store.clone(), false).unwrap();
+        let paths = StorePaths::new(store);
+        let state = read_state(&paths).unwrap();
+        let before = fs::metadata(&paths.state_file).unwrap();
+        write_state(&paths, &state).unwrap();
+        let after = fs::metadata(&paths.state_file).unwrap();
+        assert_eq!(
+            before.ino(),
+            after.ino(),
+            "unchanged state.toml should not be rewritten via a new temp file"
+        );
+    }
+
+    #[test]
+    fn store_reads_should_include_path_on_io_errors() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = temp.path().join("store");
+        init_store(store.clone(), false).unwrap();
+        let paths = StorePaths::new(store);
+        fs::remove_file(&paths.approvals_file).unwrap();
+        fs::create_dir(&paths.approvals_file).unwrap();
+        let err = read_approvals(&paths).unwrap_err();
+        assert!(matches!(err, DaloError::IoAt { op: "read", .. }), "{err:?}");
+        assert!(
+            err.to_string()
+                .contains(&paths.approvals_file.display().to_string()),
+            "{err}"
         );
     }
 }

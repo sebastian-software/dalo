@@ -24,7 +24,7 @@ thread_local! {
 }
 
 use crate::agent::{self, AgentProvider};
-use crate::error::{DaloError, DaloResult};
+use crate::error::{DaloError, DaloResult, IoResultExt};
 use crate::hook::{HookStatusReport, HookTrustState};
 use crate::inventory::SourceInventory;
 use crate::plugin::{PluginComponentState, PluginResolution, PluginState, ResolvedPlugin};
@@ -834,7 +834,11 @@ fn read_state(paths: &StorePaths) -> DaloResult<ProjectionStateFile> {
             schema_version: PROJECTION_SCHEMA_VERSION,
             entries: Vec::new(),
         }),
-        Err(error) => Err(error.into()),
+        Err(error) => Err(DaloError::IoAt {
+            op: "read",
+            path: paths.plugin_state_file.clone(),
+            source: error,
+        }),
     }
 }
 
@@ -845,20 +849,33 @@ fn write_state(paths: &StorePaths, state: &ProjectionStateFile) -> DaloResult<()
             "injected plugin state write failure".to_owned(),
         ));
     }
+    let bytes = serde_json::to_vec_pretty(state)?;
+    if fs::read(&paths.plugin_state_file).is_ok_and(|existing| existing == bytes) {
+        return Ok(());
+    }
     let parent = paths
         .plugin_state_file
         .parent()
         .ok_or_else(|| state_error("plugin state path has no parent".to_owned()))?;
-    fs::create_dir_all(parent)?;
-    let bytes = serde_json::to_vec_pretty(state)?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    fs::create_dir_all(parent).io_context("create directory", parent)?;
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(parent).io_context("create temporary file in", parent)?;
     use std::io::Write;
-    temporary.write_all(&bytes)?;
-    temporary.as_file().sync_all()?;
+    temporary
+        .write_all(&bytes)
+        .io_context("write", &paths.plugin_state_file)?;
+    temporary
+        .as_file()
+        .sync_all()
+        .io_context("sync", &paths.plugin_state_file)?;
     temporary
         .persist(&paths.plugin_state_file)
-        .map_err(|error| error.error)?;
-    fs::File::open(parent)?.sync_all()?;
+        .map_err(|error| error.error)
+        .io_context("write", &paths.plugin_state_file)?;
+    fs::File::open(parent)
+        .io_context("open directory", parent)?
+        .sync_all()
+        .io_context("sync directory", parent)?;
     Ok(())
 }
 

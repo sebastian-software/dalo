@@ -154,6 +154,20 @@ fn inspect(paths: &StorePaths, report: &mut AssistantStatusReport) -> DaloResult
         candidates.insert(cwd.join(relative));
     }
     let companion_links = read_companion_links(paths)?;
+    let bundle_path = store::comparable_path(&report.skill_path);
+    let owned_dalo_links: BTreeSet<PathBuf> = state
+        .owned_skills
+        .iter()
+        .filter(|owned| {
+            owned.slot_name == "dalo"
+                || owned
+                    .link_path
+                    .file_name()
+                    .is_some_and(|name| name == "dalo")
+        })
+        .filter(|owned| store::comparable_path(&owned.store_path) == bundle_path)
+        .map(|owned| comparable_entry(&owned.link_path))
+        .collect();
     let owns_bundle_link = |path: &Path| {
         let Ok(destination) = fs::read_link(path) else {
             return false;
@@ -163,17 +177,11 @@ fn inspect(paths: &StorePaths, report: &mut AssistantStatusReport) -> DaloResult
         } else {
             path.parent().unwrap_or(path).join(destination)
         };
-        let points_to_bundle =
-            store::comparable_path(&destination) == store::comparable_path(&report.skill_path);
-        points_to_bundle
-            && (companion_links.links.contains(&comparable_entry(path))
-                || state.owned_skills.iter().any(|owned| {
-                    comparable_entry(&owned.link_path) == comparable_entry(path)
-                        && store::comparable_path(&owned.store_path)
-                            == store::comparable_path(&report.skill_path)
-                        && store::comparable_path(&destination)
-                            == store::comparable_path(&report.skill_path)
-                }))
+        if store::comparable_path(&destination) != bundle_path {
+            return false;
+        }
+        let entry = comparable_entry(path);
+        companion_links.links.contains(&entry) || owned_dalo_links.contains(&entry)
     };
     candidates.extend(companion_links.links.iter().cloned());
     for target in state.targets.iter().filter(|target| target.enabled) {
@@ -340,10 +348,59 @@ fn on_use_from(
     ) {
         return Ok(before.clone());
     }
+    // In steady state, check read-only whether any companion link or optional
+    // `dalo-mcp` update is needed so ordinary commands never contend on the
+    // exclusive store lock or re-run inspection unnecessarily.
+    if before.state == AssistantState::Current {
+        let delivered: BTreeSet<PathBuf> = before
+            .delivered_paths
+            .iter()
+            .map(|path| comparable_entry(path))
+            .collect();
+        let mcp_needs_update = paths.local_skills_dir.join(MCP_SLOT).exists()
+            && install_bundle_using(
+                paths,
+                MCP_SLOT,
+                true,
+                env!("CARGO_PKG_VERSION"),
+                MCP_FILES,
+                |_, _| Ok(()),
+            )
+            .is_ok_and(|report| report.action == AssistantInstallAction::Update);
+        let mut target_needs_link = false;
+        if !mcp_needs_update {
+            let targets = crate::target::detect_targets(&paths.root)?;
+            for target in targets
+                .targets
+                .into_iter()
+                .filter(|target| target.exists && (discover || target.linked))
+            {
+                let Some(directory) = target.path else {
+                    continue;
+                };
+                if !fs::metadata(&directory)?.is_dir() {
+                    continue;
+                }
+                let link = fs::canonicalize(directory)?.join("dalo");
+                if !delivered.contains(&link) {
+                    target_needs_link = true;
+                    break;
+                }
+            }
+        }
+        if !mcp_needs_update && !target_needs_link {
+            return Ok(before.clone());
+        }
+    }
     if before.state == AssistantState::MissingStore {
         fs::create_dir_all(&paths.root)?;
     }
-    let _lock = store::StoreLock::acquire(paths)?;
+    // Companion setup is best-effort on ordinary commands: if another command
+    // holds the store lock, skip quietly instead of waiting out the retry
+    // ladder or recording a transient lock warning.
+    let Some(_lock) = store::StoreLock::try_acquire(paths)? else {
+        return Ok(before.clone());
+    };
     if !entry_exists(&paths.config_file)? {
         require_real_directory(&paths.root)?;
         if has_foreign_entries(&paths.root, Some(&paths.lock_guard_file))? {
@@ -353,7 +410,14 @@ fn on_use_from(
         }
         store::init_store(paths.root.clone(), false)?;
     }
-    let mut report = prepare_automatic(paths);
+    let mut report = if before.state == AssistantState::Current {
+        AssistantStatusReport {
+            warning: refresh_mcp(paths),
+            ..before.clone()
+        }
+    } else {
+        prepare_automatic(paths)
+    };
     if report.state != AssistantState::Current {
         return Ok(report);
     }
@@ -363,6 +427,7 @@ fn on_use_from(
     let mut receipt = read_companion_links(paths)?;
     let targets = crate::target::detect_targets(&paths.root)?;
     let mut conflicts = Vec::new();
+    let mut linked_any = false;
     for target in targets
         .targets
         .into_iter()
@@ -397,11 +462,14 @@ fn on_use_from(
             return Err(error);
         }
         report.delivered_paths.push(link);
+        linked_any = true;
     }
-    report = AssistantStatusReport {
-        warning: report.warning.take(),
-        ..status(paths)
-    };
+    if linked_any || !conflicts.is_empty() || before.state != AssistantState::Current {
+        report = AssistantStatusReport {
+            warning: report.warning.take(),
+            ..status(paths)
+        };
+    }
     if !conflicts.is_empty() {
         report.state = AssistantState::Blocked;
         report.next_command = None;
@@ -1712,5 +1780,32 @@ mod tests {
             ),
             "{message}"
         );
+    }
+
+    #[test]
+    fn on_use_should_skip_lock_contention_without_blocking_or_error() {
+        let (_temporary, paths) = store();
+        let before = AssistantStatusReport {
+            store: paths.root.clone(),
+            skill_path: paths.local_skills_dir.join("dalo"),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            installed_version: None,
+            state: AssistantState::Missing,
+            reason: None,
+            external_paths: Vec::new(),
+            undelivered_targets: Vec::new(),
+            delivered_paths: Vec::new(),
+            next_command: None,
+            warning: None,
+        };
+        let _held_lock = store::StoreLock::acquire(&paths).unwrap();
+        let start = std::time::Instant::now();
+        let after = on_use_from(&paths, false, &before).unwrap();
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(1),
+            "on_use should not wait out the 4s store-lock retry ladder"
+        );
+        assert_eq!(after, before);
+        assert!(!paths.root.join(NOTICE_MARKER).exists());
     }
 }

@@ -27,6 +27,8 @@
   "files": [
     "bin",
     "lib",
+    "LICENSE-APACHE",
+    "LICENSE-MIT",
     "README.md"
   ],
   "engines": {

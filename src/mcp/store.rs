@@ -405,7 +405,9 @@ pub(crate) fn map_lock_error(path: &Path, error: crate::error::DaloError) -> Err
     match error {
         DaloError::StoreLocked { path } => Error::StoreLocked { path },
         DaloError::UnsafeStoreLock { path, reason } => Error::UnsafeStoreLock { path, reason },
-        DaloError::Io(error) => Error::io("use lock", path, &error),
+        DaloError::Io(error) | DaloError::IoAt { source: error, .. } => {
+            Error::io("use lock", path, &error)
+        }
         unexpected => unreachable!("unexpected store lock error: {unexpected}"),
     }
 }
