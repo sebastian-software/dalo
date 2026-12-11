@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "packageManager": "pnpm@12.28.0",
   "description": "Build step for the dalo.sh static site.",
   "scripts": {
     "build": "node build.mjs",

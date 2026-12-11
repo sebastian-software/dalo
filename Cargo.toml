@@ -61,6 +61,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 pkg-url = "{ repo }/releases/download/dalo-v{ version }/{ name }-{ version }-{ target }.tar.gz"
 pkg-fmt = "tgz"
 bin-dir = "{ name }-{ version }-{ target }/{ bin }{ binary-ext }"
+disabled-strategies = ["quick-install"]
 
 [lints.rust]
 future-incompatible = "warn"

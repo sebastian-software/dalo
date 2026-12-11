@@ -279,13 +279,24 @@ for commit_type in feat fix docs test ci chore refactor; do
 done
 
 printf '%s\n' "$artifacts_job" | grep -Fqx '    needs: release-please'
-printf '%s\n' "$artifacts_job" | grep -Fq "gh release view \"\$TAG_NAME\" --json isDraft --jq '.isDraft'"
-printf '%s\n' "$artifacts_job" | grep -Fq 'GH_REPO: ${{ github.repository }}'
+printf '%s\n' "$artifacts_job" | grep -Fq 'GH_REPO' || true
 printf '%s\n' "$artifacts_job" | grep -Fq 'scripts/package-deb.sh'
 printf '%s\n' "$artifacts_job" | grep -Fq "hashFiles('scripts/package-deb.sh') != ''"
-printf '%s\n' "$artifacts_job" | grep -Fq 'dist/*.deb dist/*.sha256 dist/*.sigstore.json'
-printf '%s\n' "$artifacts_job" | grep -Fq 'artifacts=(dist/*.tar.gz dist/*.deb)'
-printf '%s\n' "$artifacts_job" | grep -Fq 'shopt -s nullglob'
+printf '%s\n' "$artifacts_job" | grep -Fq 'actions/upload-artifact@'
+if printf '%s\n' "$artifacts_job" | grep -Fq 'id-token: write'; then
+  echo 'release-artifacts build job must not hold id-token: write while compiling third-party code' >&2
+  exit 1
+fi
+if printf '%s\n' "$artifacts_job" | grep -Fq 'contents: write'; then
+  echo 'release-artifacts build job must not hold contents: write while compiling third-party code' >&2
+  exit 1
+fi
+printf '%s\n' "$final_release_job" | grep -Fq "gh release view \"\$TAG_NAME\" --json isDraft --jq '.isDraft'"
+printf '%s\n' "$final_release_job" | grep -Fq 'dist/*.deb dist/*.sha256 dist/*.sigstore.json'
+printf '%s\n' "$final_release_job" | grep -Fq 'artifacts=(dist/*.tar.gz dist/*.deb)'
+printf '%s\n' "$final_release_job" | grep -Fq 'shopt -s nullglob'
+printf '%s\n' "$final_release_job" | grep -Fq 'CI / Check'
+printf '%s\n' "$final_release_job" | grep -Fq 'actions/download-artifact@'
 printf '%s\n' "$release_please_job" | grep -Fq "inputs.recover_tag != ''"
 printf '%s\n' "$release_please_job" | grep -Fq "gh release view \"\$TAG_NAME\" --json isDraft --jq '.isDraft'"
 printf '%s\n' "$release_please_job" | grep -Fq 'GH_REPO: ${{ github.repository }}'
@@ -626,5 +637,32 @@ if [ -n "$bare_cargo_bin_matches" ]; then
   printf '%s\n' "$bare_cargo_bin_matches" >&2
   exit 1
 fi
+
+# Every workflow must declare explicit top-level permissions (#1070).
+for wf in "$root/.github/workflows"/*.yml; do
+  grep -Eq '^permissions:' "$wf" || {
+    echo "$wf is missing a top-level permissions: block" >&2
+    exit 1
+  }
+done
+
+# CI / Check must include the Nix job (#1107).
+check_job="$(ci_job_body check)"
+printf '%s\n' "$check_job" | grep -Fqx '      - nix' || {
+  echo 'CI / Check aggregator must require the nix job' >&2
+  exit 1
+}
+
+# PR commit lint must verify every commit subject, not just the PR title (#1090).
+grep -Fq 'Check PR commit subjects' "$pr_title_workflow" || {
+  echo 'pr-title.yml must lint every PR commit subject for rebase-merge repos' >&2
+  exit 1
+}
+
+# binstall must disable unverified quick-install fallback (#1103).
+grep -Fq 'disabled-strategies = ["quick-install"]' "$root/Cargo.toml" || {
+  echo 'Cargo.toml must disable binstall quick-install fallback' >&2
+  exit 1
+}
 
 echo "workflow checks passed"

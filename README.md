@@ -267,8 +267,8 @@ a skill on skills.sh, then let Dalo pin and deliver it. See the
 
 Dalo supports macOS on Apple Silicon, and Linux on x86_64 and ARM64. Intel
 Macs are not supported: that build was discontinued with 1.0, and
-`cargo install dalo` compiles from source there. Windows is not currently
-supported.
+`cargo install dalo` compiles from source there. Windows is supported through
+WSL only; there is no native Windows build.
 
 ### Hosted installer
 

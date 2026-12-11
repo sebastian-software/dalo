@@ -22,7 +22,7 @@
     "dalo": "bin/dalo.js"
   },
   "dependencies": {
-    "undici": "^8.12.4"
+    "undici": "8.12.4"
   },
   "files": [
     "bin",
