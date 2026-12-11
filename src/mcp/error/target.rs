@@ -247,7 +247,7 @@ impl TargetError {
             TargetError::PurgeBlocked => (
                 "target_purge_blocked",
                 EXIT_FAILURE,
-                "a named target still has selections or managed entries; unselect or unmanage them before `uninstall --purge`",
+                "a named target still has selections or managed entries; run `dalo mcp uninstall --target <id> --apply` (or `--all-targets --apply`) before `uninstall --purge`",
             ),
             TargetError::SourceHandoffRequired => (
                 "source_handoff_required",

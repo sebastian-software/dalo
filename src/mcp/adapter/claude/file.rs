@@ -78,12 +78,17 @@ impl ReadOnlyFile {
         Ok(Self { file })
     }
 
-    /// Reads the whole file.
+    /// Reads the file up to [`super::super::MAX_HARNESS_FILE_BYTES`].
     pub fn read_to_end(mut self, path: &Path) -> Result<Vec<u8>> {
+        let cap = super::super::MAX_HARNESS_FILE_BYTES;
         let mut bytes = Vec::new();
-        self.file
+        (&mut self.file)
+            .take(cap + 1)
             .read_to_end(&mut bytes)
             .map_err(|error| Error::io("read", path, &error))?;
+        if bytes.len() as u64 > cap {
+            return Err(invalid(path, "file exceeds maximum supported size", None));
+        }
         Ok(bytes)
     }
 

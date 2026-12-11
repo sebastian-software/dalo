@@ -120,17 +120,24 @@ fn rule_checks(value: &Value) -> Vec<&Value> {
 /// below the temporary root changes, and no canary reaches any stream.
 /// Returns the JSON documents of `status` and `doctor` and their text.
 fn observe(env: &TestEnv) -> (Value, Value, String) {
+    observe_with_doctor_exit(env, 0)
+}
+
+fn observe_with_doctor_exit(env: &TestEnv, expected_doctor_exit: i32) -> (Value, Value, String) {
     let before = tree(env.root());
     let (code, status, err) = env.json(&["status"]);
     assert_eq!(code, 0, "{status:#}\n{err}");
     let mut seen = format!("{status}\n{err}");
     let (code, doctor, err) = env.json(&["doctor"]);
-    assert_eq!(code, 0, "{doctor:#}\n{err}");
+    assert_eq!(code, expected_doctor_exit, "{doctor:#}\n{err}");
     seen.push_str(&format!("{doctor}\n{err}"));
     let mut text = String::new();
-    for args in [&["status"][..], &["doctor"]] {
+    for (args, expected) in [
+        (&["status"][..], 0),
+        (&["doctor"][..], expected_doctor_exit),
+    ] {
         let (code, out, err) = env.text(args);
-        assert_eq!(code, 0, "{args:?}: {out}\n{err}");
+        assert_eq!(code, expected, "{args:?}: {out}\n{err}");
         text.push_str(&format!("{out}\n{err}\n"));
     }
     seen.push_str(&text);
@@ -268,14 +275,15 @@ fn a_refused_settings_file_should_not_be_verified_and_be_never_missing() {
                     .unwrap();
             }
         }
-        let (status, doctor, text) = observe(&env);
+        let (status, doctor, text) = observe_with_doctor_exit(&env, 1);
         assert_eq!(
             entry(&status, "claude", "one")["permission_rules"],
             json!({ "state": "cannot_verify", "missing": [], "reason": reason }),
         );
+        assert_eq!(entry(&status, "claude", "one")["operation"], "blocked");
         let checks = rule_checks(&doctor);
         assert_eq!(checks.len(), 1, "{doctor:#}");
-        assert_eq!(checks[0]["severity"], "warn");
+        assert_eq!(checks[0]["severity"], "error");
         assert_eq!(checks[0]["server"], "one");
         assert_eq!(checks[0]["code"], *reason);
         let message = checks[0]["message"].as_str().unwrap();
@@ -299,14 +307,15 @@ fn rules_recorded_for_another_settings_file_should_not_be_verified() {
     fs::create_dir_all(elsewhere.parent().unwrap()).unwrap();
     fs::write(&elsewhere, ALL_PRESENT).unwrap();
     fs::write(&settings, ALL_PRESENT).unwrap();
-    let (status, doctor, _) = observe(&env);
+    let (status, doctor, _) = observe_with_doctor_exit(&env, 1);
     assert_eq!(
         entry(&status, "claude", "one")["permission_rules"],
         json!({ "state": "cannot_verify", "missing": [], "reason": "location_changed" }),
     );
+    assert_eq!(entry(&status, "claude", "one")["operation"], "blocked");
     let checks = rule_checks(&doctor);
     assert_eq!(checks[0]["code"], "location_changed");
-    assert_eq!(checks[0]["severity"], "warn");
+    assert_eq!(checks[0]["severity"], "error");
 }
 
 #[test]

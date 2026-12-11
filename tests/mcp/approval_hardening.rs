@@ -199,7 +199,7 @@ fn a_revoked_server_should_be_removed_after_its_source_is_removed() {
     assert_eq!(code, 0, "{value}");
     // Before the next sync, the Dalo source goes away; its marker stays.
     env.dalo()
-        .args(["source", "remove", "personal"])
+        .args(["source", "remove", "personal", "--force"])
         .assert()
         .success();
     let server = resolved(&env, "github");
@@ -307,7 +307,13 @@ fn execution_env_and_unparsed_launchers_should_block_until_accepted() {
         );
         let (code, stdout, stderr) = env.text(&["--dry-run", "approve", name]);
         assert_eq!(code, 1);
-        assert!(!stdout.contains(canary) && !stderr.contains(canary));
+        if name == "hooked" {
+            // Non-secret env literal values are shown in the approval view so
+            // reviewers are never blind to value changes.
+            assert!(stdout.contains(canary), "{stdout}");
+        } else {
+            assert!(!stdout.contains(canary) && !stderr.contains(canary));
+        }
         accept(&env, name);
         approve(&env, name);
         assert_eq!(resolved(&env, name)["status"], "resolved", "{name}");

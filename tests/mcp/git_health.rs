@@ -255,7 +255,7 @@ fn orphaned_approvals_should_be_reported_when_the_source_is_removed() {
     // Removing the source keeps its approvals; they are orphaned.
     let output = env
         .dalo()
-        .args(["source", "remove", "personal"])
+        .args(["source", "remove", "personal", "--force"])
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

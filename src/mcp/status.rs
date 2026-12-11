@@ -503,7 +503,16 @@ fn location_status(context: &Context<'_>, adapter: &dyn Adapter, scope: Scope) -
             },
             hash,
             display_hash,
-            operation,
+            operation: {
+                let permission_rules = rules.get(name).map(|keys| {
+                    PermissionRules::of(settings.check(keys.iter().map(|key| key.as_check())))
+                });
+                if matches!(permission_rules, Some(PermissionRules::CannotVerify(_))) {
+                    Some(Operation::Blocked)
+                } else {
+                    operation
+                }
+            },
             missing_variables: missing,
             login: None,
             permission_rules: rules.get(name).map(|keys| {

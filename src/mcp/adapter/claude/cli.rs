@@ -84,10 +84,8 @@ fn is_neutral(dir: &Path, projects: &BTreeSet<String>, cwd_config_home: bool) ->
     resolved.is_dir()
         && !projects.contains(dir.to_string_lossy().as_ref())
         && !projects.contains(resolved.to_string_lossy().as_ref())
-        && dir
-            .ancestors()
-            .chain(resolved.ancestors())
-            .all(|ancestor| std::fs::symlink_metadata(ancestor.join(".mcp.json")).is_err())
+        && crate::mcp::adapter::ancestors_lack_marker(dir, None, Path::new(".mcp.json"))
+        && crate::mcp::adapter::ancestors_lack_marker(&resolved, None, Path::new(".mcp.json"))
 }
 
 fn describe(exit: Exit) -> String {

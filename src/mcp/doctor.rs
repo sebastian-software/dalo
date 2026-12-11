@@ -687,8 +687,9 @@ fn permission_rule_checks(state: &State, env: &Environment) -> Option<Vec<Check>
                 } else {
                     "dalo mcp cannot read the Claude Code user settings file (it never rewrites a refused file); fix it by hand"
                 };
-                Check::warn(
+                Check::new(
                     CheckId::PermissionRules,
+                    Severity::Error,
                     format!("`{server}`: cannot verify the owned permission rules in the Claude Code user settings file"),
                 )
                 .code(reason)

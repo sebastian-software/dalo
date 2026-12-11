@@ -47,7 +47,7 @@ pub use local::LocalPolicyObservation;
 pub use tool_policy::{ToolPolicyView, new_allow_warning};
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -641,17 +641,21 @@ pub fn definition_view(definition: &Definition) -> EntryView {
 /// The approval view of a Git-source definition: the redacted
 /// [`definition_view`] (which already includes the Codex approval policy
 /// as [`EntryView::approval_policy`]) plus what an approval must not be
-/// blind to: `command`, `args`, the URL path and `cwd`.
+/// blind to: `command`, `args`, non-secret literal `env_values`, the URL path,
+/// and `cwd`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ApprovalView {
-    /// The redacted view; `command`, `args` and `url.path` are no longer
-    /// listed as hidden.
+    /// The redacted view; `command`, `args`, `env.values`, and `url.path` are
+    /// no longer listed as hidden.
     #[serde(flatten)]
     pub view: EntryView,
     /// The stdio command.
     pub command: Option<String>,
     /// The stdio arguments.
     pub args: Option<Vec<String>>,
+    /// Non-secret literal environment values declared on a stdio server.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub env_values: BTreeMap<String, String>,
     /// The URL path of an HTTP server.
     pub url_path: Option<String>,
     /// The `harness.codex.cwd` override.
@@ -660,7 +664,8 @@ pub struct ApprovalView {
 
 impl ApprovalView {
     /// A one-line text form: the [`EntryView::text`] followed by
-    /// `command=`, `args=` (a JSON array), `url_path=` and `cwd=`.
+    /// `command=`, `args=` (a JSON array), `env_values=` (a JSON object),
+    /// `url_path=`, and `cwd=`.
     pub fn text(&self) -> String {
         let mut text = self.view.text();
         if let Some(command) = &self.command {
@@ -670,6 +675,12 @@ impl ApprovalView {
             text.push_str(&format!(
                 " args={}",
                 serde_json::to_string(args).unwrap_or_default()
+            ));
+        }
+        if !self.env_values.is_empty() {
+            text.push_str(&format!(
+                " env_values={}",
+                serde_json::to_string(&self.env_values).unwrap_or_default()
             ));
         }
         if let Some(path) = &self.url_path {
@@ -686,10 +697,16 @@ impl ApprovalView {
 /// documentation). Never use it for a directory source or a harness entry.
 pub fn approval_view(definition: &Definition) -> ApprovalView {
     let mut view = definition_view(definition);
+    let mut env_values = BTreeMap::new();
     let (command, args, url_path) = match &definition.transport {
-        Transport::Stdio { command, args, .. } => {
+        Transport::Stdio { command, args, env } => {
             view.hidden
-                .retain(|part| !matches!(*part, "command" | "args"));
+                .retain(|part| !matches!(*part, "command" | "args" | "env.values"));
+            for (name, value) in env {
+                if let EnvValue::Literal(literal) = value {
+                    env_values.insert(name.clone(), literal.clone());
+                }
+            }
             (Some(command.clone()), Some(args.clone()), None)
         }
         Transport::Http { url, .. } => {
@@ -710,6 +727,7 @@ pub fn approval_view(definition: &Definition) -> ApprovalView {
         view,
         command,
         args,
+        env_values,
         url_path,
         cwd,
     }
@@ -725,7 +743,7 @@ mod tests {
         let stdio = crate::mcp::definition::parse_definition(
             "name = \"a\"\ndescription = \"CANARY\"\n[transport]\ntype = \"stdio\"\n\
              command = \"npx\"\nargs = [\"-y\", \"pkg@1.2.3\"]\n[env]\nFWD = { forward = true }\n\
-             LIT = { value = \"CANARYVALUE\" }\n[harness.codex]\ncwd = \"/srv/work\"\n\
+             LIT = { value = \"plain-value\" }\n[harness.codex]\ncwd = \"/srv/work\"\n\
              enabled_tools = [\"CANARY\"]\n[harness.claude]\ntimeout = 5000\n",
             "a",
         )
@@ -736,16 +754,19 @@ mod tests {
             view.args.as_deref(),
             Some(&["-y".to_owned(), "pkg@1.2.3".to_owned()][..])
         );
+        assert_eq!(
+            view.env_values,
+            BTreeMap::from([("LIT".to_owned(), "plain-value".to_owned())])
+        );
         assert_eq!(view.cwd.as_deref(), Some("/srv/work"));
         assert_eq!(view.url_path, None);
-        assert_eq!(
-            view.view.hidden,
-            ["description", "env.values", "override.values"]
-        );
+        assert_eq!(view.view.hidden, ["description", "override.values"]);
         let text = format!("{} {}", view.text(), serde_json::to_string(&view).unwrap());
         assert!(!text.contains("CANARY"), "{text}");
         assert!(
-            text.contains("command=npx args=[\"-y\",\"pkg@1.2.3\"] cwd=/srv/work"),
+            text.contains(
+                "command=npx args=[\"-y\",\"pkg@1.2.3\"] env_values={\"LIT\":\"plain-value\"} cwd=/srv/work"
+            ),
             "{text}"
         );
         let http = crate::mcp::definition::parse_definition(

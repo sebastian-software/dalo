@@ -687,7 +687,7 @@ fn resolve_audit_should_be_absent_for_invalid_and_missing_revoked_git_winners() 
     team.git(&["checkout", "--", "README"]);
 
     env.dalo()
-        .args(["source", "remove", "personal"])
+        .args(["source", "remove", "personal", "--force"])
         .assert()
         .success();
     let server = resolved(&env, "github");

@@ -622,6 +622,9 @@ pub(super) fn dispatch(
                 .display(),
             report.text
         ));
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
         if let Some(error) = &error {
             text.push_str(&format!("{}: {}\n", target.id, error.message()));
             if aggregate.as_ref().is_none_or(|old| {

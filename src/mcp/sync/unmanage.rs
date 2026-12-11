@@ -347,7 +347,15 @@ pub fn unmanage_with(
         ));
     }
     if selection_removed {
-        text.push_str(&format!("\nThe selection of `{server}` was removed"));
+        let scope = paths
+            .target
+            .as_ref()
+            .map(|target| format!(" for target `{}`", target.id))
+            .unwrap_or_default();
+        let verb = if dry_run { "would be" } else { "was" };
+        text.push_str(&format!(
+            "\nThe selection of `{server}`{scope} {verb} removed"
+        ));
     }
     if let Some(notice) = notice {
         text.push_str(&format!("\n{notice}"));

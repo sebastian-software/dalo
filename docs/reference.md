@@ -1923,6 +1923,76 @@ the replaced hashes in `dropped_hashes`, with `superseded` when no specific
 policy change or unresolved definition explains the replacement. A schema 1
 file from an earlier beta is refused with `schema_unsupported`.
 
+### MCP server definitions (`servers/<name>.toml`)
+
+Each MCP server lives in a standalone TOML file under `servers/<name>.toml`
+(in `local/` or an inherited/registered source). The file name stem must match
+`name`.
+
+```toml
+name = "github"
+description = "GitHub repository and issue tools"
+
+[transport]
+type = "stdio"                       # or "http"
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-github@2026.1.0"]
+
+[env]
+GITHUB_PERSONAL_ACCESS_TOKEN = { forward = true }   # forwarded from caller env
+GITHUB_HOST = { value = "github.com" }              # non-secret literal value
+
+[harness.claude]
+timeout = 10000
+
+[harness.codex]
+cwd = "/srv/work"
+
+[harness.antigravity]
+disabled = false
+
+[tool_policy]
+allow = ["list_issues", "get_pull_request"]         # Claude permissions.allow
+ask = ["create_issue"]                              # Claude permissions.ask
+deny = ["delete_repository"]                        # Claude permissions.deny
+```
+
+For HTTP transports (`[transport] type = "http"`), declare `url = "https://..."`
+(and optionally `allow_insecure_http = true` for audited local HTTP endpoints)
+plus an optional `[auth]` table (`type = "none" | "bearer_env" | "header_env" | "oauth"`).
+Approval views (`dalo mcp approve <name> --dry-run`) reveal `command`, `args`,
+non-secret literal `env_values`, `url_path`, `cwd`, and `tool_policy` so
+approvals are never blind.
+
+### MCP adapters, named targets, and sync flags
+
+| Harness | Config file | Write mode | Policy / rules |
+| --- | --- | --- | --- |
+| `claude` | `~/.claude.json` (`mcpServers`) + `~/.claude/settings.json` (`permissions`) | Claude CLI (`claude mcp add/remove`) + byte-spliced `settings.json` | `[tool_policy]` (`allow`, `ask`, `deny`) projected as `mcp__<server>__<tool>` rules |
+| `codex` | `~/.codex/config.toml` (`[mcp_servers.<name>]`) | Atomic direct TOML byte-splice | Codex `[harness.codex]` overrides and local policy (`--local-policy`) |
+| `antigravity` | `~/.gemini/config/mcp_config.json` (`mcpServers`) | Atomic JSON edit preserving unmanaged servers | `stdio` (`command`, `args`, `env`) and `http` (`serverUrl`, `headers`) |
+
+Named MCP targets let you manage extra config roots alongside the defaults
+(`default-antigravity`, `default-claude`, `default-codex`):
+
+- `dalo mcp target add <id> --harness <claude|codex|antigravity> --config-dir <dir>`
+- `dalo mcp target list`, `dalo mcp target show <id>`, `dalo mcp target set-path <id> --config-dir <dir>`, `dalo mcp target remove <id>`
+- Pass `--target <id>` (repeatable) or `--all-targets` to `select`, `unselect`, `resolve`, `inventory`, `adopt`, `sync`, `status`, `doctor`, `next`, `unmanage`, and `uninstall`.
+
+Key `dalo mcp sync` and `dalo mcp adopt` options:
+
+- `--take-over <server>` — take ownership of an existing unmanaged harness entry matching the desired server.
+- `--relocate <server>` — move ownership when a harness config location moved.
+- `--local-policy <server>` — let Codex retain local approval-policy edits on a server while Dalo manages its connection fields.
+- `--keep-literal` / `--to-user-scope` (on `adopt`) — keep non-secret literals or adopt a project/local entry into user scope.
+
+When `dalo mcp sync` or `dalo mcp uninstall` touches Claude Code permission
+rules, its JSON report includes `permission_rule_changes[]` (`server`, `array`,
+`rule`, `action`, `outcome`, `reason`). Rule verification in `status` and
+`doctor` reports `ok`, `missing`, or `cannot_verify` (with refusal codes such as
+`claude_settings_refused` or `location_changed`; a refused settings file blocks
+`sync`, marks the entry `blocked` in `status`, and reports an error in `doctor`).
+
 ### MCP errors and JSON output
 
 `dalo mcp` uses the [exit codes](#exit-codes) and the

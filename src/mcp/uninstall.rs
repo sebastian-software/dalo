@@ -739,6 +739,44 @@ fn apply(
             .changed;
         }
     }
+    // Also clear selections for harnesses that were never synced (no remaining
+    // records or left-behind entries), so uninstall leaves no dormant selection
+    // that the next sync would immediately re-add.
+    let kept_entries: BTreeSet<(Harness, String)> = uninstall
+        .harnesses
+        .iter()
+        .flat_map(|harness| {
+            harness.entries.iter().filter_map(move |entry| {
+                (!matches!(
+                    entry.action,
+                    Action::Remove | Action::Release | Action::Forget
+                ))
+                .then(|| (harness.harness, entry.name.clone()))
+            })
+        })
+        .collect();
+    let never_synced: Vec<(String, BTreeSet<Harness>)> = config
+        .selections
+        .iter()
+        .filter_map(|selection| {
+            let harnesses: BTreeSet<Harness> = adapter::registry()
+                .iter()
+                .map(|adapter| adapter.harness())
+                .filter(|harness| {
+                    paths.accepts(*harness)
+                        && selection.harnesses.contains(*harness)
+                        && !kept_entries.contains(&(*harness, selection.server.clone()))
+                        && !removals
+                            .get(harness)
+                            .is_some_and(|names| names.contains(&selection.server))
+                })
+                .collect();
+            (!harnesses.is_empty()).then(|| (selection.server.clone(), harnesses))
+        })
+        .collect();
+    for (name, harnesses) in never_synced {
+        changed |= crate::mcp::sync::drop_from_selection(&mut config, &name, &harnesses).changed;
+    }
     if changed {
         warnings.extend(paths.save_config(lock, &config)?.map(|w| w.to_string()));
     }
@@ -882,9 +920,23 @@ pub fn uninstall(
         None => (None, None, None),
     };
     drop(lock);
+    if paths.target.is_none() {
+        let named = purge::named_targets_with_state(paths);
+        if !named.is_empty() {
+            uninstall.notices.push(format!(
+                "Named targets still hold selections or records ({}); run `dalo mcp uninstall --target <id> --apply` or `dalo mcp uninstall --all-targets --apply`.",
+                named.join(", ")
+            ));
+        }
+    }
     if preview {
         uninstall.notices.push(if options.apply {
             "Dry run: nothing was written.".to_owned()
+        } else if let Some(target) = &paths.target {
+            format!(
+                "Preview: nothing was written; run `dalo mcp uninstall --target {} --apply` to uninstall.",
+                target.id
+            )
         } else {
             "Preview: nothing was written; run `dalo mcp uninstall --apply` to uninstall."
                 .to_owned()

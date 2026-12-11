@@ -168,8 +168,18 @@ fn read_regular(path: &Path) -> std::result::Result<(Vec<u8>, FileMeta), ReadPro
     if !metadata.is_file() {
         return Err(ReadProblem::NotRegular);
     }
+    let cap = super::MAX_HARNESS_FILE_BYTES;
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(ReadProblem::Io)?;
+    (&mut file)
+        .take(cap + 1)
+        .read_to_end(&mut bytes)
+        .map_err(ReadProblem::Io)?;
+    if bytes.len() as u64 > cap {
+        return Err(ReadProblem::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "file exceeds maximum supported size",
+        )));
+    }
     Ok((
         bytes,
         FileMeta {
@@ -286,9 +296,7 @@ fn is_neutral(dir: &Path) -> bool {
         return false;
     }
     let root = super::repository_root(dir);
-    dir.ancestors()
-        .take_while(|ancestor| ancestor.starts_with(&root))
-        .all(|ancestor| fs::symlink_metadata(ancestor.join(".codex").join("config.toml")).is_err())
+    super::ancestors_lack_marker(dir, Some(&root), Path::new(".codex/config.toml"))
 }
 
 /// A neutral working directory for `codex`: `preferred` (the store root)
