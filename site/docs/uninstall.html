@@ -100,7 +100,8 @@
   </details>
   <article class="doc-body">
 <h1 id="uninstall-dalo">Uninstall Dalo</h1>
-<p>This guide removes Dalo without leaving broken Dalo-owned symlinks in agent folders.</p>
+<p>This guide removes Dalo without leaving broken Dalo-owned symlinks, managed
+instruction blocks, or owned MCP entries in agent folders.</p>
 <p>If you enabled optional usage reporting, run <code>dalo telemetry disable</code> to
 withdraw consent, stop service statistics, and discard unsent usage. To request
 deletion of retained reports, run <code>dalo telemetry delete</code> while online and
@@ -108,6 +109,18 @@ check <code>dalo telemetry status</code>. Keep the binary and the private report
 until pending deletion clears. If you enabled cross-tool profile linking, run
 <code>dalo telemetry profile disable</code> (or <code>dalo telemetry profile reset --all-tools</code>)
 before removing the binary. See <a href="/docs/reference.html#optional-usage-reporting">Optional usage reporting</a>.</p>
+<h2 id="0-pause-automatic-companion-delivery-and-record-companion-links"><a class="doc-anchor" href="#0-pause-automatic-companion-delivery-and-record-companion-links">0. Pause Automatic Companion Delivery and Record Companion Links</a></h2>
+<p>Ordinary CLI commands automatically recreate companion <code>dalo</code> skill links in
+detected agent folders unless disabled. Disable that check for the rest of this
+session and record any companion links before touching targets or the store:</p>
+<pre><code class="language-sh">export DALO_ASSISTANT_CHECK=never
+dalo --json assistant status
+</code></pre>
+<p>Note <code>delivered_paths</code> and <code>skill_path</code> from the output. Companion-only links
+are recorded in <code>assistant-links.toml</code> and can exist in agent folders you never
+explicitly linked as targets (for example <code>~/.cursor/skills/dalo</code>). Remove any
+companion symlink whose current destination still points to <code>skill_path</code>; leave
+real directories or links owned by another installer untouched.</p>
 <h2 id="1-inspect-current-state"><a class="doc-anchor" href="#1-inspect-current-state">1. Inspect Current State</a></h2>
 <p>Run:</p>
 <pre><code class="language-sh">dalo target detect
@@ -163,13 +176,29 @@ alone.</p>
 <pre><code class="language-sh">dalo --store &lt;store-path&gt; autosync status
 dalo --store &lt;store-path&gt; autosync uninstall
 </code></pre>
-<h2 id="5-remove-the-store"><a class="doc-anchor" href="#5-remove-the-store">5. Remove the Store</a></h2>
-<p>After target symlinks and instruction blocks are removed, delete the store directory:</p>
+<h2 id="5-uninstall-dalo-managed-mcp-servers-if-used"><a class="doc-anchor" href="#5-uninstall-dalo-managed-mcp-servers-if-used">5. Uninstall Dalo-Managed MCP Servers (If Used)</a></h2>
+<p>If you initialized <code>dalo mcp</code>, remove Dalo-owned server entries and Claude Code
+permission rules <strong>before</strong> deleting <code>~/.dalo</code> (deleting <code>~/.dalo/mcp/state.toml</code>
+first would orphan those harness entries and allow rules):</p>
+<pre><code class="language-sh">dalo mcp uninstall
+dalo mcp uninstall --apply
+</code></pre>
+<p>If you configured named MCP targets, include them with <code>--all-targets</code> (or
+specific <code>--target &lt;id&gt;</code> flags):</p>
+<pre><code class="language-sh">dalo mcp uninstall --all-targets
+dalo mcp uninstall --all-targets --apply
+</code></pre>
+<p>To also delete the <code>~/.dalo/mcp</code> store once every harness entry is removed,
+pass <code>--purge</code> alongside <code>--apply</code> (<code>dalo mcp uninstall --all-targets --apply --purge</code>).
+If you never used <code>dalo mcp</code>, <code>dalo mcp status</code> reports that the MCP store is
+not initialized and you can skip this step.</p>
+<h2 id="6-remove-the-store"><a class="doc-anchor" href="#6-remove-the-store">6. Remove the Store</a></h2>
+<p>After target symlinks, instruction blocks, and MCP entries are removed, delete the store directory:</p>
 <pre><code class="language-sh">rm -rf ~/.dalo
 </code></pre>
 <p>Use the path from <code>dalo status</code> if you used <code>--store</code> or <code>DALO_STORE</code>.</p>
 <p>Adopted skills live in the local source under the store. Back up anything in <code>local/skills/</code> or <code>local/instructions/</code> before deleting the store if you want to keep it.</p>
-<h2 id="6-uninstall-the-binary"><a class="doc-anchor" href="#6-uninstall-the-binary">6. Uninstall the Binary</a></h2>
+<h2 id="7-uninstall-the-binary"><a class="doc-anchor" href="#7-uninstall-the-binary">7. Uninstall the Binary</a></h2>
 <p>If installed through Homebrew:</p>
 <pre><code class="language-sh">brew uninstall dalo
 </code></pre>
@@ -206,8 +235,9 @@ archives should be checksum-verified before installation as shown in the
 <a href="https://dalo.sh/install.md#manual-release-archives" rel="noopener">installation guide</a>.
 Also remove the adjacent <code>.dalo-install-channel</code> receipt when it was created by
 the hosted installer.</p>
-<h2 id="7-final-check"><a class="doc-anchor" href="#7-final-check">7. Final Check</a></h2>
-<p>Inspect the agent folders you had linked, such as:</p>
+<h2 id="8-final-check"><a class="doc-anchor" href="#8-final-check">8. Final Check</a></h2>
+<p>Inspect both the agent folders you had linked and any companion paths recorded
+in Step 0, such as:</p>
 <pre><code class="language-sh">ls -la ~/.agents/skills
 ls -la ~/.claude/skills
 ls -la ~/.cursor/skills
@@ -215,28 +245,32 @@ ls -la ~/.hermes/skills
 ls -la ~/.config/opencode/skills
 ls -la ~/.gemini/config/skills
 </code></pre>
-<p>Remove only broken symlinks that point into the deleted Dalo store. Leave real directories and project/user-authored files in place.</p>
+<p>Remove only broken symlinks that point into the deleted Dalo store (including
+any remaining companion <code>dalo</code> symlinks from Step 0). Leave real directories
+and project/user-authored files in place.</p>
 <h2 id="automatically-installed-companion-links"><a class="doc-anchor" href="#automatically-installed-companion-links">Automatically installed companion links</a></h2>
-<p>Set <code>DALO_ASSISTANT_CHECK=never</code> during removal so ordinary CLI calls do not
-recreate the companion. Before deleting a store, inspect
-<code>dalo --store &lt;store-path&gt; --json assistant status</code>. <code>delivered_paths</code> lists
-verified owned companion links and <code>skill_path</code> identifies their destination.
-Remove only symlinks whose current destination still matches that bundle; keep
-real directories or links that another installer replaced. Companion-only links
-are recorded in <code>assistant-links.toml</code> and do not appear as registered targets.
-Preserve externally installed or customized assistants.</p>
+<p>As covered in Step 0, set <code>DALO_ASSISTANT_CHECK=never</code> during removal so
+ordinary CLI calls do not recreate the companion. Before deleting a store,
+inspect <code>dalo --store &lt;store-path&gt; --json assistant status</code>. <code>delivered_paths</code>
+lists verified owned companion links and <code>skill_path</code> identifies their
+destination. Remove only symlinks whose current destination still matches that
+bundle; keep real directories or links that another installer replaced.
+Companion-only links are recorded in <code>assistant-links.toml</code> and do not appear as
+registered targets. Preserve externally installed or customized assistants.</p>
 <p class="doc-source">Source: <a href="https://github.com/sebastian-software/dalo/blob/main/docs/uninstall.md" rel="noopener">docs/uninstall.md</a></p>
   </article>
   <nav class="doc-toc" aria-label="On this page">
     <p class="doc-toc-h">On this page</p>
     <ul>
+      <li><a href="#0-pause-automatic-companion-delivery-and-record-companion-links">0. Pause Automatic Companion Delivery and Record Companion Links</a></li>
       <li><a href="#1-inspect-current-state">1. Inspect Current State</a></li>
       <li><a href="#2-unlink-targets">2. Unlink Targets</a></li>
       <li><a href="#3-disable-instruction-packs">3. Disable Instruction Packs</a></li>
       <li><a href="#4-disable-autosync">4. Disable Autosync</a></li>
-      <li><a href="#5-remove-the-store">5. Remove the Store</a></li>
-      <li><a href="#6-uninstall-the-binary">6. Uninstall the Binary</a></li>
-      <li><a href="#7-final-check">7. Final Check</a></li>
+      <li><a href="#5-uninstall-dalo-managed-mcp-servers-if-used">5. Uninstall Dalo-Managed MCP Servers (If Used)</a></li>
+      <li><a href="#6-remove-the-store">6. Remove the Store</a></li>
+      <li><a href="#7-uninstall-the-binary">7. Uninstall the Binary</a></li>
+      <li><a href="#8-final-check">8. Final Check</a></li>
       <li><a href="#automatically-installed-companion-links">Automatically installed companion links</a></li>
     </ul>
   </nav>

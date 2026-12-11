@@ -78,10 +78,13 @@
 an evidence matrix for the Dalo reference implementation, not a promise that
 all agents interpret the same Markdown, event payload, or effect in the same
 way.</p>
-<p>The pinned adapter baselines are Claude Code <strong>2.1.233</strong> and Codex
-<strong>0.147.0</strong>. A later provider version needs fresh evidence before a consumer
-should claim compatibility. The draft adds no hook events, runtime downloads,
-or MCP integration promises.</p>
+<p>The verified adapter baselines are Claude Code <strong>2.1.337</strong>, Codex
+<strong>0.175.0</strong>, and Google Antigravity <strong>1.5.27</strong>. Dalo accepts newer minor or
+patch releases within the same major version as the verified baseline (with an
+informational note) so routine provider updates do not silently strip hooks;
+older releases and major-version bumps remain blocked until fresh fixture
+evidence is recorded. The draft adds no hook events, runtime downloads, or MCP
+integration promises.</p>
 <h2 id="evidence-matrix"><a class="doc-anchor" href="#evidence-matrix">Evidence matrix</a></h2>
 <div class="doc-table"><table>
 <thead>
@@ -93,16 +96,22 @@ or MCP integration promises.</p>
 </tr>
 </thead>
 <tbody><tr>
-<td>Claude Code 2.1.233</td>
+<td>Claude Code 2.1.337</td>
 <td><code>session/end</code> observation; <code>user_prompt/before</code> context or enforcement; tool-call before and after mappings; completion control</td>
 <td><a href="https://github.com/sebastian-software/dalo/blob/main/tests/upstream_hooks.rs" rel="noopener">Pinned adapter contract and upstream hook tests</a>; Impeccable recorded/context coverage, plus an optional <a href="https://github.com/sebastian-software/dalo/blob/main/tests/upstream_hooks.rs" rel="noopener">real engine test</a></td>
 <td>Conditional on the named event, effect, and native payload adapter. A recorded run proves the fixture path, not every Claude host configuration.</td>
 </tr>
 <tr>
-<td>Codex 0.147.0</td>
+<td>Codex 0.175.0</td>
 <td><code>session/end</code> observation; <code>user_prompt/before</code> context or enforcement; tool-call before and after mappings; completion control</td>
 <td><a href="https://github.com/sebastian-software/dalo/blob/main/tests/upstream_hooks.rs" rel="noopener">Pinned adapter contract and dispatch tests</a> using the Codex baseline probe</td>
 <td>Conditional on the named event, effect, and native payload adapter. No claim of equivalent prompt, tool, or permission semantics with Claude.</td>
+</tr>
+<tr>
+<td>Google Antigravity 1.5.27</td>
+<td><code>user_prompt/before</code> (<code>PreInvocation</code>) context or termination; <code>tool_call/before</code> (<code>PreToolUse</code>) allow/deny/overwrite; <code>tool_call/after</code> (<code>PostToolUse</code>) observation; <code>workflow/completion_attempt</code> (<code>Stop</code>) continuation</td>
+<td><a href="https://github.com/sebastian-software/dalo/blob/main/tests/v2_antigravity_parity.rs" rel="noopener">Antigravity parity integration tests</a> and fixture contract tests</td>
+<td><code>PreToolUse</code> has no separate context-injection channel; <code>PostToolUse</code> supports observation only.</td>
 </tr>
 <tr>
 <td>Impeccable fixture</td>
@@ -144,8 +153,8 @@ that provider in this draft and must block a required hook.</p>
 <thead>
 <tr>
 <th>Portable effect</th>
-<th>Claude Code 2.1.233</th>
-<th>Codex 0.147.0</th>
+<th>Claude Code 2.1.337</th>
+<th>Codex 0.175.0</th>
 <th>Evidence and limit</th>
 </tr>
 </thead>

@@ -12,10 +12,14 @@ bundled assistant. Ask it "Add my team's skill repository," and you are done.
 
 ## In the terminal
 
-The output below is real. The repository in step 3 is a placeholder for yours.
+The output below is from a real run (with `$HOME` abbreviated as `~` for
+readability; commands such as `target link` print absolute paths). The
+repository in step 3 is a placeholder for yours.
 
-**1. Run `dalo`.** The first run creates `~/.dalo` and prints the summary with
-the next step.
+**1. Run `dalo`.** On a clean machine, the first run creates `~/.dalo` and
+prints the summary with the next step. If an external `dalo` skill already
+exists in one of your agent folders, Dalo preserves it instead of initializing
+automatically — run `dalo init` explicitly in that case.
 
 ```sh
 dalo

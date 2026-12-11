@@ -129,7 +129,7 @@ in trust, not in mechanics:</p>
 </tr>
 </thead>
 <tbody><tr>
-<td><a href="/docs/reference.html#dalo-source-add-id-git-url-or-path---namespace-prefix---ref-git-ref---subpath-directory"><code>dalo source add</code></a></td>
+<td><a href="/docs/reference.html#dalo-source-add-id-git-url-or-path---namespace-prefix---ref-git-ref---path-directory"><code>dalo source add</code></a></td>
 <td>A team source you vouch for</td>
 <td><code>track</code></td>
 </tr>
@@ -423,9 +423,9 @@ input, replace the model-facing result, inject context into the session, or
 force another agent turn. Approving a hook is a decision to let that plugin
 influence what your agent does — read the effect, not only the name.</p>
 <p><strong>Release binaries.</strong> A skill can declare a native binary from a GitHub release
-(see <a href="/docs/reference.html#skillmd-frontmatter">Binary declarations</a>). Only
-<code>dalo approve binary</code> reaches the network, and it fetches only the host
-platform&#39;s asset, only over HTTPS from <code>github.com</code> or <code>*.githubusercontent.com</code>,
+(see <a href="/docs/reference.html#skillmd-frontmatter">Binary declarations</a>). For release
+binaries, only <code>dalo approve binary</code> reaches the network, and it fetches only
+the host platform&#39;s asset, only over HTTPS from <code>github.com</code> or <code>*.githubusercontent.com</code>,
 with no credentials attached. Dalo hashes the bytes while streaming and compares
 them with the digest pinned in the reviewed source before anything is renamed
 into the store, so a replaced upstream asset fails verification and leaves no
@@ -456,8 +456,8 @@ an operating-system sandbox that every descendant process inherits.</p>
 <tbody><tr>
 <td>Linux</td>
 <td>Landlock, ABI v4, fully enforced</td>
-<td>Writes only below the one delivery staging directory</td>
-<td>TCP connect and bind denied</td>
+<td>Direct writes only below the one delivery staging directory (does not block IPC over existing pathname UNIX sockets)</td>
+<td>TCP connect and bind denied (UDP and UNIX-domain sockets not restricted)</td>
 </tr>
 <tr>
 <td>macOS</td>
@@ -485,8 +485,14 @@ output; it must be the exact approved staged executable.</p>
 <li><strong>It is not a read boundary.</strong> The generator can read whatever its OS user can
 read. Do not treat a generated delivery as proof that its inputs stayed
 private.</li>
-<li><strong>Linux network control is TCP-only.</strong> Landlock does not cover UDP or
-UNIX-domain sockets.</li>
+<li><strong>Linux Landlock does not restrict UDP or UNIX-domain sockets.</strong> Landlock
+ABI v4 blocks direct writes outside the staging directory and blocks TCP
+connect and bind, but it does not restrict UDP, signals, abstract UNIX
+sockets, or <code>connect()</code> to existing pathname UNIX-domain sockets (such as a
+user D-Bus / systemd user session bus, <code>docker.sock</code>, or <code>ssh-agent</code>). On
+Linux, the write and execution boundary therefore does not hold against
+UNIX-socket IPC to user service managers or daemons reachable by the same OS
+user.</li>
 <li><strong>It covers generated delivery, not hooks.</strong> A hook handler runs with a
 cleared environment, its own process group, and a bounded timeout, but not
 inside Landlock or Seatbelt. Approving a hook is permission to run that exact
@@ -494,6 +500,52 @@ executable with your user&#39;s authority.</li>
 <li><strong>It does not constrain your agent.</strong> The sandbox confines a process Dalo
 starts, not what your agent later does with text a skill supplied.</li>
 </ul>
+<h2 id="network-and-data-that-leaves-the-machine"><a class="doc-anchor" href="#network-and-data-that-leaves-the-machine">Network and data that leaves the machine</a></h2>
+<p>Dalo never sends skill contents, instruction text, environment secrets, or
+private file paths off the machine. The outbound network connections Dalo makes
+are limited to five explicit paths:</p>
+<div class="doc-table"><table>
+<thead>
+<tr>
+<th>Path</th>
+<th>When it runs</th>
+<th>What leaves the machine</th>
+<th>How to disable</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Git sources</td>
+<td><code>source add</code>, <code>source add-catalog</code>, <code>source refresh</code>, <code>team catalog update</code>, and <code>sync</code> for tracking sources</td>
+<td>Standard Git fetch/clone to the configured remote URL using your local Git credentials</td>
+<td>Use local/pinned sources; read commands (<code>status</code>, <code>doctor</code>) never fetch</td>
+</tr>
+<tr>
+<td>Passive update checks</td>
+<td>At most once per day on ordinary CLI runs (never during <code>sync</code> or <code>--json</code> reads that fail fast)</td>
+<td>Dalo version, OS/arch, install channel</td>
+<td><code>DALO_OFFLINE=1</code> or <code>DALO_UPDATE_CHECK=never</code></td>
+</tr>
+<tr>
+<td>Aggregate update-request statistics (on by default)</td>
+<td>Piggybacks on update checks (and via a bounded background worker in CI) unless opted out</td>
+<td>Coarse version/platform/channel counts plus, while the usage-reporting choice is undecided, a locally derived SHA-256 hash of the OS machine ID and normalized Git origin</td>
+<td><code>DO_NOT_TRACK=1</code>, <code>dalo telemetry disable</code>, <code>DALO_TELEMETRY=off</code>, <code>DALO_SERVICE_METRICS=off</code>, <code>APP_TRACKING_SERVICE_STATISTICS=off</code>, or <code>DALO_OFFLINE=1</code></td>
+</tr>
+<tr>
+<td>Opt-in usage reporting</td>
+<td>Only after explicit <code>dalo telemetry enable</code> (or <code>dalo telemetry enable-ci</code> with <code>APP_TRACKING_CI=telemetry-v1</code>)</td>
+<td>Command category counts and coarse runtime metadata (no arguments, paths, or skill names); pending deletions via <code>dalo telemetry delete</code></td>
+<td>Off by default; withdraw with <code>dalo telemetry disable</code>, <code>DO_NOT_TRACK=1</code>, or <code>DALO_TELEMETRY=off</code></td>
+</tr>
+<tr>
+<td>Release binary downloads</td>
+<td>Only on explicit <code>dalo approve binary</code></td>
+<td>HTTPS GET to <code>github.com</code> / <code>*.githubusercontent.com</code> with no credentials; streamed bytes are verified against the pinned SHA-256</td>
+<td>Do not approve declared binaries</td>
+</tr>
+</tbody></table></div>
+<p>See <a href="/docs/reference.html#optional-usage-reporting">Optional usage reporting</a> and
+<a href="/docs/ci.html">Dalo in CI</a> for the exact state files, headers, and CI controls.</p>
 <h2 id="credentials"><a class="doc-anchor" href="#credentials">Credentials</a></h2>
 <p>Dalo stores no secrets. There is no credential store, no token file, and no
 configuration field for a password or key anywhere in the store.</p>
@@ -604,7 +656,7 @@ pinned commit contains. It does not judge whether that content is good.</li>
 <li><strong>Review catalog pins in pull requests.</strong> A team <code>dalo.toml</code> pins each
 external catalog to an exact revision. Treat a version bump like a dependency
 bump: read the diff of the skills it brings in, not just the version line.</li>
-<li><strong>Pin commits, not branches.</strong> <code>dalo team catalog add --version &lt;commit&gt;</code> and
+<li><strong>Pin commits, not branches.</strong> <code>dalo team catalog add --ref &lt;commit&gt;</code> and
 <code>dalo team catalog version &lt;id&gt; &lt;commit&gt;</code> accept a full commit SHA. A branch
 name means whatever it means tomorrow.</li>
 <li><strong>Keep approvals personal.</strong> <code>approvals.toml</code> lives in each person&#39;s own
@@ -651,6 +703,7 @@ review, not as noise.</li>
       <li><a href="#the-optional-agent-reviewer">The optional agent reviewer</a></li>
       <li><a href="#tools-and-hooks">Tools and hooks</a></li>
       <li><a href="#the-os-sandbox">The OS sandbox</a></li>
+      <li><a href="#network-and-data-that-leaves-the-machine">Network and data that leaves the machine</a></li>
       <li><a href="#credentials">Credentials</a></li>
       <li><a href="#input-hardening">Input hardening</a></li>
       <li><a href="#what-dalo-does-not-protect-against">What Dalo does not protect against</a></li>

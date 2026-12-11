@@ -523,15 +523,19 @@ pub fn unkeep_skill(paths: &StorePaths, selector: &str, dry_run: bool) -> DaloRe
         .collect::<Vec<_>>();
 
     if matching.is_empty() {
-        return Err(DaloError::skill_not_found(
-            selector,
-            state
-                .protected_skills
-                .iter()
-                .map(|protected| format!("{}:{}", protected.target_id, protected.slot_name))
-                .collect(),
-            "dalo resolve list",
-        ));
+        let known = state
+            .protected_skills
+            .iter()
+            .map(|protected| format!("{}:{}", protected.target_id, protected.slot_name))
+            .collect::<Vec<_>>();
+        let hint = if known.is_empty() {
+            "; no protected slots are recorded (run `dalo resolve list`)".to_owned()
+        } else {
+            format!("; known protected slots: {}", known.join(", "))
+        };
+        return Err(DaloError::StateError {
+            reason: format!("protected slot `{selector}` was not found{hint}"),
+        });
     }
 
     if !dry_run {

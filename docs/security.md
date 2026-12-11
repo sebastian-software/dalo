@@ -284,9 +284,9 @@ force another agent turn. Approving a hook is a decision to let that plugin
 influence what your agent does — read the effect, not only the name.
 
 **Release binaries.** A skill can declare a native binary from a GitHub release
-(see [Binary declarations](reference.md#skillmd-frontmatter)). Only
-`dalo approve binary` reaches the network, and it fetches only the host
-platform's asset, only over HTTPS from `github.com` or `*.githubusercontent.com`,
+(see [Binary declarations](reference.md#skillmd-frontmatter)). For release
+binaries, only `dalo approve binary` reaches the network, and it fetches only
+the host platform's asset, only over HTTPS from `github.com` or `*.githubusercontent.com`,
 with no credentials attached. Dalo hashes the bytes while streaming and compares
 them with the digest pinned in the reviewed source before anything is renamed
 into the store, so a replaced upstream asset fails verification and leaves no
@@ -343,6 +343,23 @@ Its limits, stated plainly:
   executable with your user's authority.
 - **It does not constrain your agent.** The sandbox confines a process Dalo
   starts, not what your agent later does with text a skill supplied.
+
+## Network and data that leaves the machine
+
+Dalo never sends skill contents, instruction text, environment secrets, or
+private file paths off the machine. The outbound network connections Dalo makes
+are limited to five explicit paths:
+
+| Path | When it runs | What leaves the machine | How to disable |
+| --- | --- | --- | --- |
+| Git sources | `source add`, `source add-catalog`, `source refresh`, `team catalog update`, and `sync` for tracking sources | Standard Git fetch/clone to the configured remote URL using your local Git credentials | Use local/pinned sources; read commands (`status`, `doctor`) never fetch |
+| Passive update checks | At most once per day on ordinary CLI runs (never during `sync` or `--json` reads that fail fast) | Dalo version, OS/arch, install channel | `DALO_OFFLINE=1` or `DALO_UPDATE_CHECK=never` |
+| Aggregate update-request statistics (on by default) | Piggybacks on update checks (and via a bounded background worker in CI) unless opted out | Coarse version/platform/channel counts plus, while the usage-reporting choice is undecided, a locally derived SHA-256 hash of the OS machine ID and normalized Git origin | `DO_NOT_TRACK=1`, `dalo telemetry disable`, `DALO_TELEMETRY=off`, `DALO_SERVICE_METRICS=off`, `APP_TRACKING_SERVICE_STATISTICS=off`, or `DALO_OFFLINE=1` |
+| Opt-in usage reporting | Only after explicit `dalo telemetry enable` (or `dalo telemetry enable-ci` with `APP_TRACKING_CI=telemetry-v1`) | Command category counts and coarse runtime metadata (no arguments, paths, or skill names); pending deletions via `dalo telemetry delete` | Off by default; withdraw with `dalo telemetry disable`, `DO_NOT_TRACK=1`, or `DALO_TELEMETRY=off` |
+| Release binary downloads | Only on explicit `dalo approve binary` | HTTPS GET to `github.com` / `*.githubusercontent.com` with no credentials; streamed bytes are verified against the pinned SHA-256 | Do not approve declared binaries |
+
+See [Optional usage reporting](reference.md#optional-usage-reporting) and
+[Dalo in CI](ci.md) for the exact state files, headers, and CI controls.
 
 ## Credentials
 

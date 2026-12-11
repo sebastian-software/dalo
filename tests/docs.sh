@@ -99,7 +99,10 @@ grep -q 'dalo resolve remove-owned <target>:<slot>' "$root/docs/uninstall.md"
 grep -q 'resolve list.*exact owned IDs' "$root/docs/uninstall.md"
 grep -q '^## 4. Disable Autosync$' "$root/docs/uninstall.md"
 awk '
+  /^## 0\. Pause Automatic Companion Delivery/ { companion_line = NR }
+  /^## 1\. Inspect Current State$/ { inspect_line = NR }
   /^## 4\. Disable Autosync$/ { autosync_section = 1; next }
+  /^## 5\. Uninstall Dalo-Managed MCP Servers/ { mcp_line = NR; autosync_section = 0; next }
   /^## / { autosync_section = 0 }
   autosync_section && $0 == "dalo autosync status" {
     default_status_count++
@@ -117,14 +120,17 @@ awk '
     custom_uninstall_count++
     custom_uninstall_line = NR
   }
-  /^## 5\. Remove the Store$/ { store_line = NR }
+  /^## 6\. Remove the Store$/ { store_line = NR }
   END {
-    exit !(default_status_count == 1 && default_uninstall_count == 1 \
-      && custom_status_count == 1 && custom_uninstall_count == 1 && store_line \
+    exit !(companion_line && inspect_line && companion_line < inspect_line \
+      && default_status_count == 1 && default_uninstall_count == 1 \
+      && custom_status_count == 1 && custom_uninstall_count == 1 \
+      && mcp_line && store_line \
       && default_status_line < default_uninstall_line \
       && default_uninstall_line < custom_status_line \
       && custom_status_line < custom_uninstall_line \
-      && custom_uninstall_line < store_line)
+      && custom_uninstall_line < mcp_line \
+      && mcp_line < store_line)
   }
 ' "$root/docs/uninstall.md"
 grep -q 'data-install-method="homebrew"' "$root/site/index.html"
@@ -398,12 +404,15 @@ for breaking_document in "$upgrading"; do
   done
 done
 # The Intel macOS build was discontinued with 1.0. Only the documents that
-# record the removal may still name the retired target; a publishing or
-# installing surface that still names it would promise an archive that no
-# release produces. The CHANGELOG and the archive keep their history, and
-# `mise.lock` pins a documentation tool, not a Dalo release.
+# record the removal (plus `.github/workflows/ci.yml`, which runs a compile-only
+# `cargo check` for the documented `cargo install dalo` source-build path) may
+# still name the retired target; a publishing or installing surface that still
+# names it would promise an archive that no release produces. The CHANGELOG and
+# the archive keep their history, and `mise.lock` pins a documentation tool,
+# not a Dalo release.
 intel_target='x86_64-apple-darwin'
-intel_allowed="CHANGELOG.md
+intel_allowed=".github/workflows/ci.yml
+CHANGELOG.md
 mise.lock
 tests/docs.sh
 tests/install.sh

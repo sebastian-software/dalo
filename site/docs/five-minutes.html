@@ -109,9 +109,13 @@
 bundled assistant. Ask it &quot;Add my team&#39;s skill repository,&quot; and you are done.
 <a href="/docs/assistant.html">Use Dalo through your agent</a> covers what comes next.</p>
 <h2 id="in-the-terminal"><a class="doc-anchor" href="#in-the-terminal">In the terminal</a></h2>
-<p>The output below is real. The repository in step 3 is a placeholder for yours.</p>
-<p><strong>1. Run <code>dalo</code>.</strong> The first run creates <code>~/.dalo</code> and prints the summary with
-the next step.</p>
+<p>The output below is from a real run (with <code>$HOME</code> abbreviated as <code>~</code> for
+readability; commands such as <code>target link</code> print absolute paths). The
+repository in step 3 is a placeholder for yours.</p>
+<p><strong>1. Run <code>dalo</code>.</strong> On a clean machine, the first run creates <code>~/.dalo</code> and
+prints the summary with the next step. If an external <code>dalo</code> skill already
+exists in one of your agent folders, Dalo preserves it instead of initializing
+automatically — run <code>dalo init</code> explicitly in that case.</p>
 <pre><code class="language-sh">dalo
 </code></pre>
 <pre><code class="language-text">assistant: prepared the bundled Dalo skill in ~/.dalo/local/skills/dalo

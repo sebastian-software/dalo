@@ -396,8 +396,8 @@ repository with <code>dalo promote</code>, described next.</p>
 <p>A skill that started as one person&#39;s experiment reaches the team through a pull
 request, not a push. From their own machine, a teammate previews and then
 submits one local skill:</p>
-<pre><code class="language-sh">dalo --dry-run promote review-helper --target company
-dalo promote review-helper --target company
+<pre><code class="language-sh">dalo --dry-run promote review-helper --to company
+dalo promote review-helper --to company
 </code></pre>
 <p>Dalo audits the skill, commits only that skill on a fresh <code>dalo/promote-*</code>
 branch in a temporary clone, and opens the pull request against the
@@ -411,12 +411,12 @@ other change. Details and the blocked cases are in the
 <ul>
 <li><input disabled="" type="checkbox"> <code>dalo team init &lt;id&gt; --name &quot;&lt;name&gt;&quot;</code> in the repository</li>
 <li><input disabled="" type="checkbox"> team skills under <code>skills/&lt;name&gt;/SKILL.md</code></li>
-<li><input disabled="" type="checkbox"> each external catalog added with <code>--version &lt;commit&gt;</code> and explicit filters</li>
+<li><input disabled="" type="checkbox"> each external catalog added with <code>--ref &lt;commit&gt;</code> and explicit filters</li>
 <li><input disabled="" type="checkbox"> pins advanced through <code>dalo --dry-run team catalog update &lt;id&gt; --from &lt;ref&gt;</code> first</li>
 <li><input disabled="" type="checkbox"> <code>dalo.toml</code> committed and pushed</li>
 <li><input disabled="" type="checkbox"> teammates told the one <code>dalo source add &lt;id&gt; &lt;git-url&gt;</code> line</li>
 <li><input disabled="" type="checkbox"> teammates know approvals are theirs to grant</li>
-<li><input disabled="" type="checkbox"> teammates know <code>dalo promote &lt;skill&gt; --target &lt;id&gt;</code> proposes a local skill
+<li><input disabled="" type="checkbox"> teammates know <code>dalo promote &lt;skill&gt; --to &lt;id&gt;</code> proposes a local skill
 as a pull request</li>
 </ul>
 <p class="doc-source">Source: <a href="https://github.com/sebastian-software/dalo/blob/main/docs/team.md" rel="noopener">docs/team.md</a></p>

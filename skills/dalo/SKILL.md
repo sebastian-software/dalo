@@ -104,7 +104,8 @@ client configuration.
 
 - Use the installed CLI's `--version` and command `--help` as the capability
   check. Prefer `--json` reports to parsing human output. Do not invent an
-  `import`, `migrate`, `upgrade`, or `doctor --fix` command.
+  `import`, `upgrade`, or `doctor --fix` command (for migrations, use only the
+  shipped `dalo migrate skills-sh` and `dalo migrate-v2` commands).
 - Classify a name conflict before changing it. Two managed sources offering the
   same slot are a resolution/shadowing choice; an unmanaged directory or foreign
   symlink already at a target slot is a target conflict. Start with

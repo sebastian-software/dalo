@@ -651,7 +651,9 @@ fn target_folder(id: &str) -> DaloResult<&'static str> {
         "opencode" => Ok(".opencode/skills"),
         "hermes" => Ok(".hermes/skills"),
         "openclaw" => Ok(".agents/skills"),
-        _ => Err(invalid(format!("unsupported project target `{id}`"))),
+        _ => Err(invalid(format!(
+            "unsupported project target `{id}`; supported project targets: claude, codex, opencode, hermes, openclaw"
+        ))),
     }
 }
 

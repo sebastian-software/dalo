@@ -142,6 +142,10 @@ interactive initialization, and the versioned definition.</p>
 <td>Positive timeout in seconds for ordinary Git subprocesses, including MCP reads. Invalid or zero values use the built-in defaults. Optional reporting and update statistics use a separate short bound for local origin lookup.</td>
 </tr>
 <tr>
+<td><code>DALO_GENERATOR_TIMEOUT_SECS</code></td>
+<td>Positive timeout in seconds for sandboxed <code>DELIVERY.toml</code> generator builds (default <code>120</code>). Invalid or zero values fall back to <code>120</code>.</td>
+</tr>
+<tr>
 <td><code>DALO_OFFLINE</code></td>
 <td>Skip passive update checks and usage-reporting network requests, including deletion and permission syncs.</td>
 </tr>
@@ -192,6 +196,10 @@ interactive initialization, and the versioned definition.</p>
 <tr>
 <td><code>DALO_INSTALL_CHANNEL</code></td>
 <td>Installation context set by a launcher so the update notice recommends the matching upgrade command.</td>
+</tr>
+<tr>
+<td><code>DALO_INVOKED_EXECUTABLE</code></td>
+<td>Internal variable set by wrapper launchers (such as the npm package) so autosync and sidecars record the stable launcher path rather than a cached binary path.</td>
 </tr>
 <tr>
 <td><code>NO_COLOR</code></td>
@@ -519,24 +527,25 @@ dalo --dry-run team init company
 </code></pre>
 <p>An existing manifest with the same source ID is left unchanged. A different ID
 is never overwritten. JSON output shape: <code>TeamManifestMutationReport</code>.</p>
-<h3 id="dalo-team-catalog-add-id-git-url-or-path---version-revision---path-directory---track"><a class="doc-anchor" href="#dalo-team-catalog-add-id-git-url-or-path---version-revision---path-directory---track"><code>dalo team catalog add &lt;id&gt; &lt;git-url-or-path&gt; --version &lt;revision&gt; [--path &lt;directory&gt;] [--track]</code></a></h3>
+<h3 id="dalo-team-catalog-add-id-git-url-or-path---ref-revision---path-directory---namespace-prefix---track"><a class="doc-anchor" href="#dalo-team-catalog-add-id-git-url-or-path---ref-revision---path-directory---namespace-prefix---track"><code>dalo team catalog add &lt;id&gt; &lt;git-url-or-path&gt; --ref &lt;revision&gt; [--path &lt;directory&gt;] [--namespace &lt;prefix&gt;] [--track]</code></a></h3>
 <p>Add an external skill set to the team manifest, pinned by default. Repeat <code>--skill</code> for
 include/exclude filters; omitting it means all skills.</p>
 <pre><code class="language-sh">dalo team catalog add marketing https://github.com/coreyhaines31/marketingskills.git \
-  --version 0123456789abcdef0123456789abcdef01234567 \
+  --ref 0123456789abcdef0123456789abcdef01234567 \
   --skill +copywriting \
   --skill +launch \
   --skill -seo-audit
 </code></pre>
-<p>Use <code>--priority &lt;number&gt;</code> to override the derived default. JSON output shape:
+<p>Use <code>--priority &lt;number&gt;</code> to override the derived default, and <code>--namespace &lt;prefix&gt;</code>
+to prefix every selected skill slot delivered from this catalog. JSON output shape:
 <code>TeamManifestMutationReport</code>.</p>
 <p>Use <code>--path &lt;directory&gt;</code> to acquire only a repository-relative skill directory.
-This requires a full lowercase commit ID in <code>--version</code> and upgrades the team
+This requires a full lowercase commit ID in <code>--ref</code> and upgrades the team
 manifest to schema version 2. Sync uses a shallow, blob-filtered sparse checkout
 and fails if the Git server cannot provide the pinned commit and filtering.</p>
-<p>Use <code>--track --version &lt;branch&gt;</code> for explicit fast-forward branch tracking on
+<p>Use <code>--track --ref &lt;branch&gt;</code> for explicit fast-forward branch tracking on
 every real sync. This upgrades the manifest to schema version 3 and conflicts
-with <code>--path</code>. Without <code>--track</code>, symbolic versions retain their resolved local
+with <code>--path</code>. Without <code>--track</code>, symbolic refs retain their resolved local
 pin until the declaration changes. See <a href="/docs/team.html#follow-a-first-party-branch-on-each-sync">branch tracking</a>.</p>
 <h3 id="dalo-team-catalog-skills-id-filter"><a class="doc-anchor" href="#dalo-team-catalog-skills-id-filter"><code>dalo team catalog skills &lt;id&gt; [filter]...</code></a></h3>
 <p>Replace the complete filter list. Calling the command without filters sets
@@ -721,14 +730,14 @@ dalo target unlink claude-eg
 dalo --json target unlink generic
 </code></pre>
 <p>JSON output shape: <code>TargetUnlinkReport</code>.</p>
-<h3 id="dalo-source-add-id-git-url-or-path---namespace-prefix---ref-git-ref---subpath-directory"><a class="doc-anchor" href="#dalo-source-add-id-git-url-or-path---namespace-prefix---ref-git-ref---subpath-directory"><code>dalo source add &lt;id&gt; &lt;git-url-or-path&gt; [--namespace &lt;prefix&gt;] [--ref &lt;git-ref&gt;] [--subpath &lt;directory&gt;]</code></a></h3>
+<h3 id="dalo-source-add-id-git-url-or-path---namespace-prefix---ref-git-ref---path-directory"><a class="doc-anchor" href="#dalo-source-add-id-git-url-or-path---namespace-prefix---ref-git-ref---path-directory"><code>dalo source add &lt;id&gt; &lt;git-url-or-path&gt; [--namespace &lt;prefix&gt;] [--ref &lt;git-ref&gt;] [--path &lt;directory&gt;]</code></a></h3>
 <p>Add a trusted team source, clone it into <code>sources/&lt;id&gt;/checkout</code>, configure it
 with <code>update_policy = &quot;track&quot;</code>, and run a deterministic security preflight for
 every discovered skill. Source IDs must be a single path component using only
 letters, digits, <code>.</code>, <code>_</code>, and <code>-</code>; <code>.</code> and <code>..</code> are rejected.
 Local paths are supported; relative paths resolve against the current working
 directory.
-<code>--subpath</code> scans only a directory inside the checkout. It must be a non-empty
+<code>--path</code> scans only a directory inside the checkout. It must be a non-empty
 relative path without <code>..</code> traversal; missing directories and symlinks that
 escape the checkout block scanning. <code>--ref</code> resolves a branch, tag, or commit
 to an exact detached commit and sets <code>update_policy = &quot;pin&quot;</code>; omit it to track
@@ -737,7 +746,7 @@ the repository&#39;s default branch. The selected subpath is recorded in
 <p>Examples:</p>
 <pre><code class="language-sh">dalo source add platform git@github.com:example/platform-skills.git
 dalo source add company git@github.com:example/company-skills.git --namespace company
-dalo source add platform git@github.com:example/monorepo.git --ref v1.2.0 --subpath tools/skills
+dalo source add platform git@github.com:example/monorepo.git --ref v1.2.0 --path tools/skills
 dalo --dry-run source add team https://github.com/example/team-skills.git
 </code></pre>
 <p>JSON output shape: <code>SourceAddReport</code>.</p>
@@ -1764,6 +1773,91 @@ does not record which definition was approved last. Preview and apply list
 the replaced hashes in <code>dropped_hashes</code>, with <code>superseded</code> when no specific
 policy change or unresolved definition explains the replacement. A schema 1
 file from an earlier beta is refused with <code>schema_unsupported</code>.</p>
+<h3 id="mcp-server-definitions-serversnametoml"><a class="doc-anchor" href="#mcp-server-definitions-serversnametoml">MCP server definitions (<code>servers/&lt;name&gt;.toml</code>)</a></h3>
+<p>Each MCP server lives in a standalone TOML file under <code>servers/&lt;name&gt;.toml</code>
+(in <code>local/</code> or an inherited/registered source). The file name stem must match
+<code>name</code>.</p>
+<pre><code class="language-toml">name = &quot;github&quot;
+description = &quot;GitHub repository and issue tools&quot;
+
+[transport]
+type = &quot;stdio&quot;                       # or &quot;http&quot;
+command = &quot;npx&quot;
+args = [&quot;-y&quot;, &quot;@modelcontextprotocol/server-github@2026.1.0&quot;]
+
+[env]
+GITHUB_PERSONAL_ACCESS_TOKEN = { forward = true }   # forwarded from caller env
+GITHUB_HOST = { value = &quot;github.com&quot; }              # non-secret literal value
+
+[harness.claude]
+timeout = 10000
+
+[harness.codex]
+cwd = &quot;/srv/work&quot;
+
+[harness.antigravity]
+disabled = false
+
+[tool_policy]
+allow = [&quot;list_issues&quot;, &quot;get_pull_request&quot;]         # Claude permissions.allow
+ask = [&quot;create_issue&quot;]                              # Claude permissions.ask
+deny = [&quot;delete_repository&quot;]                        # Claude permissions.deny
+</code></pre>
+<p>For HTTP transports (<code>[transport] type = &quot;http&quot;</code>), declare <code>url = &quot;https://...&quot;</code>
+(and optionally <code>allow_insecure_http = true</code> for audited local HTTP endpoints)
+plus an optional <code>[auth]</code> table (<code>type = &quot;none&quot; | &quot;bearer_env&quot; | &quot;header_env&quot; | &quot;oauth&quot;</code>).
+Approval views (<code>dalo mcp approve &lt;name&gt; --dry-run</code>) reveal <code>command</code>, <code>args</code>,
+non-secret literal <code>env_values</code>, <code>url_path</code>, <code>cwd</code>, and <code>tool_policy</code> so
+approvals are never blind.</p>
+<h3 id="mcp-adapters-named-targets-and-sync-flags"><a class="doc-anchor" href="#mcp-adapters-named-targets-and-sync-flags">MCP adapters, named targets, and sync flags</a></h3>
+<div class="doc-table"><table>
+<thead>
+<tr>
+<th>Harness</th>
+<th>Config file</th>
+<th>Write mode</th>
+<th>Policy / rules</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>claude</code></td>
+<td><code>~/.claude.json</code> (<code>mcpServers</code>) + <code>~/.claude/settings.json</code> (<code>permissions</code>)</td>
+<td>Claude CLI (<code>claude mcp add/remove</code>) + byte-spliced <code>settings.json</code></td>
+<td><code>[tool_policy]</code> (<code>allow</code>, <code>ask</code>, <code>deny</code>) projected as <code>mcp__&lt;server&gt;__&lt;tool&gt;</code> rules</td>
+</tr>
+<tr>
+<td><code>codex</code></td>
+<td><code>~/.codex/config.toml</code> (<code>[mcp_servers.&lt;name&gt;]</code>)</td>
+<td>Atomic direct TOML byte-splice</td>
+<td>Codex <code>[harness.codex]</code> overrides and local policy (<code>--local-policy</code>)</td>
+</tr>
+<tr>
+<td><code>antigravity</code></td>
+<td><code>~/.gemini/config/mcp_config.json</code> (<code>mcpServers</code>)</td>
+<td>Atomic JSON edit preserving unmanaged servers</td>
+<td><code>stdio</code> (<code>command</code>, <code>args</code>, <code>env</code>) and <code>http</code> (<code>serverUrl</code>, <code>headers</code>)</td>
+</tr>
+</tbody></table></div>
+<p>Named MCP targets let you manage extra config roots alongside the defaults
+(<code>default-antigravity</code>, <code>default-claude</code>, <code>default-codex</code>):</p>
+<ul>
+<li><code>dalo mcp target add &lt;id&gt; --harness &lt;claude|codex|antigravity&gt; --config-dir &lt;dir&gt;</code></li>
+<li><code>dalo mcp target list</code>, <code>dalo mcp target show &lt;id&gt;</code>, <code>dalo mcp target set-path &lt;id&gt; --config-dir &lt;dir&gt;</code>, <code>dalo mcp target remove &lt;id&gt;</code></li>
+<li>Pass <code>--target &lt;id&gt;</code> (repeatable) or <code>--all-targets</code> to <code>select</code>, <code>unselect</code>, <code>resolve</code>, <code>inventory</code>, <code>adopt</code>, <code>sync</code>, <code>status</code>, <code>doctor</code>, <code>next</code>, <code>unmanage</code>, and <code>uninstall</code>.</li>
+</ul>
+<p>Key <code>dalo mcp sync</code> and <code>dalo mcp adopt</code> options:</p>
+<ul>
+<li><code>--take-over &lt;server&gt;</code> — take ownership of an existing unmanaged harness entry matching the desired server.</li>
+<li><code>--relocate &lt;server&gt;</code> — move ownership when a harness config location moved.</li>
+<li><code>--local-policy &lt;server&gt;</code> — let Codex retain local approval-policy edits on a server while Dalo manages its connection fields.</li>
+<li><code>--keep-literal</code> / <code>--to-user-scope</code> (on <code>adopt</code>) — keep non-secret literals or adopt a project/local entry into user scope.</li>
+</ul>
+<p>When <code>dalo mcp sync</code> or <code>dalo mcp uninstall</code> touches Claude Code permission
+rules, its JSON report includes <code>permission_rule_changes[]</code> (<code>server</code>, <code>array</code>,
+<code>rule</code>, <code>action</code>, <code>outcome</code>, <code>reason</code>). Rule verification in <code>status</code> and
+<code>doctor</code> reports <code>ok</code>, <code>missing</code>, or <code>cannot_verify</code> (with refusal codes such as
+<code>claude_settings_refused</code> or <code>location_changed</code>; a refused settings file blocks
+<code>sync</code>, marks the entry <code>blocked</code> in <code>status</code>, and reports an error in <code>doctor</code>).</p>
 <h3 id="mcp-errors-and-json-output"><a class="doc-anchor" href="#mcp-errors-and-json-output">MCP errors and JSON output</a></h3>
 <p><code>dalo mcp</code> uses the <a href="#exit-codes">exit codes</a> and the
 <a href="#json-output-shapes">JSON error document</a> of core Dalo. Every MCP error also
@@ -1869,7 +1963,12 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tbody><tr>
 <td><code>init</code></td>
 <td><code>InitReport</code></td>
-<td><code>store</code>, <code>dry_run</code>, <code>operations[]</code> with <code>action</code>, <code>path</code>, <code>status</code>, optional <code>assistant</code></td>
+<td><code>store</code>, <code>dry_run</code>, <code>operations[]</code> with <code>action</code>, <code>path</code>, <code>status</code>, optional <code>validation_warnings[]</code>, optional <code>assistant</code></td>
+</tr>
+<tr>
+<td><code>--project &lt;dir&gt; init</code></td>
+<td>project init report</td>
+<td><code>scope</code> (<code>&quot;project&quot;</code>), <code>project</code>, <code>manifest</code>, <code>dry_run</code></td>
 </tr>
 <tr>
 <td><code>assistant status</code></td>
@@ -1979,7 +2078,7 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>source remove</code></td>
 <td><code>SourceRemoveReport</code></td>
-<td><code>source_id</code>, <code>checkout_path</code>, <code>kept_checkout</code>, <code>removed_approvals</code>, <code>removed_catalog_lock</code>, <code>reconciled_links[]</code>, <code>deactivated_skills[]</code>, <code>deactivated_instruction_packs[]</code>, <code>cleanup_warnings[]</code>, <code>affected_paths[]</code> (including removed staged-binary paths), <code>dry_run</code></td>
+<td><code>source_id</code>, <code>checkout_path</code>, <code>kept_checkout</code>, <code>removed_approvals</code>, <code>removed_catalog_lock</code>, <code>reconciled_links[]</code>, <code>deactivated_skills[]</code>, <code>deactivated_instruction_packs[]</code>, <code>cascaded_sources[]</code>, <code>cascaded_checkout_paths[]</code>, <code>cleanup_warnings[]</code>, <code>affected_paths[]</code> (including removed staged-binary paths), <code>dry_run</code></td>
 </tr>
 <tr>
 <td><code>agent list</code></td>
@@ -2074,17 +2173,17 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>status</code></td>
 <td><code>StatusReport</code></td>
-<td><code>store</code>, <code>assistant</code>, <code>sources[]</code> with <code>skill_count</code>, <code>agent_count</code>, and <code>provenance</code>, <code>targets[]</code>, <code>inventory_warnings[]</code>, <code>agent_inventory_warnings[]</code>, <code>resolution</code>, dry-run <code>materialization[]</code>, <code>blocking_audits[]</code>, <code>audit_failures[]</code>, <code>lock</code>, <code>unmanaged_skills[]</code>, <code>target_warnings[]</code>, <code>instruction_packs[]</code>, <code>instruction_pack_overlaps[]</code>, <code>instruction_block_drifts[]</code>, <code>autosync</code></td>
+<td><code>store</code>, <code>assistant</code>, <code>sources[]</code> with <code>skill_count</code>, <code>agent_count</code>, and <code>provenance</code>, <code>targets[]</code>, <code>inventory_warnings[]</code>, <code>agent_inventory_warnings[]</code>, <code>plugin_inventory_warnings[]</code>, <code>resolution</code>, dry-run <code>materialization[]</code>, <code>deliveries[]</code>, <code>plugins</code>, <code>plugin_targets[]</code>, <code>tools[]</code>, <code>hooks[]</code>, <code>hook_targets[]</code>, <code>blocking_audits[]</code>, <code>audit_failures[]</code>, <code>lock</code>, <code>unmanaged_skills[]</code>, <code>target_warnings[]</code>, <code>instruction_packs[]</code>, <code>instruction_pack_overlaps[]</code>, <code>instruction_block_drifts[]</code>, <code>autosync</code>, optional <code>v2_migration</code></td>
 </tr>
 <tr>
 <td><code>sync</code></td>
 <td><code>SyncReport</code></td>
-<td><code>store</code>, optional <code>assistant</code>, <code>dry_run</code>, <code>linked_targets</code>, skill <code>operations[]</code>, optional <code>instruction_operations[]</code> (<code>source_id</code>, <code>pack_id</code>, <code>target</code>, <code>action</code>, <code>previous_commit</code>, <code>commit</code>), <code>resolution</code>, <code>degraded_sources[]</code> (<code>id</code>, <code>path</code>, <code>reason</code>), optional <code>inventory_warnings[]</code> (<code>code</code>, <code>path</code>, <code>message</code>), optional <code>missing_commands[]</code> (<code>source_ref</code>, <code>command</code>, optional <code>compatibility</code>), optional <code>unrefreshed_tracking_sources[]</code>, <code>unselected_catalogs[]</code> (<code>source_id</code>, <code>available_skills</code>)</td>
+<td><code>store</code>, optional <code>assistant</code>, <code>dry_run</code>, <code>linked_targets</code>, skill <code>operations[]</code>, optional <code>instruction_operations[]</code> (<code>source_id</code>, <code>pack_id</code>, <code>target</code>, <code>action</code>, <code>previous_commit</code>, <code>commit</code>), optional <code>hook_targets[]</code>, <code>resolution</code>, <code>degraded_sources[]</code> (<code>id</code>, <code>path</code>, <code>reason</code>), optional <code>inventory_warnings[]</code> (<code>code</code>, <code>path</code>, <code>message</code>), optional <code>missing_commands[]</code> (<code>source_ref</code>, <code>command</code>, optional <code>compatibility</code>), optional <code>unrefreshed_tracking_sources[]</code>, <code>unselected_catalogs[]</code> (<code>source_id</code>, <code>available_skills</code>)</td>
 </tr>
 <tr>
 <td><code>audit</code></td>
 <td><code>AuditReport</code></td>
-<td><code>schema_version</code>, <code>source_ref</code>, <code>skill_path</code>, <code>content_hash</code>, <code>static_engine_version</code>, <code>scanned_at_unix</code>, <code>coverage</code>, <code>status</code>, optional <code>max_severity</code>, <code>static_findings[]</code>, optional <code>spec_findings[]</code>, optional <code>binaries[]</code> (<code>identity</code>, <code>repo</code>, <code>tag</code>, <code>platforms[]</code>, <code>contract_hash</code>), optional <code>agent_review</code>, optional <code>risk_acceptance</code>; <code>--candidate</code> adds <code>candidate</code> provenance</td>
+<td><code>schema_version</code>, <code>source_ref</code>, <code>skill_path</code>, <code>content_hash</code>, <code>static_engine_version</code>, <code>scanned_at_unix</code>, <code>coverage</code>, <code>status</code>, optional <code>max_severity</code>, <code>static_findings[]</code>, optional <code>spec_findings[]</code>, <code>static_scan_excludes_root_source_metadata</code>, optional <code>binaries[]</code> (<code>identity</code>, <code>repo</code>, <code>tag</code>, <code>platforms[]</code>, <code>contract_hash</code>), optional <code>agent_review</code>, optional <code>risk_acceptance</code>; <code>--candidate</code> adds <code>candidate</code> provenance</td>
 </tr>
 <tr>
 <td><code>approve list</code></td>
@@ -2154,7 +2253,7 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>doctor</code></td>
 <td><code>DoctorReport</code></td>
-<td><code>store</code>, <code>findings[]</code>, <code>summary</code></td>
+<td><code>store</code>, <code>findings[]</code>, <code>summary</code>, optional <code>deliveries[]</code>, optional <code>installation_plan</code></td>
 </tr>
 <tr>
 <td><code>instructions enable</code> / <code>disable</code> with explicit file</td>
@@ -2561,6 +2660,15 @@ trusted = true
 url = &quot;https://github.com/example/catalog.git&quot;
 update_policy = &quot;pin&quot;
 selection = [&quot;review-helper&quot;]
+[plugins]
+direct = [&quot;company:review-suite&quot;]
+
+[[plugin_policy]]
+layer = &quot;user&quot;
+rule_id = &quot;skip-experimental&quot;
+plugin = &quot;company:beta-plugin&quot;
+decision = &quot;deny&quot;
+reason = &quot;Not ready for daily use&quot;
 </code></pre>
 <p>Fields:</p>
 <div class="doc-table"><table>
@@ -2601,6 +2709,30 @@ selection = [&quot;review-helper&quot;]
 <tr>
 <td><code>instructions.global</code></td>
 <td>Source-qualified or local instruction pack refs delivered to every linked target with a native user instruction file.</td>
+</tr>
+<tr>
+<td><code>plugins.direct</code></td>
+<td>Sorted list of source-qualified portable plugin references (<code>&lt;source&gt;:&lt;plugin&gt;</code>) explicitly selected by <code>dalo plugin select</code>.</td>
+</tr>
+<tr>
+<td><code>plugin_policy[].layer</code></td>
+<td>Policy layer (<code>user</code> or <code>team</code>).</td>
+</tr>
+<tr>
+<td><code>plugin_policy[].rule_id</code></td>
+<td>Stable lowercase hyphenated identifier for this policy entry.</td>
+</tr>
+<tr>
+<td><code>plugin_policy[].plugin</code></td>
+<td>Source-qualified portable plugin reference (<code>&lt;source&gt;:&lt;plugin&gt;</code>).</td>
+</tr>
+<tr>
+<td><code>plugin_policy[].decision</code></td>
+<td>Policy decision (for example <code>deny</code>, written by <code>dalo plugin decline</code>).</td>
+</tr>
+<tr>
+<td><code>plugin_policy[].reason</code></td>
+<td>Non-empty human-readable reason recorded for the policy decision.</td>
 </tr>
 <tr>
 <td><code>sources[].id</code></td>
@@ -3374,10 +3506,17 @@ domain and denies TCP connection and bind operations. If the required sandbox ca
 fully enforced, Dalo does not run the generator.</p>
 <p>This is not a general read-confinement boundary: a generator can read files its
 OS user can read, including the native runtime files that executable tools
-need. Linux Landlock network controls do not cover UDP or UNIX-domain sockets.
+need. Linux Landlock controls do not cover UDP or UNIX-domain sockets
+(including abstract sockets and <code>connect()</code> to existing pathname UNIX-domain
+sockets such as a user D-Bus / systemd user session bus, <code>docker.sock</code>, or
+<code>ssh-agent</code>), so on Linux the write and execution boundary does not hold
+against UNIX-socket IPC to user service managers or daemons reachable by the
+same OS user.
 Treat a generated-delivery approval as permission to run the exact staged tool
 closure within these stated write and network limits, not as permission for
-arbitrary code or as proof that its inputs are confidential.</p>
+arbitrary code or as proof that its inputs are confidential.
+Generator execution uses a bounded timeout of 120 seconds by default, which can
+be overridden with <code>DALO_GENERATOR_TIMEOUT_SECS</code>.</p>
 <p>Generated delivery has two independent approvals:</p>
 <pre><code class="language-text">dalo approve delivery company:review
 dalo approve tool company:builder#tool:build
@@ -3593,15 +3732,15 @@ sources, scope, backups, recovery, and the required local approval steps.</p>
 <h2 id="dalo-promote"><a class="doc-anchor" href="#dalo-promote"><code>dalo promote</code></a></h2>
 <p>Create a review-first contribution from one local skill to an explicitly selected
 GitHub.com team repository:</p>
-<pre><code class="language-sh">dalo --dry-run promote review-helper --target company
-dalo promote review-helper --target company
+<pre><code class="language-sh">dalo --dry-run promote review-helper --to company
+dalo promote review-helper --to company
 # If you cannot push to the team repository:
-dalo promote review-helper --target community --fork
+dalo promote review-helper --to community --fork
 # Explicitly promote changes to this skill from the team&#39;s working tree:
-dalo promote review-helper --target company --from-dirty
+dalo promote review-helper --to company --from-dirty
 </code></pre>
 <p><code>&lt;skill&gt;</code> is a unique slot name or stable skill ID in the built-in local source.
-<code>--target</code> names a directly configured Dalo team repository. The destination is
+<code>--to</code> names a directly configured Dalo team repository. The destination is
 <code>skills/&lt;slot-name&gt;</code> at the repository root. Existing destinations block local
 source additions. <code>--from-dirty</code> can update the selected existing team skill (or
 add it if the directory is new), but only when the checkout&#39;s base commit matches

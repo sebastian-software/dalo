@@ -2059,7 +2059,8 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 
 | Command | Shape | Important fields |
 | --- | --- | --- |
-| `init` | `InitReport` | `store`, `dry_run`, `operations[]` with `action`, `path`, `status`, optional `assistant` |
+| `init` | `InitReport` | `store`, `dry_run`, `operations[]` with `action`, `path`, `status`, optional `validation_warnings[]`, optional `assistant` |
+| `--project <dir> init` | project init report | `scope` (`"project"`), `project`, `manifest`, `dry_run` |
 | `assistant status` | `AssistantStatusReport` | `store`, `skill_path`, `version`, nullable `installed_version`, `state`, nullable `reason`, `external_paths[]`, `undelivered_targets[]`, `delivered_paths[]`, nullable `next_command`, optional `warning` |
 | `assistant install` | `AssistantInstallReport` | `store`, `skill_path`, `version`, nullable `previous_version`, `action`, `dry_run`, `next_command` |
 | `target detect` | `TargetDetectReport` | `targets[]` with `id`, `name`, `support`, `path`, `exists`, `linked` |
@@ -2081,7 +2082,7 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `source select` | `CatalogSelectReport` | `source_id`, changed user references in `added[]` / `removed[]`, complete resulting `selected[]`, `dry_run`, `audits[]` for skills named by the operation, `migration_warnings[]` for degraded legacy sibling catalogs, and optional `removed_binary_paths[]` and `binary_cleanup_warnings[]` after `source unselect` |
 | `source refresh` | `CatalogDrift` | `source_id`, `pinned_commit`, `upstream_commit`, `outcomes[]`, `migration_warnings[]` for degraded legacy sibling catalogs |
 | `source refresh --advance` | `CatalogAdvanceReport` | exact `old_lock`/`new_lock`, selections, `outcomes[]`, `audits[]`, `sync`, `blocking_reasons[]`, `dry_run`, and `advanced` |
-| `source remove` | `SourceRemoveReport` | `source_id`, `checkout_path`, `kept_checkout`, `removed_approvals`, `removed_catalog_lock`, `reconciled_links[]`, `deactivated_skills[]`, `deactivated_instruction_packs[]`, `cleanup_warnings[]`, `affected_paths[]` (including removed staged-binary paths), `dry_run` |
+| `source remove` | `SourceRemoveReport` | `source_id`, `checkout_path`, `kept_checkout`, `removed_approvals`, `removed_catalog_lock`, `reconciled_links[]`, `deactivated_skills[]`, `deactivated_instruction_packs[]`, `cascaded_sources[]`, `cascaded_checkout_paths[]`, `cleanup_warnings[]`, `affected_paths[]` (including removed staged-binary paths), `dry_run` |
 | `agent list` | `AgentListReport` | `resolution`, `inventory_warnings[]`, `source_errors[]` |
 | `agent show` | `AgentShowReport` | `agent`, provider `compilations[]` |
 | `plan` | `InstallationPlan` | `schema_version`, `store`, `canonical_plugins`, `inventory_warnings[]`, `tools[]`, `hooks[]`, optional `native_plugins[]`, physical `destinations[]` with per-target plugin/component explanations |
@@ -2100,9 +2101,9 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `autosync install` / `uninstall` | `AutosyncMutationReport` | `action`, `dry_run`, resulting `status` |
 | `autosync status` | `AutosyncStatusReport` | `configured`, `installed`, `enabled`, backend, schedule, executable, store, artifacts, optional `scheduler_error`, optional `disabled_reason`, and optional `last_run` |
 | `autosync run` | `SyncReport` or `AutosyncRunState` | `SyncReport` when synchronization starts; `AutosyncRunState` with `outcome: "skipped"` and `reason` when another process holds the store lock. Catalog-drift and blocked failures keep the JSON sync report on stdout and emit the standard JSON error on stderr. |
-| `status` | `StatusReport` | `store`, `assistant`, `sources[]` with `skill_count`, `agent_count`, and `provenance`, `targets[]`, `inventory_warnings[]`, `agent_inventory_warnings[]`, `resolution`, dry-run `materialization[]`, `blocking_audits[]`, `audit_failures[]`, `lock`, `unmanaged_skills[]`, `target_warnings[]`, `instruction_packs[]`, `instruction_pack_overlaps[]`, `instruction_block_drifts[]`, `autosync` |
-| `sync` | `SyncReport` | `store`, optional `assistant`, `dry_run`, `linked_targets`, skill `operations[]`, optional `instruction_operations[]` (`source_id`, `pack_id`, `target`, `action`, `previous_commit`, `commit`), `resolution`, `degraded_sources[]` (`id`, `path`, `reason`), optional `inventory_warnings[]` (`code`, `path`, `message`), optional `missing_commands[]` (`source_ref`, `command`, optional `compatibility`), optional `unrefreshed_tracking_sources[]`, `unselected_catalogs[]` (`source_id`, `available_skills`) |
-| `audit` | `AuditReport` | `schema_version`, `source_ref`, `skill_path`, `content_hash`, `static_engine_version`, `scanned_at_unix`, `coverage`, `status`, optional `max_severity`, `static_findings[]`, optional `spec_findings[]`, optional `binaries[]` (`identity`, `repo`, `tag`, `platforms[]`, `contract_hash`), optional `agent_review`, optional `risk_acceptance`; `--candidate` adds `candidate` provenance |
+| `status` | `StatusReport` | `store`, `assistant`, `sources[]` with `skill_count`, `agent_count`, and `provenance`, `targets[]`, `inventory_warnings[]`, `agent_inventory_warnings[]`, `plugin_inventory_warnings[]`, `resolution`, dry-run `materialization[]`, `deliveries[]`, `plugins`, `plugin_targets[]`, `tools[]`, `hooks[]`, `hook_targets[]`, `blocking_audits[]`, `audit_failures[]`, `lock`, `unmanaged_skills[]`, `target_warnings[]`, `instruction_packs[]`, `instruction_pack_overlaps[]`, `instruction_block_drifts[]`, `autosync`, optional `v2_migration` |
+| `sync` | `SyncReport` | `store`, optional `assistant`, `dry_run`, `linked_targets`, skill `operations[]`, optional `instruction_operations[]` (`source_id`, `pack_id`, `target`, `action`, `previous_commit`, `commit`), optional `hook_targets[]`, `resolution`, `degraded_sources[]` (`id`, `path`, `reason`), optional `inventory_warnings[]` (`code`, `path`, `message`), optional `missing_commands[]` (`source_ref`, `command`, optional `compatibility`), optional `unrefreshed_tracking_sources[]`, `unselected_catalogs[]` (`source_id`, `available_skills`) |
+| `audit` | `AuditReport` | `schema_version`, `source_ref`, `skill_path`, `content_hash`, `static_engine_version`, `scanned_at_unix`, `coverage`, `status`, optional `max_severity`, `static_findings[]`, optional `spec_findings[]`, `static_scan_excludes_root_source_metadata`, optional `binaries[]` (`identity`, `repo`, `tag`, `platforms[]`, `contract_hash`), optional `agent_review`, optional `risk_acceptance`; `--candidate` adds `candidate` provenance |
 | `approve list` | `ApprovalListReport` | `schema_version`, `approvals[]` (optional `granted_at_unix`), `accepted_risks[]` (`source_ref`, `content_hash`, `reason`, `accepted_at_unix`, `scope_hash`, `active`, `audit_command`, optional `candidate` provenance) |
 | `approve skill` | audited approval outcome | `audit` (`AuditReport`), `approval` (`ApprovalReport`), optional `compatibility`, optional `binaries[]` (`BinaryStatusReport`, omitted when the skill declares none) |
 | `approve agent` / `source` / `author` / `org` | `ApprovalReport` | `scope`, `value`, `action`, `dry_run` |
@@ -2116,7 +2117,7 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `resolve keep` | `KeepReport` | `skill`, `existing`, `dry_run` |
 | `resolve unkeep` | `UnkeepReport` | `selector`, `removed[]`, `dry_run` |
 | `resolve remove-owned` | `RemoveOwnedReport` | `id`, `link_path`, `status` |
-| `doctor` | `DoctorReport` | `store`, `findings[]`, `summary` |
+| `doctor` | `DoctorReport` | `store`, `findings[]`, `summary`, optional `deliveries[]`, optional `installation_plan` |
 | `instructions enable` / `disable` with explicit file | `InstructionPackReport` | `source_id`, `pack_id`, `target`, `action`, `dry_run`, optional `warning` |
 | `instructions enable` / `disable` with logical targets | `InstructionPackBatchReport` | `source_id`, `pack_id`, `dry_run`, de-duplicated `operations[]` with `logical_targets[]`, effective `target`, `action`, optional `warning` |
 | `instructions adopt` | `InstructionAdoptReport` | `source_ref`, `pack_id`, `target`, `local_path`, `source_commit`, adopted `body`, `dry_run` |
@@ -2372,6 +2373,15 @@ trusted = true
 url = "https://github.com/example/catalog.git"
 update_policy = "pin"
 selection = ["review-helper"]
+[plugins]
+direct = ["company:review-suite"]
+
+[[plugin_policy]]
+layer = "user"
+rule_id = "skip-experimental"
+plugin = "company:beta-plugin"
+decision = "deny"
+reason = "Not ready for daily use"
 ```
 
 Fields:
@@ -2386,6 +2396,12 @@ Fields:
 | `targets[].enabled` | Whether the target receives materialized skills, global instructions, plugins, and hooks. |
 | `targets[].hook_root` | Optional explicit provider hook directory override for custom named targets. |
 | `instructions.global` | Source-qualified or local instruction pack refs delivered to every linked target with a native user instruction file. |
+| `plugins.direct` | Sorted list of source-qualified portable plugin references (`<source>:<plugin>`) explicitly selected by `dalo plugin select`. |
+| `plugin_policy[].layer` | Policy layer (`user` or `team`). |
+| `plugin_policy[].rule_id` | Stable lowercase hyphenated identifier for this policy entry. |
+| `plugin_policy[].plugin` | Source-qualified portable plugin reference (`<source>:<plugin>`). |
+| `plugin_policy[].decision` | Policy decision (for example `deny`, written by `dalo plugin decline`). |
+| `plugin_policy[].reason` | Non-empty human-readable reason recorded for the policy decision. |
 | `sources[].id` | Stable source ID. |
 | `sources[].kind` | `local`, `team`, or `catalog`. |
 | `sources[].path` | Local filesystem path for the source root or checkout. |
@@ -2953,11 +2969,12 @@ fully enforced, Dalo does not run the generator.
 
 This is not a general read-confinement boundary: a generator can read files its
 OS user can read, including the native runtime files that executable tools
-need. On Linux, Landlock ABI v4 does not cover UDP, abstract UNIX sockets, or
-`connect()` to existing pathname UNIX-domain sockets (such as a user D-Bus /
-systemd user session bus, `docker.sock`, or `ssh-agent`), so the write and
-execution boundary does not hold against UNIX-socket IPC to user service
-managers or daemons reachable by the same OS user.
+need. Linux Landlock controls do not cover UDP or UNIX-domain sockets
+(including abstract sockets and `connect()` to existing pathname UNIX-domain
+sockets such as a user D-Bus / systemd user session bus, `docker.sock`, or
+`ssh-agent`), so on Linux the write and execution boundary does not hold
+against UNIX-socket IPC to user service managers or daemons reachable by the
+same OS user.
 Treat a generated-delivery approval as permission to run the exact staged tool
 closure within these stated write and network limits, not as permission for
 arbitrary code or as proof that its inputs are confidential.
