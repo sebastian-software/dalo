@@ -1461,6 +1461,9 @@ pub struct SourceRemoveArgs {
     /// Retain the Git checkout after removing all Dalo state for the source.
     #[arg(long)]
     pub keep_checkout: bool,
+    /// Delete the Git checkout even when it contains uncommitted/untracked files or unpushed commits.
+    #[arg(long)]
+    pub force: bool,
 }
 
 /// `team` manifest management command group.
@@ -2081,11 +2084,28 @@ fn run_project(
             return Ok(());
         }
         if !project.store.exists() {
-            // Claim an absent directory before initialization; never adopt a store
-            // created by another process between validation and this write.
-            fs::create_dir(&project.store)?;
-            store::init_store(project.store.clone(), false)?;
-            fs::write(project.store.join("project-owner"), "dalo-project-v1\n")?;
+            // Stage initialization into a sibling temp directory and rename
+            // atomically into place so an interrupted install can never leave
+            // a `.dalo` directory without its `project-owner` marker.
+            let staging = tempfile::Builder::new()
+                .prefix(".dalo-init-")
+                .tempdir_in(&project.root)?;
+            store::init_store(staging.path().to_path_buf(), false)?;
+            let staging_paths = store::StorePaths::new(staging.path().to_path_buf());
+            let mut config = store::read_config(&staging_paths)?;
+            let final_local = store::StorePaths::new(project.store.clone()).local_dir;
+            for source in &mut config.sources {
+                if source.kind == source::SourceKind::Local {
+                    source.path = final_local.clone();
+                }
+            }
+            store::write_config(&staging_paths, &config)?;
+            fs::write(staging.path().join("project-owner"), "dalo-project-v1\n")?;
+            let staging_path = staging.keep();
+            if let Err(error) = fs::rename(&staging_path, &project.store) {
+                let _ = fs::remove_dir_all(&staging_path);
+                return Err(error.into());
+            }
         }
         let paths = store::StorePaths::new(project.store.clone());
         let _lock = store::StoreLock::acquire(&paths)?;
@@ -2538,7 +2558,7 @@ fn run_plugin(options: &GlobalOptions, command: PluginCommand) -> DaloResult<()>
     let _lock = if options.dry_run {
         None
     } else {
-        Some(store::StoreLock::acquire(&paths)?)
+        Some(acquire_mutating_lock(&paths)?)
     };
     let mut config = store::read_config(&paths)?;
     let approvals = store::read_approvals(&paths)?;
@@ -2770,7 +2790,7 @@ fn run_plugin_review(
         println!("review cancelled; no approvals were granted");
         return Ok(());
     }
-    let _lock = store::StoreLock::acquire(paths)?;
+    let _lock = acquire_mutating_lock(paths)?;
     let committed = plugin_review::commit(
         &options.store,
         &report.root_plugin,
@@ -3475,7 +3495,7 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             if let Some(file) = args.file {
                 let report = instructions::enable_pack(&paths, &args.pack, &file, options.dry_run)?;
@@ -3513,7 +3533,7 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             if let Some(file) = args.file {
                 let report =
@@ -3555,7 +3575,7 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let report = instructions::adopt_pack(
                 &paths,
@@ -3655,7 +3675,7 @@ fn run_migrate_v2(options: &GlobalOptions, pack_filter: Option<&str>, yes: bool)
     let _lock = if options.dry_run {
         None
     } else {
-        Some(store::StoreLock::acquire(&paths)?)
+        Some(acquire_mutating_lock(&paths)?)
     };
 
     let plan = crate::store_migration::plan_v2_migration(&paths, pack_filter)?;
@@ -4814,7 +4834,25 @@ where
         }
     };
     if let Some(manifest_report) = &manifest_report {
-        team_manifest::cleanup_removed_checkouts(&paths, &manifest_report.removed);
+        let remaining_ids = store::read_config(&paths)
+            .map(|config| {
+                config
+                    .sources
+                    .into_iter()
+                    .map(|source| source.id)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let cleanup_warnings = team_manifest::cleanup_removed_checkouts_checked(
+            &paths,
+            &manifest_report.removed,
+            &remaining_ids,
+        );
+        if !options.json {
+            for warning in cleanup_warnings {
+                eprintln!("warning: {warning}");
+            }
+        }
     }
 
     let assistant = assistant_setup.map(|prepared| {
@@ -4863,7 +4901,7 @@ fn run_autosync(options: &GlobalOptions, command: AutosyncCommand) -> DaloResult
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let report = autosync::install(&paths, args.schedule, options.dry_run)?;
             if options.json {
@@ -4886,7 +4924,7 @@ fn run_autosync(options: &GlobalOptions, command: AutosyncCommand) -> DaloResult
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let report = autosync::uninstall(&paths, options.dry_run)?;
             if options.json {
@@ -5463,7 +5501,7 @@ fn run_source(options: &GlobalOptions, command: SourceCommand) -> DaloResult<()>
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let location =
                 source::resolve_source_location(&args.location, &std::env::current_dir()?);
@@ -5488,7 +5526,7 @@ fn run_source(options: &GlobalOptions, command: SourceCommand) -> DaloResult<()>
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let location =
                 source::resolve_source_location(&args.location, &std::env::current_dir()?);
@@ -5535,7 +5573,7 @@ fn run_source(options: &GlobalOptions, command: SourceCommand) -> DaloResult<()>
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let mut report =
                 catalog::select_skills(&paths, &args.id, &args.skills, false, options.dry_run)?;
@@ -5562,7 +5600,7 @@ fn run_source(options: &GlobalOptions, command: SourceCommand) -> DaloResult<()>
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let mut report =
                 catalog::select_skills(&paths, &args.id, &args.skills, true, options.dry_run)?;
@@ -5642,7 +5680,7 @@ fn run_source(options: &GlobalOptions, command: SourceCommand) -> DaloResult<()>
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let report =
                 source::set_source_priority(&paths, &args.id, args.priority, options.dry_run)?;
@@ -5658,7 +5696,7 @@ fn run_source(options: &GlobalOptions, command: SourceCommand) -> DaloResult<()>
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let namespace = (!args.clear).then_some(args.namespace.as_deref()).flatten();
             let report =
@@ -5682,10 +5720,15 @@ fn run_source_remove(
     let _lock = if options.dry_run {
         None
     } else {
-        Some(store::StoreLock::acquire(paths)?)
+        Some(acquire_mutating_lock(paths)?)
     };
-    let mut plan =
-        source::plan_remove_source(paths, &args.id, args.keep_checkout, options.dry_run)?;
+    let mut plan = source::plan_remove_source_with_force(
+        paths,
+        &args.id,
+        args.keep_checkout,
+        args.force,
+        options.dry_run,
+    )?;
     let previous_user_lock = store::read_user_lock(paths)?;
     let mut live = resolver::resolve_from_config(&plan.config, plan.approvals.approvals.clone());
     let audits = audit::audit_active_skills_with_config(
@@ -5798,7 +5841,7 @@ fn run_source_remove(
             .cloned()
             .collect::<Vec<_>>();
         for checkout in checkouts {
-            if let Err(error) = cleanup_removed_source_checkout(&checkout) {
+            if let Err(error) = cleanup_removed_source_checkout(paths, &checkout) {
                 plan.report.cleanup_warnings.push(format!(
                     "checkout cleanup incomplete for `{}`: {error}",
                     checkout.display()
@@ -5850,7 +5893,10 @@ fn populate_source_remove_report(
     report.deactivated_skills.dedup();
 }
 
-fn cleanup_removed_source_checkout(checkout: &std::path::Path) -> DaloResult<()> {
+fn cleanup_removed_source_checkout(
+    paths: &store::StorePaths,
+    checkout: &std::path::Path,
+) -> DaloResult<()> {
     source_remove_boundary("stage_checkout")?;
     let source_dir = checkout
         .parent()
@@ -5858,6 +5904,17 @@ fn cleanup_removed_source_checkout(checkout: &std::path::Path) -> DaloResult<()>
             path: checkout.to_path_buf(),
             reason: "source checkout has no parent directory".to_owned(),
         })?;
+    let sources_root = store::comparable_path(&paths.sources_dir);
+    let candidate_dir = store::comparable_path(source_dir);
+    if !candidate_dir.starts_with(&sources_root) || candidate_dir == sources_root {
+        return Err(DaloError::InvalidStorePath {
+            path: source_dir.to_path_buf(),
+            reason: format!(
+                "refusing to delete checkout outside store sources directory `{}`",
+                paths.sources_dir.display()
+            ),
+        });
+    }
     cleanup_staged_source_audits(checkout, source_dir)?;
     let staged = checkout.with_file_name("checkout.dalo-removing");
     if staged.exists() {
@@ -5965,7 +6022,7 @@ fn run_adopt(options: &GlobalOptions, command: AdoptCommand) -> DaloResult<()> {
     let _lock = if options.dry_run {
         None
     } else {
-        Some(store::StoreLock::acquire(&paths)?)
+        Some(acquire_mutating_lock(&paths)?)
     };
     run_adopt_with_audit(
         options,
@@ -5995,7 +6052,7 @@ fn run_resolve(options: &GlobalOptions, command: ResolveCommand) -> DaloResult<(
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             run_adopt_with_audit(
                 options,
@@ -6012,7 +6069,7 @@ fn run_resolve(options: &GlobalOptions, command: ResolveCommand) -> DaloResult<(
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let report = adopt::keep_unmanaged_skill(&paths, &args.skill, options.dry_run)?;
             if options.json {
@@ -6027,7 +6084,7 @@ fn run_resolve(options: &GlobalOptions, command: ResolveCommand) -> DaloResult<(
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let report = adopt::unkeep_skill(&paths, &args.selector, options.dry_run)?;
             if options.json {
@@ -6042,7 +6099,7 @@ fn run_resolve(options: &GlobalOptions, command: ResolveCommand) -> DaloResult<(
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let mut report = adopt::remove_owned_skill(&paths, &args.selector, options.dry_run)?;
             if !options.json && remove_owned_recreates_on_sync(report.status) {
@@ -6207,7 +6264,7 @@ fn run_audit(options: &GlobalOptions, command: AuditCommand) -> DaloResult<()> {
     let _lock = if options.dry_run {
         None
     } else {
-        Some(store::StoreLock::acquire(&paths)?)
+        Some(acquire_mutating_lock(&paths)?)
     };
     let agent = prepare_agent_review(command.reviewer.reviewer)?;
     let audit_options = audit::AuditOptions {
@@ -6268,7 +6325,7 @@ fn run_approve(options: &GlobalOptions, command: ApproveCommand) -> DaloResult<(
         if options.dry_run {
             None
         } else {
-            Some(store::StoreLock::acquire(&paths)?)
+            Some(acquire_mutating_lock(&paths)?)
         }
     };
     match command.command {
@@ -6635,7 +6692,7 @@ fn run_target(options: &GlobalOptions, command: TargetCommand) -> DaloResult<()>
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let report = target::link_named_target(
                 &options.store,
@@ -6661,7 +6718,7 @@ fn run_target(options: &GlobalOptions, command: TargetCommand) -> DaloResult<()>
             let _lock = if options.dry_run {
                 None
             } else {
-                Some(store::StoreLock::acquire(&paths)?)
+                Some(acquire_mutating_lock(&paths)?)
             };
             let report = target::unlink_target(&options.store, &args.target, options.dry_run)?;
             if options.json {
@@ -6681,6 +6738,15 @@ fn ensure_initialized(paths: &store::StorePaths) -> DaloResult<()> {
         });
     }
     Ok(())
+}
+
+/// Acquire the store lock for a mutating command and refuse to run while an
+/// interrupted catalog advance journal (`catalog-advance.toml`) is pending
+/// recovery, so later recovery cannot clobber edits made in the meantime.
+fn acquire_mutating_lock(paths: &store::StorePaths) -> DaloResult<store::StoreLock> {
+    let lock = store::StoreLock::acquire(paths)?;
+    catalog::ensure_no_pending_catalog_advance(paths)?;
+    Ok(lock)
 }
 
 fn print_json<T>(value: &T) -> DaloResult<()>

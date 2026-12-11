@@ -324,9 +324,13 @@ pub fn add_catalog_source(
     git::validate_remote_url(url)?;
 
     let mut config = store::read_config(paths)?;
-    if config.sources.iter().any(|source| source.id == id) {
+    if let Some(existing) = config
+        .sources
+        .iter()
+        .find(|source| source.id.eq_ignore_ascii_case(id))
+    {
         return Err(DaloError::SourceAlreadyExists {
-            source_id: id.to_owned(),
+            source_id: existing.id.clone(),
         });
     }
 
@@ -1872,10 +1876,10 @@ pub fn recover_pending_catalog_advance(paths: &StorePaths) -> DaloResult<()> {
             ),
         })?;
     ensure_catalog_checkout(&journal.source_id, &source.path)?;
-    if git::is_dirty(&source.path)? {
+    if git::has_checkout_local_content(&source.path)? {
         return Err(DaloError::StateError {
             reason: format!(
-                "catalog `{}` has an interrupted advance and a dirty checkout at `{}`; restore or commit the checkout before recovery",
+                "catalog `{}` has an interrupted advance and local or untracked files at `{}`; restore, move, or commit them before recovery",
                 journal.source_id,
                 source.path.display()
             ),

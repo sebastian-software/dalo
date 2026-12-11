@@ -592,10 +592,11 @@ pub fn push_branch_with_gh_auth(path: &Path, remote_url: &str, branch: &str) -> 
 
 /// Return whether a checkout has local changes to tracked files.
 ///
-/// Untracked files are ignored: a fast-forward or reset never destroys them, so
-/// a stray file (for example macOS `.DS_Store`) must not make a dalo-managed
-/// checkout look dirty and block refresh or sync. Only tracked modifications,
-/// staged changes, and unresolved merges count.
+/// Untracked files are ignored so a stray file (for example macOS `.DS_Store`)
+/// does not block read-only status checks or fast-forward refreshes. Callers
+/// that run destructive checkout or reset commands (`checkout --force`,
+/// `reset --hard`, or checkout deletion) must use [`has_checkout_local_content`]
+/// instead so untracked user files cannot be overwritten or deleted.
 pub fn is_dirty(path: &Path) -> DaloResult<bool> {
     let output = run_git(path, &["status", "--porcelain=v2", "--untracked-files=no"])?;
     Ok(!output.trim().is_empty())
@@ -614,6 +615,38 @@ pub(crate) fn has_checkout_local_content(path: &Path) -> DaloResult<bool> {
         ],
     )?;
     Ok(!output.trim().is_empty())
+}
+
+/// Return whether the checkout has commits reachable from `HEAD` that are not
+/// on any remote-tracking ref (`git rev-list HEAD --not --remotes`).
+pub(crate) fn has_unpushed_commits(path: &Path) -> DaloResult<bool> {
+    // A repo without a valid HEAD (e.g. unborn branch) has no commits to lose.
+    if run_git(path, &["rev-parse", "--verify", "HEAD"]).is_err() {
+        return Ok(false);
+    }
+    let output = run_git(
+        path,
+        &["rev-list", "--max-count=1", "HEAD", "--not", "--remotes"],
+    )?;
+    Ok(!output.trim().is_empty())
+}
+
+/// Return a human-readable summary if deleting the checkout at `path` would
+/// lose uncommitted/untracked files or unpushed local commits.
+pub(crate) fn checkout_has_unsaved_work(path: &Path) -> DaloResult<Option<String>> {
+    if !path.is_dir() || !path.join(".git").exists() {
+        return Ok(None);
+    }
+    let local_content = has_checkout_local_content(path)?;
+    let unpushed = has_unpushed_commits(path)?;
+    match (local_content, unpushed) {
+        (true, true) => Ok(Some(
+            "uncommitted or untracked files and unpushed local commits".to_owned(),
+        )),
+        (true, false) => Ok(Some("uncommitted or untracked files".to_owned())),
+        (false, true) => Ok(Some("unpushed local commits".to_owned())),
+        (false, false) => Ok(None),
+    }
 }
 
 /// Return whether `file` is tracked by the checkout's current index.

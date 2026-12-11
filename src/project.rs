@@ -1764,10 +1764,21 @@ impl Project {
         check_path(&self.root, Path::new(".dalo/project-update.toml"))?;
         let paths = store::StorePaths::new(self.store.clone());
         check_path(&self.root, Path::new(".dalo/project-owner"))?;
-        if fs::read_to_string(paths.root.join("project-owner"))?.as_str() != "dalo-project-v1\n" {
-            return Err(invalid(
-                "existing .dalo is not a project-owned store; preserve it before install recovery",
-            ));
+        match fs::read_to_string(paths.root.join("project-owner")) {
+            Ok(marker) if marker == "dalo-project-v1\n" => {}
+            Ok(_) => {
+                return Err(invalid(format!(
+                    "existing `{}` is not a project-owned store; preserve it before install recovery",
+                    paths.root.display()
+                )));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(invalid(format!(
+                    "existing `{}` is not a project-owned store (missing `project-owner`); preserve or remove it before running `dalo install`",
+                    paths.root.display()
+                )));
+            }
+            Err(error) => return Err(error.into()),
         }
         for path in ["config.toml", "source-lock.toml", "approvals.toml"] {
             check_path(&self.root, &Path::new(".dalo").join(path))?;
