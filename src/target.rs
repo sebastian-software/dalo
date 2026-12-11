@@ -582,7 +582,7 @@ pub fn link_named_target(
     })
 }
 
-pub(crate) fn valid_instance_name(name: &str) -> bool {
+pub(crate) fn valid_persisted_instance_name(name: &str) -> bool {
     name.len() <= 128
         && name
             .as_bytes()
@@ -591,7 +591,10 @@ pub(crate) fn valid_instance_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
-        && !registry().iter().any(|entry| entry.id == name)
+}
+
+pub(crate) fn valid_instance_name(name: &str) -> bool {
+    valid_persisted_instance_name(name) && !registry().iter().any(|entry| entry.id == name)
 }
 
 pub(crate) fn validate_target_state(
@@ -618,7 +621,10 @@ pub(crate) fn validate_target_state(
             .as_str()
             .filter(|provider| registry().iter().any(|entry| entry.id == *provider))
             .ok_or_else(|| format!("invalid provider for target `{}`", target.id))?;
-        if !valid_instance_name(&target.id) {
+        // Grandfather existing named targets whose ID later became a built-in
+        // target ID (for example `--name antigravity` created before 1.13), while
+        // still rejecting malformed characters or reserved keywords.
+        if !valid_persisted_instance_name(&target.id) {
             return Err(format!("invalid named target ID `{}`", target.id));
         }
         if !target.path.is_absolute()

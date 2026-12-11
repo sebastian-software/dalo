@@ -416,13 +416,54 @@ impl ManifestRollback {
 /// Best-effort garbage collection for checkouts whose declarations disappeared.
 ///
 /// Durable config, lock, approval, and materialization state is committed before
-/// this runs. A failed deletion therefore remains harmless, inspectable debris
-/// instead of rolling live state back to a removed declaration.
+/// this runs. Checkouts with uncommitted/untracked files or unpushed commits, or
+/// directories that collide case-insensitively with a still-configured source,
+/// are kept intact as inspectable debris and reported in the returned warnings.
 pub fn cleanup_removed_checkouts(paths: &StorePaths, source_ids: &[String]) {
+    let _ = cleanup_removed_checkouts_checked(paths, source_ids, &[]);
+}
+
+/// Checked variant of [`cleanup_removed_checkouts`] that preserves dirty or
+/// unpushed checkouts and returns human-readable warnings for each kept path.
+pub fn cleanup_removed_checkouts_checked(
+    paths: &StorePaths,
+    source_ids: &[String],
+    remaining_source_ids: &[String],
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let remaining_folded = remaining_source_ids
+        .iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect::<BTreeSet<_>>();
     for source_id in source_ids {
+        if remaining_folded.contains(&source_id.to_ascii_lowercase()) {
+            warnings.push(format!(
+                "kept checkout directory for removed catalog `{source_id}` because another active source shares its case-folded path"
+            ));
+            continue;
+        }
         let source_dir = paths.sources_dir.join(source_id);
+        let checkout = source_dir.join("checkout");
+        match git::checkout_has_unsaved_work(&checkout) {
+            Ok(Some(detail)) => {
+                warnings.push(format!(
+                    "kept removed catalog checkout `{}` because it contains {detail}",
+                    checkout.display()
+                ));
+                continue;
+            }
+            Err(error) => {
+                warnings.push(format!(
+                    "kept removed catalog checkout `{}` because its Git state could not be verified: {error}",
+                    checkout.display()
+                ));
+                continue;
+            }
+            Ok(None) => {}
+        }
         let _ = fs::remove_dir_all(source_dir);
     }
+    warnings
 }
 
 /// Create a `dalo.toml` in a team repository.
@@ -542,9 +583,13 @@ pub fn add_team_catalog(
         Some(id),
         options.dry_run,
         |manifest| {
-            if manifest.catalogs.iter().any(|catalog| catalog.id == id) {
+            if let Some(existing) = manifest
+                .catalogs
+                .iter()
+                .find(|catalog| catalog.id.eq_ignore_ascii_case(id))
+            {
                 return Err(DaloError::SourceAlreadyExists {
-                    source_id: id.to_owned(),
+                    source_id: existing.id.clone(),
                 });
             }
             manifest.catalogs.push(ManifestCatalog {
@@ -1152,12 +1197,38 @@ pub fn reconcile_team_manifests(
     // Validate all declarations before any catalog checkout can move. A later
     // team's malformed manifest must not strand an earlier tracking update.
     let mut manifests = Vec::new();
+    let mut seen_derived_folded: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
     for team in &team_sources {
         let manifest_path = team.path.join(TEAM_MANIFEST_FILE);
         if let Some(manifest) = read_manifest(&manifest_path)? {
             validate_manifest(&team.id, &manifest_path, &manifest)?;
             for declaration in &manifest.catalogs {
-                managed_catalog_checkout(paths, &derived_source_id(&team.id, &declaration.id))?;
+                let source_id = derived_source_id(&team.id, &declaration.id);
+                let folded = source_id.to_ascii_lowercase();
+                if let Some(previous) = seen_derived_folded.insert(folded, source_id.clone()) {
+                    return Err(DaloError::StateError {
+                        reason: format!(
+                            "team catalog `{source_id}` collides case-insensitively with `{previous}`"
+                        ),
+                    });
+                }
+                if let Some(existing) = config
+                    .sources
+                    .iter()
+                    .find(|candidate| candidate.id.eq_ignore_ascii_case(&source_id))
+                    && (existing.id != source_id
+                        || existing.declared_by.as_deref() != Some(team.id.as_str()))
+                {
+                    return Err(derived_source_conflict(
+                        &config,
+                        existing,
+                        team,
+                        declaration,
+                        &source_id,
+                    ));
+                }
+                managed_catalog_checkout(paths, &source_id)?;
             }
             manifests.push((team, manifest));
         }
@@ -1404,7 +1475,7 @@ fn validate_manifest(team_id: &str, path: &Path, manifest: &TeamManifest) -> Dal
             }
         }
     }
-    let mut ids = BTreeSet::new();
+    let mut ids: std::collections::BTreeMap<String, &str> = std::collections::BTreeMap::new();
     for catalog in &manifest.catalogs {
         if !source::is_valid_source_id(&catalog.id) {
             return Err(DaloError::InvalidSourceId {
@@ -1412,14 +1483,22 @@ fn validate_manifest(team_id: &str, path: &Path, manifest: &TeamManifest) -> Dal
                 reason: "team catalog ids must match `[A-Za-z0-9._-]+`".to_owned(),
             });
         }
-        if !ids.insert(&catalog.id) {
-            return Err(DaloError::StateError {
-                reason: format!(
+        let folded = catalog.id.to_ascii_lowercase();
+        if let Some(existing) = ids.insert(folded, catalog.id.as_str()) {
+            let reason = if existing == catalog.id {
+                format!(
                     "team manifest `{}` declares catalog `{}` more than once",
                     path.display(),
                     catalog.id
-                ),
-            });
+                )
+            } else {
+                format!(
+                    "team manifest `{}` declares catalog `{}` which collides case-insensitively with `{existing}`",
+                    path.display(),
+                    catalog.id
+                )
+            };
+            return Err(DaloError::StateError { reason });
         }
         git::validate_remote_url(&catalog.url)?;
         if git::validate_manifest_revision(&catalog.version).is_err() {
@@ -2124,7 +2203,7 @@ fn reconcile_catalog(
         let (scan_root, staging) = if current_commit == desired_commit {
             (checkout.clone(), None)
         } else {
-            if git::is_dirty(&checkout)? {
+            if git::has_checkout_local_content(&checkout)? {
                 return Err(DaloError::DirtySource {
                     source_id: source_id.to_owned(),
                     path: checkout,

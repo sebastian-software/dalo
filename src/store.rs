@@ -775,9 +775,11 @@ fn read_state_inner(paths: &StorePaths, validate_targets: bool) -> DaloResult<St
                     &state,
                     !crate::project::is_project_store(&paths.root),
                 )
-                .map_err(|reason| DaloError::CorruptState {
-                    path: paths.config_file.clone(),
-                    reason,
+                .map_err(|reason| DaloError::StateError {
+                    reason: format!(
+                        "state configuration in `{}` contains an incompatible or invalid target entry: {reason}; upgrade Dalo or run `dalo target unlink <id>` to remove it",
+                        paths.config_file.display()
+                    ),
                 })?;
             }
             return Ok(state);
@@ -841,9 +843,11 @@ fn read_state_inner(paths: &StorePaths, validate_targets: bool) -> DaloResult<St
             &state,
             !crate::project::is_project_store(&paths.root),
         )
-        .map_err(|reason| DaloError::CorruptState {
-            path: paths.state_file.clone(),
-            reason,
+        .map_err(|reason| DaloError::StateError {
+            reason: format!(
+                "state file `{}` contains an incompatible or invalid target entry: {reason}; upgrade Dalo or run `dalo target unlink <id>` to remove it",
+                paths.state_file.display()
+            ),
         })?;
     }
     state.schema_version = STATE_SCHEMA_VERSION;
@@ -1021,6 +1025,7 @@ pub fn read_config(paths: &StorePaths) -> DaloResult<UserConfig> {
     // subsequent config writes persist schema version 3.
     config.version = CONFIG_VERSION;
     ensure_unique_source_ids(&paths.config_file, &config)?;
+    validate_source_paths_within_store(paths, &config)?;
     for source in &config.sources {
         if let Some(subpath) = &source.subpath
             && (source.kind != crate::source::SourceKind::Team
@@ -1112,16 +1117,54 @@ fn valid_plugin_name(value: &str) -> bool {
 /// would silently drop a source while `list`/`status` still show both. Fail
 /// loudly instead with the offending id.
 fn ensure_unique_source_ids(path: &Path, config: &UserConfig) -> DaloResult<()> {
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen: BTreeMap<String, &str> = BTreeMap::new();
     for source in &config.sources {
-        if !seen.insert(source.id.as_str()) {
+        let folded = source.id.to_ascii_lowercase();
+        if let Some(existing) = seen.insert(folded, source.id.as_str()) {
+            let reason = if existing == source.id {
+                format!("duplicate source id `{}`", source.id)
+            } else {
+                format!(
+                    "source id `{}` collides case-insensitively with `{existing}`",
+                    source.id
+                )
+            };
             return Err(DaloError::FileParse {
                 path: path.to_path_buf(),
-                reason: format!("duplicate source id `{}`", source.id),
+                reason,
             });
         }
     }
 
+    Ok(())
+}
+
+/// Ensure every configured source checkout path stays inside this store root so
+/// copying or moving a store directory cannot silently mutate or delete another
+/// store's checkouts.
+fn validate_source_paths_within_store(paths: &StorePaths, config: &UserConfig) -> DaloResult<()> {
+    let store_root = comparable_path(&paths.root);
+    let sources_root = comparable_path(&paths.sources_dir);
+    for source in &config.sources {
+        let source_path = comparable_path(&source.path);
+        let contained = match source.kind {
+            crate::source::SourceKind::Local => source_path.starts_with(&store_root),
+            crate::source::SourceKind::Team | crate::source::SourceKind::Catalog => {
+                source_path.starts_with(&sources_root)
+            }
+        };
+        if !contained {
+            return Err(DaloError::StateError {
+                reason: format!(
+                    "source `{}` path `{}` lies outside store `{}`; update `{}` before running commands against this store",
+                    source.id,
+                    source.path.display(),
+                    paths.root.display(),
+                    paths.config_file.display()
+                ),
+            });
+        }
+    }
     Ok(())
 }
 
@@ -2335,6 +2378,113 @@ mod tests {
         assert_eq!(
             contextualize_dalo_commands(custom_store, message),
             "the store at /tmp/custom store/mcp is not initialized; run `dalo --store '/tmp/custom store' mcp init`"
+        );
+    }
+
+    #[test]
+    fn read_config_should_reject_foreign_source_paths_and_case_collisions() {
+        let temp = tempfile::tempdir().unwrap();
+        let original = temp.path().join("store-a");
+        let copy = temp.path().join("store-b");
+        init_store(original.clone(), false).unwrap();
+        init_store(copy.clone(), false).unwrap();
+
+        let copy_paths = StorePaths::new(copy.clone());
+        let mut config = read_config(&copy_paths).unwrap();
+        config.sources.push(crate::source::SourceConfig {
+            id: "team".to_owned(),
+            kind: crate::source::SourceKind::Team,
+            path: original.join("sources/team/checkout"),
+            subpath: None,
+            priority: 10,
+            namespace: None,
+            enabled: true,
+            trusted: true,
+            url: None,
+            branch: None,
+            update_policy: Some("track".to_owned()),
+            selection: Vec::new(),
+            declared_by: None,
+            declared_ref: None,
+        });
+        write_config(&copy_paths, &config).unwrap();
+        let foreign_err = read_config(&copy_paths).unwrap_err();
+        assert!(
+            foreign_err.to_string().contains("lies outside store"),
+            "{foreign_err}"
+        );
+
+        // Case-insensitive collision within the same store must fail.
+        config.sources.pop();
+        for id in ["acme.Tools", "acme.tools"] {
+            config.sources.push(crate::source::SourceConfig {
+                id: id.to_owned(),
+                kind: crate::source::SourceKind::Catalog,
+                path: copy_paths.sources_dir.join(id).join("checkout"),
+                subpath: None,
+                priority: 10,
+                namespace: None,
+                enabled: true,
+                trusted: false,
+                url: None,
+                branch: None,
+                update_policy: None,
+                selection: Vec::new(),
+                declared_by: None,
+                declared_ref: None,
+            });
+        }
+        write_config(&copy_paths, &config).unwrap();
+        let case_err = read_config(&copy_paths).unwrap_err();
+        assert!(
+            case_err.to_string().contains("case-insensitively"),
+            "{case_err}"
+        );
+    }
+
+    #[test]
+    fn forward_incompatible_state_is_not_wiped_by_init_and_named_builtin_is_grandfathered() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = temp.path().join("store");
+        init_store(store.clone(), false).unwrap();
+        let paths = StorePaths::new(store.clone());
+
+        // A grandfathered 1.12 named target called `antigravity` backed by `generic` must still load.
+        let target_dir = temp.path().join("skills");
+        fs::create_dir_all(&target_dir).unwrap();
+        let canonical = comparable_path(&target_dir);
+        let mut grandfathered_state = read_state(&paths).unwrap();
+        let mut extra = BTreeMap::new();
+        extra.insert(
+            "instance_provider".to_owned(),
+            toml::Value::String("generic".to_owned()),
+        );
+        grandfathered_state.targets.push(TargetState {
+            id: "antigravity".to_owned(),
+            path: canonical.clone(),
+            canonical_path: canonical.clone(),
+            enabled: true,
+            extra,
+        });
+        write_state(&paths, &grandfathered_state).unwrap();
+        assert!(read_state(&paths).is_ok());
+
+        // An unknown future provider must return StateError (not CorruptState), and init must NOT wipe state.toml.
+        let mut future_state = grandfathered_state;
+        future_state.targets[0].extra.insert(
+            "instance_provider".to_owned(),
+            toml::Value::String("future-agent-2030".to_owned()),
+        );
+        write_state(&paths, &future_state).unwrap();
+        let state_before = fs::read_to_string(&paths.state_file).unwrap();
+        let err = read_state(&paths).unwrap_err();
+        assert!(matches!(err, DaloError::StateError { .. }), "{err:?}");
+        assert!(err.to_string().contains("dalo target unlink"), "{err}");
+        assert!(init_store(store, false).is_err());
+        assert_eq!(
+            fs::read_to_string(&paths.state_file).unwrap(),
+            state_before,
+            "init must not wipe forward-incompatible state.toml"
         );
     }
 }

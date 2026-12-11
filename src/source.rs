@@ -298,6 +298,18 @@ pub fn plan_remove_source(
     keep_checkout: bool,
     dry_run: bool,
 ) -> DaloResult<SourceRemovalPlan> {
+    plan_remove_source_with_force(paths, id, keep_checkout, false, dry_run)
+}
+
+/// Plan source removal, refusing to delete checkouts with uncommitted/untracked
+/// files or unpushed commits unless `keep_checkout` or `force` is set.
+pub fn plan_remove_source_with_force(
+    paths: &StorePaths,
+    id: &str,
+    keep_checkout: bool,
+    force: bool,
+    dry_run: bool,
+) -> DaloResult<SourceRemovalPlan> {
     let original_config = store::read_config(paths)?;
     let source = original_config
         .sources
@@ -337,6 +349,19 @@ pub fn plan_remove_source(
         .cloned()
         .collect::<Vec<_>>();
     removed_sources.sort_by(|left, right| left.id.cmp(&right.id));
+    if !keep_checkout && !force {
+        for candidate in &removed_sources {
+            if let Some(detail) = git::checkout_has_unsaved_work(&candidate.path)? {
+                return Err(DaloError::StateError {
+                    reason: format!(
+                        "source `{}` checkout at `{}` has {detail}; commit/push first, pass `--keep-checkout` to keep the checkout on disk, or pass `--force` to delete it anyway",
+                        candidate.id,
+                        candidate.path.display()
+                    ),
+                });
+            }
+        }
+    }
     let removed_source_ids = removed_sources
         .iter()
         .map(|candidate| candidate.id.clone())
@@ -555,9 +580,13 @@ where
     git::validate_remote_url(url)?;
 
     let mut config = store::read_config(paths)?;
-    if config.sources.iter().any(|source| source.id == id) {
+    if let Some(existing) = config
+        .sources
+        .iter()
+        .find(|source| source.id.eq_ignore_ascii_case(id))
+    {
         return Err(DaloError::SourceAlreadyExists {
-            source_id: id.to_owned(),
+            source_id: existing.id.clone(),
         });
     }
 
@@ -1888,5 +1917,39 @@ mod tests {
         );
         assert!(validate_source_namespace(Some("Company Tools")).is_err());
         assert!(validate_source_namespace(Some(".company")).is_err());
+    }
+
+    #[test]
+    fn plan_remove_source_blocks_dirty_or_unpushed_checkout_unless_forced_or_kept() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = temp.path().join("store");
+        store::init_store(store.clone(), false).unwrap();
+        let paths = StorePaths::new(store);
+        let remote = temp.path().join("remote");
+        create_git_repo(&remote);
+        add_team_source(&paths, "team", remote.to_str().unwrap(), None, false).unwrap();
+        let checkout = paths.sources_dir.join("team/checkout");
+
+        // Unpushed local commit blocks removal by default.
+        std::fs::write(checkout.join("local.txt"), "work\n").unwrap();
+        run_git(&checkout, &["config", "user.email", "test@example.com"]);
+        run_git(&checkout, &["config", "user.name", "Test"]);
+        run_git(&checkout, &["add", "local.txt"]);
+        run_git(
+            &checkout,
+            &[
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "local work",
+            ],
+        );
+        let err = plan_remove_source(&paths, "team", false, false).unwrap_err();
+        assert!(err.to_string().contains("unpushed local commits"), "{err}");
+        // --keep-checkout or --force permits planning removal.
+        assert!(plan_remove_source(&paths, "team", true, false).is_ok());
+        assert!(plan_remove_source_with_force(&paths, "team", false, true, false).is_ok());
     }
 }

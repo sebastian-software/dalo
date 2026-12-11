@@ -1575,7 +1575,9 @@ fn check_sources(
         }
         match git::is_dirty(&source.path) {
             Ok(true) => {
-                let severity = if source.kind == SourceKind::Team {
+                let severity = if source.kind == SourceKind::Team
+                    && source.update_policy.as_deref() != Some("pin")
+                {
                     DoctorSeverity::Error
                 } else {
                     DoctorSeverity::Warning
@@ -3046,7 +3048,7 @@ mod tests {
         let temp_dir = tempfile::tempdir().expect("tempdir should be created");
         let store = temp_dir.path().join("store");
         store::init_store(store.clone(), false).expect("init should succeed");
-        let team_repo = temp_dir.path().join("team repo $(shell)");
+        let team_repo = store.join("sources/team repo $(shell)");
         create_dirty_git_repo(&team_repo);
         write_config_with_dirty_sources(&store, &team_repo, None);
 
@@ -3062,11 +3064,33 @@ mod tests {
     }
 
     #[test]
+    fn check_sources_should_rate_dirty_pinned_team_source_as_warning() {
+        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let store = temp_dir.path().join("store");
+        store::init_store(store.clone(), false).expect("init should succeed");
+        let team_repo = store.join("sources/team/checkout");
+        create_dirty_git_repo(&team_repo);
+        write_config_with_dirty_sources(&store, &team_repo, None);
+        let paths = StorePaths::new(store.clone());
+        let mut config = store::read_config(&paths).expect("config should read");
+        config.sources[0].update_policy = Some("pin".to_owned());
+        store::write_config(&paths, &config).expect("config should write");
+
+        let report = run_doctor(&store);
+
+        assert!(report.findings.iter().any(|finding| {
+            finding.code == DoctorCode::DirtySource
+                && finding.severity == DoctorSeverity::Warning
+                && finding.message.contains("`team`")
+        }));
+    }
+
+    #[test]
     fn check_sources_should_warn_about_git_protocol_sources() {
         let temp_dir = tempfile::tempdir().expect("tempdir should be created");
         let store = temp_dir.path().join("store");
         store::init_store(store.clone(), false).expect("init should succeed");
-        let team_repo = temp_dir.path().join("team");
+        let team_repo = store.join("sources/team/checkout");
         create_dirty_git_repo(&team_repo);
         write_config_with_dirty_sources(&store, &team_repo, None);
         let paths = StorePaths::new(store.clone());
@@ -3093,7 +3117,7 @@ mod tests {
         let store = temp_dir.path().join("store");
         store::init_store(store.clone(), false).expect("init should succeed");
         // The configured team source's checkout does not exist on disk.
-        let missing_repo = temp_dir.path().join("gone-repo");
+        let missing_repo = store.join("sources/gone-repo/checkout");
         write_config_with_dirty_sources(&store, &missing_repo, None);
 
         let report = run_doctor(&store);
@@ -3114,8 +3138,8 @@ mod tests {
         let temp_dir = tempfile::tempdir().expect("tempdir should be created");
         let store = temp_dir.path().join("store");
         store::init_store(store.clone(), false).expect("init should succeed");
-        let team_repo = temp_dir.path().join("team-repo");
-        let local_repo = temp_dir.path().join("local repo; echo unsafe");
+        let team_repo = store.join("sources/team-repo/checkout");
+        let local_repo = store.join("local repo; echo unsafe");
         create_dirty_git_repo(&team_repo);
         create_dirty_git_repo(&local_repo);
         write_config_with_dirty_sources(&store, &team_repo, Some(&local_repo));
