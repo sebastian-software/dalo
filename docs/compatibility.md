@@ -136,9 +136,19 @@ general targets. Unknown receipt versions block automatic companion setup.
 | Variable | Read by | Purpose |
 | --- | --- | --- |
 | `DALO_STORE` | CLI | Override the default store path; `--store` takes precedence. |
-| `DALO_GIT_TIMEOUT_SECS` | CLI | Positive timeout in seconds for every Git subprocess. |
-| `DALO_OFFLINE` | CLI | Disable passive update checks when truthy. |
-| `DALO_UPDATE_CHECK` | CLI | `never` disables passive update checks. |
+| `DALO_GIT_TIMEOUT_SECS` | CLI | Positive timeout in seconds for ordinary Git subprocesses, including MCP reads. Optional reporting and update statistics use a separate short bound for local origin lookup. |
+| `DALO_GENERATOR_TIMEOUT_SECS` | CLI | Positive timeout in seconds for sandboxed `DELIVERY.toml` generator builds (default `120`). |
+| `DALO_OFFLINE` | CLI | Skip passive update checks and usage-reporting network requests, including deletion and permission syncs. |
+| `DALO_UPDATE_CHECK` | CLI | `never` (also `off`, `false`, or `0`) disables passive update checks locally and in CI. |
+| `DALO_TELEMETRY` | CLI | `off` (also `0`, `false`, `no`, or `disabled`) disables usage reporting and aggregate update-request statistics while keeping update checks available. |
+| `DALO_SERVICE_METRICS` | CLI | `off` (also `0`, `false`, `no`, or `disabled`) opts out of aggregate update-request statistics while keeping update checks available. |
+| `DO_NOT_TRACK` | CLI | `1` stops usage collection, discards unsent usage, and opts out of aggregate service statistics (`DNT: 1`). |
+| `DALO_TELEMETRY_CI_STATE` | CLI | Absolute path to an existing private directory dedicated to an authorized CI job (also accepts `APP_TRACKING_CI_STATE_DIR`). |
+| `APP_TRACKING_TELEMETRY` | CLI | `off` (or any value other than `on`) suppresses usage reporting and service statistics across tools. |
+| `APP_TRACKING_SERVICE_STATISTICS` | CLI | `off` (also `0`, `false`, `no`, or `disabled`) opts out of aggregate update-request statistics across tools. |
+| `APP_TRACKING_CI` | CLI | `telemetry-v1` identifies the disclosure reviewed by a CI operator before running `dalo telemetry enable-ci`. |
+| `APP_TRACKING_STATE_DIR` | CLI | Override the default private reporting state directory. |
+| `APP_TRACKING_NPM_NODE_MAJOR` | npm launcher, CLI | Node.js major version passed by the npm/npx launcher for aggregate update-request statistics. |
 | `DALO_ASSISTANT_CHECK` | CLI | `never` disables automatic bundled assistant setup; explicit commands and delivery of an installed bundle through ordinary sync still work. |
 | `DALO_INSTALL_CHANNEL` | CLI | Launcher-provided installation context used for the upgrade hint. |
 | `NO_COLOR` | CLI | Disable ANSI color output when set. |
@@ -149,8 +159,8 @@ general targets. Unknown receipt versions block automatic companion setup.
 | `DALO_VERSION` | `install.sh`, npm launcher | Pin the version to fetch. |
 | `DALO_CACHE_DIR` | npm launcher | Cache directory for downloaded archives. |
 
-An unset variable always keeps the documented default behavior. Within 1.x,
-none of these is removed and none changes meaning.
+An unset variable always keeps the documented default behavior. Within a major
+release line, none of these is removed and none changes meaning.
 
 ### Install channels
 
@@ -188,6 +198,7 @@ appear.
 | The Portable Agent Packages specification, draft 0.1 | [`docs/spec/README.md`](spec/README.md) — "experimental author-facing profile", a proposal for interoperability, not an adopted standard |
 | Provider plugin and hook projections (the native files under `plugins/` and `hooks/` in the store, and the provider mappings behind them) | [`docs/spec/compatibility.md`](spec/compatibility.md) — evidence at pinned provider baselines, not a promise of equivalent semantics |
 | Targets whose `support` is `experimental` — no built-in target carries that level | [`dalo target detect`](reference.md#dalo-target-detect) and its `TargetSupport` field |
+| The `dalo telemetry` subcommand tree | Delegated to the shared `app-tracking` SDK; subcommand flags and JSON output follow the `app-tracking` crate contract, while the privacy opt-out environment variables (`DO_NOT_TRACK`, `DALO_TELEMETRY`, `DALO_SERVICE_METRICS`, `DALO_OFFLINE`) remain Tier 1 |
 
 In Dalo 2.0, [`dalo mcp`](reference.md#dalo-mcp) graduated out of beta as part
 of the unified agent stack (Claude Code, Codex, and Google Antigravity). Its

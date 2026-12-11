@@ -2021,9 +2021,19 @@ fn run_project(
     if matches!(command, Command::Init) {
         project.init(dry_run)?;
         if json {
+            let report = serde_json::json!({
+                "scope": "project",
+                "project": project.root,
+                "manifest": project.root.join(crate::project::MANIFEST),
+                "dry_run": dry_run,
+            });
+            print_json(&report)?;
+        } else if dry_run {
             println!(
-                "{}",
-                serde_json::json!({"scope": "project", "project": project.root, "manifest": project.root.join(crate::project::MANIFEST), "dry_run": dry_run})
+                "would initialize project: {}\nwould write manifest: {}\nAdd pinned sources, then run dalo --project {} install.\nIgnore /.dalo/ and generated agent skill folders in Git; commit only the project definition.",
+                project.root.display(),
+                crate::project::MANIFEST,
+                crate::error::shell_quote_path(&project.root)
             );
         } else {
             println!(

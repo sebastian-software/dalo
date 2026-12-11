@@ -88,19 +88,20 @@ npx getdalo --version
 Then link the agents you use and add your team's repository:
 
 ```sh
-# dalo creates ~/.dalo on first use; run `dalo init` for a sandbox or a project
+# dalo creates ~/.dalo on first use (unless an external dalo skill already exists;
+# run `dalo init` explicitly in that case, or for a sandbox or project)
 dalo target detect
 dalo target link codex
-dalo target link claude
-dalo target link cursor
 dalo source add company git@github.com:acme/agent-skills.git
 dalo sync
 dalo status
 ```
 
-Use your real repository URL in place of the example. No team repository yet?
-Start from a public catalog under [When something is off](#when-something-is-off).
-The [command-line guide](docs/getting-started.md) explains each step; additional
+Link additional agents the same way (for example `dalo target link claude` or
+`dalo target link cursor`). Use your real repository URL in place of the
+example. No team repository yet? Start from a public catalog under
+[When something is off](#when-something-is-off). The
+[command-line guide](docs/getting-started.md) explains each step; additional
 install methods and verification are in [Installation](#installation).
 
 One sync resolves the approved set and links it into every configured target:
@@ -140,7 +141,6 @@ target[claude]: ~/.claude/skills
 existing noop       target[claude]:/dalo -> store:/local/skills/dalo
 synced: 1 skill across 1 target (1 unchanged)
 pending approval: sebastian:effective-web (run: dalo approve skill sebastian:effective-web)
-security preflight: deterministic checks only
 ```
 
 Review the exact skill, approve it, and sync again:

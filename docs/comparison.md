@@ -29,7 +29,7 @@ three projects move quickly; if something here is out of date, please
 | Beyond skills | Target-driven global instruction packs, canonical agents, portable plugins with approved tools & hooks, and MCP server sync | Skills only | Views commands, agents, and rules; installs skills only |
 | Agent coverage | 7 built-in targets (Codex, Claude Code, Cursor, OpenClaw, Hermes, OpenCode, Google Antigravity) plus any folder | About 80 agents | 17 tools |
 | Platforms | macOS (Apple Silicon), Linux; Windows through WSL | macOS, Linux, Windows | Obsidian desktop |
-| Telemetry | Opt-in usage reporting + opt-out anonymous update stats (`DO_NOT_TRACK=1`) | Anonymous, on by default, opt-out | None, according to its README |
+| Telemetry | Opt-in usage reporting; default-on aggregate update statistics with a pseudonymous repo–device hash; opt out with `DO_NOT_TRACK=1` or `dalo telemetry disable` | Anonymous, on by default, opt-out | None, according to its README |
 | License | MIT or Apache-2.0 | MIT | MIT |
 
 ## skills.sh and the `skills` CLI

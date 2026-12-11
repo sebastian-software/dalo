@@ -153,6 +153,13 @@ all user-authored prose intact.</li>
 packs globally in the same atomic review pass as tools and hooks.</li>
 <li><code>dalo mcp</code> is no longer marked <code>(beta)</code> and now supports Claude Code, Codex,
 and Google Antigravity.</li>
+<li><strong>Unified CLI flags (breaking 1.x flag names removed without aliases):</strong><ul>
+<li><code>dalo promote &lt;skill&gt; --target &lt;team&gt;</code> → <strong><code>dalo promote &lt;skill&gt; --to &lt;team&gt;</code></strong> (<code>--target</code> now exclusively refers to agent targets across the CLI)</li>
+<li><code>dalo source add ... --subpath &lt;dir&gt;</code> → <strong><code>dalo source add ... --path &lt;dir&gt;</code></strong> (matching <code>project add --path</code> and <code>team catalog add --path</code>)</li>
+<li><code>dalo team catalog add ... --version &lt;rev&gt;</code> → <strong><code>dalo team catalog add ... --ref &lt;rev&gt;</code></strong> (matching <code>source add --ref</code> and <code>project add --ref</code>)</li>
+</ul>
+</li>
+<li><code>dalo source remove &lt;id&gt;</code> now refuses to delete a checkout with uncommitted/untracked files or unpushed commits unless <code>--keep-checkout</code> or <code>--force</code> is passed.</li>
 </ul>
 <p>To roll back a 2.0 migration, reinstall Dalo 1.x and restore the files from
 <code>&lt;store&gt;/backup-v1/v1-&lt;timestamp&gt;/</code>.</p>

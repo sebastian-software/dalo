@@ -120,7 +120,7 @@ dalo --json doctor
 <tbody><tr>
 <td><code>unmanaged_same_name_blocker</code>, sync <code>blocked</code> with <code>a folder you own is already there</code> (JSON reason <code>real unmanaged entry exists at target slot</code>)</td>
 <td>A real folder already occupies the target slot Dalo wanted to link.</td>
-<td>Keep it intentionally with <code>dalo resolve keep &lt;id&gt;</code> (undo with <code>dalo resolve unkeep &lt;target&gt;:&lt;slot&gt;</code>), adopt it with <code>dalo adopt &lt;id&gt;</code>, or adopt and replace it with <code>dalo adopt &lt;id&gt; --replace</code>. <code>status</code> and <code>sync</code> print the keep and replace commands for the exact slot.</td>
+<td>Keep it intentionally with <code>dalo resolve keep &lt;id&gt;</code> (undo with <code>dalo resolve unkeep &lt;target&gt;:&lt;slot&gt;</code>), or adopt and replace it with <code>dalo adopt &lt;id&gt; --replace</code> (<code>dalo adopt &lt;id&gt;</code> without <code>--replace</code> copies it into <code>local</code> and deliberately leaves the original folder blocking the slot). <code>status</code>, <code>sync</code>, and <code>doctor</code> print the keep and replace commands for the exact slot.</td>
 </tr>
 <tr>
 <td><code>pending_approval</code></td>
@@ -1002,7 +1002,7 @@ repository, push the change, then run <code>dalo sync</code>.</p>
 <tr>
 <td><code>hook_provider_unverified</code></td>
 <td>error</td>
-<td>Install or update the reported provider runtime to a supported, verifiable version, then run <code>dalo status</code>.</td>
+<td>Dalo gates native hook projection on verified provider contract baselines (<code>codex</code> <code>0.175.0</code>, <code>claude</code> <code>2.1.337</code>, <code>antigravity</code> <code>1.5.27</code>) and accepts newer minor or patch releases within the same major version. Older releases or major version jumps are blocked so hook enforcement does not silently degrade. Install or update the reported provider runtime to a supported release, then run <code>dalo status</code>.</td>
 </tr>
 <tr>
 <td><code>hook_native_conflict</code></td>

@@ -423,8 +423,8 @@ explicit step:</p>
 <p>Dalo does not commit adopted work automatically. You decide when an experiment
 is ready to move into the reviewed team repository. When it is, <code>promote</code> opens
 a pull request against that repository instead of pushing to it:</p>
-<pre><code class="language-sh">dalo --dry-run promote release-notes --target company
-dalo promote release-notes --target company
+<pre><code class="language-sh">dalo --dry-run promote release-notes --to company
+dalo promote release-notes --to company
 </code></pre>
 <p><code>company</code> is the ID of the team source. The real run needs an authenticated
 GitHub CLI (<code>gh</code>); see <a href="/docs/reference.html#dalo-promote"><code>dalo promote</code></a> for forks and

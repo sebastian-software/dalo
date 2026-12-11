@@ -328,17 +328,67 @@ general targets. Unknown receipt versions block automatic companion setup.</p>
 <tr>
 <td><code>DALO_GIT_TIMEOUT_SECS</code></td>
 <td>CLI</td>
-<td>Positive timeout in seconds for every Git subprocess.</td>
+<td>Positive timeout in seconds for ordinary Git subprocesses, including MCP reads. Optional reporting and update statistics use a separate short bound for local origin lookup.</td>
+</tr>
+<tr>
+<td><code>DALO_GENERATOR_TIMEOUT_SECS</code></td>
+<td>CLI</td>
+<td>Positive timeout in seconds for sandboxed <code>DELIVERY.toml</code> generator builds (default <code>120</code>).</td>
 </tr>
 <tr>
 <td><code>DALO_OFFLINE</code></td>
 <td>CLI</td>
-<td>Disable passive update checks when truthy.</td>
+<td>Skip passive update checks and usage-reporting network requests, including deletion and permission syncs.</td>
 </tr>
 <tr>
 <td><code>DALO_UPDATE_CHECK</code></td>
 <td>CLI</td>
-<td><code>never</code> disables passive update checks.</td>
+<td><code>never</code> (also <code>off</code>, <code>false</code>, or <code>0</code>) disables passive update checks locally and in CI.</td>
+</tr>
+<tr>
+<td><code>DALO_TELEMETRY</code></td>
+<td>CLI</td>
+<td><code>off</code> (also <code>0</code>, <code>false</code>, <code>no</code>, or <code>disabled</code>) disables usage reporting and aggregate update-request statistics while keeping update checks available.</td>
+</tr>
+<tr>
+<td><code>DALO_SERVICE_METRICS</code></td>
+<td>CLI</td>
+<td><code>off</code> (also <code>0</code>, <code>false</code>, <code>no</code>, or <code>disabled</code>) opts out of aggregate update-request statistics while keeping update checks available.</td>
+</tr>
+<tr>
+<td><code>DO_NOT_TRACK</code></td>
+<td>CLI</td>
+<td><code>1</code> stops usage collection, discards unsent usage, and opts out of aggregate service statistics (<code>DNT: 1</code>).</td>
+</tr>
+<tr>
+<td><code>DALO_TELEMETRY_CI_STATE</code></td>
+<td>CLI</td>
+<td>Absolute path to an existing private directory dedicated to an authorized CI job (also accepts <code>APP_TRACKING_CI_STATE_DIR</code>).</td>
+</tr>
+<tr>
+<td><code>APP_TRACKING_TELEMETRY</code></td>
+<td>CLI</td>
+<td><code>off</code> (or any value other than <code>on</code>) suppresses usage reporting and service statistics across tools.</td>
+</tr>
+<tr>
+<td><code>APP_TRACKING_SERVICE_STATISTICS</code></td>
+<td>CLI</td>
+<td><code>off</code> (also <code>0</code>, <code>false</code>, <code>no</code>, or <code>disabled</code>) opts out of aggregate update-request statistics across tools.</td>
+</tr>
+<tr>
+<td><code>APP_TRACKING_CI</code></td>
+<td>CLI</td>
+<td><code>telemetry-v1</code> identifies the disclosure reviewed by a CI operator before running <code>dalo telemetry enable-ci</code>.</td>
+</tr>
+<tr>
+<td><code>APP_TRACKING_STATE_DIR</code></td>
+<td>CLI</td>
+<td>Override the default private reporting state directory.</td>
+</tr>
+<tr>
+<td><code>APP_TRACKING_NPM_NODE_MAJOR</code></td>
+<td>npm launcher, CLI</td>
+<td>Node.js major version passed by the npm/npx launcher for aggregate update-request statistics.</td>
 </tr>
 <tr>
 <td><code>DALO_ASSISTANT_CHECK</code></td>
@@ -386,8 +436,8 @@ general targets. Unknown receipt versions block automatic companion setup.</p>
 <td>Cache directory for downloaded archives.</td>
 </tr>
 </tbody></table></div>
-<p>An unset variable always keeps the documented default behavior. Within 1.x,
-none of these is removed and none changes meaning.</p>
+<p>An unset variable always keeps the documented default behavior. Within a major
+release line, none of these is removed and none changes meaning.</p>
 <h3 id="install-channels"><a class="doc-anchor" href="#install-channels">Install channels</a></h3>
 <div class="doc-table"><table>
 <thead>
@@ -460,6 +510,10 @@ appear.</p>
 <tr>
 <td>Targets whose <code>support</code> is <code>experimental</code> — no built-in target carries that level</td>
 <td><a href="/docs/reference.html#dalo-target-detect"><code>dalo target detect</code></a> and its <code>TargetSupport</code> field</td>
+</tr>
+<tr>
+<td>The <code>dalo telemetry</code> subcommand tree</td>
+<td>Delegated to the shared <code>app-tracking</code> SDK; subcommand flags and JSON output follow the <code>app-tracking</code> crate contract, while the privacy opt-out environment variables (<code>DO_NOT_TRACK</code>, <code>DALO_TELEMETRY</code>, <code>DALO_SERVICE_METRICS</code>, <code>DALO_OFFLINE</code>) remain Tier 1</td>
 </tr>
 </tbody></table></div>
 <p>In Dalo 2.0, <a href="/docs/reference.html#dalo-mcp"><code>dalo mcp</code></a> graduated out of beta as part
@@ -656,12 +710,12 @@ volume. <strong>These are macOS numbers only</strong>; no Linux measurement is p
 <ul>
 <li><strong>Remote sources add network time on every <code>sync</code>.</strong> A no-op <code>sync</code> still
 fetches each tracking team source, and it spawns one Git subprocess per
-source for the head commit plus four more per tracking source for the
-working-tree check, the SSH configuration, the fetch, and the upstream
-comparison — 41 Git subprocesses for the scenario above. Against local
-repositories those are nearly free. Against remote ones, the round trips
-dominate everything in the table. Read commands are unaffected: <code>status</code>,
-<code>status --json</code>, and <code>doctor</code> never fetch.</li>
+source for the head commit plus six more per tracking source for the
+working-tree check, the remote transport check, the SSH configuration, the
+fetch, and the upstream comparison — 47 Git subprocesses for the scenario
+above. Against local repositories those are nearly free. Against remote ones,
+the round trips dominate everything in the table. Read commands are
+unaffected: <code>status</code>, <code>status --json</code>, and <code>doctor</code> never fetch.</li>
 <li><strong>Cost grows with sources and skills, not with time.</strong> A store that has been
 in use for a year is no slower than a fresh one of the same size.</li>
 </ul>

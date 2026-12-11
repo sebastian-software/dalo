@@ -4362,7 +4362,7 @@ pub fn print_target_detect_report(report: &TargetDetectReport, store_root: &Path
             .as_ref()
             .map_or_else(|| "-".to_owned(), |path| path.display().to_string());
         println!(
-            "{:<9} {:<12} exists={:<5} linked={:<5} {}",
+            "{:<12} {:<12} exists={:<5} linked={:<5} {}",
             target.id,
             target.support.as_str(),
             target.exists,
@@ -4404,10 +4404,25 @@ pub fn print_target_detect_report(report: &TargetDetectReport, store_root: &Path
         .iter()
         .all(|target| !target.exists && !target.linked)
     {
-        println!(
-            "no agent folders found; link any folder with: {}",
-            store::dalo_command(store_root, "target link generic <path>")
-        );
+        let installed_parent = report.targets.iter().find(|target| {
+            target
+                .path
+                .as_deref()
+                .and_then(Path::parent)
+                .is_some_and(Path::is_dir)
+        });
+        if let Some(target) = installed_parent {
+            println!(
+                "agent config folder detected for `{}` (no skills directory yet); link it with: {}",
+                target.id,
+                store::dalo_command(store_root, &format!("target link {}", target.id))
+            );
+        } else {
+            println!(
+                "no agent folders found; link any folder with: {}",
+                store::dalo_command(store_root, "target link generic <path>")
+            );
+        }
     } else if report.targets.iter().any(|target| target.exists)
         && report
             .targets
