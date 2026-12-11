@@ -396,22 +396,24 @@ fn upstream_hook_lifecycle_preserves_foreign_settings_and_checks_revocation() {
     );
     fixture.dispatch(&projection, &fixture.input()).unwrap();
     tool::revoke(&fixture.paths, TOOL, false).unwrap();
+    let revoked_tool = fixture.dispatch(&projection, &fixture.input()).unwrap();
     assert!(
-        fixture
-            .dispatch(&projection, &fixture.input())
-            .unwrap_err()
-            .to_string()
-            .contains("current exact tool approval")
+        revoked_tool["systemMessage"]
+            .as_str()
+            .is_some_and(|message| message.contains("current exact tool approval")),
+        "expected skipped revocation diagnostic: {revoked_tool}"
     );
+    assert!(revoked_tool.get("hookSpecificOutput").is_none());
     tool::approve(&fixture.paths, TOOL, false).unwrap();
     hook::revoke(&fixture.paths, HOOK, false).unwrap();
+    let revoked_hook = fixture.dispatch(&projection, &fixture.input()).unwrap();
     assert!(
-        fixture
-            .dispatch(&projection, &fixture.input())
-            .unwrap_err()
-            .to_string()
-            .contains("current exact hook approval")
+        revoked_hook["systemMessage"]
+            .as_str()
+            .is_some_and(|message| message.contains("current exact hook approval")),
+        "expected skipped revocation diagnostic: {revoked_hook}"
     );
+    assert!(revoked_hook.get("hookSpecificOutput").is_none());
     let empty = hook::compile_native_projection(
         &fixture.paths,
         HookProvider::Claude,

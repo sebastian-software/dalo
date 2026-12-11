@@ -1983,7 +1983,14 @@ fn sync_should_project_and_revoke_owned_codex_hooks_without_touching_foreign_set
     let fake_bin = temp.path().join("bin");
     std::fs::create_dir_all(&fake_bin).unwrap();
     let codex = fake_bin.join("codex");
-    std::fs::write(&codex, "#!/bin/sh\nprintf '%s\\n' 'codex-cli 0.147.0'\n").unwrap();
+    std::fs::write(
+        &codex,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' 'codex-cli {}'\n",
+            dalo::hook::CODEX_HOOK_BASELINE
+        ),
+    )
+    .unwrap();
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
     let path = fake_bin;
 
@@ -2226,7 +2233,14 @@ matcher = { tool_names = ["Bash"] }
             "\"state\": \"unverified_version\"",
         ));
 
-    std::fs::write(&codex, "#!/bin/sh\nprintf '%s\\n' 'codex-cli 0.147.0'\n").unwrap();
+    std::fs::write(
+        &codex,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' 'codex-cli {}'\n",
+            dalo::hook::CODEX_HOOK_BASELINE
+        ),
+    )
+    .unwrap();
     let mut restore = dalo_command();
     restore
         .env("PATH", &path)
@@ -2281,7 +2295,14 @@ fn hook_sync_should_not_depend_on_a_usable_cache_or_runtime_directory() {
     let fake_bin = temp.path().join("bin");
     std::fs::create_dir_all(&fake_bin).unwrap();
     let codex = fake_bin.join("codex");
-    std::fs::write(&codex, "#!/bin/sh\nprintf '%s\\n' 'codex-cli 0.147.0'\n").unwrap();
+    std::fs::write(
+        &codex,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' 'codex-cli {}'\n",
+            dalo::hook::CODEX_HOOK_BASELINE
+        ),
+    )
+    .unwrap();
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
     let run = |args: &[&str]| {
         dalo_command()

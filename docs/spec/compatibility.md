@@ -5,17 +5,21 @@ an evidence matrix for the Dalo reference implementation, not a promise that
 all agents interpret the same Markdown, event payload, or effect in the same
 way.
 
-The pinned adapter baselines are Claude Code **2.1.233** and Codex
-**0.147.0**. A later provider version needs fresh evidence before a consumer
-should claim compatibility. The draft adds no hook events, runtime downloads,
-or MCP integration promises.
+The verified adapter baselines are Claude Code **2.1.337**, Codex
+**0.175.0**, and Google Antigravity **1.5.27**. Dalo accepts newer minor or
+patch releases within the same major version as the verified baseline (with an
+informational note) so routine provider updates do not silently strip hooks;
+older releases and major-version bumps remain blocked until fresh fixture
+evidence is recorded. The draft adds no hook events, runtime downloads, or MCP
+integration promises.
 
 ## Evidence matrix
 
 | Provider or fixture | Supported package behavior | Evidence | Boundary and status |
 | --- | --- | --- | --- |
-| Claude Code 2.1.233 | `session/end` observation; `user_prompt/before` context or enforcement; tool-call before and after mappings; completion control | [Pinned adapter contract and upstream hook tests](../../tests/upstream_hooks.rs); Impeccable recorded/context coverage, plus an optional [real engine test](../../tests/upstream_hooks.rs) | Conditional on the named event, effect, and native payload adapter. A recorded run proves the fixture path, not every Claude host configuration. |
-| Codex 0.147.0 | `session/end` observation; `user_prompt/before` context or enforcement; tool-call before and after mappings; completion control | [Pinned adapter contract and dispatch tests](../../tests/upstream_hooks.rs) using the Codex baseline probe | Conditional on the named event, effect, and native payload adapter. No claim of equivalent prompt, tool, or permission semantics with Claude. |
+| Claude Code 2.1.337 | `session/end` observation; `user_prompt/before` context or enforcement; tool-call before and after mappings; completion control | [Pinned adapter contract and upstream hook tests](../../tests/upstream_hooks.rs); Impeccable recorded/context coverage, plus an optional [real engine test](../../tests/upstream_hooks.rs) | Conditional on the named event, effect, and native payload adapter. A recorded run proves the fixture path, not every Claude host configuration. |
+| Codex 0.175.0 | `session/end` observation; `user_prompt/before` context or enforcement; tool-call before and after mappings; completion control | [Pinned adapter contract and dispatch tests](../../tests/upstream_hooks.rs) using the Codex baseline probe | Conditional on the named event, effect, and native payload adapter. No claim of equivalent prompt, tool, or permission semantics with Claude. |
+| Google Antigravity 1.5.27 | `user_prompt/before` (`PreInvocation`) context or termination; `tool_call/before` (`PreToolUse`) allow/deny/overwrite; `tool_call/after` (`PostToolUse`) observation; `workflow/completion_attempt` (`Stop`) continuation | [Antigravity parity integration tests](../../tests/v2_antigravity_parity.rs) and fixture contract tests | `PreToolUse` has no separate context-injection channel; `PostToolUse` supports observation only. |
 | Impeccable fixture | Context and recorded hook behavior; optional real engine execution when explicitly enabled | [Recorded-output tests](../../tests/upstream_hooks.rs) and the [upstream fixture guide](../../tests/fixtures/upstream-hooks/README.md) | The recorded/context path is the default evidence. Engine availability and output quality are separate from package validation. |
 | Get Shit Done fixture | Live Node prompt guard on a Claude `PreToolUse` Bash payload | [Original guard test](../../tests/upstream_hooks.rs) invokes `gsd-prompt-guard.js` against suspicious and clean planning text | Covers the named guard and handler inputs only; it does not certify GSD's installer, other hooks, Codex `apply_patch` payloads, or other versions. |
 | Planning with Files fixture | Live Cursor Bash reminder adapted to portable context and checked through Dalo's Codex output path | [Original reminder test](../../tests/upstream_hooks.rs) invokes the handler with and without `task_plan.md` | Covers the reminder adapter and supplied project context; it does not certify Cursor's hook protocol or the project's other wrappers. |
@@ -29,7 +33,7 @@ checkmark means the adapter has a bounded native projection; “conditional” a
 requires the provider event and payload to match. A dash is unsupported for
 that provider in this draft and must block a required hook.
 
-| Portable effect | Claude Code 2.1.233 | Codex 0.147.0 | Evidence and limit |
+| Portable effect | Claude Code 2.1.337 | Codex 0.175.0 | Evidence and limit |
 | --- | --- | --- | --- |
 | `observe` | ✓ conditional | ✓ conditional | Session-end observation requires user-only failure visibility. Claude completion observation also requires user-only failures to remain nonblocking. |
 | `add_context` | ✓ conditional | ✓ conditional | [Impeccable recordings](../../tests/upstream_hooks.rs) compare the complete native context envelope. |

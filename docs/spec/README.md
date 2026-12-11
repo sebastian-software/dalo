@@ -185,7 +185,7 @@ The current reference implementation admits the following combinations:
 | `workflow` / `completion_attempt` | `observe`, `continue_workflow` | `Stop` |
 
 This is a bounded provider mapping, not an equivalence claim for all tools or
-events. Dalo's pinned adapter baselines are Claude Code 2.1.233 and Codex 0.147.0.
+events. Dalo's verified adapter baselines are Claude Code 2.1.337, Codex 0.175.0, and Google Antigravity 1.5.27 (accepting newer patch and minor releases within the same major version).
 Later versions require evidence rather than an inferred compatibility promise.
 
 `matcher.tool_names` is an optional list of exact native tool names. It is valid

@@ -115,6 +115,94 @@ pub(crate) fn owned_sidecars(paths: &StorePaths) -> DaloResult<Vec<(HookProvider
         .collect())
 }
 
+/// Return `(provider, sidecar_path, dispatcher_executable)` for every distinct
+/// dispatcher executable currently recorded in owned hook sidecar state.
+pub(crate) fn recorded_dispatcher_executables(
+    paths: &StorePaths,
+) -> DaloResult<Vec<(HookProvider, PathBuf, PathBuf)>> {
+    let state = read_state(paths)?;
+    let mut found = Vec::new();
+    for entry in state.entries {
+        let mut seen_in_entry = std::collections::BTreeSet::new();
+        for groups in entry.owned_hooks.values() {
+            for group in groups {
+                for handler in iter_handlers(group) {
+                    if let Some(command) = handler.get("command").and_then(Value::as_str)
+                        && let Some(exe) = extract_command_executable(entry.provider, command)
+                        && seen_in_entry.insert(exe.clone())
+                    {
+                        found.push((entry.provider, entry.path.clone(), exe));
+                    }
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn iter_handlers<'a>(group: &'a Value) -> Vec<&'a Value> {
+    if let Some(hooks) = group.get("hooks").and_then(Value::as_array) {
+        hooks.iter().collect()
+    } else if group.get("command").is_some() {
+        vec![group]
+    } else {
+        Vec::new()
+    }
+}
+
+fn extract_command_executable(provider: HookProvider, command: &str) -> Option<PathBuf> {
+    if provider == HookProvider::Claude {
+        return (!command.is_empty()).then(|| PathBuf::from(command));
+    }
+    parse_first_posix_token(command).map(PathBuf::from)
+}
+
+fn parse_first_posix_token(command: &str) -> Option<String> {
+    let mut chars = command.trim_start().chars().peekable();
+    let mut token = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut saw_any = false;
+    while let Some(ch) = chars.next() {
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                token.push(ch);
+            }
+            saw_any = true;
+        } else if in_double {
+            if ch == '"' {
+                in_double = false;
+            } else if ch == '\\' {
+                if let Some(escaped) = chars.next() {
+                    token.push(escaped);
+                }
+            } else {
+                token.push(ch);
+            }
+            saw_any = true;
+        } else if ch == '\'' {
+            in_single = true;
+            saw_any = true;
+        } else if ch == '"' {
+            in_double = true;
+            saw_any = true;
+        } else if ch == '\\' {
+            if let Some(escaped) = chars.next() {
+                token.push(escaped);
+                saw_any = true;
+            }
+        } else if ch.is_ascii_whitespace() {
+            break;
+        } else {
+            token.push(ch);
+            saw_any = true;
+        }
+    }
+    (saw_any && !token.is_empty()).then_some(token)
+}
+
 /// Build the exact reconcile plan without changing provider or store state.
 pub fn plan_sidecar(
     paths: &StorePaths,
@@ -170,6 +258,7 @@ pub fn plan_sidecar(
     }
     append_owned_groups(&mut root, provider, &projection.hooks)?;
     let preserve_unowned = previous.is_none() && projection.hooks.is_empty();
+    let section_key = sidecar_section_key(provider);
     let desired_bytes = if preserve_unowned {
         observed_bytes.clone()
     } else if root.as_object().is_some_and(|object| object.is_empty()) {
@@ -181,6 +270,16 @@ pub fn plan_sidecar(
         } else {
             None
         }
+    } else if let Some(original_bytes) = observed_bytes.as_deref()
+        && let Ok(original_text) = std::str::from_utf8(original_bytes)
+        && let Some(spliced) = splice_top_level_section(
+            original_text,
+            section_key,
+            root.as_object().and_then(|object| object.get(section_key)),
+            &root,
+        )
+    {
+        Some(spliced)
     } else {
         let mut bytes = serde_json::to_vec_pretty(&root)?;
         bytes.push(b'\n');
@@ -440,11 +539,303 @@ fn remove_owned_groups(
             native_groups.remove(matches[0]);
         }
     }
-    hooks.retain(|_, groups| groups.as_array().is_none_or(|groups| !groups.is_empty()));
-    if hooks.is_empty() {
+    for event in owned.keys() {
+        if hooks
+            .get(event)
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        {
+            hooks.remove(event);
+        }
+    }
+    if hooks.is_empty() && !owned.is_empty() {
         root_object.remove(section_key);
     }
     Ok(())
+}
+
+/// Splice only the top-level `section_key` member in `original` so every
+/// user-authored key outside Dalo's section keeps its original order,
+/// whitespace, and formatting byte-for-byte. Returns `None` if `original`
+/// cannot be spliced safely or does not round-trip to `expected_root`.
+fn splice_top_level_section(
+    original: &str,
+    section_key: &str,
+    desired_section: Option<&Value>,
+    expected_root: &Value,
+) -> Option<Vec<u8>> {
+    let obj = scan_top_level_object(original)?;
+    let newline = if original.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let indent = detect_top_level_indent(original, &obj);
+    let existing_indices = obj
+        .members
+        .iter()
+        .enumerate()
+        .filter_map(|(index, member)| (member.key == section_key).then_some(index))
+        .collect::<Vec<_>>();
+    // Refuse to splice duplicate top-level keys; fall back to full rewrite.
+    if existing_indices.len() > 1 {
+        return None;
+    }
+
+    let spliced = match (existing_indices.first().copied(), desired_section) {
+        (Some(index), Some(value)) => {
+            let member = &obj.members[index];
+            let formatted_value = format_indented_json(value, &indent, newline)?;
+            let mut out = String::with_capacity(original.len() + formatted_value.len());
+            out.push_str(&original[..member.value_start]);
+            out.push_str(&formatted_value);
+            out.push_str(&original[member.value_end..]);
+            out
+        }
+        (Some(index), None) => {
+            if obj.members.len() == 1 {
+                return None;
+            }
+            let member = &obj.members[index];
+            let mut out = String::with_capacity(original.len());
+            if index + 1 < obj.members.len() {
+                let next = &obj.members[index + 1];
+                let cut_start = line_indent_start(original, member.key_start);
+                let cut_end = line_indent_start(original, next.key_start);
+                out.push_str(&original[..cut_start]);
+                out.push_str(&original[cut_end..]);
+            } else {
+                let prev = &obj.members[index - 1];
+                out.push_str(&original[..prev.value_end]);
+                out.push_str(&original[member.value_end..]);
+            }
+            out
+        }
+        (None, Some(value)) => {
+            let key_json = serde_json::to_string(section_key).ok()?;
+            let formatted_value = format_indented_json(value, &indent, newline)?;
+            if let Some(last) = obj.members.last() {
+                let mut out = String::with_capacity(original.len() + formatted_value.len() + 32);
+                out.push_str(&original[..last.value_end]);
+                out.push(',');
+                out.push_str(newline);
+                out.push_str(&indent);
+                out.push_str(&key_json);
+                out.push_str(": ");
+                out.push_str(&formatted_value);
+                out.push_str(&original[last.value_end..]);
+                out
+            } else {
+                let mut out = String::with_capacity(formatted_value.len() + 32);
+                out.push_str(&original[..obj.open_brace]);
+                out.push('{');
+                out.push_str(newline);
+                out.push_str(&indent);
+                out.push_str(&key_json);
+                out.push_str(": ");
+                out.push_str(&formatted_value);
+                out.push_str(newline);
+                out.push('}');
+                out.push_str(&original[obj.close_brace + 1..]);
+                out
+            }
+        }
+        (None, None) => original.to_owned(),
+    };
+
+    let parsed: Value = serde_json::from_str(&spliced).ok()?;
+    if &parsed == expected_root {
+        Some(spliced.into_bytes())
+    } else {
+        None
+    }
+}
+
+struct TopLevelObject {
+    open_brace: usize,
+    close_brace: usize,
+    members: Vec<TopLevelMember>,
+}
+
+struct TopLevelMember {
+    key: String,
+    key_start: usize,
+    value_start: usize,
+    value_end: usize,
+}
+
+fn line_indent_start(text: &str, position: usize) -> usize {
+    let bytes = text.as_bytes();
+    let mut cursor = position;
+    while cursor > 0 && matches!(bytes[cursor - 1], b' ' | b'\t') {
+        cursor -= 1;
+    }
+    cursor
+}
+
+fn detect_top_level_indent(original: &str, obj: &TopLevelObject) -> String {
+    if let Some(first) = obj.members.first() {
+        let start = line_indent_start(original, first.key_start);
+        if start < first.key_start
+            && (start == 0 || matches!(original.as_bytes()[start - 1], b'\n' | b'\r'))
+        {
+            return original[start..first.key_start].to_owned();
+        }
+    }
+    "  ".to_owned()
+}
+
+fn format_indented_json(value: &Value, indent: &str, newline: &str) -> Option<String> {
+    let pretty = serde_json::to_string_pretty(value).ok()?;
+    let mut lines = pretty.split('\n');
+    let mut out = String::with_capacity(pretty.len() + indent.len() * 8);
+    if let Some(first) = lines.next() {
+        out.push_str(first);
+    }
+    for line in lines {
+        out.push_str(newline);
+        out.push_str(indent);
+        out.push_str(line);
+    }
+    Some(out)
+}
+
+fn scan_top_level_object(source: &str) -> Option<TopLevelObject> {
+    let bytes = source.as_bytes();
+    let mut cursor = skip_json_ws(bytes, 0);
+    if bytes.get(cursor) != Some(&b'{') {
+        return None;
+    }
+    let open_brace = cursor;
+    cursor = skip_json_ws(bytes, cursor + 1);
+    let mut members = Vec::new();
+    if bytes.get(cursor) == Some(&b'}') {
+        return Some(TopLevelObject {
+            open_brace,
+            close_brace: cursor,
+            members,
+        });
+    }
+    loop {
+        let key_start = cursor;
+        let key_end = scan_json_string(bytes, key_start)?;
+        let key: String = serde_json::from_str(&source[key_start..key_end]).ok()?;
+        cursor = skip_json_ws(bytes, key_end);
+        if bytes.get(cursor) != Some(&b':') {
+            return None;
+        }
+        let value_start = skip_json_ws(bytes, cursor + 1);
+        let value_end = scan_json_value(bytes, value_start)?;
+        members.push(TopLevelMember {
+            key,
+            key_start,
+            value_start,
+            value_end,
+        });
+        cursor = skip_json_ws(bytes, value_end);
+        match bytes.get(cursor) {
+            Some(b',') => {
+                cursor = skip_json_ws(bytes, cursor + 1);
+            }
+            Some(b'}') => {
+                return Some(TopLevelObject {
+                    open_brace,
+                    close_brace: cursor,
+                    members,
+                });
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn skip_json_ws(bytes: &[u8], mut cursor: usize) -> usize {
+    while matches!(bytes.get(cursor), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+        cursor += 1;
+    }
+    cursor
+}
+
+fn scan_json_string(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'"') {
+        return None;
+    }
+    let mut cursor = start + 1;
+    while let Some(&byte) = bytes.get(cursor) {
+        match byte {
+            b'"' => return Some(cursor + 1),
+            b'\\' => {
+                cursor += 2;
+            }
+            _ => cursor += 1,
+        }
+    }
+    None
+}
+
+fn scan_json_value(bytes: &[u8], start: usize) -> Option<usize> {
+    match bytes.get(start)? {
+        b'"' => scan_json_string(bytes, start),
+        b'{' => {
+            let mut cursor = skip_json_ws(bytes, start + 1);
+            if bytes.get(cursor) == Some(&b'}') {
+                return Some(cursor + 1);
+            }
+            loop {
+                let key_end = scan_json_string(bytes, cursor)?;
+                cursor = skip_json_ws(bytes, key_end);
+                if bytes.get(cursor) != Some(&b':') {
+                    return None;
+                }
+                cursor = skip_json_ws(bytes, cursor + 1);
+                cursor = scan_json_value(bytes, cursor)?;
+                cursor = skip_json_ws(bytes, cursor);
+                match bytes.get(cursor) {
+                    Some(b',') => cursor = skip_json_ws(bytes, cursor + 1),
+                    Some(b'}') => return Some(cursor + 1),
+                    _ => return None,
+                }
+            }
+        }
+        b'[' => {
+            let mut cursor = skip_json_ws(bytes, start + 1);
+            if bytes.get(cursor) == Some(&b']') {
+                return Some(cursor + 1);
+            }
+            loop {
+                cursor = scan_json_value(bytes, cursor)?;
+                cursor = skip_json_ws(bytes, cursor);
+                match bytes.get(cursor) {
+                    Some(b',') => cursor = skip_json_ws(bytes, cursor + 1),
+                    Some(b']') => return Some(cursor + 1),
+                    _ => return None,
+                }
+            }
+        }
+        b't' => bytes
+            .get(start..start + 4)
+            .filter(|s| *s == b"true")
+            .map(|_| start + 4),
+        b'f' => bytes
+            .get(start..start + 5)
+            .filter(|s| *s == b"false")
+            .map(|_| start + 5),
+        b'n' => bytes
+            .get(start..start + 4)
+            .filter(|s| *s == b"null")
+            .map(|_| start + 4),
+        b'-' | b'0'..=b'9' => {
+            let mut cursor = start;
+            while matches!(
+                bytes.get(cursor),
+                Some(b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')
+            ) {
+                cursor += 1;
+            }
+            Some(cursor)
+        }
+        _ => None,
+    }
 }
 
 fn append_owned_groups(
@@ -1235,5 +1626,68 @@ mod tests {
         assert!(plan_sidecar(&paths, HookProvider::Claude, &claude_path, &claude).is_err());
         assert_eq!(fs::read(&codex_path).unwrap(), codex_bytes);
         assert_eq!(fs::read_to_string(&claude_path).unwrap(), "malformed");
+    }
+
+    #[test]
+    fn sidecar_updates_preserve_user_key_order_and_empty_user_events() {
+        let (temp, paths) = fixture();
+        let settings_path = temp.path().join("claude/settings.json");
+        fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+        let original = concat!(
+            "{\n",
+            "  \"permissions\": {\"allow\": [\"Read\"]},\n",
+            "  \"model\": \"sonnet\",\n",
+            "  \"env\": {\n",
+            "    \"ZED\": \"1\",\n",
+            "    \"ALPHA\": \"2\"\n",
+            "  },\n",
+            "  \"hooks\": {\n",
+            "    \"Notification\": []\n",
+            "  },\n",
+            "  \"cleanupPeriodDays\": 30\n",
+            "}\n"
+        );
+        fs::write(&settings_path, original).unwrap();
+
+        let desired = projection(HookProvider::Claude, &"11".repeat(32), "first");
+        apply_sidecar(
+            &paths,
+            &desired,
+            plan_sidecar(&paths, HookProvider::Claude, &settings_path, &desired).unwrap(),
+            false,
+        )
+        .unwrap();
+        let after_add = fs::read_to_string(&settings_path).unwrap();
+        let perm_pos = after_add.find("\"permissions\"").unwrap();
+        let model_pos = after_add.find("\"model\"").unwrap();
+        let zed_pos = after_add.find("\"ZED\"").unwrap();
+        let alpha_pos = after_add.find("\"ALPHA\"").unwrap();
+        let cleanup_pos = after_add.find("\"cleanupPeriodDays\"").unwrap();
+        assert!(perm_pos < model_pos && model_pos < zed_pos && zed_pos < alpha_pos);
+        assert!(alpha_pos < cleanup_pos);
+        assert!(after_add.contains("\"Notification\": []"));
+
+        let empty = NativeHookProjection {
+            provider: HookProvider::Claude,
+            provider_version: HookProvider::Claude.baseline().to_owned(),
+            fingerprint: "22".repeat(32),
+            portable_hooks: 0,
+            hooks: BTreeMap::new(),
+            dispatcher_manifest: serde_json::json!({"schema_version": 1, "hooks": [], "groups": []}),
+        };
+        apply_sidecar(
+            &paths,
+            &empty,
+            plan_sidecar(&paths, HookProvider::Claude, &settings_path, &empty).unwrap(),
+            false,
+        )
+        .unwrap();
+        let after_remove = fs::read_to_string(&settings_path).unwrap();
+        assert!(after_remove.contains("\"Notification\": []"));
+        assert!(after_remove.find("\"ZED\"").unwrap() < after_remove.find("\"ALPHA\"").unwrap());
+        assert!(
+            after_remove.find("\"permissions\"").unwrap()
+                < after_remove.find("\"cleanupPeriodDays\"").unwrap()
+        );
     }
 }

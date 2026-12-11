@@ -381,7 +381,7 @@ Doctor includes `ok` and `info` codes as well as warnings/errors. Codes not list
 | `hook_tool_unavailable` | error | Review and approve the referenced tool with the reported `dalo approve tool <source-ref>` command. |
 | `hook_ready` | ok | The hook and its referenced tool are independently approved; no recovery is required. |
 | `hook_provider_disabled` | warning | Enable hook projection for the reported provider/target, or keep the hook managed only if native projection is not required. |
-| `hook_provider_unverified` | error | Install or update the reported provider runtime to a supported, verifiable version, then run `dalo status`. |
+| `hook_provider_unverified` | error | Dalo gates native hook projection on verified provider contract baselines (`codex` `0.175.0`, `claude` `2.1.337`, `antigravity` `1.5.27`) and accepts newer minor or patch releases within the same major version. Older releases or major version jumps are blocked so hook enforcement does not silently degrade. Install or update the reported provider runtime to a supported release, then run `dalo status`. |
 | `hook_native_conflict` | error | Restore the Dalo-owned native sidecar or move conflicting provider content out of the reported target path. |
 | `plugin_projection_blocked` | error | Run `dalo plan` and resolve the required component blocker before projecting the plugin. |
 | `plugin_projection_conflict` | error | Restore the Dalo-owned native plugin link or move foreign provider content out of the target path. |

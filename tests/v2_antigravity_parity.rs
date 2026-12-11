@@ -26,7 +26,13 @@ fn antigravity_full_stack_skills_instructions_agents_plugins_hooks_and_review() 
     fs::create_dir_all(&bin).unwrap();
 
     // Fake `agy` binary returning the verified baseline version.
-    write_executable(&bin.join("agy"), "#!/bin/sh\necho 'agy 1.5.26'\n");
+    write_executable(
+        &bin.join("agy"),
+        &format!(
+            "#!/bin/sh\necho 'agy {}'\n",
+            dalo::hook::ANTIGRAVITY_HOOK_BASELINE
+        ),
+    );
 
     let run = || {
         let mut cmd = common::dalo_command();

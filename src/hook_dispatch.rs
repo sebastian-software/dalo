@@ -8,6 +8,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -83,40 +84,65 @@ pub fn dispatch(
     native_input: &[u8],
 ) -> DaloResult<Value> {
     validate_hash(request.projection)?;
-    let manifest_path = paths
-        .hooks_dir
-        .join("projections")
-        .join(format!("{}.json", request.projection));
-    let bytes = fs::read(&manifest_path)?;
-    let value: Value = serde_json::from_slice(&bytes)?;
-    let canonical = serde_json::to_vec(&value)?;
-    if hash_bytes(&canonical) != request.projection {
-        return Err(DaloError::StateError {
-            reason: "dispatcher projection bytes do not match their content address".to_owned(),
-        });
-    }
-    let manifest: DispatcherManifest = serde_json::from_value(value)?;
-    if manifest.schema_version != 1
-        || manifest.provider != request.provider
-        || manifest.provider_version != request.provider.baseline()
-    {
-        return Err(DaloError::StateError {
-            reason: "dispatcher projection provider or verified version mismatch".to_owned(),
-        });
-    }
-    let group = manifest
+    let manifest = match load_projection_manifest(paths, request) {
+        Ok(manifest) => manifest,
+        Err(reason) => {
+            if request.event == "SessionEnd" {
+                return Err(DaloError::StateError { reason });
+            }
+            return Ok(render_projection_failure(
+                request.provider,
+                request.event,
+                &reason,
+            ));
+        }
+    };
+    let group = match manifest
         .groups
         .iter()
         .find(|group| group.id == request.group && group.event == request.event)
-        .ok_or_else(|| DaloError::StateError {
-            reason: "dispatcher group does not match the native event".to_owned(),
-        })?;
+    {
+        Some(group) => group,
+        None => {
+            let reason = "dispatcher group does not match the native event".to_owned();
+            if request.event == "SessionEnd" {
+                return Err(DaloError::StateError { reason });
+            }
+            return Ok(render_projection_failure(
+                request.provider,
+                request.event,
+                &reason,
+            ));
+        }
+    };
     let _matcher_is_native_only = &group.matcher;
     let selected = group.hooks.iter().cloned().collect::<BTreeSet<_>>();
     if selected.len() != group.hooks.len() {
-        return Err(DaloError::StateError {
-            reason: "dispatcher group contains duplicate hook identities".to_owned(),
-        });
+        let reason = "dispatcher group contains duplicate hook identities".to_owned();
+        if request.event == "SessionEnd" {
+            return Err(DaloError::StateError { reason });
+        }
+        return Ok(render_projection_failure(
+            request.provider,
+            request.event,
+            &reason,
+        ));
+    }
+    let selected_hooks = manifest
+        .hooks
+        .iter()
+        .filter(|hook| selected.contains(&hook.identity))
+        .collect::<Vec<_>>();
+    if selected_hooks.len() != selected.len() {
+        let reason = "dispatcher group references a missing hook contract".to_owned();
+        if request.event == "SessionEnd" {
+            return Err(DaloError::StateError { reason });
+        }
+        return Ok(render_projection_failure(
+            request.provider,
+            request.event,
+            &reason,
+        ));
     }
     let input = if native_input.len() as u64 > MAX_NATIVE_INPUT {
         Err("native hook input exceeds 4 MiB")
@@ -124,29 +150,40 @@ pub fn dispatch(
         serde_json::from_slice::<Value>(native_input)
             .map_err(|_| "native hook input is malformed JSON")
     };
+    let approvals = crate::store::read_approvals(paths);
     let mut outputs: BTreeMap<HookEffect, Vec<PortableHookResult>> = BTreeMap::new();
-    for hook in manifest
-        .hooks
-        .iter()
-        .filter(|hook| selected.contains(&hook.identity))
-    {
+    let mut skipped_messages = Vec::new();
+    for hook in selected_hooks {
         if !crate::hook::provider_supports_descriptor(request.provider, &hook.descriptor) {
-            return Err(DaloError::StateError {
-                reason: format!(
+            let output = failure_output(
+                hook,
+                &format!(
                     "hook `{}` is not supported by the verified {:?} adapter",
                     hook.identity, request.provider
                 ),
-            });
+            )?;
+            outputs
+                .entry(hook.descriptor.effect)
+                .or_default()
+                .push(PortableHookResult {
+                    hook: hook.identity.clone(),
+                    output,
+                });
+            continue;
         }
-        let output = match &input {
-            Ok(input) => {
-                verify_hook(paths, hook)?;
-                match invoke_hook(hook, input, native_input) {
+        let output = match verify_hook_with_approvals(paths, hook, &approvals) {
+            HookVerification::Revoked(reason) => {
+                skipped_messages.push(format!("hook `{}` skipped: {reason}", hook.identity));
+                continue;
+            }
+            HookVerification::IntegrityFailed(reason) => failure_output(hook, &reason)?,
+            HookVerification::Verified => match &input {
+                Ok(input) => match invoke_hook(hook, input, native_input) {
                     Ok(output) => output,
                     Err(error) => failure_output(hook, &error.to_string())?,
-                }
-            }
-            Err(reason) => failure_output(hook, reason)?,
+                },
+                Err(reason) => failure_output(hook, reason)?,
+            },
         };
         outputs
             .entry(hook.descriptor.effect)
@@ -155,11 +192,6 @@ pub fn dispatch(
                 hook: hook.identity.clone(),
                 output,
             });
-    }
-    if outputs.values().map(Vec::len).sum::<usize>() != selected.len() {
-        return Err(DaloError::StateError {
-            reason: "dispatcher group references a missing hook contract".to_owned(),
-        });
     }
     // SessionEnd stdout is ignored by the pinned native adapters. Returning a
     // failure here makes a user-only diagnostic observable through the
@@ -170,20 +202,108 @@ pub fn dispatch(
     {
         return Err(DaloError::StateError { reason });
     }
-    Ok(render_native_output(
+    Ok(render_native_output_with_messages(
         request.provider,
         request.event,
         &outputs,
+        skipped_messages,
     ))
 }
 
+fn load_projection_manifest(
+    paths: &StorePaths,
+    request: &DispatchRequest<'_>,
+) -> Result<DispatcherManifest, String> {
+    let manifest_path = paths
+        .hooks_dir
+        .join("projections")
+        .join(format!("{}.json", request.projection));
+    let bytes = fs::read(&manifest_path)
+        .map_err(|error| format!("dispatcher projection manifest could not be read: {error}"))?;
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("dispatcher projection manifest is malformed JSON: {error}"))?;
+    let canonical = serde_json::to_vec(&value)
+        .map_err(|error| format!("dispatcher projection manifest could not be hashed: {error}"))?;
+    if hash_bytes(&canonical) != request.projection {
+        return Err("dispatcher projection bytes do not match their content address".to_owned());
+    }
+    let manifest: DispatcherManifest = serde_json::from_value(value)
+        .map_err(|error| format!("dispatcher projection manifest schema is invalid: {error}"))?;
+    if manifest.schema_version != 1
+        || manifest.provider != request.provider
+        || !request
+            .provider
+            .is_supported_version(&manifest.provider_version)
+    {
+        return Err("dispatcher projection provider or verified version mismatch".to_owned());
+    }
+    Ok(manifest)
+}
+
+fn render_projection_failure(provider: HookProvider, event: &str, reason: &str) -> Value {
+    let bounded = "hook projection failed integrity verification".to_owned();
+    let diagnostic = format!("dalo hook dispatch: {reason}");
+    if provider == HookProvider::Antigravity {
+        return render_antigravity_output(
+            event,
+            Vec::new(),
+            bounded,
+            None,
+            false,
+            vec![diagnostic],
+        );
+    }
+    if event == "PreToolUse" {
+        return with_user_messages(
+            json!({
+                "hookSpecificOutput": {
+                    "hookEventName": event,
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": bounded,
+                }
+            }),
+            vec![diagnostic],
+        );
+    }
+    if matches!(event, "UserPromptSubmit" | "PostToolUse" | "Stop") {
+        return with_user_messages(
+            json!({"decision": "block", "reason": bounded}),
+            vec![diagnostic],
+        );
+    }
+    with_user_messages(json!({}), vec![diagnostic])
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum HookVerification {
+    Verified,
+    Revoked(String),
+    IntegrityFailed(String),
+}
+
+#[cfg(test)]
 fn verify_hook(paths: &StorePaths, hook: &DispatcherHook) -> DaloResult<()> {
+    let approvals = crate::store::read_approvals(paths);
+    match verify_hook_with_approvals(paths, hook, &approvals) {
+        HookVerification::Verified => Ok(()),
+        HookVerification::Revoked(reason) | HookVerification::IntegrityFailed(reason) => {
+            Err(DaloError::StateError { reason })
+        }
+    }
+}
+
+fn verify_hook_with_approvals(
+    paths: &StorePaths,
+    hook: &DispatcherHook,
+    approvals: &DaloResult<crate::store::ApprovalsFile>,
+) -> HookVerification {
     if hook.tool != hook.tool_contract.source_ref
         || hook.tool_contract_hash != hook.tool_contract.contract_hash
     {
-        return Err(DaloError::StateError {
-            reason: format!("hook `{}` tool contract identity mismatch", hook.identity),
-        });
+        return HookVerification::IntegrityFailed(format!(
+            "hook `{}` tool contract identity mismatch",
+            hook.identity
+        ));
     }
     let expected_root = paths
         .tools_dir
@@ -192,12 +312,10 @@ fn verify_hook(paths: &StorePaths, hook: &DispatcherHook) -> DaloResult<()> {
     if hook.tool_root != expected_root
         || !tool::verify_staged_contract(&hook.tool_contract, &expected_root)
     {
-        return Err(DaloError::StateError {
-            reason: format!(
-                "hook `{}` immutable tool closure failed audit",
-                hook.identity
-            ),
-        });
+        return HookVerification::IntegrityFailed(format!(
+            "hook `{}` immutable tool closure failed audit",
+            hook.identity
+        ));
     }
     let expected_hook_hash = crate::hook::contract_hash(
         &hook.identity,
@@ -206,13 +324,23 @@ fn verify_hook(paths: &StorePaths, hook: &DispatcherHook) -> DaloResult<()> {
         &hook.tool_contract_hash,
     );
     if expected_hook_hash != hook.contract_hash {
-        return Err(DaloError::StateError {
-            reason: format!("hook `{}` contract hash mismatch", hook.identity),
-        });
+        return HookVerification::IntegrityFailed(format!(
+            "hook `{}` contract hash mismatch",
+            hook.identity
+        ));
     }
     // A stored projection outlives its approvals. Recheck the exact grants at
-    // execution time so revocation also disables an already installed sidecar.
-    let approvals = crate::store::read_approvals(paths)?;
+    // execution time so revocation also disables an already installed sidecar
+    // without aborting sibling hooks in the same native group.
+    let approvals = match approvals {
+        Ok(approvals) => approvals,
+        Err(error) => {
+            return HookVerification::IntegrityFailed(format!(
+                "hook `{}` could not verify approvals: {error}",
+                hook.identity
+            ));
+        }
+    };
     for (scope, identity, hash) in [
         (
             crate::hook::APPROVAL_SCOPE,
@@ -227,15 +355,13 @@ fn verify_hook(paths: &StorePaths, hook: &DispatcherHook) -> DaloResult<()> {
             .iter()
             .any(|record| record.scope == scope && record.value == value)
         {
-            return Err(DaloError::StateError {
-                reason: format!(
-                    "hook `{}` requires current exact {scope} approval for `{identity}`",
-                    hook.identity
-                ),
-            });
+            return HookVerification::Revoked(format!(
+                "hook `{}` requires current exact {scope} approval for `{identity}`",
+                hook.identity
+            ));
         }
     }
-    Ok(())
+    HookVerification::Verified
 }
 
 fn invoke_hook(
@@ -303,8 +429,14 @@ fn invoke_hook(
     let mut child = command.spawn()?;
     let stdout = child.stdout.take().expect("stdout was piped");
     let stderr = child.stderr.take().expect("stderr was piped");
-    let stdout_reader = thread::spawn(move || read_bounded(stdout));
-    let stderr_reader = thread::spawn(move || read_bounded(stderr));
+    let (stdout_tx, stdout_rx) = mpsc::channel();
+    let (stderr_tx, stderr_rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = stdout_tx.send(read_bounded(stdout));
+    });
+    thread::spawn(move || {
+        let _ = stderr_tx.send(read_bounded(stderr));
+    });
     let deadline = Instant::now() + Duration::from_millis(u64::from(hook.descriptor.timeout_ms));
     let status = loop {
         match child.try_wait() {
@@ -324,12 +456,41 @@ fn invoke_hook(
         thread::sleep(Duration::from_millis(5));
     };
     terminate_handler_process_group(&mut child)?;
-    let stdout = stdout_reader.join().map_err(|_| DaloError::StateError {
-        reason: "hook stdout reader failed".to_owned(),
-    })??;
-    let stderr = stderr_reader.join().map_err(|_| DaloError::StateError {
-        reason: "hook stderr reader failed".to_owned(),
-    })??;
+    // Bound reader completion by the remaining handler deadline so a detached
+    // grandchild (for example via setsid) that inherited stdout/stderr cannot
+    // stall the dispatcher past its budget.
+    let stdout_wait = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(50));
+    let stdout = match stdout_rx.recv_timeout(stdout_wait) {
+        Ok(result) => result?,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            return Err(DaloError::StateError {
+                reason: "hook handler timed out".to_owned(),
+            });
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            return Err(DaloError::StateError {
+                reason: "hook stdout reader failed".to_owned(),
+            });
+        }
+    };
+    let stderr_wait = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(50));
+    let stderr = match stderr_rx.recv_timeout(stderr_wait) {
+        Ok(result) => result?,
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            return Err(DaloError::StateError {
+                reason: "hook handler timed out".to_owned(),
+            });
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            return Err(DaloError::StateError {
+                reason: "hook stderr reader failed".to_owned(),
+            });
+        }
+    };
     if !status.success() {
         return Err(DaloError::StateError {
             reason: format!(
@@ -491,6 +652,12 @@ fn read_bounded(reader: impl Read) -> std::io::Result<Vec<u8>> {
 fn failure_output(hook: &DispatcherHook, reason: &str) -> DaloResult<PortableHookOutput> {
     let bounded = if reason.contains("timed out") {
         "hook handler timed out"
+    } else if reason.contains("failed audit")
+        || reason.contains("contract hash mismatch")
+        || reason.contains("contract identity mismatch")
+        || reason.contains("could not verify approvals")
+    {
+        "hook failed integrity verification"
     } else if reason.contains("malformed output") {
         "hook handler returned malformed output"
     } else if reason.contains("required event field") {
@@ -526,10 +693,20 @@ fn failure_output(hook: &DispatcherHook, reason: &str) -> DaloResult<PortableHoo
     }
 }
 
+#[cfg(test)]
 fn render_native_output(
     provider: HookProvider,
     event: &str,
     outputs: &BTreeMap<HookEffect, Vec<PortableHookResult>>,
+) -> Value {
+    render_native_output_with_messages(provider, event, outputs, Vec::new())
+}
+
+fn render_native_output_with_messages(
+    provider: HookProvider,
+    event: &str,
+    outputs: &BTreeMap<HookEffect, Vec<PortableHookResult>>,
+    mut user_messages: Vec<String>,
 ) -> Value {
     let mut context = Vec::new();
     let mut denials = Vec::new();
@@ -537,7 +714,6 @@ fn render_native_output(
     let mut replacement = None;
     let mut continuation = false;
     let mut conflicts = Vec::new();
-    let mut user_messages = Vec::new();
     for (effect, results) in outputs {
         user_messages.extend(results.iter().filter_map(|result| match &result.output {
             PortableHookOutput::Failure { reason, .. }
@@ -1842,5 +2018,232 @@ matcher = { tool_names = ["Bash"] }
             )]),
         );
         assert_eq!(post_tool, json!({}));
+    }
+
+    #[test]
+    fn revoked_sibling_does_not_disable_fail_closed_gate() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = temp.path().join("store");
+        crate::store::init_store(store.clone(), false).unwrap();
+        let paths = StorePaths::new(store);
+        let package = paths.local_dir.join("plugins/policy");
+        fs::create_dir_all(package.join("bin")).unwrap();
+        fs::write(
+            package.join("PLUGIN.toml"),
+            r#"schema_version = 1
+[plugin]
+name = "policy"
+description = "Sibling hooks test"
+
+[[tool]]
+schema_version = 1
+id = "deny"
+entry = "bin/deny"
+runtime = "executable"
+platforms = ["macos", "linux"]
+argv = []
+cwd = "tool_root"
+env = []
+capabilities = []
+availability = "required"
+
+[[tool]]
+schema_version = 1
+id = "audit"
+entry = "bin/audit"
+runtime = "executable"
+platforms = ["macos", "linux"]
+argv = []
+cwd = "tool_root"
+env = []
+capabilities = []
+availability = "optional"
+
+[[hook]]
+schema_version = 1
+id = "protect-shell"
+tool = "deny"
+subject = "tool_call"
+phase = "before"
+effect = "allow_deny"
+requirement = "required"
+timeout_ms = 2000
+failure_policy = "fail_closed"
+retry = "never"
+error_visibility = "model_and_user"
+blocking_scope = "matched_event"
+matcher = { tool_names = ["Bash"] }
+
+[[hook]]
+schema_version = 1
+id = "audit-log"
+tool = "audit"
+subject = "tool_call"
+phase = "before"
+effect = "observe"
+requirement = "optional"
+fallback = "omit"
+timeout_ms = 2000
+failure_policy = "report"
+retry = "never"
+error_visibility = "user"
+blocking_scope = "matched_event"
+matcher = { tool_names = ["Bash"] }
+"#,
+        )
+        .unwrap();
+        for (name, body) in [
+            (
+                "deny",
+                "#!/bin/sh\nprintf '%s' '{\"kind\":\"deny\",\"reason\":\"blocked by gate\"}'\n",
+            ),
+            ("audit", "#!/bin/sh\nexit 0\n"),
+        ] {
+            let path = package.join("bin").join(name);
+            fs::write(&path, body).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        tool::approve(&paths, "local:policy#tool:deny", false).unwrap();
+        tool::approve(&paths, "local:policy#tool:audit", false).unwrap();
+        crate::hook::approve(&paths, "local:policy#hook:protect-shell", false).unwrap();
+        crate::hook::approve(&paths, "local:policy#hook:audit-log", false).unwrap();
+        let protect = crate::hook::show(&paths, "local:policy#hook:protect-shell").unwrap();
+        let audit = crate::hook::show(&paths, "local:policy#hook:audit-log").unwrap();
+        let projection = crate::hook::compile_native_projection(
+            &paths,
+            HookProvider::Claude,
+            HookProvider::Claude.baseline(),
+            Path::new("/usr/bin/dalo"),
+            &[protect, audit],
+        )
+        .unwrap();
+        let manifest_path = paths
+            .hooks_dir
+            .join("projections")
+            .join(format!("{}.json", projection.fingerprint));
+        fs::create_dir_all(manifest_path.parent().unwrap()).unwrap();
+        fs::write(
+            &manifest_path,
+            serde_json::to_vec_pretty(&projection.dispatcher_manifest).unwrap(),
+        )
+        .unwrap();
+
+        // Revoking the optional sibling must not disable the fail-closed gate.
+        crate::hook::revoke(&paths, "local:policy#hook:audit-log", false).unwrap();
+        let output = dispatch(
+            &paths,
+            &DispatchRequest {
+                provider: HookProvider::Claude,
+                projection: &projection.fingerprint,
+                event: "PreToolUse",
+                group: "group-0000",
+            },
+            br#"{"session_id":"s","cwd":"/tmp","tool_name":"Bash","tool_use_id":"t"}"#,
+        )
+        .expect("revoked sibling must not abort the group");
+        assert_eq!(output["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert_eq!(
+            output["hookSpecificOutput"]["permissionDecisionReason"],
+            "blocked by gate"
+        );
+        assert!(
+            output["systemMessage"]
+                .as_str()
+                .is_some_and(|message| message.contains("audit-log")),
+            "expected skipped diagnostic for revoked sibling: {output}"
+        );
+    }
+
+    #[test]
+    fn tampered_tool_and_missing_projection_fail_closed() {
+        let (_temp, paths, status) =
+            fixture("#!/bin/sh\nprintf '%s' '{\"kind\":\"allow\"}'\n", 2_000);
+        let projection = compile_and_store(&paths, HookProvider::Claude, status.clone());
+        let staged_entry = paths
+            .tools_dir
+            .join("sha256")
+            .join(&status.hook.tool_contract_hash)
+            .join("bin/check");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staged_entry, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut bytes = fs::read(&staged_entry).unwrap();
+        bytes.push(b'\n');
+        fs::write(&staged_entry, bytes).unwrap();
+
+        let tampered = dispatch(
+            &paths,
+            &DispatchRequest {
+                provider: HookProvider::Claude,
+                projection: &projection.fingerprint,
+                event: "PreToolUse",
+                group: "group-0000",
+            },
+            br#"{"session_id":"s","cwd":"/tmp","tool_name":"Bash","tool_use_id":"t"}"#,
+        )
+        .expect("tampered tool closure must fail closed via deny JSON");
+        assert_eq!(tampered["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert_eq!(
+            tampered["hookSpecificOutput"]["permissionDecisionReason"],
+            "hook failed integrity verification"
+        );
+
+        let missing = dispatch(
+            &paths,
+            &DispatchRequest {
+                provider: HookProvider::Claude,
+                projection: &"ff".repeat(32),
+                event: "PreToolUse",
+                group: "group-0000",
+            },
+            br#"{"session_id":"s","cwd":"/tmp","tool_name":"Bash","tool_use_id":"t"}"#,
+        )
+        .expect("missing projection must fail closed via deny JSON");
+        assert_eq!(missing["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert_eq!(
+            missing["hookSpecificOutput"]["permissionDecisionReason"],
+            "hook projection failed integrity verification"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dispatcher_timeout_bounds_detached_grandchild_holding_stdout() {
+        if !Path::new("/usr/bin/perl").is_file() {
+            return;
+        }
+        let (_temp, paths, status) = fixture(
+            "#!/bin/sh\ncat >/dev/null\n/usr/bin/perl -e 'use POSIX qw(setsid); exit 0 if fork(); setsid(); sleep 20;'\nprintf '%s' '{\"kind\":\"allow\"}'\n",
+            300,
+        );
+        let projection = compile_and_store(&paths, HookProvider::Claude, status);
+        let started = Instant::now();
+        let output = dispatch(
+            &paths,
+            &DispatchRequest {
+                provider: HookProvider::Claude,
+                projection: &projection.fingerprint,
+                event: "PreToolUse",
+                group: "group-0000",
+            },
+            br#"{"session_id":"s","cwd":"/tmp","tool_name":"Bash","tool_use_id":"t"}"#,
+        )
+        .expect("setsid grandchild timeout should translate to fail-closed deny");
+        assert_eq!(output["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert_eq!(
+            output["hookSpecificOutput"]["permissionDecisionReason"],
+            "hook handler timed out"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "dispatcher stalled past deadline: {:?}",
+            started.elapsed()
+        );
     }
 }
