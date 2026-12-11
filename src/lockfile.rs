@@ -187,6 +187,13 @@ pub struct LockedInstructionPack {
     /// Pack version, when declared.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// SHA-256 of the normalized managed block last rendered by Dalo.
+    ///
+    /// Used to distinguish edits to a local pack file (where the target block
+    /// still matches this recorded rendering and can be refreshed cleanly) from
+    /// edits made directly to the target file outside Dalo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_block_hash: Option<String>,
 }
 
 /// Drift between the previous lock and the current live resolution.

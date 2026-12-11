@@ -104,7 +104,7 @@ fn setup_at(repo: &str) -> TestEnv {
     env.dalo()
         .args(["source", "add", "team"])
         .arg(&repo)
-        .args(["--subpath", "team"])
+        .args(["--path", "team"])
         .assert()
         .success();
     ok(&env, &["mcp", "init"]);

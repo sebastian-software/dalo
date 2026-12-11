@@ -59,6 +59,11 @@ What changed in Dalo 2.0 CLI behavior:
   packs globally in the same atomic review pass as tools and hooks.
 - `dalo mcp` is no longer marked `(beta)` and now supports Claude Code, Codex,
   and Google Antigravity.
+- **Unified CLI flags (breaking 1.x flag names removed without aliases):**
+  - `dalo promote <skill> --target <team>` → **`dalo promote <skill> --to <team>`** (`--target` now exclusively refers to agent targets across the CLI)
+  - `dalo source add ... --subpath <dir>` → **`dalo source add ... --path <dir>`** (matching `project add --path` and `team catalog add --path`)
+  - `dalo team catalog add ... --version <rev>` → **`dalo team catalog add ... --ref <rev>`** (matching `source add --ref` and `project add --ref`)
+- `dalo source remove <id>` now refuses to delete a checkout with uncommitted/untracked files or unpushed commits unless `--keep-checkout` or `--force` is passed.
 
 To roll back a 2.0 migration, reinstall Dalo 1.x and restore the files from
 `<store>/backup-v1/v1-<timestamp>/`.

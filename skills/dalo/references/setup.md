@@ -83,7 +83,7 @@ never remove a receipt to bypass local-change protection.
 
 Use `source add` for an explicitly trusted team repository. It tracks the
 repository by default and activates eligible skills. Supported `--ref` and
-`--subpath` options can pin and scope a team source. Use `source add-catalog`
+`--path` options can pin and scope a team source. Use `source add-catalog`
 for third-party collections, then inspect, select, review, and narrowly approve
 the requested skills. Do not treat a public URL as a trusted team source simply
 to skip selection or approval.

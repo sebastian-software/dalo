@@ -3575,7 +3575,7 @@ impl TeamCatalogFixture {
                 "add",
                 "marketing",
                 "https://github.com/coreyhaines31/marketingskills.git",
-                "--version",
+                "--ref",
                 "v1.0.0",
                 "--skill",
                 "+copywriting",
@@ -3655,7 +3655,7 @@ fn team_manifest_mutations_should_explain_git_delivery_and_catalog_portability()
         .arg(&git_repo)
         .args(["catalog", "add", "local"])
         .arg(&catalog)
-        .args(["--version", "main"])
+        .args(["--ref", "main"])
         .assert()
         .success()
         .stdout(predicate::str::contains(
@@ -3682,7 +3682,7 @@ fn team_catalog_add_should_reject_a_missing_local_path_before_writing() {
         .team_command()
         .args(["catalog", "add", "missing"])
         .arg(&missing)
-        .args(["--version", "main"])
+        .args(["--ref", "main"])
         .assert()
         .failure()
         .stderr(predicate::str::contains("local source path"))
@@ -3746,7 +3746,7 @@ fn team_catalog_update_unknown_from_should_be_actionable_and_keep_json_error_sch
         .current_dir(&repo)
         .args(["team", "catalog", "add", "marketing"])
         .arg(&catalog)
-        .args(["--version", "main"])
+        .args(["--ref", "main"])
         .assert()
         .success();
     let manifest_path = repo.join("dalo.toml");
@@ -3823,7 +3823,7 @@ fn team_catalog_update_full_blob_oid_should_keep_command_failure() {
         .current_dir(&repo)
         .args(["team", "catalog", "add", "marketing"])
         .arg(&catalog)
-        .args(["--version", "main"])
+        .args(["--ref", "main"])
         .assert()
         .success();
 
@@ -3891,7 +3891,7 @@ fn scoped_team_catalog_should_acquire_only_its_pinned_skill_directory() {
         .current_dir(&team)
         .args(["team", "catalog", "add", "external"])
         .arg(&upstream)
-        .args(["--version"])
+        .args(["--ref"])
         .arg(&pin)
         .args(["--path", "skills/review", "--skill", "+review"])
         .assert()
@@ -3978,7 +3978,7 @@ fn scoped_team_catalog_should_replace_a_clean_full_checkout_and_preserve_approva
         .current_dir(&team)
         .args(["team", "catalog", "add", "external"])
         .arg(&upstream)
-        .args(["--version"])
+        .args(["--ref"])
         .arg(&pin)
         .args(["--skill", "+review"])
         .assert()
@@ -4290,7 +4290,7 @@ fn team_catalog_update_should_preview_write_exact_pin_and_block_dangerous_candid
         .arg(&unused_store)
         .args(["team", "catalog", "add", "marketing"])
         .arg(&catalog)
-        .args(["--version"])
+        .args(["--ref"])
         .arg(&v1)
         .args(["--skill", "+copy"])
         .assert()
@@ -7886,7 +7886,7 @@ fn json_error_mode_should_use_the_parsed_flag_not_a_flag_shaped_value() {
             "add",
             "marketing",
             "https://example.test/catalog.git",
-            "--version",
+            "--ref",
             "main",
             "--skill",
             "--json",
@@ -13398,7 +13398,7 @@ fn source_add_scoped_should_pin_ref_and_resolve_only_subpath_skills() {
         .arg(&store)
         .args(["source", "add", "external"])
         .arg(&repo)
-        .args(["--ref", "main", "--subpath", "tools"])
+        .args(["--ref", "main", "--path", "tools"])
         .assert()
         .success()
         .stdout(predicate::str::contains(
@@ -13464,7 +13464,7 @@ fn source_add_scoped_should_reject_traversal_before_cloning() {
             .arg(&store)
             .args(["source", "add", "external"])
             .arg(&repo)
-            .args(["--subpath", subpath])
+            .args(["--path", subpath])
             .assert()
             .failure()
             .stderr(predicate::str::contains("source subpath"));
@@ -13495,7 +13495,7 @@ fn source_add_scoped_should_reject_traversal_before_cloning() {
         .arg(&store)
         .args(["source", "add", "external"])
         .arg(&repo)
-        .args(["--subpath", "escaped"])
+        .args(["--path", "escaped"])
         .assert()
         .failure()
         .stderr(predicate::str::contains("inside the checkout"));
@@ -20195,7 +20195,7 @@ fn team_catalog_consumer_should_accept_exact_pending_candidate() {
         .arg(temp_dir.path().join("unused-store"))
         .args(["team", "catalog", "add", "marketing"])
         .arg(&catalog)
-        .args(["--version", &commit_a, "--skill", "+copy"])
+        .args(["--ref", &commit_a, "--skill", "+copy"])
         .assert()
         .success();
     run_git(&team, &["add", "dalo.toml"]);

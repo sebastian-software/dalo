@@ -2147,7 +2147,10 @@ fn check_resolution(
                         unmanaged.path.display(),
                         source_ref
                     ),
-                    Some(format!("dalo adopt {}", unmanaged.id)),
+                    Some(format!(
+                        "dalo resolve keep {} (or: dalo adopt {} --replace)",
+                        unmanaged.id, unmanaged.id
+                    )),
                 ));
             }
         }

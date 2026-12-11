@@ -295,9 +295,9 @@ pub struct PromoteArgs {
     /// Local skill slot name or unique stable ID.
     pub skill: String,
     /// Configured team repository source ID.
-    #[arg(long, required = true)]
-    pub target: String,
-    /// Promote the named skill's current working-tree changes from the target checkout.
+    #[arg(long = "to", value_name = "SOURCE", required = true)]
+    pub to: String,
+    /// Promote the named skill's current working-tree changes from the destination checkout.
     #[arg(long, conflicts_with = "fork")]
     pub from_dirty: bool,
     /// Create or reuse a fork under the authenticated GitHub account for the PR head.
@@ -568,7 +568,7 @@ pub enum Command {
     Project(ProjectCommand),
     /// Submit one local skill to a team repository as a GitHub pull request.
     #[command(
-        after_help = "Preview with `dalo --dry-run promote <skill> --target <team>`. Apply with `dalo promote <skill> --target <team>`. Add `--fork` when you cannot push to the team repository. `--from-dirty` explicitly promotes the selected skill's working-tree changes from the destination checkout."
+        after_help = "Preview with `dalo --dry-run promote <skill> --to <team>`. Apply with `dalo promote <skill> --to <team>`. Add `--fork` when you cannot push to the team repository. `--from-dirty` explicitly promotes the selected skill's working-tree changes from the destination checkout."
     )]
     Promote(PromoteArgs),
     /// Install the conversational assistant bundled with this binary.
@@ -595,7 +595,7 @@ pub enum Command {
     Plan(PlanArgs),
     /// Author and maintain a team repository's `dalo.toml`.
     #[command(
-        after_help = "Team commands act on a repository selected with --repo (default: the current directory). The global --store flag is accepted but has no effect here.\n\nExamples:\n  dalo team init company\n  dalo team catalog add marketing https://github.com/coreyhaines31/marketingskills.git --version <commit> --skill +copywriting\n  dalo team catalog skills marketing +copywriting +launch -seo-audit\n  dalo --dry-run team catalog update marketing --from main\n  dalo team show"
+        after_help = "Team commands act on a repository selected with --repo (default: the current directory). The global --store flag is accepted but has no effect here.\n\nExamples:\n  dalo team init company\n  dalo team catalog add marketing https://github.com/coreyhaines31/marketingskills.git --ref <commit> --skill +copywriting\n  dalo team catalog skills marketing +copywriting +launch -seo-audit\n  dalo --dry-run team catalog update marketing --from main\n  dalo team show"
     )]
     Team(TeamCommand),
     /// Show managed, unmanaged, and conflicted skill state.
@@ -1357,8 +1357,8 @@ pub struct SourceAddArgs {
     pub revision: Option<String>,
 
     /// Directory inside the checkout that contains the source inventory.
-    #[arg(long)]
-    pub subpath: Option<std::path::PathBuf>,
+    #[arg(long = "path", value_name = "DIRECTORY")]
+    pub path: Option<std::path::PathBuf>,
 }
 
 /// Arguments for `source add-catalog`.
@@ -1533,10 +1533,10 @@ pub struct TeamCatalogAddArgs {
     pub url: String,
 
     /// Git commit, tag, or ref to pin.
-    #[arg(long)]
+    #[arg(long = "ref", value_name = "REF")]
     pub version: String,
 
-    /// Follow --version as a branch on every sync (fast-forwards only).
+    /// Follow --ref as a branch on every sync (fast-forwards only).
     #[arg(long, conflicts_with = "path")]
     pub track: bool,
 
@@ -1851,7 +1851,7 @@ fn run_cli_inner(cli: Cli) -> DaloResult<()> {
             run_next(&options)?;
             return Ok(());
         }
-        Cli::command().print_help()?;
+        binary_command().print_help()?;
         println!();
         return Ok(());
     };
@@ -2233,7 +2233,14 @@ fn run_completions(command: CompletionsCommand) -> DaloResult<()> {
 fn run_manpage() -> DaloResult<()> {
     let mut buffer = Vec::new();
     Man::new(binary_command()).render(&mut buffer)?;
-    io::copy(&mut buffer.as_slice(), &mut io::stdout())?;
+    let roff = String::from_utf8_lossy(&buffer);
+    // Dalo ships one unified `dalo(1)` man page with all subcommands inline;
+    // omit the auto-generated SEE ALSO references to nonexistent `dalo-*(1)` pages.
+    let trimmed = match roff.find("\n.SH SEE ALSO\n") {
+        Some(index) => format!("{}\n", &roff[..index]),
+        None => roff.into_owned(),
+    };
+    io::copy(&mut trimmed.as_bytes(), &mut io::stdout())?;
     Ok(())
 }
 
@@ -5299,7 +5306,7 @@ fn run_promote(options: &GlobalOptions, command: PromoteArgs) -> DaloResult<()> 
         &store::StorePaths::new(options.store.clone()),
         &crate::promote::PromoteRequest {
             skill: command.skill,
-            target: command.target,
+            target: command.to,
             from_dirty: command.from_dirty,
             fork: command.fork,
             dry_run: options.dry_run,
@@ -5511,7 +5518,7 @@ fn run_source(options: &GlobalOptions, command: SourceCommand) -> DaloResult<()>
                 &location,
                 args.namespace.as_deref(),
                 args.revision.as_deref(),
-                args.subpath.as_deref(),
+                args.path.as_deref(),
                 options.dry_run,
             )?;
             if options.json {
@@ -7049,6 +7056,7 @@ mod tests {
                 logical_targets: Vec::new(),
                 commit: None,
                 version: Some("1".to_owned()),
+                rendered_block_hash: None,
             }],
             ..lockfile::UserLock::default()
         };
@@ -7561,5 +7569,49 @@ mod help_tests {
             !help.contains('{') && !help.contains('}'),
             "grouped help must not contain template braces:\n{help}"
         );
+    }
+
+    #[test]
+    fn write_error_preserves_runnable_path_inside_git_hint_while_compacting_prose() {
+        let store = std::path::PathBuf::from("/tmp/example-dalo-store");
+        let checkout = store.join("sources/company/checkout");
+        let error = super::DaloError::DirtySource {
+            source_id: "company".to_owned(),
+            path: checkout.clone(),
+        };
+        let mut err = Vec::new();
+        super::write_error(&error, false, Some(&store), &mut err);
+        let text = String::from_utf8(err).unwrap();
+        assert!(
+            text.contains("`store:/sources/company/checkout`"),
+            "prose path should be compacted: {text}"
+        );
+        assert!(
+            text.contains(&format!("git -C '{}' status", checkout.display())),
+            "runnable git command must keep real path: {text}"
+        );
+    }
+
+    #[test]
+    fn binary_command_help_includes_mcp_and_manpage_omits_broken_see_also() {
+        let mut help = Vec::new();
+        binary_command().write_help(&mut help).unwrap();
+        let help = String::from_utf8(help).unwrap();
+        assert!(
+            help.contains("mcp"),
+            "grouped help must include mcp:\n{help}"
+        );
+
+        let mut buffer = Vec::new();
+        super::Man::new(binary_command())
+            .render(&mut buffer)
+            .unwrap();
+        let roff = String::from_utf8_lossy(&buffer);
+        let trimmed = match roff.find("\n.SH SEE ALSO\n") {
+            Some(index) => &roff[..index],
+            None => roff.as_ref(),
+        };
+        assert!(trimmed.contains(".TH dalo 1"));
+        assert!(!trimmed.contains(".SH SEE ALSO"));
     }
 }
