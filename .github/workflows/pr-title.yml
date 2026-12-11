@@ -14,9 +14,9 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      # release-please derives the version bump and the release notes from the
-      # squashed commit subject, which GitHub takes from the pull request title.
-      # An unparsable title silently drops the change from the next release.
+      # Validate both the pull request title and every commit subject in the PR.
+      # This repository uses rebase merging, so individual commit subjects land
+      # on `main` verbatim and drive release-please version bumps and changelogs.
       - uses: amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50 # v6.1.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -30,3 +30,23 @@ jobs:
             ci
             chore
             refactor
+
+      - name: Check PR commit subjects
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          pattern='^((feat|fix|docs|test|ci|chore|refactor)(\([a-z0-9._/-]+\))?!?: .+|Revert ".+"|Merge .+)$'
+          failed=0
+          while IFS= read -r subject; do
+            if [ -z "$subject" ]; then
+              continue
+            fi
+            if ! printf '%s\n' "$subject" | grep -Eq "$pattern"; then
+              echo "::error::Commit subject does not follow Conventional Commits: $subject"
+              failed=1
+            fi
+          done < <(gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/commits" --jq '.[].commit.message | split("\n")[0]')
+          exit "$failed"

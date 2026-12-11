@@ -3,6 +3,16 @@
   "extends": [
     "local>sebastian-software/renovate-config"
   ],
+  "nix": {
+    "enabled": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true
+  },
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "dependencyDashboardApproval": false
+  },
   "packageRules": [
     {
       "description": "Batch non-major updates for stable Cargo crates; pre-1.0 releases stay separate for review.",
