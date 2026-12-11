@@ -619,14 +619,32 @@ pub(crate) fn has_checkout_local_content(path: &Path) -> DaloResult<bool> {
 
 /// Return whether the checkout has commits reachable from `HEAD` that are not
 /// on any remote-tracking ref (`git rev-list HEAD --not --remotes`).
+///
+/// Checkouts without remote-tracking refs (for example local-only test repos or
+/// sparse commit-only fetches without `refs/remotes/*`) return `Ok(false)` so
+/// freshly fetched checkouts are not mistaken for unpushed work.
 pub(crate) fn has_unpushed_commits(path: &Path) -> DaloResult<bool> {
     // A repo without a valid HEAD (e.g. unborn branch) has no commits to lose.
     if run_git(path, &["rev-parse", "--verify", "HEAD"]).is_err() {
         return Ok(false);
     }
+    let remotes = run_git(
+        path,
+        &["for-each-ref", "--format=%(refname)", "refs/remotes"],
+    )?;
+    if remotes.trim().is_empty() {
+        return Ok(false);
+    }
     let output = run_git(
         path,
-        &["rev-list", "--max-count=1", "HEAD", "--not", "--remotes"],
+        &[
+            "rev-list",
+            "--max-count=1",
+            "HEAD",
+            "--not",
+            "--remotes",
+            "--tags",
+        ],
     )?;
     Ok(!output.trim().is_empty())
 }

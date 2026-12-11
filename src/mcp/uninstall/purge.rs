@@ -63,6 +63,27 @@ pub(super) fn guard(paths: &StorePaths) -> Result<()> {
     Ok(())
 }
 
+/// Named targets that still hold selections or managed records.
+pub(super) fn named_targets_with_state(paths: &StorePaths) -> Vec<String> {
+    let Ok(registry) = Registry::load(paths) else {
+        return Vec::new();
+    };
+    let Ok(state) = TargetState::load(paths, &registry) else {
+        return Vec::new();
+    };
+    let mut active = Vec::new();
+    for target in registry.targets.values().filter(|t| t.config_dir.is_some()) {
+        let has_selections = registry
+            .view(Some(&target.id))
+            .is_ok_and(|view| !view.selections.is_empty());
+        let has_records = !state.view(Some(&target.id)).is_empty();
+        if has_selections || has_records {
+            active.push(target.id.clone());
+        }
+    }
+    active
+}
+
 /// The purge of a store, planned or done.
 #[derive(Debug, Clone)]
 pub struct PurgePlan {

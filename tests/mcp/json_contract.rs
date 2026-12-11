@@ -1356,7 +1356,7 @@ fn approval_should_document_match_the_contract() {
     // A removed team source leaves orphaned approvals: a documented problem
     // in `resolve` and an `approvals` warning in `doctor`.
     env.dalo()
-        .args(["source", "remove", "personal"])
+        .args(["source", "remove", "personal", "--force"])
         .assert()
         .success();
     let value = success(&env, &["resolve"], "resolve");

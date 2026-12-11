@@ -32,6 +32,18 @@ pub use discovery::{
 };
 pub(crate) use discovery::{is_absent, path_exists};
 
+/// Size cap applied to harness configuration files read by MCP adapters so a
+/// malformed multi-gigabyte file cannot exhaust memory.
+pub(crate) const MAX_HARNESS_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Whether every ancestor of `dir` down to `stop_at` (inclusive, or all
+/// ancestors when `stop_at` is `None`) lacks a project marker at `rel_marker`.
+pub(crate) fn ancestors_lack_marker(dir: &Path, stop_at: Option<&Path>, rel_marker: &Path) -> bool {
+    dir.ancestors()
+        .take_while(|ancestor| stop_at.is_none_or(|root| ancestor.starts_with(root)))
+        .all(|ancestor| std::fs::symlink_metadata(ancestor.join(rel_marker)).is_err())
+}
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

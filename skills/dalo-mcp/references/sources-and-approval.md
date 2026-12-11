@@ -106,7 +106,7 @@ The launcher audit checks `command`, `args` and the names of literal env values.
 | `unpinned_container_image` | A container image without a digest (`@sha256:...`); a tag alone, `latest` or a version, can be moved upstream at any time. |
 | `opaque_command` | A shell `-c` script, inline interpreter code (such as `python -c`, `node -e` or `deno eval`), a nested wrapper or an unknown wrapper option: dalo mcp cannot tell what runs; read the arguments with the user. |
 | `unparsed_launcher` | The audit could not find the package, because of an option it does not know; the definition can be rewritten with known options, or the risk accepted. |
-| `execution_env` | A literal env value sets a variable that changes what runs (such as `PATH` or `NODE_OPTIONS`), or a launcher option redirects the same way (such as `--registry`, `--index-url` or `docker --host`). dalo mcp names the variable or option and hides an env value: ask the user to inspect the definition at the source's `commit` in the team repository themselves. Do not open the definition yourself. |
+| `execution_env` | A literal env value sets a variable that changes what runs or redirects traffic/TLS (such as `PATH`, `NODE_OPTIONS`, `GIT_EXTERNAL_DIFF`, `HTTPS_PROXY`, `NODE_TLS_REJECT_UNAUTHORIZED`, or `*_BASE_URL`), or a launcher option redirects the same way (such as `--registry`, `--index-url`, or `docker --host`). The approval view shows non-secret literal env values so the user can review them directly before accepting the risk. |
 
 **Limits.** The audit is a guard against common unpinned launchers, not a sandbox. It does not
 check arbitrary binaries and scripts, what a remote server does (only its URL is shown), what a
