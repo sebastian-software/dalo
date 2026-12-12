@@ -42,7 +42,7 @@ avatars are images and look the same in both schemes.
 ## Build
 
 ```sh
-pnpm --dir site install    # once, installs the Markdown renderer
+(cd site && corepack pnpm install --frozen-lockfile)    # once, installs the Markdown renderer
 node site/build.mjs        # render docs/, stamp the version, write site/build/
 node site/build.mjs --check   # fail if the checked-in output is stale
 ```

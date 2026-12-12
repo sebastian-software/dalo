@@ -76,7 +76,7 @@ locally to check a packaging change.
 
 The site check compares the committed render under `site/` with what
 `site/build.mjs` produces from `docs/*.md`; it needs the renderer installed
-once with `pnpm --dir site install`. `site/README.md` describes the build.
+once with `(cd site && corepack pnpm install --frozen-lockfile)`. `site/README.md` describes the build.
 
 The MSRV job installs the toolchain named by `rust-version` in `Cargo.toml`, so
 that number lives in one place. To run the same check locally:
