@@ -46,4 +46,4 @@ run = [
 
 [tasks.docs]
 description = "Rebuild the documentation site and check that the committed render matches docs/"
-run = "corepack pnpm --dir site install --frozen-lockfile && node site/build.mjs && node site/build.mjs --check"
+run = "(cd site && corepack pnpm install --frozen-lockfile) && node site/build.mjs && node site/build.mjs --check"

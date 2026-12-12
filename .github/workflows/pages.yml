@@ -48,7 +48,7 @@ jobs:
           # corepack downloads pnpm on first use; never wait on a prompt in CI.
           COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
         run: |
-          corepack pnpm --dir site install --frozen-lockfile
+          (cd site && corepack pnpm install --frozen-lockfile)
           node site/build.mjs --check
           node site/build.mjs
 

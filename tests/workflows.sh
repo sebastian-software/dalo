@@ -581,7 +581,7 @@ done
 pages_workflow="$root/.github/workflows/pages.yml"
 pages_job="$(awk '/^  deploy:/{on=1} on && /^  [A-Za-z0-9_-]+:/ && !/^  deploy:/{exit} on{print}' "$pages_workflow")"
 for site_build_command in \
-  'corepack pnpm --dir site install --frozen-lockfile' \
+  '(cd site && corepack pnpm install --frozen-lockfile)' \
   'node site/build.mjs --check' \
   'node site/build.mjs'; do
   printf '%s\n' "$pages_job" | grep -Fqx "          $site_build_command" || {
@@ -611,7 +611,7 @@ fi
 # deploy on main: CI installs the site dependencies and runs the same check.
 site_job="$(ci_job_body site)"
 for site_check_command in \
-  'corepack pnpm --dir site install --frozen-lockfile' \
+  '(cd site && corepack pnpm install --frozen-lockfile)' \
   'node site/build.mjs --check'; do
   printf '%s\n' "$site_job" | grep -Fqx "          $site_check_command" || {
     echo "the CI site job no longer runs: $site_check_command" >&2
