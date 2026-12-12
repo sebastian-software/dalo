@@ -143,7 +143,9 @@ your other linked native targets. Explicit project instruction files (such as
 <p>The preview checks planned deliveries for missing packs and conflicting blocks.
 If a write fails, Dalo attempts to restore the previous files. Check the reported
 backup if recovery fails. After migration, use <code>dalo --dry-run instructions reconcile</code> to preview missing global blocks. Packs enabled with <code>--target</code> on
-v3 stay scoped to those targets.</p>
+v3 stay scoped to those targets unless already global. For a global pack,
+<code>dalo instructions disable &lt;pack&gt; --target codex</code> persists an exclusion in
+config. Restore it with <code>dalo instructions enable &lt;pack&gt; --target codex</code>.</p>
 <p>What changed in Dalo 2.0 CLI behavior:</p>
 <ul>
 <li><code>dalo instructions enable &lt;pack&gt;</code> and <code>dalo instructions disable &lt;pack&gt;</code> now

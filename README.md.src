@@ -209,7 +209,9 @@ list of things Dalo deliberately does not protect against — read the
   (`dalo instructions enable <pack>`) and Dalo renders managed blocks into
   every linked target's native instruction file (`~/.codex/AGENTS.md`,
   `~/.claude/CLAUDE.md`, `~/.gemini/AGENTS.md`, `~/.config/opencode/AGENTS.md`),
-  leaving your own prose untouched and cleaning up cleanly on `target unlink`.
+  preserving your own prose. To skip Codex on future syncs, run
+  `dalo instructions disable <pack> --target codex`. Use
+  `dalo instructions enable <pack> --target codex` to include it again.
   [Agent integration](docs/agents.md)
 - **MCP servers (`dalo mcp`).** Version, review, approve, and sync MCP server
   definitions across Claude Code, Codex, and Google Antigravity

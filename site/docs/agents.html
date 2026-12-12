@@ -340,7 +340,8 @@ OpenCode&#39;s own directory.</p>
 <code>$XDG_CONFIG_HOME/opencode/AGENTS.md</code> (defaulting to
 <code>~/.config/opencode/AGENTS.md</code>). Global instruction packs enabled with
 <code>dalo instructions enable &lt;pack-ref&gt;</code> deliver there automatically whenever
-<code>opencode</code> is linked.</p>
+<code>opencode</code> is linked unless you excluded it with
+<code>dalo instructions disable &lt;pack-ref&gt; --target opencode</code>.</p>
 <p>How this row was verified: ran <code>opencode --pure debug skill</code> with <code>HOME</code> pointed
 at the throwaway home. Both probe skills were listed with their symlinked
 locations, <code>&lt;HOME&gt;/.config/opencode/skills/dalo-probe/SKILL.md</code> and
@@ -413,7 +414,7 @@ already reaches Antigravity, or you can redirect a target to
 global instruction file for Antigravity (Dalo intentionally does not duplicate
 blocks into <code>~/.gemini/GEMINI.md</code> so Antigravity does not load the same rules
 twice). Global packs enabled via <code>dalo instructions enable &lt;pack-ref&gt;</code> deliver
-there automatically when <code>antigravity</code> is linked, or target it explicitly with
+there when <code>antigravity</code> is linked and included. Restore delivery with
 <code>--target antigravity</code>.</li>
 <li><strong>Canonical agents and native plugins:</strong> projected into
 <code>~/.gemini/config/plugins/&lt;name&gt;/</code> with a root <code>plugin.json</code>, <code>skills/</code>, and

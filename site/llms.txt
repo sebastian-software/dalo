@@ -36,7 +36,10 @@ Dalo does not imply migrating existing skills.
 Keep `lock.toml` for file-specific and target-specific instruction bindings.
 Back up `mcp/` when using MCP. Preview a 1.x upgrade with `dalo --dry-run migrate-v2`.
 On v3, `dalo --dry-run instructions reconcile` checks missing global blocks.
-Preserve manual edits before re-enabling a pack.
+Preserve manual edits before re-enabling a pack. For a global pack,
+`dalo instructions disable <pack> --target codex` saves an exclusion across syncs.
+Use `dalo instructions enable <pack> --target codex` to restore delivery.
+Inspect exclusions with `dalo --json instructions list`.
 
 Use the command reference for capabilities and JSON reports. Read compatibility
 before scripting against a version. These pages can be fetched directly.

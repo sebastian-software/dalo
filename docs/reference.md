@@ -1654,10 +1654,12 @@ selected as `<source>:<pack>`, into instruction files as a managed block.
   `$XDG_CONFIG_HOME/opencode/AGENTS.md` / `~/.config/opencode/AGENTS.md`).
   Linked targets without a native user instruction mapping (such as `cursor`,
   `openclaw`, `hermes`, or `generic`) are reported as skipped without failing
-  the operation. Newly linked targets automatically receive all active global
-  packs on the next `dalo sync`.
+  the operation. The next `dalo sync` delivers global packs to newly linked
+  targets unless the target ID is excluded for that pack. Enabling a pack
+  globally again keeps existing exclusions.
 - **Explicit `--target <agent>...`:** deliver only to the listed native agent
-  targets (without recording the pack in `[instructions].global`).
+  targets. For a global pack this clears their exclusions. Other packs stay
+  scoped to the requested targets.
 - **Explicit `<file>`:** deliver to one explicit file path (such as
   `./AGENTS.md` for a project).
 
@@ -1701,9 +1703,27 @@ dalo instructions disable company:engineering-defaults --target codex --target c
 dalo --json instructions disable team-style ./AGENTS.md
 ```
 
-For a global pack, `disable --target` removes the block only until the next
-`dalo sync`. Dalo warns about this in the CLI and in `operations[].warning`.
-To stop delivery everywhere, omit `--target`.
+For a global pack, `disable --target` removes the block and saves an exclusion
+for that agent. Other agents keep the pack. For example, to keep team style
+everywhere except Codex, preview the change, apply it, then check the result.
+
+```sh
+dalo --dry-run instructions disable team-style --target codex
+dalo instructions disable team-style --target codex
+dalo instructions list
+```
+
+The exclusion survives `sync`, `instructions reconcile`, rebuilding the lock,
+and unlinking and relinking the same target ID. Use a linked instance name
+such as `--target claude-eg` to exclude only that instance. To undo the
+example, run `dalo instructions enable team-style --target codex`.
+Disabling a pack globally clears its exclusions. Removing its source does too.
+
+If two linked agents share one file, they must agree on delivery. Repeat
+`--target` for both or give them separate files. Dalo stops before removing
+an edited or unverified block. Preserve your changes before retrying.
+Disabling a file-specific or target-specific binding for a pack that is
+not global leaves no exclusion.
 
 JSON output shape: `InstructionPackReport` (for an explicit file) or
 `InstructionPackBatchReport` (global or `--target`), with `source_id`,
@@ -1790,7 +1810,7 @@ dirty-source checks on a later sync do not isolate edits from agents.
 
 ### `dalo instructions list`
 
-List active instruction packs recorded in `lock.toml`.
+List active instruction packs from `lock.toml` and persistent exclusions from `config.toml`.
 
 Examples:
 
@@ -1800,7 +1820,12 @@ dalo --json instructions list
 ```
 
 JSON output shape: `InstructionPackListReport` with
-`active_instruction_packs[]` entries.
+`active_instruction_packs[]` entries. The optional `global_packs[]` lists
+global selections even when no agent receives them. When exclusions exist,
+`excluded_targets`
+maps canonical pack references to sorted target IDs, for example
+`{"local:team-style":["codex"]}`. Enable and disable batch reports instead show
+the resulting `excluded_targets` array for the single pack, omitted when empty.
 
 ### `dalo completions <shell>`
 
@@ -2135,9 +2160,9 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `resolve remove-owned` | `RemoveOwnedReport` | `id`, `link_path`, `status` |
 | `doctor` | `DoctorReport` | `store`, `findings[]`, `summary`, optional `deliveries[]`, optional `installation_plan` |
 | `instructions enable` / `disable` with explicit file | `InstructionPackReport` | `source_id`, `pack_id`, `target`, `action`, `dry_run`, optional `warning` |
-| `instructions enable` / `disable` with logical targets | `InstructionPackBatchReport` | `source_id`, `pack_id`, `dry_run`, de-duplicated `operations[]` with `logical_targets[]`, effective `target`, `action`, optional `warning` |
+| `instructions enable` / `disable` with logical targets | `InstructionPackBatchReport` | `source_id`, `pack_id`, `dry_run`, optional `excluded_targets[]`, de-duplicated `operations[]` with `logical_targets[]`, effective `target`, `action`, optional `warning` |
 | `instructions adopt` | `InstructionAdoptReport` | `source_ref`, `pack_id`, `target`, `local_path`, `source_commit`, adopted `body`, `dry_run` |
-| `instructions list` | `InstructionPackListReport` | `active_instruction_packs[]` with `pack_id`, `target`, optional `logical_targets[]`, `source_id`, optional `commit`, optional `version` |
+| `instructions list` | `InstructionPackListReport` | optional `global_packs[]`, optional `excluded_targets` map and `active_instruction_packs[]` with `pack_id`, `target`, optional `logical_targets[]`, `source_id`, optional `commit`, optional `version` |
 
 Each `AuditReport.static_findings[]` entry contains `id`, `severity`,
 `category`, `path`, optional `line`, `message`, and optional bounded `evidence`.
@@ -2361,6 +2386,12 @@ enabled = true
 [instructions]
 global = ["company:engineering-defaults"]
 
+[instructions.exclusions]
+version = 1
+
+[instructions.exclusions.packs]
+"company:engineering-defaults" = ["codex"]
+
 [[sources]]
 id = "local"
 kind = "local"
@@ -2411,7 +2442,8 @@ Fields:
 | `targets[].path` | Linked skill directory path. |
 | `targets[].enabled` | Whether the target receives materialized skills, global instructions, plugins, and hooks. |
 | `targets[].hook_root` | Optional explicit provider hook directory override for custom named targets. |
-| `instructions.global` | Source-qualified or local instruction pack refs delivered to every linked target with a native user instruction file. |
+| `instructions.global` | Source-qualified or local pack references delivered to linked native targets unless excluded. |
+| `instructions.exclusions` | Optional version 1 extension of config v3. Each key in `packs` is a source-qualified global pack reference (including `local:` for local packs). Its value is a non-empty list of target IDs. Dalo omits the table when empty. |
 | `plugins.direct` | Sorted list of source-qualified portable plugin references (`<source>:<plugin>`) explicitly selected by `dalo plugin select`. |
 | `plugin_policy[].layer` | Policy layer (`user` or `team`). |
 | `plugin_policy[].rule_id` | Stable lowercase hyphenated identifier for this policy entry. |

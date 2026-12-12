@@ -1561,10 +1561,12 @@ that has a verified native user instruction file (<code>codex</code> -&gt;
 <code>$XDG_CONFIG_HOME/opencode/AGENTS.md</code> / <code>~/.config/opencode/AGENTS.md</code>).
 Linked targets without a native user instruction mapping (such as <code>cursor</code>,
 <code>openclaw</code>, <code>hermes</code>, or <code>generic</code>) are reported as skipped without failing
-the operation. Newly linked targets automatically receive all active global
-packs on the next <code>dalo sync</code>.</li>
+the operation. The next <code>dalo sync</code> delivers global packs to newly linked
+targets unless the target ID is excluded for that pack. Enabling a pack
+globally again keeps existing exclusions.</li>
 <li><strong>Explicit <code>--target &lt;agent&gt;...</code>:</strong> deliver only to the listed native agent
-targets (without recording the pack in <code>[instructions].global</code>).</li>
+targets. For a global pack this clears their exclusions. Other packs stay
+scoped to the requested targets.</li>
 <li><strong>Explicit <code>&lt;file&gt;</code>:</strong> deliver to one explicit file path (such as
 <code>./AGENTS.md</code> for a project).</li>
 </ul>
@@ -1598,9 +1600,23 @@ outside the block).</p>
 dalo instructions disable company:engineering-defaults --target codex --target claude
 dalo --json instructions disable team-style ./AGENTS.md
 </code></pre>
-<p>For a global pack, <code>disable --target</code> removes the block only until the next
-<code>dalo sync</code>. Dalo warns about this in the CLI and in <code>operations[].warning</code>.
-To stop delivery everywhere, omit <code>--target</code>.</p>
+<p>For a global pack, <code>disable --target</code> removes the block and saves an exclusion
+for that agent. Other agents keep the pack. For example, to keep team style
+everywhere except Codex, preview the change, apply it, then check the result.</p>
+<pre><code class="language-sh">dalo --dry-run instructions disable team-style --target codex
+dalo instructions disable team-style --target codex
+dalo instructions list
+</code></pre>
+<p>The exclusion survives <code>sync</code>, <code>instructions reconcile</code>, rebuilding the lock,
+and unlinking and relinking the same target ID. Use a linked instance name
+such as <code>--target claude-eg</code> to exclude only that instance. To undo the
+example, run <code>dalo instructions enable team-style --target codex</code>.
+Disabling a pack globally clears its exclusions. Removing its source does too.</p>
+<p>If two linked agents share one file, they must agree on delivery. Repeat
+<code>--target</code> for both or give them separate files. Dalo stops before removing
+an edited or unverified block. Preserve your changes before retrying.
+Disabling a file-specific or target-specific binding for a pack that is
+not global leaves no exclusion.</p>
 <p>JSON output shape: <code>InstructionPackReport</code> (for an explicit file) or
 <code>InstructionPackBatchReport</code> (global or <code>--target</code>), with <code>source_id</code>,
 <code>pack_id</code>, <code>target</code>/<code>operations[]</code>, <code>action</code>, <code>dry_run</code>, and an optional
@@ -1668,13 +1684,18 @@ linked skill edits the underlying source, and agents can read those changes
 immediately. Use the existing local skill/adopt workflow for skill variants;
 dirty-source checks on a later sync do not isolate edits from agents.</p>
 <h3 id="dalo-instructions-list"><a class="doc-anchor" href="#dalo-instructions-list"><code>dalo instructions list</code></a></h3>
-<p>List active instruction packs recorded in <code>lock.toml</code>.</p>
+<p>List active instruction packs from <code>lock.toml</code> and persistent exclusions from <code>config.toml</code>.</p>
 <p>Examples:</p>
 <pre><code class="language-sh">dalo instructions list
 dalo --json instructions list
 </code></pre>
 <p>JSON output shape: <code>InstructionPackListReport</code> with
-<code>active_instruction_packs[]</code> entries.</p>
+<code>active_instruction_packs[]</code> entries. The optional <code>global_packs[]</code> lists
+global selections even when no agent receives them. When exclusions exist,
+<code>excluded_targets</code>
+maps canonical pack references to sorted target IDs, for example
+<code>{&quot;local:team-style&quot;:[&quot;codex&quot;]}</code>. Enable and disable batch reports instead show
+the resulting <code>excluded_targets</code> array for the single pack, omitted when empty.</p>
 <h3 id="dalo-completions-shell"><a class="doc-anchor" href="#dalo-completions-shell"><code>dalo completions &lt;shell&gt;</code></a></h3>
 <p>Generate shell completions to stdout. Supported shell names are provided by <code>clap_complete</code>, including <code>bash</code>, <code>zsh</code>, and <code>fish</code>. This command generates plain text only; <code>dalo --json completions &lt;shell&gt;</code> exits with a plain-text usage error.</p>
 <p>Examples:</p>
@@ -2275,7 +2296,7 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>instructions enable</code> / <code>disable</code> with logical targets</td>
 <td><code>InstructionPackBatchReport</code></td>
-<td><code>source_id</code>, <code>pack_id</code>, <code>dry_run</code>, de-duplicated <code>operations[]</code> with <code>logical_targets[]</code>, effective <code>target</code>, <code>action</code>, optional <code>warning</code></td>
+<td><code>source_id</code>, <code>pack_id</code>, <code>dry_run</code>, optional <code>excluded_targets[]</code>, de-duplicated <code>operations[]</code> with <code>logical_targets[]</code>, effective <code>target</code>, <code>action</code>, optional <code>warning</code></td>
 </tr>
 <tr>
 <td><code>instructions adopt</code></td>
@@ -2285,7 +2306,7 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>instructions list</code></td>
 <td><code>InstructionPackListReport</code></td>
-<td><code>active_instruction_packs[]</code> with <code>pack_id</code>, <code>target</code>, optional <code>logical_targets[]</code>, <code>source_id</code>, optional <code>commit</code>, optional <code>version</code></td>
+<td>optional <code>global_packs[]</code>, optional <code>excluded_targets</code> map and <code>active_instruction_packs[]</code> with <code>pack_id</code>, <code>target</code>, optional <code>logical_targets[]</code>, <code>source_id</code>, optional <code>commit</code>, optional <code>version</code></td>
 </tr>
 </tbody></table></div>
 <p>Each <code>AuditReport.static_findings[]</code> entry contains <code>id</code>, <code>severity</code>,
@@ -2644,6 +2665,12 @@ enabled = true
 [instructions]
 global = [&quot;company:engineering-defaults&quot;]
 
+[instructions.exclusions]
+version = 1
+
+[instructions.exclusions.packs]
+&quot;company:engineering-defaults&quot; = [&quot;codex&quot;]
+
 [[sources]]
 id = &quot;local&quot;
 kind = &quot;local&quot;
@@ -2720,7 +2747,11 @@ reason = &quot;Not ready for daily use&quot;
 </tr>
 <tr>
 <td><code>instructions.global</code></td>
-<td>Source-qualified or local instruction pack refs delivered to every linked target with a native user instruction file.</td>
+<td>Source-qualified or local pack references delivered to linked native targets unless excluded.</td>
+</tr>
+<tr>
+<td><code>instructions.exclusions</code></td>
+<td>Optional version 1 extension of config v3. Each key in <code>packs</code> is a source-qualified global pack reference (including <code>local:</code> for local packs). Its value is a non-empty list of target IDs. Dalo omits the table when empty.</td>
 </tr>
 <tr>
 <td><code>plugins.direct</code></td>

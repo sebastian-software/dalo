@@ -1043,6 +1043,33 @@ pub fn read_config(paths: &StorePaths) -> DaloResult<UserConfig> {
             });
         }
     }
+    let exclusions = &config.instructions.exclusions;
+    if exclusions.version != 1 {
+        return Err(DaloError::FileParse {
+            path: paths.config_file.clone(),
+            reason: format!(
+                "unsupported instructions.exclusions version {} (expected 1)",
+                exclusions.version
+            ),
+        });
+    }
+    for (pack, targets) in &exclusions.packs {
+        if config.version != CONFIG_VERSION
+            || !pack.contains(':')
+            || !config.instructions.is_global(pack)
+            || targets.is_empty()
+            || targets
+                .iter()
+                .any(|id| !crate::target::valid_persisted_instance_name(id))
+        {
+            return Err(DaloError::FileParse {
+                path: paths.config_file.clone(),
+                reason: format!(
+                    "invalid instructions.exclusions entry for `{pack}`. Use a source-qualified global pack and a non-empty list of target IDs in config v3"
+                ),
+            });
+        }
+    }
     validate_plugin_config(&paths.config_file, &config)?;
     // Derived from the store, not from config.toml, so an edited or copied
     // config cannot move a project store out of project resolution.
@@ -1217,6 +1244,32 @@ pub fn write_config(paths: &StorePaths, config: &UserConfig) -> DaloResult<()> {
     }
 
     write_toml_atomic(&paths.config_file, config)
+}
+
+/// Undo our own atomic metadata replacement without clobbering later edits.
+pub(crate) fn restore_metadata_if_unchanged(
+    file: &Path,
+    original: &[u8],
+    written: &impl Serialize,
+) -> DaloResult<()> {
+    let current = fs::read(file)?;
+    if current == original {
+        return Ok(());
+    }
+    if current != toml::to_string_pretty(written)?.as_bytes() {
+        return Err(DaloError::StateError {
+            reason: format!("{} changed during the operation", file.display()),
+        });
+    }
+    crate::store_io::write_atomic(
+        file,
+        original,
+        None,
+        crate::store_io::Persist::Replace,
+        |_| Ok(()),
+        DaloError::Io,
+    )??;
+    Ok(())
 }
 
 /// Write the resolved user lock atomically.

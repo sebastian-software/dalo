@@ -277,6 +277,13 @@ the removed CLI spellings, and how to recover from a downgrade.
 
 ### Upgrade
 
+Config v3 supports an optional `[instructions.exclusions]` table with its own
+`version = 1`. Existing stores need no changes. Older binaries that reject
+the table cannot read a store with exclusions. Before downgrading, review
+`dalo instructions list` and use the current binary to restore any excluded
+targets with `instructions enable <pack> --target <id>` or disable the pack
+globally. Check the [config reference](reference.md#configtoml) for the format.
+
 Dalo can read older stores. To move linked targets and global instructions
 into `config.toml` v3, preview `dalo --dry-run migrate-v2`, then confirm with
 `dalo migrate-v2`. Review the [upgrade guide](upgrading.md) for backup and

@@ -470,6 +470,11 @@ fn source_remove_cleans_global_instruction_refs_for_subsequent_sync() {
         .success();
 
     dalo_in(&home, &store)
+        .args(["instructions", "disable", "team:rules", "--target", "codex"])
+        .assert()
+        .success();
+
+    dalo_in(&home, &store)
         .args(["source", "remove", "team"])
         .assert()
         .success();
@@ -647,7 +652,7 @@ fn scoped_packs_stay_scoped_and_reconcile_repairs_missing_global_blocks() {
         .args(["instructions", "disable", "style", "--target", "codex"])
         .assert()
         .success()
-        .stdout(predicates::str::contains("next `dalo sync`"));
+        .stdout(predicates::str::contains("local:style excluded from codex"));
 }
 
 #[test]
@@ -710,4 +715,209 @@ fn clearing_last_declaration_does_not_revive_cached_targets() {
     dalo_in(&home, &store).arg("sync").assert().success();
     assert!(dalo::store::read_state(&paths).unwrap().targets.is_empty());
     assert!(dalo::store::read_config(&paths).unwrap().targets.is_empty());
+}
+
+#[test]
+fn exclusions_survive_refresh_relink_and_cache_rebuild_until_explicitly_cleared() {
+    let (_temp, home, store) = instruction_store();
+    let codex = home.join(".codex/AGENTS.md");
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    fs::write(&codex, "Keep this.\n").unwrap();
+    let run = |args: &[&str]| {
+        dalo_in(&home, &store)
+            .args(args)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone()
+    };
+    run(&["instructions", "enable", "style"]);
+    let snapshot = || {
+        [
+            store.join("config.toml"),
+            store.join("lock.toml"),
+            codex.clone(),
+            claude.clone(),
+        ]
+        .map(|path| fs::read(path).unwrap())
+    };
+    let before = snapshot();
+    let preview: Value = serde_json::from_slice(&run(&[
+        "--json",
+        "--dry-run",
+        "instructions",
+        "disable",
+        "local:style",
+        "--target",
+        "codex",
+    ]))
+    .unwrap();
+    assert_eq!(preview["excluded_targets"], serde_json::json!(["codex"]));
+    assert_eq!(snapshot(), before);
+    for _ in 0..2 {
+        run(&["instructions", "disable", "style", "--target", "codex"]);
+    }
+    let list: Value = serde_json::from_slice(&run(&["--json", "instructions", "list"])).unwrap();
+    assert_eq!(list["global_packs"], serde_json::json!(["local:style"]));
+    assert!(
+        String::from_utf8(run(&["instructions", "list"]))
+            .unwrap()
+            .contains("local:style (global, excluded from codex)")
+    );
+    assert_eq!(
+        list["excluded_targets"]["local:style"],
+        serde_json::json!(["codex"])
+    );
+    assert_eq!(
+        list["active_instruction_packs"].as_array().unwrap().len(),
+        1
+    );
+    run(&["target", "unlink", "codex"]);
+    run(&["target", "link", "codex"]);
+    run(&["target", "link", "antigravity"]);
+    run(&["instructions", "enable", "style"]);
+    run(&["instructions", "reconcile", "--yes"]);
+    fs::remove_file(store.join("lock.toml")).unwrap();
+    fs::remove_file(store.join("state.toml")).unwrap();
+    run(&["sync"]);
+    assert_eq!(fs::read_to_string(&codex).unwrap().trim(), "Keep this.");
+    for file in [claude, home.join(".gemini/AGENTS.md")] {
+        assert!(fs::read_to_string(file).unwrap().contains("Original rule."));
+    }
+    run(&["instructions", "enable", "local:style", "--target", "codex"]);
+    assert!(
+        fs::read_to_string(&codex)
+            .unwrap()
+            .contains("Original rule.")
+    );
+    assert!(
+        !fs::read_to_string(store.join("config.toml"))
+            .unwrap()
+            .contains("exclusions")
+    );
+    run(&["instructions", "disable", "style", "--target", "codex"]);
+    run(&["instructions", "disable", "style"]);
+    run(&["instructions", "enable", "style"]);
+    assert!(
+        fs::read_to_string(codex)
+            .unwrap()
+            .contains("Original rule.")
+    );
+}
+
+#[test]
+fn shared_instruction_files_require_consistent_exclusions() {
+    let (_temp, home, store) = instruction_store();
+    let codex = home.join(".codex/AGENTS.md");
+    let claude = home.join(".claude/CLAUDE.md");
+    for path in [&codex, &claude] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+    }
+    fs::write(&codex, "Personal\n").unwrap();
+    std::os::unix::fs::symlink(&codex, &claude).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let before = fs::read(&codex).unwrap();
+    let config = fs::read(store.join("config.toml")).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style", "--target", "claude"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("share one instruction file"));
+    assert_eq!(fs::read(&codex).unwrap(), before);
+    assert_eq!(fs::read(store.join("config.toml")).unwrap(), config);
+    dalo_in(&home, &store)
+        .args([
+            "instructions",
+            "disable",
+            "style",
+            "--target",
+            "claude",
+            "--target",
+            "codex",
+        ])
+        .assert()
+        .success();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert_eq!(fs::read_to_string(&claude).unwrap().trim(), "Personal");
+    assert!(claude.is_symlink());
+}
+
+#[test]
+fn manual_exclusions_remove_only_verified_blocks_and_reject_unknown_versions() {
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let codex = home.join(".codex/AGENTS.md");
+    let original = fs::read_to_string(&codex).unwrap();
+    let edited = original.replace("Original", "Edited");
+    fs::write(&codex, &edited).unwrap();
+    let paths = dalo::store::StorePaths::new(store.clone());
+    let mut config = dalo::store::read_config(&paths).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style", "--target", "codex"])
+        .assert()
+        .failure();
+    assert_eq!(dalo::store::read_config(&paths).unwrap(), config);
+    config
+        .instructions
+        .exclusions
+        .packs
+        .insert("local:style".into(), ["codex".into()].into());
+    dalo::store::write_config(&paths, &config).unwrap();
+    dalo_in(&home, &store).arg("sync").assert().failure();
+    assert_eq!(fs::read_to_string(&codex).unwrap(), edited);
+    fs::write(&codex, &original).unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(
+        !fs::read_to_string(&codex)
+            .unwrap()
+            .contains("Original rule.")
+    );
+    config.instructions.exclusions.version = 2;
+    dalo::store::write_config(&paths, &config).unwrap();
+    dalo_in(&home, &store)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            "unsupported instructions.exclusions version",
+        ));
+}
+
+#[test]
+fn named_target_exclusion_leaves_default_agent_active() {
+    let (_temp, home, store) = instruction_store();
+    let root = home.join(".claude-work");
+    dalo_in(&home, &store)
+        .args(["target", "link", "claude"])
+        .arg(root.join("skills"))
+        .args(["--name", "work"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style", "--target", "work"])
+        .assert()
+        .success();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(
+        !fs::read_to_string(root.join("CLAUDE.md"))
+            .unwrap()
+            .contains("Original rule.")
+    );
+    assert!(
+        fs::read_to_string(home.join(".claude/CLAUDE.md"))
+            .unwrap()
+            .contains("Original rule.")
+    );
 }
