@@ -64,7 +64,7 @@ every change. You never edit harness configuration files yourself.
 
 ## Before you start
 
-1. Run `dalo mcp --version` to check whether the installed Dalo provides this beta.
+1. Run `dalo mcp --version` to check whether the installed Dalo includes MCP support.
    If the subcommand is missing, see [setup](references/setup.md).
 2. The installed CLI is the truth about commands and flags: `dalo mcp --help`, and `--help` after any
    command.
@@ -148,6 +148,7 @@ Inspect state only with dalo mcp's JSON output: `dalo mcp inventory --json`, `da
 - read harness MCP or settings files, with `cat`, `grep`, `less`, `head` or any other tool:
   `~/.claude.json`, `~/.claude/settings.json`, `.claude/settings.local.json`,
   `~/.claude/.config.json`, `~/.claude/backups/`, `~/.codex/config.toml`, `.mcp.json`,
+  `~/.gemini/config/mcp_config.json`,
   `.codex/config.toml`, the `.claude.json` or `settings.json` wherever `CLAUDE_CONFIG_DIR` points,
   and the `config.toml` wherever `CODEX_HOME` points;
 - read token stores, keychains or secret managers (`security find-generic-password`, `secret-tool`,

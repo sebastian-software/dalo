@@ -14,7 +14,7 @@ First tell the user that checking logins makes Claude Code connect to each OAuth
 `dalo mcp status --auth --json`:
 
 <!-- json-fields: status --auth -->
-- `harnesses[].harness`: `claude`, `codex`
+- `harnesses[].harness`: `claude`, `codex`, `antigravity`
 - `harnesses[].entries[].name`
 - `harnesses[].entries[].login`: `logged_in`, `needs_login`, `not_applicable`, `unknown`
 
@@ -31,6 +31,9 @@ First tell the user that checking logins makes Claude Code connect to each OAuth
 - `checks[].server`
 - `checks[].message`
 - `checks[].hint`
+
+For Google Antigravity, Dalo reports `unknown`. Ask the user to verify login
+in the client. Do not run Claude Code or Codex login commands for Antigravity.
 
 ## Guided login
 

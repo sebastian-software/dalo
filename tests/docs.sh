@@ -14,6 +14,18 @@ refute() {
   fi
 }
 
+# Recovery guidance must travel with the CLI, including offline assistant installs.
+for document in "$root/README.md" "$root/README.md.src" "$root/docs/reference.md" "$root/skills/dalo/SKILL.md" "$root/site/llms.txt"; do
+  grep -Fq 'target-specific' "$document"
+done
+for document in "$root/docs/reference.md" "$root/skills/dalo/SKILL.md" "$root/site/llms.txt"; do
+  grep -Fq 'instructions reconcile' "$document"
+done
+for document in "$root/skills/dalo-mcp/SKILL.md" "$root/skills/dalo-mcp/agents/openai.yaml" "$root/skills/dalo-mcp/references/setup.md"; do
+  grep -Fq 'Google Antigravity' "$document"
+  refute 'current MCP setup still advertises a beta' grep -iq 'beta' "$document"
+done
+
 for document in "$root/README.md" "$root/site/index.html" "$root/site/install.md" "$root/docs/uninstall.md"; do
   grep -q 'npx getdalo' "$document"
 done

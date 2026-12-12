@@ -1276,7 +1276,8 @@ mod tests {
         store::init_store(store_root.clone(), false).expect("init should succeed");
         let paths = StorePaths::new(store_root.clone());
         let state = conflicting_future_directory_state(temp_dir.path(), &shared_target);
-        store::write_state(&paths, &state).expect("conflicting future state should be written");
+        store::write_state_with_declared_targets(&paths, &state)
+            .expect("conflicting future state should be written");
 
         let error = link_target(&store_root, "codex", Some(&shared_target), false)
             .expect_err("lossy metadata merge should block link");
@@ -1334,7 +1335,8 @@ mod tests {
         store::init_store(store_root.clone(), false).expect("init should succeed");
         let paths = StorePaths::new(store_root.clone());
         let state = conflicting_future_directory_state(temp_dir.path(), &shared_target);
-        store::write_state(&paths, &state).expect("conflicting future state should be written");
+        store::write_state_with_declared_targets(&paths, &state)
+            .expect("conflicting future state should be written");
 
         let report = unlink_target(&store_root, "codex", false)
             .expect("unrelated metadata must not wedge target removal");

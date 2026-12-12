@@ -815,11 +815,11 @@ fn read_state_inner(paths: &StorePaths, validate_targets: bool) -> DaloResult<St
         return Err(DaloError::CorruptState { path: paths.state_file.clone(), reason: "schema 1 contains a reserved named-target field; remove or rename it before migration".to_owned() });
     }
     // In a declarative v3 store, `config.toml`'s `[[targets]]` are authoritative
-    // when declared, while `state.toml` retains ownership/materialization caches.
+    // even when empty, while `state.toml` retains ownership/materialization caches.
     if paths.config_file.exists()
         && read_raw_config_version(paths).ok() == Some(CONFIG_VERSION)
         && let Ok(config) = read_config(paths)
-        && !config.targets.is_empty()
+        && !crate::project::is_project_store(&paths.root)
     {
         let existing_extras = state
             .targets
@@ -1025,9 +1025,8 @@ pub fn read_config(paths: &StorePaths) -> DaloResult<UserConfig> {
             supported: CONFIG_VERSION,
         });
     }
-    // Versions 1 and 2 upgrade losslessly in memory; explicit v2 migration or
-    // subsequent config writes persist schema version 3.
-    config.version = CONFIG_VERSION;
+    // Retain legacy provenance until explicit migration. An unrelated config
+    // write must not make an empty target list authoritative over 1.x state.
     ensure_unique_source_ids(&paths.config_file, &config)?;
     validate_source_paths_within_store(paths, &config)?;
     for source in &config.sources {
@@ -1304,6 +1303,16 @@ pub fn write_approvals(paths: &StorePaths, approvals: &ApprovalsFile) -> DaloRes
     }
 
     write_toml_atomic(&paths.approvals_file, approvals)
+}
+
+/// Seed both the declarative targets and their cached state in test stores.
+#[cfg(test)]
+pub(crate) fn write_state_with_declared_targets(
+    paths: &StorePaths,
+    state: &StateFile,
+) -> DaloResult<()> {
+    sync_config_targets_from_state(paths, state)?;
+    write_state(paths, state)
 }
 
 /// Write the store state file atomically.
@@ -1791,7 +1800,7 @@ mod tests {
             extra: Default::default(),
         }];
         state.materialization_dirs = Vec::new();
-        write_state(&paths, &state).expect("state should be written");
+        write_state_with_declared_targets(&paths, &state).expect("state should be written");
 
         let loaded = read_state(&paths).expect("state should reload");
 
@@ -1875,7 +1884,7 @@ mod tests {
         state
             .rebuild_materialization_dirs()
             .expect("materialization directories should rebuild");
-        write_state(&paths, &state).expect("state should be written");
+        write_state_with_declared_targets(&paths, &state).expect("state should be written");
         let content = fs::read_to_string(&paths.state_file)
             .expect("state should be readable")
             .replace(
@@ -1997,7 +2006,7 @@ mod tests {
             path: Some(target.join("review")),
             extra: Default::default(),
         });
-        write_state(&paths, &state).expect("legacy state should be written");
+        write_state_with_declared_targets(&paths, &state).expect("legacy state should be written");
 
         let migrated = read_state(&paths).expect("legacy protection should migrate");
 
@@ -2492,7 +2501,7 @@ mod tests {
             enabled: true,
             extra,
         });
-        write_state(&paths, &grandfathered_state).unwrap();
+        write_state_with_declared_targets(&paths, &grandfathered_state).unwrap();
         assert!(read_state(&paths).is_ok());
 
         // An unknown future provider must return StateError (not CorruptState), and init must NOT wipe state.toml.
@@ -2501,7 +2510,7 @@ mod tests {
             "instance_provider".to_owned(),
             toml::Value::String("future-agent-2030".to_owned()),
         );
-        write_state(&paths, &future_state).unwrap();
+        write_state_with_declared_targets(&paths, &future_state).unwrap();
         let state_before = fs::read_to_string(&paths.state_file).unwrap();
         let err = read_state(&paths).unwrap_err();
         assert!(matches!(err, DaloError::StateError { .. }), "{err:?}");

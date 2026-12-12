@@ -13,8 +13,8 @@ the user asks for it or must run a step themselves.
 
 Dalo 2.0 keeps declarative intent, approvals, and local content in
 `config.toml`, `approvals.toml`, and `local/` (plus `mcp/` when using
-`dalo mcp`); derived caches (`state.toml`, `lock.toml`) rebuild on `dalo sync`,
-and agent folders are output targets. This skill supplies the conversation. The
+`dalo mcp`). Keep `lock.toml` for file-specific and target-specific instruction
+bindings. Never delete caches to fix drift. Agent folders are output targets. This skill supplies the conversation. The
 installed Dalo binary supplies resolution, auditing, adoption, and
 synchronization. No separate model, API key, MCP server, or background agent is
 needed.
@@ -81,7 +81,13 @@ verified native user instruction file (`codex` -> `~/.codex/AGENTS.md`,
 `claude` -> `~/.claude/CLAUDE.md`, `antigravity` -> `~/.gemini/AGENTS.md`,
 `opencode` -> `~/.config/opencode/AGENTS.md`) and skip non-native targets
 without failing. Use an explicit `<file>` (such as `./AGENTS.md`) for
-project-scoped instructions, and `dalo instructions reconcile` to repair drift.
+project-scoped instructions. On v3, preview missing global blocks with
+`dalo --store "$store" --dry-run --json instructions reconcile`. After approval,
+apply with `dalo --store "$store" instructions reconcile --yes`. This preserves
+scoped bindings. Explain that disabling a global pack with `--target` lasts
+only until the next sync. If the lock is missing, preview `dalo --store "$store"
+--dry-run sync`. Stop on conflicting edits and help the user preserve them
+before re-enabling anything.
 
 ## MCP requests
 

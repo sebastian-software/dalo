@@ -1380,29 +1380,26 @@ fn check_owned_symlinks(paths: &StorePaths, state: &StateFile, findings: &mut Ve
     }
 }
 
-/// Report every migration the next write will perform.
-///
-/// Dalo migrates persisted files lazily: a store written by 0.6 is read and
-/// upgraded in memory, and the new version reaches disk only when that file is
-/// next written. Nothing about that needs user action, but a team upgrading to
-/// 1.0 should be able to see it rather than infer it, so each pending migration
-/// gets one line. The one migration that *does* need a decision — an approval
-/// record that predates source-qualified approvals — is reported separately as
-/// a warning carrying the exact command.
+/// Report guided config migration separately from automatic file upgrades.
 fn check_pending_migrations(
     paths: &StorePaths,
     config: Option<&UserConfig>,
     lock: Option<&crate::lockfile::UserLock>,
     findings: &mut Vec<DoctorFinding>,
 ) {
+    if let Some(config) = config
+        && config.version < crate::config::CONFIG_VERSION
+    {
+        let preview = store::dalo_command(&paths.root, "--dry-run migrate-v2");
+        findings.push(info(
+            DoctorCode::SchemaMigrationPending,
+            format!(
+                "`config.toml` is at schema version {}. Preview the upgrade to version {} with `{preview}`",
+                config.version, crate::config::CONFIG_VERSION,
+            ),
+        ));
+    }
     let files = [
-        (
-            &paths.config_file,
-            "config.toml",
-            "version",
-            crate::config::CONFIG_VERSION,
-            "the next config write",
-        ),
         (
             &paths.state_file,
             "state.toml",

@@ -1060,7 +1060,7 @@ mod tests {
             logical_targets: vec!["other".to_owned()],
             extra: Default::default(),
         });
-        store::write_state(&paths, &state).expect("state should be writable");
+        store::write_state_with_declared_targets(&paths, &state).expect("state should be writable");
 
         let scan = discover_unmanaged_skill_scan(&paths).expect("scan should be non-fatal");
 
@@ -1092,7 +1092,7 @@ mod tests {
             logical_targets: vec!["other".to_owned()],
             extra: Default::default(),
         });
-        store::write_state(&paths, &state).expect("state should be writable");
+        store::write_state_with_declared_targets(&paths, &state).expect("state should be writable");
 
         let report = adopt_skill(&paths, "review", false, false).expect("adopt should succeed");
 
@@ -1295,7 +1295,7 @@ mod tests {
             logical_targets: vec!["second".to_owned()],
             extra: Default::default(),
         });
-        store::write_state(&paths, &state).expect("state should be writable");
+        store::write_state_with_declared_targets(&paths, &state).expect("state should be writable");
         for target in [&first_target, &second_target] {
             let skill = target.join("review");
             fs::create_dir_all(&skill).expect("skill directory should be created");
@@ -1457,6 +1457,6 @@ mod tests {
             protected_skills: Vec::new(),
             extra: Default::default(),
         };
-        store::write_state(&paths, &state).expect("state should be written");
+        store::write_state_with_declared_targets(&paths, &state).expect("state should be written");
     }
 }

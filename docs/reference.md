@@ -1701,6 +1701,10 @@ dalo instructions disable company:engineering-defaults --target codex --target c
 dalo --json instructions disable team-style ./AGENTS.md
 ```
 
+For a global pack, `disable --target` removes the block only until the next
+`dalo sync`. Dalo warns about this in the CLI and in `operations[].warning`.
+To stop delivery everywhere, omit `--target`.
+
 JSON output shape: `InstructionPackReport` (for an explicit file) or
 `InstructionPackBatchReport` (global or `--target`), with `source_id`,
 `pack_id`, `target`/`operations[]`, `action`, `dry_run`, and an optional
@@ -1714,9 +1718,21 @@ command fails safely.
 
 ### `dalo instructions reconcile [pack-ref] [--yes]`
 
-Check and repair drift between active global instruction packs in `config.toml`
-and linked native instruction files. Preview with `--dry-run`; pass `--yes` to
-apply non-interactively (otherwise interactive confirmation is required).
+Restore missing blocks for packs in `[instructions].global` on linked native
+targets. Dalo checks the files even if the lock records a successful delivery.
+It leaves file-specific and target-specific packs alone. On a 1.x store, run
+`dalo migrate-v2` first.
+
+```sh
+dalo --dry-run instructions reconcile
+dalo instructions reconcile local:team-style
+```
+
+Review the plan before confirming. Pass `--yes` for non-interactive use.
+If a block was edited or its markers are broken, inspect the file and save
+your edits before explicitly re-enabling the pack. If you lost `lock.toml`,
+preview `dalo --dry-run sync` first. Dalo can reuse a matching global block,
+but stops if the existing text differs from the pack.
 
 ### `dalo migrate-v2 [--yes]`
 
@@ -2201,8 +2217,8 @@ After `dalo init`, the store contains:
 | `config.toml` | User-authored declarative config (`version = 3`): settings, sources, linked targets, and global instruction packs. |
 | `approvals.toml` | Machine-local trust decisions and risk acceptances. |
 | `local/` | Local private Git source (`skills/`, `agents/`, `instructions/`, `plugins/`). |
-| `lock.toml` | Derived resolved user lock written by `sync` and instruction commands (rebuilt on `sync` if cleared). |
-| `state.toml` | Derived target/materialization/protection cache (reconstructed from `config.toml` targets on `sync` if cleared). |
+| `lock.toml` | Keep this file for file-specific and target-specific instruction bindings. Sync rebuilds global bindings from config. |
+| `state.toml` | Delivery and protection state. In v3, removing the last `[[targets]]` entry leaves no linked targets, even if the cache still lists them. Use `target unlink` for cleanup. |
 | `source-lock.toml` | Catalog source pins, selections, and inventory snapshots. |
 | `catalog-advance.toml` | Durable recovery record for an interrupted catalog advance; consumed during recovery. |
 | `.catalog.lock` | Catalog coordination lock while catalog operations run. |

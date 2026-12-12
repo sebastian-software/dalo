@@ -2413,10 +2413,7 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
             println!("  {} ({state})", pack.pack_ref());
         }
     }
-    if let Some(migration) = &report.v2_migration
-        && (!migration.global_instructions_to_promote.is_empty()
-            || !migration.instruction_deliveries.is_empty())
-    {
+    if let Some(migration) = &report.v2_migration {
         let packs = migration.global_instructions_to_promote.len();
         let deliveries = migration.instruction_deliveries.len();
         let pack_label = if packs == 1 { "pack" } else { "packs" };
@@ -2426,6 +2423,10 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
             "deliveries"
         };
         let summary = match (packs, deliveries) {
+            (0, 0) => format!(
+                "config schema v{} can be upgraded to v{}",
+                migration.config_version_from, migration.config_version_to
+            ),
             (p, d) if p > 0 && d > 0 => format!(
                 "{p} global instruction {pack_label} to promote and {d} missing target {delivery_label}"
             ),

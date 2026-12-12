@@ -180,7 +180,6 @@ pub struct InstructionSourceRemovalResult {
 pub struct InstructionRefreshRollback {
     prepared: Vec<PreparedInstructionMutation>,
     written: Vec<(usize, TargetIdentity)>,
-    locked_paths: BTreeSet<PathBuf>,
     _target_locks: Vec<TargetLock>,
 }
 
@@ -555,6 +554,7 @@ enum PendingPackRefreshProvenance {
 
 #[derive(Debug, Default)]
 struct PendingInstructionTargetSync {
+    deliveries: Vec<(ResolvedInstructionPack, Vec<String>)>,
     refreshes: Vec<PendingPackRefresh>,
     removal_entry_indexes: Vec<usize>,
 }
@@ -574,6 +574,28 @@ pub fn refresh_active_packs(
     approvals: &[ApprovalRecord],
     active: &[LockedInstructionPack],
     removed_source_ids: &BTreeSet<String>,
+    dry_run: bool,
+) -> DaloResult<InstructionSyncResult> {
+    sync_instruction_changes(
+        paths,
+        sources,
+        approvals,
+        active,
+        removed_source_ids,
+        &[],
+        dry_run,
+    )
+}
+
+// Prepare refreshes, removals and new deliveries under one lock per file.
+// Nothing is written until every pack and destination has been validated.
+fn sync_instruction_changes(
+    paths: &StorePaths,
+    sources: &[SourceConfig],
+    approvals: &[ApprovalRecord],
+    active: &[LockedInstructionPack],
+    removed_source_ids: &BTreeSet<String>,
+    deliveries: &[crate::store_migration::PlannedInstructionDelivery],
     dry_run: bool,
 ) -> DaloResult<InstructionSyncResult> {
     let mut updated = active
@@ -683,12 +705,35 @@ pub fn refresh_active_packs(
             });
     }
 
+    let mut resolved = BTreeMap::new();
+    for delivery in deliveries {
+        let pack = match resolved.entry(&delivery.pack_ref) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(resolve_pack(paths, &delivery.pack_ref)?)
+            }
+            std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
+        };
+        let target = normalize_target_path(&delivery.target_file)?;
+        let pending = grouped.entry(target).or_default();
+        if !pending
+            .deliveries
+            .iter()
+            .any(|(other, _)| other.source_id == pack.source_id && other.pack.id == pack.pack.id)
+        {
+            pending
+                .deliveries
+                .push((pack.clone(), delivery.logical_targets.clone()));
+        }
+    }
+
     let mut operations = Vec::new();
     let mut removal_operations = Vec::new();
     let mut prepared = Vec::with_capacity(grouped.len());
     let mut target_locks = Vec::with_capacity(grouped.len());
     for (target, pending) in grouped {
-        target_locks.push(acquire_target_lock(paths, &target)?);
+        if !dry_run {
+            target_locks.push(acquire_target_lock(paths, &target)?);
+        }
         let snapshot = target_snapshot(&target)?;
         let existing = snapshot.content.clone().unwrap_or_default();
         let mut rendered = existing.clone();
@@ -838,6 +883,47 @@ pub fn refresh_active_packs(
             }
         }
 
+        for (resolved, logical_targets) in pending.deliveries {
+            let marker = marker_id(&resolved.source_id, &resolved.pack.id);
+            let next = render_pack_block(&rendered, &marker, &resolved.pack.body)?;
+            // A marker alone cannot prove ownership after losing the lock.
+            if next != rendered && find_block(&rendered, &marker)?.is_some() {
+                return Err(DaloError::StateError {
+                    reason: format!(
+                        "managed block for `{}:{}` in `{}` changed outside Dalo or has no matching lock; review the block and back up your edits before explicitly re-enabling the pack",
+                        resolved.source_id,
+                        resolved.pack.id,
+                        target.display()
+                    ),
+                });
+            }
+            rendered = next;
+            let rendered_block_hash = Some(block_sha256(
+                &render_pack_managed_block_with_line_ending(&marker, &resolved.pack.body, "\n")?,
+            ));
+            let commit_label = resolved.commit.clone().unwrap_or_default();
+            updated.push(LockedInstructionPack {
+                pack_id: resolved.pack.id.clone(),
+                target: target.clone(),
+                logical_targets,
+                source_id: resolved.source_id.clone(),
+                commit: resolved.commit.clone(),
+                version: resolved.pack.version.clone(),
+                rendered_block_hash,
+            });
+            operations.push(InstructionSyncOperation {
+                source_id: resolved.source_id,
+                pack_id: resolved.pack.id,
+                target: target.clone(),
+                action: if dry_run {
+                    "planned".to_owned()
+                } else {
+                    "enabled".to_owned()
+                },
+                previous_commit: String::new(),
+                commit: commit_label,
+            });
+        }
         prepared.push(PreparedInstructionMutation {
             logical_targets: Vec::new(),
             target,
@@ -865,14 +951,9 @@ pub fn refresh_active_packs(
         None
     } else {
         let written = apply_prepared_target_writes(prepared.as_mut_slice())?;
-        let locked_paths = target_locks
-            .iter()
-            .map(|lock| lock.lock_path.clone())
-            .collect();
         Some(InstructionRefreshRollback {
             prepared,
             written,
-            locked_paths,
             _target_locks: target_locks,
         })
     };
@@ -898,146 +979,59 @@ pub fn sync_global_and_active_packs(
     removed_source_ids: &BTreeSet<String>,
     dry_run: bool,
 ) -> DaloResult<InstructionSyncResult> {
-    let mut result = refresh_active_packs(
-        paths,
-        sources,
-        approvals,
-        active,
-        removed_source_ids,
-        dry_run,
-    )?;
-
     if global_packs.is_empty() || crate::project::is_project_store(&paths.root) {
-        return Ok(result);
+        return refresh_active_packs(
+            paths,
+            sources,
+            approvals,
+            active,
+            removed_source_ids,
+            dry_run,
+        );
     }
-
     let linked = crate::target::resolve_linked_instruction_files(linked_targets)?;
-    result.skipped_targets = linked.skipped_targets;
-    if linked.destinations.is_empty() {
-        return Ok(result);
-    }
-
-    let mut missing_by_target =
-        BTreeMap::<PathBuf, Vec<(ResolvedInstructionPack, Vec<String>)>>::new();
+    let mut entries = active.to_vec();
+    let mut deliveries = Vec::new();
     for selector in global_packs {
-        let (source_id, _pack_id) = parse_pack_selector(selector)?;
+        let (source_id, pack_id) = parse_pack_selector(selector)?;
         if removed_source_ids.contains(&source_id) {
             continue;
         }
-        let resolved = resolve_pack(paths, selector)?;
         for destination in &linked.destinations {
-            let target_path = normalize_target_path(&destination.path)?;
-            if let Some(existing) = result.active_instruction_packs.iter_mut().find(|entry| {
-                entry.source_id == resolved.source_id
-                    && entry.pack_id == resolved.pack.id
-                    && targets_match(entry, &target_path)
+            if let Some(existing) = entries.iter_mut().find(|entry| {
+                entry.source_id == source_id
+                    && entry.pack_id == pack_id
+                    && targets_match(entry, &destination.path)
             }) {
                 existing.logical_targets = destination.logical_targets.clone();
                 continue;
             }
-            missing_by_target
-                .entry(target_path)
-                .or_default()
-                .push((resolved.clone(), destination.logical_targets.clone()));
-        }
-    }
-
-    if missing_by_target.is_empty() {
-        sort_instruction_lock_entries(&mut result.active_instruction_packs);
-        return Ok(result);
-    }
-
-    let mut prepared = Vec::with_capacity(missing_by_target.len());
-    let mut target_locks = Vec::with_capacity(missing_by_target.len());
-    for (target, packs) in missing_by_target {
-        let lock_path = target_lock_path(paths, &target);
-        let already_locked = result
-            .rollback
-            .as_ref()
-            .is_some_and(|rollback| rollback.locked_paths.contains(&lock_path));
-        if !already_locked {
-            target_locks.push(acquire_target_lock(paths, &target)?);
-        }
-        let snapshot = target_snapshot(&target)?;
-        let existing = snapshot.content.clone().unwrap_or_default();
-        let mut rendered = existing.clone();
-        for (resolved, logical_targets) in packs {
-            let marker = marker_id(&resolved.source_id, &resolved.pack.id);
-            rendered = render_pack_block(&rendered, &marker, &resolved.pack.body)?;
-            let rendered_block_hash = Some(block_sha256(
-                &render_pack_managed_block_with_line_ending(&marker, &resolved.pack.body, "\n")?,
-            ));
-            let commit_label = resolved.commit.clone().unwrap_or_default();
-            result.active_instruction_packs.push(LockedInstructionPack {
-                pack_id: resolved.pack.id.clone(),
-                target: target.clone(),
-                logical_targets,
-                source_id: resolved.source_id.clone(),
-                commit: resolved.commit.clone(),
-                version: resolved.pack.version.clone(),
-                rendered_block_hash,
-            });
-            result.operations.push(InstructionSyncOperation {
-                source_id: resolved.source_id,
-                pack_id: resolved.pack.id,
-                target: target.clone(),
-                action: if dry_run {
-                    "planned".to_owned()
-                } else {
-                    "enabled".to_owned()
-                },
-                previous_commit: String::new(),
-                commit: commit_label,
+            deliveries.push(crate::store_migration::PlannedInstructionDelivery {
+                pack_ref: format!("{source_id}:{pack_id}"),
+                target_file: destination.path.clone(),
+                logical_targets: destination.logical_targets.clone(),
             });
         }
-        prepared.push(PreparedInstructionMutation {
-            logical_targets: Vec::new(),
-            target,
-            snapshot,
-            rendered: (rendered != existing).then_some(rendered),
-            action: "enabled".to_owned(),
-            warning: None,
-        });
     }
-
-    sort_instruction_lock_entries(&mut result.active_instruction_packs);
-    result.operations.sort_by(|left, right| {
-        left.target
-            .cmp(&right.target)
-            .then_with(|| left.source_id.cmp(&right.source_id))
-            .then_with(|| left.pack_id.cmp(&right.pack_id))
-    });
-
-    if !dry_run {
-        let written = apply_prepared_target_writes(prepared.as_mut_slice())?;
-        match &mut result.rollback {
-            Some(existing_rollback) => {
-                let offset = existing_rollback.prepared.len();
-                existing_rollback.prepared.extend(prepared);
-                existing_rollback
-                    .written
-                    .extend(written.into_iter().map(|(index, id)| (index + offset, id)));
-                existing_rollback
-                    .locked_paths
-                    .extend(target_locks.iter().map(|lock| lock.lock_path.clone()));
-                existing_rollback._target_locks.extend(target_locks);
-            }
-            None => {
-                let locked_paths = target_locks
-                    .iter()
-                    .map(|lock| lock.lock_path.clone())
-                    .collect();
-                result.rollback = Some(InstructionRefreshRollback {
-                    prepared,
-                    written,
-                    locked_paths,
-                    _target_locks: target_locks,
-                });
-            }
-        }
-    }
-
+    let mut result = sync_instruction_changes(
+        paths,
+        sources,
+        approvals,
+        &entries,
+        removed_source_ids,
+        &deliveries,
+        dry_run,
+    )?;
+    result.skipped_targets = linked.skipped_targets;
     Ok(result)
+}
+
+pub(crate) fn deliver_missing_blocks(
+    paths: &StorePaths,
+    deliveries: &[crate::store_migration::PlannedInstructionDelivery],
+    dry_run: bool,
+) -> DaloResult<InstructionSyncResult> {
+    sync_instruction_changes(paths, &[], &[], &[], &BTreeSet::new(), deliveries, dry_run)
 }
 
 /// Remove active managed blocks and lock entries for sources being deleted.
@@ -1117,14 +1111,9 @@ pub fn remove_active_packs_for_sources(
         None
     } else {
         let written = apply_prepared_target_writes(prepared.as_mut_slice())?;
-        let locked_paths = target_locks
-            .iter()
-            .map(|lock| lock.lock_path.clone())
-            .collect();
         Some(InstructionRefreshRollback {
             prepared,
             written,
-            locked_paths,
             _target_locks: target_locks,
         })
     };
@@ -1480,7 +1469,7 @@ pub fn instruction_block_drifts(
     drifts
 }
 
-fn instruction_block_drift(
+pub(crate) fn instruction_block_drift(
     paths: &StorePaths,
     sources: &[SourceConfig],
     entry: &LockedInstructionPack,
@@ -1807,6 +1796,10 @@ fn parse_pack_selector(selector: &str) -> DaloResult<(String, String)> {
     Ok((source_id.to_owned(), pack_id.to_owned()))
 }
 
+pub(crate) fn validate_global_pack(paths: &StorePaths, selector: &str) -> DaloResult<()> {
+    resolve_pack(paths, selector).map(|_| ())
+}
+
 fn resolve_pack(paths: &StorePaths, selector: &str) -> DaloResult<ResolvedInstructionPack> {
     let (source_id, pack_id) = parse_pack_selector(selector)?;
     if source_id == "local" {
@@ -2119,7 +2112,7 @@ where
     })
 }
 
-fn sort_instruction_lock_entries(entries: &mut [LockedInstructionPack]) {
+pub(crate) fn sort_instruction_lock_entries(entries: &mut [LockedInstructionPack]) {
     entries.sort_by(|left, right| {
         left.source_id
             .cmp(&right.source_id)
@@ -2460,7 +2453,7 @@ fn normalize_target_path(target: &Path) -> DaloResult<PathBuf> {
     Ok(lexically_normalize(&absolute))
 }
 
-fn targets_match(entry: &LockedInstructionPack, target: &Path) -> bool {
+pub(crate) fn targets_match(entry: &LockedInstructionPack, target: &Path) -> bool {
     entry.target == target
         || (entry.target.is_relative()
             && normalize_target_path(&entry.target).is_ok_and(|normalized| normalized == target))
@@ -2548,7 +2541,6 @@ fn target_attributes(metadata: &fs::Metadata) -> TargetAttributes {
 /// Dalo store so missing targets can be serialized before their first write.
 #[derive(Debug)]
 struct TargetLock {
-    lock_path: PathBuf,
     _file: fs::File,
 }
 
@@ -2570,10 +2562,7 @@ fn acquire_target_lock(paths: &StorePaths, target: &Path) -> DaloResult<TargetLo
         .truncate(false)
         .open(&lock_path)?;
     file.lock()?;
-    Ok(TargetLock {
-        lock_path,
-        _file: file,
-    })
+    Ok(TargetLock { _file: file })
 }
 
 fn target_snapshot(target: &Path) -> DaloResult<TargetSnapshot> {
@@ -3898,7 +3887,6 @@ mod tests {
         let rollback = InstructionRefreshRollback {
             prepared,
             written,
-            locked_paths: BTreeSet::new(),
             _target_locks: Vec::new(),
         };
 

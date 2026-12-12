@@ -1598,6 +1598,9 @@ outside the block).</p>
 dalo instructions disable company:engineering-defaults --target codex --target claude
 dalo --json instructions disable team-style ./AGENTS.md
 </code></pre>
+<p>For a global pack, <code>disable --target</code> removes the block only until the next
+<code>dalo sync</code>. Dalo warns about this in the CLI and in <code>operations[].warning</code>.
+To stop delivery everywhere, omit <code>--target</code>.</p>
 <p>JSON output shape: <code>InstructionPackReport</code> (for an explicit file) or
 <code>InstructionPackBatchReport</code> (global or <code>--target</code>), with <code>source_id</code>,
 <code>pack_id</code>, <code>target</code>/<code>operations[]</code>, <code>action</code>, <code>dry_run</code>, and an optional
@@ -1609,9 +1612,18 @@ lock the opened inode and verify both its content and identity before and after
 writing, so a file replaced by another process is left untouched and the
 command fails safely.</p>
 <h3 id="dalo-instructions-reconcile-pack-ref---yes"><a class="doc-anchor" href="#dalo-instructions-reconcile-pack-ref---yes"><code>dalo instructions reconcile [pack-ref] [--yes]</code></a></h3>
-<p>Check and repair drift between active global instruction packs in <code>config.toml</code>
-and linked native instruction files. Preview with <code>--dry-run</code>; pass <code>--yes</code> to
-apply non-interactively (otherwise interactive confirmation is required).</p>
+<p>Restore missing blocks for packs in <code>[instructions].global</code> on linked native
+targets. Dalo checks the files even if the lock records a successful delivery.
+It leaves file-specific and target-specific packs alone. On a 1.x store, run
+<code>dalo migrate-v2</code> first.</p>
+<pre><code class="language-sh">dalo --dry-run instructions reconcile
+dalo instructions reconcile local:team-style
+</code></pre>
+<p>Review the plan before confirming. Pass <code>--yes</code> for non-interactive use.
+If a block was edited or its markers are broken, inspect the file and save
+your edits before explicitly re-enabling the pack. If you lost <code>lock.toml</code>,
+preview <code>dalo --dry-run sync</code> first. Dalo can reuse a matching global block,
+but stops if the existing text differs from the pack.</p>
 <h3 id="dalo-migrate-v2---yes"><a class="doc-anchor" href="#dalo-migrate-v2---yes"><code>dalo migrate-v2 [--yes]</code></a></h3>
 <p>Guided migration from a Dalo 1.x store (<code>config.toml</code> version 1 or 2) to the
 Dalo 2.0 declarative store (<code>config.toml</code> version 3).</p>
@@ -2398,11 +2410,11 @@ See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-
 </tr>
 <tr>
 <td><code>lock.toml</code></td>
-<td>Derived resolved user lock written by <code>sync</code> and instruction commands (rebuilt on <code>sync</code> if cleared).</td>
+<td>Keep this file for file-specific and target-specific instruction bindings. Sync rebuilds global bindings from config.</td>
 </tr>
 <tr>
 <td><code>state.toml</code></td>
-<td>Derived target/materialization/protection cache (reconstructed from <code>config.toml</code> targets on <code>sync</code> if cleared).</td>
+<td>Delivery and protection state. In v3, removing the last <code>[[targets]]</code> entry leaves no linked targets, even if the cache still lists them. Use <code>target unlink</code> for cleanup.</td>
 </tr>
 <tr>
 <td><code>source-lock.toml</code></td>
