@@ -645,6 +645,10 @@ pub fn comparable_path(path: &Path) -> PathBuf {
     #[cfg(test)]
     COMPARABLE_PATH_INVOCATIONS.with(|count| count.set(count.get() + 1));
 
+    comparable_path_uncounted(path)
+}
+
+fn comparable_path_uncounted(path: &Path) -> PathBuf {
     if let Ok(canonical) = path.canonicalize() {
         return canonical;
     }
@@ -1143,14 +1147,28 @@ fn ensure_unique_source_ids(path: &Path, config: &UserConfig) -> DaloResult<()> 
 /// copying or moving a store directory cannot silently mutate or delete another
 /// store's checkouts.
 fn validate_source_paths_within_store(paths: &StorePaths, config: &UserConfig) -> DaloResult<()> {
-    let store_root = comparable_path(&paths.root);
-    let sources_root = comparable_path(&paths.sources_dir);
+    let store_root = comparable_path_uncounted(&paths.root);
+    let mut sources_root: Option<PathBuf> = None;
     for source in &config.sources {
-        let source_path = comparable_path(&source.path);
+        if fs::symlink_metadata(&source.path)
+            .is_ok_and(|metadata| metadata.file_type().is_symlink())
+        {
+            return Err(DaloError::StateError {
+                reason: format!(
+                    "source `{}` path `{}` must not be a symlink; update `{}` before running commands against this store",
+                    source.id,
+                    source.path.display(),
+                    paths.config_file.display()
+                ),
+            });
+        }
+        let source_path = comparable_path_uncounted(&source.path);
         let contained = match source.kind {
             crate::source::SourceKind::Local => source_path.starts_with(&store_root),
             crate::source::SourceKind::Team | crate::source::SourceKind::Catalog => {
-                source_path.starts_with(&sources_root)
+                let root = sources_root
+                    .get_or_insert_with(|| comparable_path_uncounted(&paths.sources_dir));
+                source_path.starts_with(&*root)
             }
         };
         if !contained {
@@ -2397,7 +2415,7 @@ mod tests {
         init_store(original.clone(), false).unwrap();
         init_store(copy.clone(), false).unwrap();
 
-        let copy_paths = StorePaths::new(copy.clone());
+        let copy_paths = StorePaths::new(copy);
         let mut config = read_config(&copy_paths).unwrap();
         config.sources.push(crate::source::SourceConfig {
             id: "team".to_owned(),
@@ -2470,7 +2488,7 @@ mod tests {
         grandfathered_state.targets.push(TargetState {
             id: "antigravity".to_owned(),
             path: canonical.clone(),
-            canonical_path: canonical.clone(),
+            canonical_path: canonical,
             enabled: true,
             extra,
         });

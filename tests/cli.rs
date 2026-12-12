@@ -8452,7 +8452,7 @@ fn target_detect_should_suggest_the_next_action_for_each_state() {
         .assert()
         .success()
         .stdout(predicate::str::contains(format!(
-            "generic   supported    exists=true  linked=true  {}",
+            "generic      supported    exists=true  linked=true  {}",
             generic_target.display()
         )))
         .stdout(predicate::str::contains("all detected targets are linked"));
@@ -8467,7 +8467,7 @@ fn target_detect_should_suggest_the_next_action_for_each_state() {
         .assert()
         .success()
         .stdout(predicate::str::contains(format!(
-            "generic   supported    exists=false linked=true  {}",
+            "generic      supported    exists=false linked=true  {}",
             generic_target.display()
         )))
         .stdout(predicate::str::contains(format!(
@@ -12114,7 +12114,7 @@ fn resolve_unkeep_no_match_should_return_actionable_human_and_json_errors() {
         .failure()
         .code(1)
         .stderr(predicate::str::contains(
-            "skill `generic:reviev` was not found",
+            "protected slot `generic:reviev` was not found",
         ))
         .stderr(predicate::str::contains("did you mean `generic:review`?"));
 
@@ -12131,7 +12131,7 @@ fn resolve_unkeep_no_match_should_return_actionable_human_and_json_errors() {
     assert_eq!(payload["error"]["code"], "expected_failure");
     assert_eq!(
         payload["error"]["message"],
-        "skill `generic:reviev` was not found; did you mean `generic:review`?; known skills: generic:review"
+        "protected slot `generic:reviev` was not found; did you mean `generic:review`?; known protected slots: generic:review"
     );
 
     let state =
@@ -15307,11 +15307,13 @@ fn sync_should_block_dirty_team_source() {
         .failure()
         .code(3)
         .stderr(predicate::str::contains(
-            "source `company` has local changes",
+            "source `company` has local changes at `store:/sources/company/checkout`",
         ))
+        .stderr(predicate::str::contains("git -C '"))
         .stderr(predicate::str::contains(
-            "git -C 'store:/sources/company/checkout' status",
-        ));
+            "/sources/company/checkout' status",
+        ))
+        .stderr(predicate::str::contains("git -C 'store:/sources/company/checkout' status").not());
 }
 
 #[test]
@@ -15518,14 +15520,12 @@ fn sync_should_audit_tracking_update_before_publishing_it_to_existing_links() {
         .expect("inspection command should be the first backticked command");
     assert!(inspection_command.starts_with("dalo "));
     assert!(inspection_command.contains(" audit "));
-    assert!(inspection_command.contains("store:/sources/.audit-staging"));
     assert!(
-        !inspection_command.contains(
-            store
-                .join("sources/.audit-staging")
-                .to_string_lossy()
-                .as_ref()
-        ),
+        !inspection_command.contains("store:/sources/.audit-staging"),
+        "runnable audit command must keep the real filesystem path: {inspection_command}"
+    );
+    assert!(
+        inspection_command.contains("/sources/.audit-staging"),
         "inspection command: {inspection_command}"
     );
     assert!(!inspection_command.contains("--accept-risk"));
@@ -20802,16 +20802,29 @@ fn sync_should_migrate_legacy_metadata_bearing_local_instruction_blocks() {
         .stdout
         .clone();
     let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
-    assert!(report["instruction_operations"].is_null());
+    assert_eq!(
+        report["instruction_operations"]
+            .as_array()
+            .map(Vec::len)
+            .unwrap_or(0),
+        targets.len()
+    );
     for name in targets {
         assert_eq!(
             std::fs::read_to_string(temp.path().join(name)).unwrap(),
             "<!-- dalo:start house-style -->\nUse tabs, not spaces.\n<!-- dalo:end house-style -->\n"
         );
     }
+    let lock_after = read_user_lock(&store);
     assert_eq!(
-        read_user_lock(&store).active_instruction_packs,
-        lock_before.active_instruction_packs
+        lock_after.active_instruction_packs.len(),
+        lock_before.active_instruction_packs.len()
+    );
+    assert!(
+        lock_after
+            .active_instruction_packs
+            .iter()
+            .all(|entry| entry.rendered_block_hash.is_some())
     );
 }
 
@@ -21706,6 +21719,7 @@ fn instructions_disable_should_match_legacy_relative_lock_target() {
         source_id: "local".to_owned(),
         commit: None,
         version: Some("1.0".to_owned()),
+        rendered_block_hash: None,
     });
     store::write_user_lock(&paths, &lock).expect("lock should be writable");
 
@@ -21756,6 +21770,7 @@ fn status_should_report_legacy_relative_instruction_target_independent_of_cwd() 
         source_id: "local".to_owned(),
         commit: None,
         version: Some("1.0".to_owned()),
+        rendered_block_hash: None,
     });
     store::write_user_lock(&paths, &lock).expect("lock should be writable");
 

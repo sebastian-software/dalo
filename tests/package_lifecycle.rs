@@ -489,11 +489,11 @@ fn package_lifecycle_preserves_independent_trust_and_user_content() {
             .arg(&fixture.instructions)
             .assert()
             .success();
-        // The separator inserted before the managed block remains outside its
-        // ownership; disabling removes the block and preserves that whitespace.
+        // Disabling removes the managed block and the separator inserted for it,
+        // restoring the user's original content byte-for-byte.
         assert_eq!(
             fs::read_to_string(&fixture.instructions).unwrap(),
-            format!("{USER_NOTES}\n")
+            USER_NOTES
         );
     }
 }

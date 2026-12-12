@@ -835,7 +835,7 @@ fn project_install_delivers_the_bundle_only_inside_the_project() {
 fn automatic_setup_does_not_shadow_a_configured_assistant_source() {
     let temporary = tempfile::tempdir().unwrap();
     let store = temporary.path().join("store");
-    let foreign = temporary.path().join("foreign");
+    let foreign = store.join("sources/existing/checkout");
     dalo_command()
         .arg("--store")
         .arg(&store)

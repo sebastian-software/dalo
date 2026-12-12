@@ -542,7 +542,7 @@ impl DaloError {
 const MAX_KNOWN_IDS_IN_HINT: usize = 8;
 const MAX_SUGGESTION_DISTANCE: usize = 2;
 
-fn known_ids_hint(
+pub(crate) fn known_ids_hint(
     label: &str,
     unknown_id: &str,
     mut ids: Vec<String>,
