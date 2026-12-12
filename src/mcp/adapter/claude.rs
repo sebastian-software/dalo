@@ -38,7 +38,7 @@ use std::path::Path;
 
 use super::{
     ActualEntry, Adapter, AdapterTexts, ApplyContext, ApplyMode, ApplyResult, Gap, HarnessPlan,
-    HarnessRead, Hooks, ImportGap, Imported, Journal, Location, LoginState, OverrideKey,
+    HarnessRead, Hooks, ImportGap, Imported, Journal, Location, LoginCall, LoginState, OverrideKey,
     OverrideType, PrivateRead, RawEntry, Rendered, Scope, ScopeRead,
 };
 use crate::mcp::config::Harness;
@@ -468,6 +468,14 @@ impl Adapter for ClaudeAdapter {
         names: &[String],
     ) -> BTreeMap<String, LoginState> {
         cli::login_state(env, runner, names)
+    }
+
+    fn login_entries(&self, env: &Environment) -> Result<Option<BTreeMap<String, bool>>> {
+        cli::login_entries(env).map(Some)
+    }
+
+    fn login_call(&self, env: &Environment, name: &str) -> Result<Option<LoginCall>> {
+        cli::login_call(env, name).map(Some)
     }
 }
 

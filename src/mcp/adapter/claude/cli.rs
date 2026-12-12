@@ -36,11 +36,12 @@ use tempfile::TempDir;
 use super::file::{self, Parsed, entry_hash};
 use crate::mcp::adapter::{
     ApplyContext, ApplyResult, EntryOutcome, EntryResult, Gap, HarnessPlan, HarnessRead, Hooks,
-    Intent, Journal, LoginState, WriteKind, WriteOp,
+    Intent, Journal, LoginCall, LoginState, WriteKind, WriteOp,
 };
+use crate::mcp::config::Harness;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::store::Environment;
-use crate::process::{Exit, Invocation, ProcessRunner, RunError, find_program};
+use crate::process::{Invocation, ProcessRunner, RunError, find_program};
 
 /// The program name.
 pub const PROGRAM: &str = "claude";
@@ -86,14 +87,6 @@ fn is_neutral(dir: &Path, projects: &BTreeSet<String>, cwd_config_home: bool) ->
         && !projects.contains(resolved.to_string_lossy().as_ref())
         && crate::mcp::adapter::ancestors_lack_marker(dir, None, Path::new(".mcp.json"))
         && crate::mcp::adapter::ancestors_lack_marker(&resolved, None, Path::new(".mcp.json"))
-}
-
-fn describe(exit: Exit) -> String {
-    match exit {
-        Exit::Code(code) => format!("exit status {code}"),
-        Exit::Signal(signal) => format!("terminated by signal {signal}"),
-        Exit::Unknown => "unknown exit status".to_owned(),
-    }
 }
 
 impl Cli {
@@ -153,6 +146,22 @@ impl Cli {
         })
     }
 
+    /// The invocation `claude mcp <subcommand> <args>`, without a client
+    /// secret.
+    fn invocation(&self, subcommand: &str, args: &[&str]) -> Invocation {
+        let invocation = Invocation::new(&self.program)
+            .args(["mcp", subcommand])
+            .args(args.iter().copied())
+            .current_dir(&self.cwd)
+            .env("HOME", &self.home)
+            .env("DISABLE_AUTOUPDATER", "1")
+            .env_remove("MCP_CLIENT_SECRET");
+        match &self.config_dir {
+            Some(dir) => invocation.env("CLAUDE_CONFIG_DIR", dir),
+            None => invocation.env_remove("CLAUDE_CONFIG_DIR"),
+        }
+    }
+
     /// Runs `claude mcp <subcommand> <args>`. The secret, if any, goes into
     /// `MCP_CLIENT_SECRET` of the child environment only.
     fn call(
@@ -161,17 +170,7 @@ impl Cli {
         args: &[&str],
         secret: Option<&OsString>,
     ) -> Result<crate::process::Output> {
-        let mut invocation = Invocation::new(&self.program)
-            .args(["mcp", subcommand])
-            .args(args.iter().copied())
-            .current_dir(&self.cwd)
-            .env("HOME", &self.home)
-            .env("DISABLE_AUTOUPDATER", "1")
-            .env_remove("MCP_CLIENT_SECRET");
-        invocation = match &self.config_dir {
-            Some(dir) => invocation.env("CLAUDE_CONFIG_DIR", dir),
-            None => invocation.env_remove("CLAUDE_CONFIG_DIR"),
-        };
+        let mut invocation = self.invocation(subcommand, args);
         if let Some(secret) = secret {
             invocation = invocation.env("MCP_CLIENT_SECRET", secret);
         }
@@ -208,7 +207,7 @@ impl Cli {
             Err(Error::HarnessCliFailed {
                 program: PROGRAM,
                 subcommand,
-                status: describe(output.exit),
+                status: output.exit.to_string(),
             })
         }
     }
@@ -245,6 +244,26 @@ pub fn uses_oauth(entry: &Value) -> bool {
         .and_then(Value::as_object)
         .is_some_and(|headers| !headers.is_empty());
     remote && (entry.get("oauth").is_some() || !headers)
+}
+
+/// Whether Claude Code can log in to an entry through OAuth: it does not for
+/// a remote entry that sends an `Authorization` header. Other static headers
+/// do not rule a login out, also where [`uses_oauth`] says that the entry
+/// holds no login state yet.
+fn can_log_in(entry: &Value) -> bool {
+    let remote = matches!(
+        entry.get("type").and_then(Value::as_str),
+        Some("http" | "sse")
+    );
+    let authorization = entry
+        .get("headers")
+        .and_then(Value::as_object)
+        .is_some_and(|headers| {
+            headers
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case("authorization"))
+        });
+    remote && !authorization
 }
 
 struct Writer<'a> {
@@ -439,8 +458,9 @@ impl Writer<'_> {
                     "auth",
                     format!(
                         "re-login needed: replacing the entry cleared Claude Code's stored OAuth \
-                         tokens and client secret; run `claude mcp login {}` or use `/mcp`",
-                        op.name
+                         tokens and client secret; run `{}` \
+                         (with `--target <id>` for a named target)",
+                        crate::mcp::login::start_command(None, Harness::Claude, &op.name)
                     ),
                 ));
             }
@@ -626,6 +646,27 @@ pub(super) fn login_state(
         .collect()
 }
 
+/// Every user-scope entry with whether it can log in through OAuth.
+pub(super) fn login_entries(env: &Environment) -> Result<BTreeMap<String, bool>> {
+    let parsed = file::read(&env.claude_config_file()?)?;
+    Ok(parsed
+        .entries
+        .iter()
+        .map(|(name, entry)| (name.clone(), can_log_in(entry)))
+        .collect())
+}
+
+/// `claude mcp login --no-browser -- <name>`, always from a fresh temporary
+/// directory: the login outlives the Dalo command that starts it.
+pub(super) fn login_call(env: &Environment, name: &str) -> Result<LoginCall> {
+    let projects = file::read(&env.claude_config_file()?)?.projects;
+    let cli = Cli::new(env, ProcessRunner::default(), None, &projects)?;
+    Ok(LoginCall {
+        invocation: cli.invocation("login", &["--no-browser", "--", name]),
+        neutral: cli._temp,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -650,9 +691,28 @@ mod tests {
         assert_eq!(login_state_of(NEEDS), LoginState::NeedsLogin);
         assert_eq!(login_state_of(FAILED), LoginState::Unknown);
         assert_eq!(login_state_of(b"no status"), LoginState::Unknown);
-        assert_eq!(describe(Exit::Code(2)), "exit status 2");
-        assert_eq!(describe(Exit::Signal(9)), "terminated by signal 9");
-        assert_eq!(describe(Exit::Unknown), "unknown exit status");
+    }
+
+    #[test]
+    fn claude_login_should_be_ruled_out_only_by_an_authorization_header() {
+        for (entry, expected) in [
+            (json!({"type": "http", "url": "u"}), true),
+            (
+                json!({"type": "http", "url": "u", "headers": {"X-Org": "a"}}),
+                true,
+            ),
+            (
+                json!({"type": "sse", "url": "u", "headers": {"aUthorization": "a"}}),
+                false,
+            ),
+            (
+                json!({"type": "http", "url": "u", "oauth": {}, "headers": {"Authorization": "a"}}),
+                false,
+            ),
+            (json!({"command": "x"}), false),
+        ] {
+            assert_eq!(can_log_in(&entry), expected, "{entry}");
+        }
     }
 
     #[test]

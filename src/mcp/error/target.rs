@@ -69,11 +69,13 @@ pub enum TargetError {
     PurgeBlocked,
     /// The server is managed from another source.
     SourceHandoffRequired,
+    /// `login` works on one target at a time.
+    LoginTargetInvalid,
 }
 
 impl TargetError {
     /// Every refusal, for contract tests and documentation checks.
-    pub const ALL: [TargetError; 29] = [
+    pub const ALL: [TargetError; 30] = [
         TargetError::SchemaUnsupported,
         TargetError::StoreCorrupt,
         TargetError::HarnessInvalid,
@@ -103,6 +105,7 @@ impl TargetError {
         TargetError::HarnessMismatch,
         TargetError::PurgeBlocked,
         TargetError::SourceHandoffRequired,
+        TargetError::LoginTargetInvalid,
     ];
 
     /// The reason, its exit code and its message, decided together in one
@@ -253,6 +256,11 @@ impl TargetError {
                 "source_handoff_required",
                 EXIT_FAILURE,
                 "the server is managed from another source; run `dalo mcp unmanage` for it before selecting it from a new source",
+            ),
+            TargetError::LoginTargetInvalid => (
+                "login_target_invalid",
+                EXIT_FAILURE,
+                "`dalo mcp login` logs in to one target at a time; pass a single `--target <id>`, or none for the default target of the harness",
             ),
         }
     }

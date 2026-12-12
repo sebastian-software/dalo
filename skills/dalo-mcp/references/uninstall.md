@@ -71,6 +71,10 @@ or records, or any target still holds permission-rule records. Nothing is writte
 [named targets](#named-targets) and the uninstall of step 1, then preview again. `--purge` never
 takes target flags (`target_filtered_purge`); it always covers the whole store.
 
+The purge also ends every login still running through `dalo mcp login` and deletes its state; tokens
+in the harnesses stay. It refuses with `login_state_unsafe` (exit 3), before writing anything, when
+that state holds something dalo mcp did not write ([troubleshooting](troubleshooting.md#error-reasons)).
+
 `purge.blocked` stops the purge:
 
 - `local_is_git`: the store's `local/` is a Git repository that may hold unpushed work.

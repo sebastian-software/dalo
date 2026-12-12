@@ -437,6 +437,14 @@ pub fn run_binary_cli(binary: BinaryCli) -> DaloResult<()> {
     }
 }
 
+/// Run as the background process of a `dalo mcp login` when the process
+/// arguments (without the program name) ask for it, and return whether they
+/// did. For the dalo binary only.
+#[doc(hidden)]
+pub fn run_mcp_login_broker(args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    crate::mcp::login::handle_broker(args)
+}
+
 /// Run a `dalo mcp` command against the MCP store of the global or explicit
 /// Dalo store, printing its report on stdout.
 fn run_mcp(cli: &Cli, mut mcp: crate::mcp::Cli) -> DaloResult<()> {

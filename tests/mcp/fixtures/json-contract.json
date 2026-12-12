@@ -149,6 +149,8 @@
     "inventory.scope": ["user", "local", "project"],
     "inventory.trust": ["trusted", "untrusted", "unknown_trust"],
     "inventory.verdict": ["duplicate", "conflict", "undetermined"],
+    "login.action": ["start", "complete", "check", "cancel"],
+    "login.state": ["none", "starting", "pending", "logged_in", "failed", "expired", "cancelled"],
     "next.action": [
       "init",
       "sync",
@@ -340,6 +342,14 @@
     "inherited_source_unavailable": 4,
     "invalid_name": 1,
     "io_error": 4,
+    "login_callback_mismatch": 1,
+    "login_callback_unreachable": 4,
+    "login_entry_not_found": 1,
+    "login_failed": 4,
+    "login_not_pending": 1,
+    "login_state_unsafe": 3,
+    "login_target_invalid": 1,
+    "login_unsupported": 1,
     "mcp_store_redirected": 1,
     "not_managed": 1,
     "not_selected": 1,
@@ -690,6 +700,18 @@
         }
       ],
       "store": "/home/me/.dalo/mcp"
+    },
+    "login": {
+      "action": "start",
+      "authorization_url": "https://auth.example.com/authorize?client_id=abc&redirect_uri=http%3A%2F%2Flocalhost%3A49152%2Fcallback&state=xyz",
+      "detail": null,
+      "dry_run": false,
+      "expires_at": 1765555200,
+      "harness": "claude",
+      "next_command": "dalo mcp login linear --harness claude --callback-stdin",
+      "server": "linear",
+      "state": "pending",
+      "target": "default-claude"
     },
     "next": {
       "action": "select",

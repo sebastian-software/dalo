@@ -18,6 +18,9 @@
 //! Git runs in a separate process group, which is terminated on timeout.
 //! Other invocations terminate only the direct child on a process timeout;
 //! a descendant that keeps a pipe open can outlive the deadline.
+//!
+//! The MCP login broker runs a harness CLI on a pseudo-terminal in its own
+//! process group instead ([`PtyProcess`]); its output is not printed either.
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -31,6 +34,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process_group};
+
+mod pty;
+
+pub(crate) use pty::PtyProcess;
+#[cfg(test)]
+pub(crate) use pty::open_terminal;
 
 #[derive(Clone, Copy)]
 pub(crate) enum KillScope {
@@ -166,6 +175,16 @@ pub enum Exit {
     Unknown,
 }
 
+impl fmt::Display for Exit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Exit::Code(code) => write!(f, "exit status {code}"),
+            Exit::Signal(signal) => write!(f, "terminated by signal {signal}"),
+            Exit::Unknown => f.write_str("unknown exit status"),
+        }
+    }
+}
+
 /// The output of a finished program. Only stdout is kept.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Output {
@@ -273,6 +292,47 @@ fn drain(mut pipe: impl Read, cap: usize) -> (Vec<u8>, bool) {
     (kept, truncated)
 }
 
+/// Resolves the program of an invocation in `path` and builds its command:
+/// arguments, environment and working directory, without standard streams.
+fn prepare(invocation: &Invocation, path: Option<&OsStr>) -> Result<(PathBuf, Command), RunError> {
+    let program = if invocation.program.is_absolute() {
+        invocation.program.clone()
+    } else {
+        find_program(path, invocation.program.as_os_str()).ok_or_else(|| RunError::NotFound {
+            program: invocation.program.clone(),
+        })?
+    };
+    let mut command = Command::new(&program);
+    command.args(&invocation.args);
+    match path {
+        Some(path) => command.env("PATH", path),
+        None => command.env_remove("PATH"),
+    };
+    for name in &invocation.remove {
+        command.env_remove(name);
+    }
+    for (name, value) in &invocation.env {
+        command.env(name, value);
+    }
+    if let Some(cwd) = &invocation.cwd {
+        command.current_dir(cwd);
+    }
+    Ok((program, command))
+}
+
+fn start_error(program: &Path, error: &io::Error) -> RunError {
+    if error.kind() == io::ErrorKind::NotFound {
+        RunError::NotFound {
+            program: program.to_path_buf(),
+        }
+    } else {
+        RunError::Spawn {
+            program: program.to_path_buf(),
+            kind: error.kind(),
+        }
+    }
+}
+
 impl ProcessRunner {
     /// Runs an invocation. A bare program name is looked up in `path`
     /// (the `PATH` value dalo mcp was given), never through a shell. The child
@@ -297,30 +357,8 @@ impl ProcessRunner {
         scope: KillScope,
         configure: impl FnOnce(&mut Command),
     ) -> Result<Output, RunError> {
-        let program = if invocation.program.is_absolute() {
-            invocation.program.clone()
-        } else {
-            find_program(path, invocation.program.as_os_str()).ok_or_else(|| {
-                RunError::NotFound {
-                    program: invocation.program.clone(),
-                }
-            })?
-        };
-        let mut command = Command::new(&program);
-        command.args(&invocation.args).stdin(Stdio::null());
-        match path {
-            Some(path) => command.env("PATH", path),
-            None => command.env_remove("PATH"),
-        };
-        for name in &invocation.remove {
-            command.env_remove(name);
-        }
-        for (name, value) in &invocation.env {
-            command.env(name, value);
-        }
-        if let Some(cwd) = &invocation.cwd {
-            command.current_dir(cwd);
-        }
+        let (program, mut command) = prepare(invocation, path)?;
+        command.stdin(Stdio::null());
         configure(&mut command);
         let completed = run_command(
             &mut command,
@@ -329,18 +367,7 @@ impl ProcessRunner {
             POLL_INTERVAL,
             Capture::Capped(self.max_output),
         )
-        .map_err(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                RunError::NotFound {
-                    program: program.clone(),
-                }
-            } else {
-                RunError::Spawn {
-                    program: program.clone(),
-                    kind: error.kind(),
-                }
-            }
-        })?
+        .map_err(|error| start_error(&program, &error))?
         .ok_or(RunError::Timeout { program })?;
         Ok(Output {
             exit: exit_of(completed.status),
@@ -467,6 +494,13 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exits_should_be_named_in_messages() {
+        assert_eq!(Exit::Code(3).to_string(), "exit status 3");
+        assert_eq!(Exit::Signal(9).to_string(), "terminated by signal 9");
+        assert_eq!(Exit::Unknown.to_string(), "unknown exit status");
+    }
 
     #[test]
     fn process_output_should_cap_output_and_flag_truncation() {

@@ -18,6 +18,8 @@ mod insecure_http_workflow;
 mod inventory;
 #[path = "mcp/json_contract.rs"]
 mod json_contract;
+#[path = "mcp/login.rs"]
+mod login;
 #[path = "mcp/permission_rule_detection.rs"]
 mod permission_rule_detection;
 #[path = "mcp/permission_rule_targets.rs"]

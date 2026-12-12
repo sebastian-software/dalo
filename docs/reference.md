@@ -1872,7 +1872,7 @@ select the intended source explicitly with `dalo mcp select <server> --source
 --dry-run` and use the exact hash it reports with `--expect`.
 
 Run `dalo mcp sync` to apply the selected definitions, then complete any login
-in the client. Ordinary `dalo sync` can advance a tracking team repository.
+with [`dalo mcp login`](#dalo-mcp-login). Ordinary `dalo sync` can advance a tracking team repository.
 Applying its MCP definitions remains an explicit MCP operation. A definition
 that stays identical across commits keeps its approval for the same source.
 Approving a changed definition replaces the earlier approval for the same
@@ -1995,7 +1995,7 @@ Named MCP targets let you manage extra config roots alongside the defaults
 
 - `dalo mcp target add <id> --harness <claude|codex|antigravity> --config-dir <dir>`
 - `dalo mcp target list`, `dalo mcp target show <id>`, `dalo mcp target set-path <id> --config-dir <dir>`, `dalo mcp target remove <id>`
-- Pass `--target <id>` (repeatable) or `--all-targets` to `select`, `unselect`, `resolve`, `inventory`, `adopt`, `sync`, `status`, `doctor`, `next`, `unmanage`, and `uninstall`.
+- Pass `--target <id>` (repeatable) or `--all-targets` to `select`, `unselect`, `resolve`, `inventory`, `adopt`, `sync`, `status`, `doctor`, `next`, `unmanage`, and `uninstall`. `login` takes exactly one `--target <id>` and refuses `--all-targets`.
 
 Key `dalo mcp sync` and `dalo mcp adopt` options:
 
@@ -2010,6 +2010,86 @@ rules, its JSON report includes `permission_rule_changes[]` (`server`, `array`,
 `doctor` reports `ok`, `missing`, or `cannot_verify` (with refusal codes such as
 `claude_settings_refused` or `location_changed`; a refused settings file blocks
 `sync`, marks the entry `blocked` in `status`, and reports an error in `doctor`).
+
+### `dalo mcp login`
+
+```sh
+dalo mcp login <server> --harness <claude|codex> [--target <id>]
+dalo mcp login <server> --harness <harness> --callback-stdin
+dalo mcp login <server> --harness <harness> --check
+dalo mcp login <server> --harness <harness> --cancel
+```
+
+Log a server in to Claude Code or Codex through OAuth when no browser runs on
+the machine, or when the caller has no terminal, such as an agent. The harness
+stays the OAuth client: Dalo starts `claude mcp login --no-browser` or
+`codex mcp login --no-browser` and shows the authorization URL. Dalo never sees
+a token, exchanges a code or touches token storage; the harness stores the
+token in its own way. Without a flag, the command starts a login, or shows the
+one that is already running, and returns while the login keeps waiting in a
+background process. The harness ends an unfinished login after five minutes;
+`expires_at` is that moment.
+
+Finish the login in one of two ways:
+
+- **The browser runs on the same machine.** The harness receives the callback
+  itself. Run `--check`; it reports `logged_in` once the harness is done.
+- **The browser runs on another machine.** It ends on a `localhost` page that
+  cannot be opened. Copy the full address from its address bar and pass it to
+  `--callback-stdin` on stdin, for example with a quoted here-document. Dalo
+  checks it against the waiting login (scheme, host, port, path and `state`) and
+  then requests it from the harness on the local loopback port. A wrong
+  address is refused without any request, and the login keeps waiting.
+
+The pasted address holds a one-time authorization code bound to the waiting
+login. Dalo reads it only from stdin, sends it to nothing but the recorded
+loopback address, and neither stores nor prints it, in any output or error. A
+caller that passes it on, such as an agent, may still leave it in its own
+transcript or command line.
+
+| Flag | Effect |
+| --- | --- |
+| `--harness <claude\|codex>` | Required. The harness to log in to. |
+| `--target <id>` | The named target, at most once. Without it, the default target of the harness. `--all-targets` is refused. |
+| `--callback-stdin` | Reads one line of at most 8 KiB from stdin and delivers it to the waiting login. On a terminal it prompts for the line on stderr, so the URL need not pass through an agent conversation. |
+| `--check` | Reports where the login stands. Read-only; ignores `--dry-run`. |
+| `--cancel` | Ends the waiting login and its background process. If that process died, it clears the record and reports `cancelled`; the harness can then keep waiting until its own five-minute limit. |
+| `--dry-run` | Reports the target and entry, or the check of a callback, and starts or sends nothing. |
+
+The three action flags exclude each other. The server must be a user-scope
+entry of the target that uses OAuth. Managed and unmanaged entries both
+qualify, because a login changes no definition, selection or ownership.
+Not covered: Google Antigravity (it has no login command), claude.ai
+connectors, and project-scope or local-scope entries. A Claude Code entry with
+static headers other than `Authorization` can log in, but `status --auth`
+reports it as `not_applicable`, and `adopt` and `sync` do not warn when
+replacing the entry clears that login. Dalo writes only the
+state of the running login to `logins/` in the MCP store.
+
+With `--json`, the command prints one object, without the `targets[]` wrapper:
+
+| Field | Value |
+| --- | --- |
+| `schema_version` | `1` |
+| `action` | `start`, `complete`, `check` or `cancel` |
+| `server`, `harness`, `target` | The entry name, the harness and the target ID. |
+| `state` | `none`, `starting`, `pending`, `logged_in`, `failed`, `expired` or `cancelled` |
+| `authorization_url` | The URL to open; only while `pending`, otherwise `null`. |
+| `expires_at` | Unix seconds while the login is live, otherwise `null`. |
+| `detail` | Why a login failed, without harness output; otherwise `null`. |
+| `next_command` | The command that fits the state, or `null` after `logged_in`. |
+| `dry_run` | Whether nothing was changed. |
+| `problems[]` | As for every MCP report. |
+
+A login reports `logged_in` only when the harness itself finished with
+success. Two results of `--callback-stdin` leave the login `pending`, exit `0`
+and add a warning. If the harness answers the callback with an HTTP status of
+400 or above, `next_command` names `--callback-stdin` again. If the callback was
+delivered but the harness has not finished within 30 seconds, `next_command`
+names `--check`. When a started or completed login ends as
+`failed` or `expired`, the command prints the report and exits `4` with
+`login_failed`; `--check` exits `0` for every recorded state. The other login
+reasons are listed in [MCP errors and JSON output](#mcp-errors-and-json-output).
 
 ### MCP errors and JSON output
 
@@ -2027,9 +2107,9 @@ to one exit code:
 
 | Exit | `code` | Reasons |
 | --- | --- | --- |
-| `1` | `expected_failure` | `adopt_refused`, `approval_blocked`, `approval_not_needed`, `approvals_corrupt`, `assistant_blocked`, `config_corrupt`, `doctor_failed`, `expect_required`, `foreign_directory`, `harness_config_invalid`, `hash_key_corrupt`, `invalid_name`, `mcp_store_redirected`, `not_managed`, `not_selected`, `output_write_failed`, `priority_invalid`, `priority_taken`, `purge_blocked`, `reason_invalid`, `schema_unsupported`, `selection_source_invalid`, `server_not_offered`, `source_handoff_required`, `source_id_reserved`, `source_id_taken`, `source_not_found`, `source_path_in_store`, `source_path_not_directory`, `source_path_not_found`, `source_path_not_utf8`, `source_path_registered`, `source_selection_required`, `state_corrupt`, `store_not_initialized`, `store_path_invalid`, `sync_blocked`, `target_adoption_ambiguous`, `target_adoption_filter_required`, `target_destination_collision`, `target_filter_empty`, `target_filter_incompatible`, `target_filter_invalid`, `target_filtered_purge`, `target_harness_invalid`, `target_id_duplicate`, `target_id_invalid`, `target_not_empty`, `target_path_invalid`, `target_purge_blocked`, `target_reference_unknown`, `target_reserved`, `target_schema_unsupported`, `target_selection_duplicate`, `target_selection_invalid`, `target_store_corrupt`, `target_store_overlap`, `target_unknown`, `uninstall_incomplete`, `unknown_take_over` |
-| `3` | `unsafe_state` | `adopt_entry_changed`, `approval_changed`, `claude_settings_refused`, `harness_edit_failed`, `harness_file_changed`, `harness_verify_failed`, `release_cleanup_incomplete`, `release_config_incomplete`, `release_conflict`, `release_state_save_failed`, `store_locked`, `target_adoption_origin_mismatch`, `target_context_changed`, `target_harness_mismatch`, `unsafe_store_lock` |
-| `4` | `environment_problem` | `cwd_unavailable`, `git_failed`, `git_not_found`, `git_timeout`, `harness_cli_failed`, `harness_cli_not_found`, `harness_cli_timeout`, `harness_no_neutral_dir`, `harness_path_not_utf8`, `hash_key_unavailable`, `home_unset`, `inherited_source_unavailable`, `io_error`, `target_path_unavailable`, `target_path_unresolved` |
+| `1` | `expected_failure` | `adopt_refused`, `approval_blocked`, `approval_not_needed`, `approvals_corrupt`, `assistant_blocked`, `config_corrupt`, `doctor_failed`, `expect_required`, `foreign_directory`, `harness_config_invalid`, `hash_key_corrupt`, `invalid_name`, `login_callback_mismatch`, `login_entry_not_found`, `login_not_pending`, `login_target_invalid`, `login_unsupported`, `mcp_store_redirected`, `not_managed`, `not_selected`, `output_write_failed`, `priority_invalid`, `priority_taken`, `purge_blocked`, `reason_invalid`, `schema_unsupported`, `selection_source_invalid`, `server_not_offered`, `source_handoff_required`, `source_id_reserved`, `source_id_taken`, `source_not_found`, `source_path_in_store`, `source_path_not_directory`, `source_path_not_found`, `source_path_not_utf8`, `source_path_registered`, `source_selection_required`, `state_corrupt`, `store_not_initialized`, `store_path_invalid`, `sync_blocked`, `target_adoption_ambiguous`, `target_adoption_filter_required`, `target_destination_collision`, `target_filter_empty`, `target_filter_incompatible`, `target_filter_invalid`, `target_filtered_purge`, `target_harness_invalid`, `target_id_duplicate`, `target_id_invalid`, `target_not_empty`, `target_path_invalid`, `target_purge_blocked`, `target_reference_unknown`, `target_reserved`, `target_schema_unsupported`, `target_selection_duplicate`, `target_selection_invalid`, `target_store_corrupt`, `target_store_overlap`, `target_unknown`, `uninstall_incomplete`, `unknown_take_over` |
+| `3` | `unsafe_state` | `adopt_entry_changed`, `approval_changed`, `claude_settings_refused`, `harness_edit_failed`, `harness_file_changed`, `harness_verify_failed`, `login_state_unsafe`, `release_cleanup_incomplete`, `release_config_incomplete`, `release_conflict`, `release_state_save_failed`, `store_locked`, `target_adoption_origin_mismatch`, `target_context_changed`, `target_harness_mismatch`, `unsafe_store_lock` |
+| `4` | `environment_problem` | `cwd_unavailable`, `git_failed`, `git_not_found`, `git_timeout`, `harness_cli_failed`, `harness_cli_not_found`, `harness_cli_timeout`, `harness_no_neutral_dir`, `harness_path_not_utf8`, `hash_key_unavailable`, `home_unset`, `inherited_source_unavailable`, `io_error`, `login_callback_unreachable`, `login_failed`, `target_path_unavailable`, `target_path_unresolved` |
 
 With `--json`, a successful MCP command prints its report to stdout as one
 JSON object: the command's own fields, `schema_version` (`1`), and
@@ -2227,6 +2307,7 @@ After `dalo init`, the store contains:
 | `autosync.log`, `autosync-error.log` | Native scheduler stdout and stderr. |
 | `audits/<content-hash>-<source-ref-hash>.json` | Source- and content-bound deterministic and optional agent security reports. |
 | `.lock` | Temporary coarse lock file while mutating commands run. |
+| `mcp/logins/` | State of `dalo mcp login`: one `<sha256>.json` record and one `<sha256>.lock` per server and target, mode `0600` in a `0700` directory. A record holds the pending authorization URL and expiry, never a token or a callback code. Removed with the MCP store by `dalo mcp uninstall --purge`, which ends running logins first. |
 | `local/skills/` | Local private skill directories. |
 | `local/agents/` | Local portable canonical agent packages. |
 | `local/instructions/` | Local instruction pack Markdown files. |

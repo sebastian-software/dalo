@@ -47,7 +47,7 @@ proptest = "1.11.0"
 jsonschema = { version = "0.58", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs", "process"] }
+rustix = { version = "1", features = ["fs", "process", "pty", "termios"] }
 sigpipe = "0.1.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -77,4 +77,9 @@ needless-collect = "warn"
 [[test]]
 name = "fake_claude"
 path = "tests/mcp/support/fake_claude.rs"
+harness = false
+
+[[test]]
+name = "fake_codex"
+path = "tests/mcp/support/fake_codex.rs"
 harness = false

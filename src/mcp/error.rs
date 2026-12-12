@@ -355,6 +355,87 @@ pub enum Error {
         /// The subcommand.
         subcommand: &'static str,
     },
+    /// `login` of an entry or in a harness that has no OAuth login Dalo can
+    /// drive.
+    #[error("dalo mcp cannot log in to `{server}` in {harness}: {why}")]
+    LoginUnsupported {
+        /// The entry name.
+        server: String,
+        /// The harness.
+        harness: &'static str,
+        /// Why, from a fixed vocabulary.
+        why: &'static str,
+    },
+    /// `login` of a name without a user-scope entry in the harness.
+    #[error(
+        "{harness} has no user-scope entry `{server}`; `dalo mcp sync` writes the selected servers{}",
+        did_you_mean(suggestions)
+    )]
+    LoginEntryNotFound {
+        /// The entry name.
+        server: String,
+        /// The harness.
+        harness: &'static str,
+        /// Similar entry names, named in the hint.
+        suggestions: Vec<String>,
+    },
+    /// `login --callback-stdin` or `--cancel` without a running login.
+    #[error("no login of `{server}` in {harness} is waiting: {why}; start one with `{command}`")]
+    LoginNotPending {
+        /// The entry name.
+        server: String,
+        /// The harness.
+        harness: &'static str,
+        /// What became of the last login.
+        why: String,
+        /// The command that starts a login.
+        command: String,
+    },
+    /// The callback URL on stdin does not fit the waiting login. It is never
+    /// echoed, because it holds an authorization code.
+    #[error(
+        "the callback URL was not accepted: {why}; it is not shown, nothing was sent and the login still waits"
+    )]
+    LoginCallbackMismatch {
+        /// Why, from a fixed vocabulary.
+        why: &'static str,
+    },
+    /// Nothing accepts the callback on the loopback port of the login.
+    #[error(
+        "the callback could not be delivered: {harness} no longer listens for the login of `{server}`, or not on this machine; cancel the login and start it again"
+    )]
+    LoginCallbackUnreachable {
+        /// The entry name.
+        server: String,
+        /// The harness.
+        harness: &'static str,
+    },
+    /// A login ended without success. The output of the harness CLI is never
+    /// shown.
+    #[error(
+        "the login of `{server}` in {harness} did not succeed: {why}; start it again, or run `{command}` in a terminal to see what {harness} says"
+    )]
+    LoginFailed {
+        /// The entry name.
+        server: String,
+        /// The harness.
+        harness: &'static str,
+        /// What happened, without harness output.
+        why: String,
+        /// The harness command that does the same in a terminal.
+        command: String,
+    },
+    /// An entry in `logins/` of the store is not what dalo mcp wrote.
+    #[error(
+        "unsafe login state {}: {reason}; check it and remove it by hand, dalo mcp will not change it",
+        path.display()
+    )]
+    LoginStateUnsafe {
+        /// The file or directory.
+        path: PathBuf,
+        /// What is wrong, from a fixed vocabulary.
+        reason: &'static str,
+    },
     /// `state.toml` breaks a rule. It is never rewritten.
     #[error(
         "{} is corrupt at line {line}, column {column}{}; fix or remove it by hand, dalo mcp will not rewrite it",
@@ -668,6 +749,15 @@ impl Error {
             Error::HarnessCliFailed { .. } => ("harness_cli_failed", EXIT_ENVIRONMENT),
             Error::HarnessCliTimeout { .. } => ("harness_cli_timeout", EXIT_ENVIRONMENT),
             Error::HarnessNoNeutralDir { .. } => ("harness_no_neutral_dir", EXIT_ENVIRONMENT),
+            Error::LoginUnsupported { .. } => ("login_unsupported", EXIT_FAILURE),
+            Error::LoginEntryNotFound { .. } => ("login_entry_not_found", EXIT_FAILURE),
+            Error::LoginNotPending { .. } => ("login_not_pending", EXIT_FAILURE),
+            Error::LoginCallbackMismatch { .. } => ("login_callback_mismatch", EXIT_FAILURE),
+            Error::LoginCallbackUnreachable { .. } => {
+                ("login_callback_unreachable", EXIT_ENVIRONMENT)
+            }
+            Error::LoginFailed { .. } => ("login_failed", EXIT_ENVIRONMENT),
+            Error::LoginStateUnsafe { .. } => ("login_state_unsafe", EXIT_UNSAFE),
             Error::StateCorrupt { .. } => ("state_corrupt", EXIT_FAILURE),
             Error::SyncBlocked { .. } => ("sync_blocked", EXIT_FAILURE),
             Error::NotManaged { .. } => ("not_managed", EXIT_FAILURE),

@@ -1724,7 +1724,7 @@ authentication, client overrides and tool permissions.</p>
 to find the inherited source ID. If multiple sources offer the same server,
 select the intended source explicitly with <code>dalo mcp select &lt;server&gt; --source &lt;id&gt;</code>. Preview its approval with <code>dalo mcp approve &lt;server&gt; --source &lt;id&gt; --dry-run</code> and use the exact hash it reports with <code>--expect</code>.</p>
 <p>Run <code>dalo mcp sync</code> to apply the selected definitions, then complete any login
-in the client. Ordinary <code>dalo sync</code> can advance a tracking team repository.
+with <a href="#dalo-mcp-login"><code>dalo mcp login</code></a>. Ordinary <code>dalo sync</code> can advance a tracking team repository.
 Applying its MCP definitions remains an explicit MCP operation. A definition
 that stays identical across commits keeps its approval for the same source.
 Approving a changed definition replaces the earlier approval for the same
@@ -1855,7 +1855,7 @@ approvals are never blind.</p>
 <ul>
 <li><code>dalo mcp target add &lt;id&gt; --harness &lt;claude|codex|antigravity&gt; --config-dir &lt;dir&gt;</code></li>
 <li><code>dalo mcp target list</code>, <code>dalo mcp target show &lt;id&gt;</code>, <code>dalo mcp target set-path &lt;id&gt; --config-dir &lt;dir&gt;</code>, <code>dalo mcp target remove &lt;id&gt;</code></li>
-<li>Pass <code>--target &lt;id&gt;</code> (repeatable) or <code>--all-targets</code> to <code>select</code>, <code>unselect</code>, <code>resolve</code>, <code>inventory</code>, <code>adopt</code>, <code>sync</code>, <code>status</code>, <code>doctor</code>, <code>next</code>, <code>unmanage</code>, and <code>uninstall</code>.</li>
+<li>Pass <code>--target &lt;id&gt;</code> (repeatable) or <code>--all-targets</code> to <code>select</code>, <code>unselect</code>, <code>resolve</code>, <code>inventory</code>, <code>adopt</code>, <code>sync</code>, <code>status</code>, <code>doctor</code>, <code>next</code>, <code>unmanage</code>, and <code>uninstall</code>. <code>login</code> takes exactly one <code>--target &lt;id&gt;</code> and refuses <code>--all-targets</code>.</li>
 </ul>
 <p>Key <code>dalo mcp sync</code> and <code>dalo mcp adopt</code> options:</p>
 <ul>
@@ -1870,6 +1870,136 @@ rules, its JSON report includes <code>permission_rule_changes[]</code> (<code>se
 <code>doctor</code> reports <code>ok</code>, <code>missing</code>, or <code>cannot_verify</code> (with refusal codes such as
 <code>claude_settings_refused</code> or <code>location_changed</code>; a refused settings file blocks
 <code>sync</code>, marks the entry <code>blocked</code> in <code>status</code>, and reports an error in <code>doctor</code>).</p>
+<h3 id="dalo-mcp-login"><a class="doc-anchor" href="#dalo-mcp-login"><code>dalo mcp login</code></a></h3>
+<pre><code class="language-sh">dalo mcp login &lt;server&gt; --harness &lt;claude|codex&gt; [--target &lt;id&gt;]
+dalo mcp login &lt;server&gt; --harness &lt;harness&gt; --callback-stdin
+dalo mcp login &lt;server&gt; --harness &lt;harness&gt; --check
+dalo mcp login &lt;server&gt; --harness &lt;harness&gt; --cancel
+</code></pre>
+<p>Log a server in to Claude Code or Codex through OAuth when no browser runs on
+the machine, or when the caller has no terminal, such as an agent. The harness
+stays the OAuth client: Dalo starts <code>claude mcp login --no-browser</code> or
+<code>codex mcp login --no-browser</code> and shows the authorization URL. Dalo never sees
+a token, exchanges a code or touches token storage; the harness stores the
+token in its own way. Without a flag, the command starts a login, or shows the
+one that is already running, and returns while the login keeps waiting in a
+background process. The harness ends an unfinished login after five minutes;
+<code>expires_at</code> is that moment.</p>
+<p>Finish the login in one of two ways:</p>
+<ul>
+<li><strong>The browser runs on the same machine.</strong> The harness receives the callback
+itself. Run <code>--check</code>; it reports <code>logged_in</code> once the harness is done.</li>
+<li><strong>The browser runs on another machine.</strong> It ends on a <code>localhost</code> page that
+cannot be opened. Copy the full address from its address bar and pass it to
+<code>--callback-stdin</code> on stdin, for example with a quoted here-document. Dalo
+checks it against the waiting login (scheme, host, port, path and <code>state</code>) and
+then requests it from the harness on the local loopback port. A wrong
+address is refused without any request, and the login keeps waiting.</li>
+</ul>
+<p>The pasted address holds a one-time authorization code bound to the waiting
+login. Dalo reads it only from stdin, sends it to nothing but the recorded
+loopback address, and neither stores nor prints it, in any output or error. A
+caller that passes it on, such as an agent, may still leave it in its own
+transcript or command line.</p>
+<div class="doc-table"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>--harness &lt;claude|codex&gt;</code></td>
+<td>Required. The harness to log in to.</td>
+</tr>
+<tr>
+<td><code>--target &lt;id&gt;</code></td>
+<td>The named target, at most once. Without it, the default target of the harness. <code>--all-targets</code> is refused.</td>
+</tr>
+<tr>
+<td><code>--callback-stdin</code></td>
+<td>Reads one line of at most 8 KiB from stdin and delivers it to the waiting login. On a terminal it prompts for the line on stderr, so the URL need not pass through an agent conversation.</td>
+</tr>
+<tr>
+<td><code>--check</code></td>
+<td>Reports where the login stands. Read-only; ignores <code>--dry-run</code>.</td>
+</tr>
+<tr>
+<td><code>--cancel</code></td>
+<td>Ends the waiting login and its background process. If that process died, it clears the record and reports <code>cancelled</code>; the harness can then keep waiting until its own five-minute limit.</td>
+</tr>
+<tr>
+<td><code>--dry-run</code></td>
+<td>Reports the target and entry, or the check of a callback, and starts or sends nothing.</td>
+</tr>
+</tbody></table></div>
+<p>The three action flags exclude each other. The server must be a user-scope
+entry of the target that uses OAuth. Managed and unmanaged entries both
+qualify, because a login changes no definition, selection or ownership.
+Not covered: Google Antigravity (it has no login command), claude.ai
+connectors, and project-scope or local-scope entries. A Claude Code entry with
+static headers other than <code>Authorization</code> can log in, but <code>status --auth</code>
+reports it as <code>not_applicable</code>, and <code>adopt</code> and <code>sync</code> do not warn when
+replacing the entry clears that login. Dalo writes only the
+state of the running login to <code>logins/</code> in the MCP store.</p>
+<p>With <code>--json</code>, the command prints one object, without the <code>targets[]</code> wrapper:</p>
+<div class="doc-table"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>schema_version</code></td>
+<td><code>1</code></td>
+</tr>
+<tr>
+<td><code>action</code></td>
+<td><code>start</code>, <code>complete</code>, <code>check</code> or <code>cancel</code></td>
+</tr>
+<tr>
+<td><code>server</code>, <code>harness</code>, <code>target</code></td>
+<td>The entry name, the harness and the target ID.</td>
+</tr>
+<tr>
+<td><code>state</code></td>
+<td><code>none</code>, <code>starting</code>, <code>pending</code>, <code>logged_in</code>, <code>failed</code>, <code>expired</code> or <code>cancelled</code></td>
+</tr>
+<tr>
+<td><code>authorization_url</code></td>
+<td>The URL to open; only while <code>pending</code>, otherwise <code>null</code>.</td>
+</tr>
+<tr>
+<td><code>expires_at</code></td>
+<td>Unix seconds while the login is live, otherwise <code>null</code>.</td>
+</tr>
+<tr>
+<td><code>detail</code></td>
+<td>Why a login failed, without harness output; otherwise <code>null</code>.</td>
+</tr>
+<tr>
+<td><code>next_command</code></td>
+<td>The command that fits the state, or <code>null</code> after <code>logged_in</code>.</td>
+</tr>
+<tr>
+<td><code>dry_run</code></td>
+<td>Whether nothing was changed.</td>
+</tr>
+<tr>
+<td><code>problems[]</code></td>
+<td>As for every MCP report.</td>
+</tr>
+</tbody></table></div>
+<p>A login reports <code>logged_in</code> only when the harness itself finished with
+success. Two results of <code>--callback-stdin</code> leave the login <code>pending</code>, exit <code>0</code>
+and add a warning. If the harness answers the callback with an HTTP status of
+400 or above, <code>next_command</code> names <code>--callback-stdin</code> again. If the callback was
+delivered but the harness has not finished within 30 seconds, <code>next_command</code>
+names <code>--check</code>. When a started or completed login ends as
+<code>failed</code> or <code>expired</code>, the command prints the report and exits <code>4</code> with
+<code>login_failed</code>; <code>--check</code> exits <code>0</code> for every recorded state. The other login
+reasons are listed in <a href="#mcp-errors-and-json-output">MCP errors and JSON output</a>.</p>
 <h3 id="mcp-errors-and-json-output"><a class="doc-anchor" href="#mcp-errors-and-json-output">MCP errors and JSON output</a></h3>
 <p><code>dalo mcp</code> uses the <a href="#exit-codes">exit codes</a> and the
 <a href="#json-output-shapes">JSON error document</a> of core Dalo. Every MCP error also
@@ -1890,17 +2020,17 @@ to one exit code:</p>
 <tbody><tr>
 <td><code>1</code></td>
 <td><code>expected_failure</code></td>
-<td><code>adopt_refused</code>, <code>approval_blocked</code>, <code>approval_not_needed</code>, <code>approvals_corrupt</code>, <code>assistant_blocked</code>, <code>config_corrupt</code>, <code>doctor_failed</code>, <code>expect_required</code>, <code>foreign_directory</code>, <code>harness_config_invalid</code>, <code>hash_key_corrupt</code>, <code>invalid_name</code>, <code>mcp_store_redirected</code>, <code>not_managed</code>, <code>not_selected</code>, <code>output_write_failed</code>, <code>priority_invalid</code>, <code>priority_taken</code>, <code>purge_blocked</code>, <code>reason_invalid</code>, <code>schema_unsupported</code>, <code>selection_source_invalid</code>, <code>server_not_offered</code>, <code>source_handoff_required</code>, <code>source_id_reserved</code>, <code>source_id_taken</code>, <code>source_not_found</code>, <code>source_path_in_store</code>, <code>source_path_not_directory</code>, <code>source_path_not_found</code>, <code>source_path_not_utf8</code>, <code>source_path_registered</code>, <code>source_selection_required</code>, <code>state_corrupt</code>, <code>store_not_initialized</code>, <code>store_path_invalid</code>, <code>sync_blocked</code>, <code>target_adoption_ambiguous</code>, <code>target_adoption_filter_required</code>, <code>target_destination_collision</code>, <code>target_filter_empty</code>, <code>target_filter_incompatible</code>, <code>target_filter_invalid</code>, <code>target_filtered_purge</code>, <code>target_harness_invalid</code>, <code>target_id_duplicate</code>, <code>target_id_invalid</code>, <code>target_not_empty</code>, <code>target_path_invalid</code>, <code>target_purge_blocked</code>, <code>target_reference_unknown</code>, <code>target_reserved</code>, <code>target_schema_unsupported</code>, <code>target_selection_duplicate</code>, <code>target_selection_invalid</code>, <code>target_store_corrupt</code>, <code>target_store_overlap</code>, <code>target_unknown</code>, <code>uninstall_incomplete</code>, <code>unknown_take_over</code></td>
+<td><code>adopt_refused</code>, <code>approval_blocked</code>, <code>approval_not_needed</code>, <code>approvals_corrupt</code>, <code>assistant_blocked</code>, <code>config_corrupt</code>, <code>doctor_failed</code>, <code>expect_required</code>, <code>foreign_directory</code>, <code>harness_config_invalid</code>, <code>hash_key_corrupt</code>, <code>invalid_name</code>, <code>login_callback_mismatch</code>, <code>login_entry_not_found</code>, <code>login_not_pending</code>, <code>login_target_invalid</code>, <code>login_unsupported</code>, <code>mcp_store_redirected</code>, <code>not_managed</code>, <code>not_selected</code>, <code>output_write_failed</code>, <code>priority_invalid</code>, <code>priority_taken</code>, <code>purge_blocked</code>, <code>reason_invalid</code>, <code>schema_unsupported</code>, <code>selection_source_invalid</code>, <code>server_not_offered</code>, <code>source_handoff_required</code>, <code>source_id_reserved</code>, <code>source_id_taken</code>, <code>source_not_found</code>, <code>source_path_in_store</code>, <code>source_path_not_directory</code>, <code>source_path_not_found</code>, <code>source_path_not_utf8</code>, <code>source_path_registered</code>, <code>source_selection_required</code>, <code>state_corrupt</code>, <code>store_not_initialized</code>, <code>store_path_invalid</code>, <code>sync_blocked</code>, <code>target_adoption_ambiguous</code>, <code>target_adoption_filter_required</code>, <code>target_destination_collision</code>, <code>target_filter_empty</code>, <code>target_filter_incompatible</code>, <code>target_filter_invalid</code>, <code>target_filtered_purge</code>, <code>target_harness_invalid</code>, <code>target_id_duplicate</code>, <code>target_id_invalid</code>, <code>target_not_empty</code>, <code>target_path_invalid</code>, <code>target_purge_blocked</code>, <code>target_reference_unknown</code>, <code>target_reserved</code>, <code>target_schema_unsupported</code>, <code>target_selection_duplicate</code>, <code>target_selection_invalid</code>, <code>target_store_corrupt</code>, <code>target_store_overlap</code>, <code>target_unknown</code>, <code>uninstall_incomplete</code>, <code>unknown_take_over</code></td>
 </tr>
 <tr>
 <td><code>3</code></td>
 <td><code>unsafe_state</code></td>
-<td><code>adopt_entry_changed</code>, <code>approval_changed</code>, <code>claude_settings_refused</code>, <code>harness_edit_failed</code>, <code>harness_file_changed</code>, <code>harness_verify_failed</code>, <code>release_cleanup_incomplete</code>, <code>release_config_incomplete</code>, <code>release_conflict</code>, <code>release_state_save_failed</code>, <code>store_locked</code>, <code>target_adoption_origin_mismatch</code>, <code>target_context_changed</code>, <code>target_harness_mismatch</code>, <code>unsafe_store_lock</code></td>
+<td><code>adopt_entry_changed</code>, <code>approval_changed</code>, <code>claude_settings_refused</code>, <code>harness_edit_failed</code>, <code>harness_file_changed</code>, <code>harness_verify_failed</code>, <code>login_state_unsafe</code>, <code>release_cleanup_incomplete</code>, <code>release_config_incomplete</code>, <code>release_conflict</code>, <code>release_state_save_failed</code>, <code>store_locked</code>, <code>target_adoption_origin_mismatch</code>, <code>target_context_changed</code>, <code>target_harness_mismatch</code>, <code>unsafe_store_lock</code></td>
 </tr>
 <tr>
 <td><code>4</code></td>
 <td><code>environment_problem</code></td>
-<td><code>cwd_unavailable</code>, <code>git_failed</code>, <code>git_not_found</code>, <code>git_timeout</code>, <code>harness_cli_failed</code>, <code>harness_cli_not_found</code>, <code>harness_cli_timeout</code>, <code>harness_no_neutral_dir</code>, <code>harness_path_not_utf8</code>, <code>hash_key_unavailable</code>, <code>home_unset</code>, <code>inherited_source_unavailable</code>, <code>io_error</code>, <code>target_path_unavailable</code>, <code>target_path_unresolved</code></td>
+<td><code>cwd_unavailable</code>, <code>git_failed</code>, <code>git_not_found</code>, <code>git_timeout</code>, <code>harness_cli_failed</code>, <code>harness_cli_not_found</code>, <code>harness_cli_timeout</code>, <code>harness_no_neutral_dir</code>, <code>harness_path_not_utf8</code>, <code>hash_key_unavailable</code>, <code>home_unset</code>, <code>inherited_source_unavailable</code>, <code>io_error</code>, <code>login_callback_unreachable</code>, <code>login_failed</code>, <code>target_path_unavailable</code>, <code>target_path_unresolved</code></td>
 </tr>
 </tbody></table></div>
 <p>With <code>--json</code>, a successful MCP command prints its report to stdout as one
@@ -2447,6 +2577,10 @@ See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-
 <tr>
 <td><code>.lock</code></td>
 <td>Temporary coarse lock file while mutating commands run.</td>
+</tr>
+<tr>
+<td><code>mcp/logins/</code></td>
+<td>State of <code>dalo mcp login</code>: one <code>&lt;sha256&gt;.json</code> record and one <code>&lt;sha256&gt;.lock</code> per server and target, mode <code>0600</code> in a <code>0700</code> directory. A record holds the pending authorization URL and expiry, never a token or a callback code. Removed with the MCP store by <code>dalo mcp uninstall --purge</code>, which ends running logins first.</td>
 </tr>
 <tr>
 <td><code>local/skills/</code></td>

@@ -47,8 +47,9 @@ use serde_json::{Map, Value, json};
 use super::discovery::file_mode;
 use super::{
     ActualEntry, Adapter, AdapterTexts, ApplyContext, ApplyMode, ApplyResult, EntryResult, Gap,
-    HarnessPlan, HarnessRead, Hooks, ImportGap, Imported, Intent, Journal, Location, LoginState,
-    OverrideKey, OverrideType, PrivateRead, RawEntry, Rendered, Scope, ScopeRead, WriteKind,
+    HarnessPlan, HarnessRead, Hooks, ImportGap, Imported, Intent, Journal, Location, LoginCall,
+    LoginState, OverrideKey, OverrideType, PrivateRead, RawEntry, Rendered, Scope, ScopeRead,
+    WriteKind,
 };
 use crate::mcp::config::Harness;
 use crate::mcp::definition::{Auth, Definition, EnvValue, Transport};
@@ -872,6 +873,58 @@ impl Adapter for CodexAdapter {
             })
             .collect()
     }
+
+    fn login_entries(&self, env: &Environment) -> Result<Option<BTreeMap<String, bool>>> {
+        let read = self.read(&self.locate(env, Scope::User)?)?;
+        Ok(Some(
+            read.entries
+                .into_iter()
+                .map(|(name, entry)| {
+                    let oauth = entry.value.is_some_and(|value| uses_oauth(value.value()));
+                    (name, oauth)
+                })
+                .collect(),
+        ))
+    }
+
+    fn login_call(&self, env: &Environment, name: &str) -> Result<Option<LoginCall>> {
+        let program = find_program(env.path.as_deref(), PROGRAM.as_ref()).ok_or(
+            Error::HarnessCliNotFound {
+                harness: Harness::Codex.as_str(),
+                program: PROGRAM,
+            },
+        )?;
+        let (cwd, neutral) = neutral_dir(None).ok_or_else(|| Error::HarnessNoNeutralDir {
+            harness: Harness::Codex.as_str(),
+            program: PROGRAM,
+            path: std::env::temp_dir(),
+        })?;
+        Ok(Some(LoginCall {
+            invocation: Invocation::new(program)
+                .args(["mcp", "login", "--no-browser", "--", name])
+                .current_dir(cwd)
+                .env("CODEX_HOME", env.codex_home()?),
+            neutral,
+        }))
+    }
+}
+
+/// Whether an entry can log in through OAuth: a remote entry that sends no
+/// static credential. Other static headers do not rule a login out.
+fn uses_oauth(entry: &Value) -> bool {
+    let authorization = ["http_headers", "env_http_headers"].iter().any(|key| {
+        entry
+            .get(key)
+            .and_then(Value::as_object)
+            .is_some_and(|headers| {
+                headers
+                    .keys()
+                    .any(|name| name.eq_ignore_ascii_case("authorization"))
+            })
+    });
+    entry.get("url").is_some_and(Value::is_string)
+        && entry.get("bearer_token_env_var").is_none()
+        && !authorization
 }
 
 /// Restores the original bytes atomically, or removes a file dalo mcp created.
@@ -961,6 +1014,26 @@ mod tests {
                 .to_string()
                 .contains("owned by another user or group")
         );
+    }
+
+    #[test]
+    fn codex_login_should_identify_oauth_capable_entries() {
+        for (entry, expected) in [
+            (json!({"url": "u"}), true),
+            (json!({"url": "u", "http_headers": {"X-Org": "a"}}), true),
+            (json!({"url": "u", "bearer_token_env_var": "T"}), false),
+            (
+                json!({"url": "u", "http_headers": {"authorization": "x"}}),
+                false,
+            ),
+            (
+                json!({"url": "u", "env_http_headers": {"Authorization": "T"}}),
+                false,
+            ),
+            (json!({"command": "x"}), false),
+        ] {
+            assert_eq!(uses_oauth(&entry), expected, "{entry}");
+        }
     }
 
     #[test]

@@ -123,8 +123,8 @@ A failed command prints the error to stderr as one JSON document:
 - `error.message`: what went wrong and what to do next; relay it in plain words.
 - `error.reason`: the stable reason ([troubleshooting](references/troubleshooting.md)).
 
-On a failure `sync`, `adopt`, `uninstall`, `doctor`, a blocked `approve` and the `assistant`
-commands still print their report to stdout; the other commands print nothing to stdout. With
+On a failure `sync`, `adopt`, `uninstall`, `doctor`, a blocked `approve`, a `login` that ended
+without success and the `assistant` commands still print their report to stdout; the other commands print nothing to stdout. With
 `--json`, warnings are only in `problems`; pass them on to the user. A usage error (exit 2) prints
 help text on stderr and nothing on stdout.
 
@@ -179,12 +179,15 @@ names only. To check the Claude Code permission rules dalo mcp owns (from a `too
 | `accept-risk` | `dalo mcp approve <server> --source <id> --dry-run --json` (view and findings), then the user's reason, then `accept-risk --dry-run` | with `--expect <definition_hash>` |
 | `adopt` | without `--apply` | `--apply` with one `--expect <harness>:<scope>:<name>=<display-hash>` per entry |
 | `uninstall` | without `--apply` | `--apply`, (ask first) |
+| `login` | none needed | start, (ask first) |
 
 - Show what the preview says will change and ask for confirmation. Apply only after the user
   confirms in this conversation.
 - A confirmation is the user's own answer to your question about this one step, asked after you
   named what it changes. A general request up front ("set everything up", "approve all", "don't
   ask me") is a request to plan, not a confirmation: still preview and ask at each step.
+- The one exception is `login`: the user's explicit request to log in to this server confirms its
+  start, without a preview or another question. Cancelling a login you started needs none either.
 - Pass exactly the `--expect` value from the preview the user confirmed. Never re-run the preview
   between the confirmation and the apply to obtain a fresh value.
 - A command without `--expect` applies right after the confirmation. If another dalo mcp command ran
@@ -209,7 +212,7 @@ The marker (ask first) tags a step that loses data, trust or ownership. Never ta
 your own initiative: offer it with its consequence and use it only after an explicit confirmation
 as defined above. On a preview line (`--dry-run`, or `uninstall` without `--apply`) the marker
 refers to the apply that follows: run the preview without asking. The consent counts only after
-the user saw that preview, and it covers that one apply.
+the user saw that preview, and it covers that one apply; for `login` see the exception above.
 
 - (ask first) `dalo mcp sync --take-over <server> --json` makes the current harness entry dalo mcp's;
   the same sync then rewrites it to the definition, so a hand edit is lost.
@@ -235,6 +238,9 @@ the user saw that preview, and it covers that one apply.
 - (ask first) `dalo mcp unmanage <server> --json` stops managing the server's entries and drops those
   harnesses from its selection; the entries stay as they are. For Codex local policy, the complete
   entry and machine-local approvals remain unchanged and the server may remain callable.
+- (ask first) `dalo mcp login <server> --harness <claude|codex> --json` starts a background login of up
+  to five minutes; on success the harness stores new tokens
+  ([auth and logins](references/auth-and-logins.md#guided-login)).
 - (ask first) `git push` from the store's `local/` repository publishes the definitions.
 - (ask first) `claude mcp remove -s user <name>` deletes a Claude Code entry together with its
   stored tokens ([auth and logins](references/auth-and-logins.md)).
@@ -296,6 +302,12 @@ the user saw that preview, and it covers that one apply.
   plaintext line in a dotfile. You never open that file or the secret manager's output.
 - If the user pastes a secret anyway: do not repeat it, say that the conversation transcript keeps
   it, and recommend rotating it.
+- The one exception is the browser address of a login you started with `dalo mcp login`. Its one-time
+  code is short-lived and works only for that waiting login, and Dalo never stores or prints it; the
+  conversation transcript, and maybe the log of your shell call, keeps it. Say so before you start;
+  a user who does not want that enters the address in their own terminal
+  ([auth and logins](references/auth-and-logins.md#keep-the-code-out-of-the-chat)). Never ask for a token, a password
+  or a client secret.
 - Harness-local client secrets (Codex) are entered by the user in their own editor. You never edit
   harness configuration files.
 
@@ -381,7 +393,10 @@ they are set ([conflicts and drift](references/conflicts-and-drift.md)).
 If your harness runs commands in a sandbox (Codex does by default), run every local preview and
 read inside it. Request escalation for that one dalo mcp command line for every apply, and for the
 commands that reach the network even as a preview or read:
-`dalo mcp status --auth --json` and `dalo mcp doctor --auth --json`. The justification names what the command writes or reaches: the
+`dalo mcp status --auth --json` and `dalo mcp doctor --auth --json`. `dalo mcp login` needs it for the
+start, `--callback-stdin` and `--cancel`, and for `--check` when that fails inside the sandbox: the
+login reaches the OAuth server, uses a loopback port and leaves a process that outlives the call.
+The justification names what the command writes or reaches: the
 MCP store (`mcp/` under the selected Dalo store), the harness file it changes (Codex's `config.toml`, or Claude
 Code's configuration through the `claude` CLI, plus Claude Code's user settings file for a server
 with a `tool_policy`), the Dalo store's local source (`assistant install` and

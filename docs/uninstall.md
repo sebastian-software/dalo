@@ -135,7 +135,17 @@ dalo mcp uninstall --all-targets --apply
 ```
 
 To also delete the `~/.dalo/mcp` store once every harness entry is removed,
-pass `--purge` alongside `--apply` (`dalo mcp uninstall --all-targets --apply --purge`).
+run it as a separate step after `dalo mcp uninstall --all-targets --apply`:
+
+```sh
+dalo mcp uninstall --apply --purge
+```
+
+`--purge` never takes `--target` or `--all-targets` (`target_filtered_purge`)
+and always covers the whole store. Selections or records that named targets
+still hold block it (`target_purge_blocked`); finish those targets first.
+`--purge` first ends any running `dalo mcp login` and refuses, with
+`login_state_unsafe`, a `logins/` entry that Dalo did not create.
 If you never used `dalo mcp`, `dalo mcp status` reports that the MCP store is
 not initialized and you can skip this step.
 

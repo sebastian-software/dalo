@@ -14,6 +14,10 @@
 //! repository or not) is left as it is: it never blocks the purge, and a
 //! warning names the target that stays.
 //!
+//! Running logins are ended first, so no background process writes into the
+//! store afterwards. An entry in `logins/` that dalo mcp did not create
+//! refuses the purge up front (`login_state_unsafe`).
+//!
 //! [`guard`] refuses a store-wide purge (`target-purge-blocked`) while a
 //! named target holds selections or records, or while any target (the
 //! default ones included) holds permission-rule records: the
@@ -41,6 +45,7 @@ pub(super) fn guard(paths: &StorePaths) -> Result<()> {
             "purge blocked by pending release",
         ));
     }
+    crate::mcp::login::check_all(&paths.logins)?;
     let blocked = || Err(Error::Target(TargetError::PurgeBlocked));
     let registry = Registry::load(paths)?;
     let state = TargetState::load(paths, &registry)?;
@@ -183,9 +188,11 @@ impl PurgePlan {
         })
     }
 
-    /// Deletes the entries, then the store root when it is empty and not a
-    /// symlink.
+    /// Ends the running logins, deletes the entries, then the store root when
+    /// it is empty and not a symlink. Nothing is deleted when a login does
+    /// not end.
     pub fn run(&mut self) -> Result<()> {
+        crate::mcp::login::end_all(&self.target.join("logins"))?;
         for entry in &self.entries {
             remove(entry)?;
         }
