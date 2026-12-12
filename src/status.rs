@@ -5407,7 +5407,7 @@ matcher = { tool_names = ["Write"] }
         assert!(next_text.contains("dalo sync"), "{next_text}");
 
         let doctor_report = DoctorReport {
-            store: store.clone(),
+            store,
             summary: crate::doctor::DoctorSummary {
                 errors: 1,
                 warnings: 0,

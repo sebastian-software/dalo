@@ -140,7 +140,7 @@ pub(crate) fn recorded_dispatcher_executables(
     Ok(found)
 }
 
-fn iter_handlers<'a>(group: &'a Value) -> Vec<&'a Value> {
+fn iter_handlers(group: &Value) -> Vec<&Value> {
     if let Some(hooks) = group.get("hooks").and_then(Value::as_array) {
         hooks.iter().collect()
     } else if group.get("command").is_some() {

@@ -595,7 +595,7 @@ pub fn push_branch_with_gh_auth(path: &Path, remote_url: &str, branch: &str) -> 
 /// Untracked files are ignored so a stray file (for example macOS `.DS_Store`)
 /// does not block read-only status checks or fast-forward refreshes. Callers
 /// that run destructive checkout or reset commands (`checkout --force`,
-/// `reset --hard`, or checkout deletion) must use [`has_checkout_local_content`]
+/// `reset --hard`, or checkout deletion) must use `has_checkout_local_content`
 /// instead so untracked user files cannot be overwritten or deleted.
 pub fn is_dirty(path: &Path) -> DaloResult<bool> {
     let output = run_git(path, &["status", "--porcelain=v2", "--untracked-files=no"])?;

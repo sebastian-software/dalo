@@ -746,13 +746,16 @@ fn apply(
         .harnesses
         .iter()
         .flat_map(|harness| {
-            harness.entries.iter().filter_map(move |entry| {
-                (!matches!(
-                    entry.action,
-                    Action::Remove | Action::Release | Action::Forget
-                ))
-                .then(|| (harness.harness, entry.name.clone()))
-            })
+            harness
+                .entries
+                .iter()
+                .filter(|entry| {
+                    !matches!(
+                        entry.action,
+                        Action::Remove | Action::Release | Action::Forget
+                    )
+                })
+                .map(|entry| (harness.harness, entry.name.clone()))
         })
         .collect();
     let never_synced: Vec<(String, BTreeSet<Harness>)> = config
