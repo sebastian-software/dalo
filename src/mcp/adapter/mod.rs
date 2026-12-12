@@ -56,7 +56,7 @@ use crate::mcp::config::Harness;
 use crate::mcp::definition::Definition;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::store::{Environment, StoreWarning};
-use crate::process::ProcessRunner;
+use crate::process::{Invocation, ProcessRunner};
 
 /// How an adapter writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,6 +240,15 @@ impl LoginState {
             LoginState::Unknown => "unknown",
         }
     }
+}
+
+/// A harness CLI login and the working directory it runs in.
+#[derive(Debug)]
+pub struct LoginCall {
+    /// The call. It refuses to run without a terminal in some harnesses.
+    pub invocation: Invocation,
+    /// The neutral working directory, removed on drop.
+    pub neutral: Option<tempfile::TempDir>,
 }
 
 /// Where a harness keeps its configuration for one scope.
@@ -584,6 +593,18 @@ pub trait Adapter: Sync {
         runner: &ProcessRunner,
         names: &[String],
     ) -> BTreeMap<String, LoginState>;
+    /// The user-scope entries with whether each can log in through OAuth, by
+    /// name; `None` when the harness CLI has no login Dalo can drive.
+    fn login_entries(&self, _env: &Environment) -> Result<Option<BTreeMap<String, bool>>> {
+        Ok(None)
+    }
+    /// The harness CLI call that logs in to the entry `name` without opening
+    /// a browser, from a fresh neutral working directory; `None` like
+    /// [`Adapter::login_entries`]. The name is untrusted and never read as a
+    /// flag.
+    fn login_call(&self, _env: &Environment, _name: &str) -> Result<Option<LoginCall>> {
+        Ok(None)
+    }
     /// Discovers every scope the adapter can read, for the repository at
     /// `repo_root` (see [`repository_root`]): the user scope first, then the
     /// local and project scopes. Read-only; never creates anything. A scope

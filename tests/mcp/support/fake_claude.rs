@@ -21,6 +21,9 @@
 //! - `mcp remove [-s local|user] <name>`;
 //! - `mcp get <name>`, printing the recorded output of a failed connection
 //!   from `tests/mcp/fixtures/claude/get/`;
+//! - `mcp login --no-browser -- <name>`, see `fake_login.rs`; like Claude
+//!   Code it refuses to run without a terminal, and a callback with a wrong
+//!   `state` leaves the login waiting;
 //! - `mcp list` and `--version`.
 //!
 //! It only ever changes `mcpServers` (or a project's `mcpServers`) and keeps
@@ -47,9 +50,12 @@
 //! `<name>` may be `*`. It prints canary strings that must never reach
 //! dalo-mcp's output or store, and echoes its arguments to stderr.
 
+#[path = "fake_login.rs"]
+mod fake_login;
+
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -371,6 +377,22 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let subcommand = args[1].as_str();
+    if subcommand == "login" {
+        if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+            eprintln!("--no-browser requires an interactive terminal");
+            return ExitCode::from(1);
+        }
+        return fake_login::run(
+            &root,
+            &args,
+            &fake_login::Style {
+                host: "localhost",
+                path: "/callback",
+                hyperlink: true,
+                wrong_state_ends: false,
+            },
+        );
+    }
     let call = parse_call(&args[2..]);
     let name = call.positional.first().cloned().unwrap_or_default();
     if directives.has("sleep", subcommand, &name) {

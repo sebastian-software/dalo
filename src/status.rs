@@ -1126,6 +1126,9 @@ fn is_runnable_command_span(span: &str) -> bool {
         || trimmed.starts_with("rm ")
         || trimmed.starts_with("mv ")
         || trimmed.starts_with("cp ")
+        // A harness command for another configuration directory.
+        || trimmed.starts_with("CLAUDE_CONFIG_DIR=")
+        || trimmed.starts_with("CODEX_HOME=")
 }
 
 /// Render human-facing text with the current user's home directory compacted.
@@ -2529,7 +2532,7 @@ fn write_delivery_reports(
 
 /// Format a Unix timestamp (seconds) as a UTC calendar time such as
 /// `2026-07-17 09:34:09 UTC`, avoiding a calendar dependency.
-fn format_unix_utc(secs: u64) -> String {
+pub(crate) fn format_unix_utc(secs: u64) -> String {
     let days = secs / 86_400;
     let rem = secs % 86_400;
     let (hour, minute, second) = (rem / 3_600, (rem % 3_600) / 60, rem % 60);
@@ -4757,6 +4760,23 @@ mod tests {
         assert!(lines[0].contains("unsafe\\nmessage\\u{1b}[2J"));
         assert!(lines[0].contains("next=dalo doctor\\r\\nnext"));
         assert!(!lines[0].contains(['\n', '\r', '\u{1b}']));
+    }
+
+    #[test]
+    fn harness_commands_should_keep_a_quoted_home_path() {
+        let context = HumanPathContext::from_targets_and_home(
+            Path::new("/srv/store"),
+            std::iter::empty::<(PathBuf, Vec<String>)>(),
+            Some(PathBuf::from("/home/alice")),
+        );
+
+        for command in [
+            "`CLAUDE_CONFIG_DIR='/home/alice/c d' claude mcp login --no-browser -- linear`",
+            "`CODEX_HOME='/home/alice/c d' codex mcp login --no-browser -- linear`",
+        ] {
+            assert_eq!(context.text(command), command);
+        }
+        assert_eq!(context.text("see /home/alice/c d"), "see ~/c d");
     }
 
     #[test]

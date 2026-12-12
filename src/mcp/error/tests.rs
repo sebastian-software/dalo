@@ -315,6 +315,39 @@ fn samples() -> Vec<Error> {
             program: "claude",
             path: PathBuf::from("/tmp/dalo-mcp-x"),
         },
+        Error::LoginUnsupported {
+            server: "github".into(),
+            harness: "antigravity",
+            why: "its CLI has no login command Dalo can drive",
+        },
+        Error::LoginEntryNotFound {
+            server: "github".into(),
+            harness: "claude",
+            suggestions: Vec::new(),
+        },
+        Error::LoginNotPending {
+            server: "github".into(),
+            harness: "claude",
+            why: "the last one expired".into(),
+            command: "dalo mcp login github --harness claude".into(),
+        },
+        Error::LoginCallbackMismatch {
+            why: "its `state` belongs to another login",
+        },
+        Error::LoginCallbackUnreachable {
+            server: "github".into(),
+            harness: "claude",
+        },
+        Error::LoginFailed {
+            server: "github".into(),
+            harness: "claude",
+            why: "`claude` ended with exit status 1".into(),
+            command: "claude mcp login --no-browser -- github".into(),
+        },
+        Error::LoginStateUnsafe {
+            path: path.clone(),
+            reason: "expected a regular file",
+        },
         Error::HarnessEditFailed { path: path.clone() },
         Error::HarnessPathNotUtf8 { harness: "codex" },
         Error::StateCorrupt {
@@ -427,6 +460,13 @@ fn samples() -> Vec<Error> {
             | Error::HarnessCliFailed { .. }
             | Error::HarnessCliTimeout { .. }
             | Error::HarnessNoNeutralDir { .. }
+            | Error::LoginUnsupported { .. }
+            | Error::LoginEntryNotFound { .. }
+            | Error::LoginNotPending { .. }
+            | Error::LoginCallbackMismatch { .. }
+            | Error::LoginCallbackUnreachable { .. }
+            | Error::LoginFailed { .. }
+            | Error::LoginStateUnsafe { .. }
             | Error::StateCorrupt { .. }
             | Error::SyncBlocked { .. }
             | Error::NotManaged { .. }
@@ -510,6 +550,7 @@ fn exit_classes_should_follow_the_core_taxonomy() {
         "approval_changed",
         "adopt_entry_changed",
         "claude_settings_refused",
+        "login_state_unsafe",
         "release_state_save_failed",
         "release_config_incomplete",
         "release_cleanup_incomplete",
@@ -528,6 +569,8 @@ fn exit_classes_should_follow_the_core_taxonomy() {
         "harness_cli_not_found",
         "harness_cli_failed",
         "harness_cli_timeout",
+        "login_callback_unreachable",
+        "login_failed",
         "home_unset",
         "cwd_unavailable",
         "inherited_source_unavailable",
@@ -581,7 +624,8 @@ fn target_refusals_should_name_the_problem_without_a_code() {
             | TargetError::AdoptionOriginMismatch
             | TargetError::HarnessMismatch
             | TargetError::PurgeBlocked
-            | TargetError::SourceHandoffRequired => {}
+            | TargetError::SourceHandoffRequired
+            | TargetError::LoginTargetInvalid => {}
         }
         let message = Error::Target(refusal).message();
         assert!(!message.contains("refused"), "{message}");

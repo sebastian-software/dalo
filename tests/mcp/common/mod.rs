@@ -214,6 +214,20 @@ impl TestEnv {
         bin
     }
 
+    /// Installs the fake `codex` that can log in (the `fake_codex` test
+    /// target, built from `tests/mcp/support/fake_codex.rs`) as
+    /// `<root>/codex-login-bin/codex` and returns the directory.
+    pub fn fake_codex_login_dir(&self) -> PathBuf {
+        let bin = self.root().join("codex-login-bin");
+        fs::create_dir_all(&bin).expect("create codex bin dir");
+        let built = fake_binary("fake_codex");
+        install_executable(
+            &bin.join("codex"),
+            &fs::read(&built).expect("read fake codex"),
+        );
+        bin
+    }
+
     /// The temporary root, canonicalized.
     pub fn root(&self) -> &Path {
         &self.root
@@ -401,9 +415,15 @@ impl TestEnv {
 /// Without a fresh candidate the test panics with the command that builds
 /// one.
 pub fn fake_claude_binary() -> PathBuf {
+    fake_binary("fake_claude")
+}
+
+/// The built fake of the test target `target`, found as described for
+/// [`fake_claude_binary`].
+fn fake_binary(target: &str) -> PathBuf {
     let exe = std::env::current_exe().expect("the test executable");
     let own = exe.parent().expect("the test executable's directory");
-    let dirs = fake_claude_dirs(own);
+    let dirs = fake_dirs(own);
     let suffix = std::env::consts::EXE_SUFFIX;
     let mut fresh: Vec<(std::time::SystemTime, String, PathBuf)> = dirs
         .iter()
@@ -411,14 +431,14 @@ pub fn fake_claude_binary() -> PathBuf {
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter_map(|path| {
             let name = path.file_name()?.to_str()?;
-            let rest = name.strip_prefix("fake_claude-")?;
+            let rest = name.strip_prefix(target)?.strip_prefix('-')?;
             let hash = rest.strip_suffix(suffix).unwrap_or(rest);
             if hash.len() != 16 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
                 return None;
             }
             let built = fs::metadata(&path).ok().filter(fs::Metadata::is_file)?;
             let built = built.modified().ok()?;
-            let dep_info = path.with_file_name(format!("fake_claude-{hash}.d"));
+            let dep_info = path.with_file_name(format!("{target}-{hash}.d"));
             let name = name.to_owned();
             is_fresh(&dep_info, built).then_some((built, name, path))
         })
@@ -431,7 +451,7 @@ pub fn fake_claude_binary() -> PathBuf {
             own.display().to_string()
         };
         panic!(
-            "no up-to-date fake_claude build in {searched}; run `cargo test` (or add `--test fake_claude`)"
+            "no up-to-date {target} build in {searched}; run `cargo test` (or add `--test {target}`)"
         )
     })
 }
@@ -459,11 +479,11 @@ fn install_executable(target: &Path, bytes: &[u8]) {
     fs::set_permissions(target, fs::Permissions::from_mode(0o755)).expect("make it executable");
 }
 
-/// The directories that may hold a `fake_claude` build: the test
+/// The directories that may hold the build of a fake: the test
 /// executable's own directory and, when that is
 /// `<…>/build/<package>/<hash>/out` (Cargo 1.100 and later), every other
 /// `<…>/build/<package>/*/out` directory.
-fn fake_claude_dirs(own: &Path) -> Vec<PathBuf> {
+fn fake_dirs(own: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![own.to_path_buf()];
     if own.file_name().is_some_and(|name| name == "out")
         && let Some(package) = own.parent().and_then(Path::parent)

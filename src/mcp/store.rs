@@ -31,14 +31,16 @@ pub(crate) use crate::store_io::{CappedReadError, no_follow, read_regular_capped
 /// `state.toml` is written by `sync`; `.hash-key` by `init` and by any
 /// mutating command that finds it missing (see [`crate::mcp::hashkey`]);
 /// `approvals.toml` is written by `approve`, `accept-risk` and `revoke`.
+/// `logins/` holds the state of `login`.
 /// `sources/` is recognized for cleanup of earlier beta stores.
-pub const KNOWN_ENTRIES: [&str; 7] = [
+pub const KNOWN_ENTRIES: [&str; 8] = [
     "config.toml",
     "local",
     ".lock",
     "state.toml",
     ".hash-key",
     "approvals.toml",
+    "logins",
     "sources",
 ];
 

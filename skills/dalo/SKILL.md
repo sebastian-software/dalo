@@ -102,9 +102,10 @@ such as `dalo mcp status --json` and `dalo mcp source list --json`. Offer
 
 A Dalo team source can also offer MCP definitions in `servers/*.toml`. Reuse
 its registration. MCP selection, definition approval, and client sync use the
-`dalo mcp` commands. OAuth login happens in the client. A general MCP question
-does not authorize initializing the MCP store, installing a skill, or writing
-client configuration.
+`dalo mcp` commands. `dalo mcp login` runs an OAuth login for Claude Code or
+Codex from the conversation, guided by the `dalo-mcp` skill; the tokens stay in
+the client. A general MCP question does not authorize initializing the MCP
+store, installing a skill, starting a login, or writing client configuration.
 
 ## Act on evidence and intent
 

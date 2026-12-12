@@ -19,6 +19,9 @@ fn main() -> ExitCode {
             }
         };
     }
+    if dalo::cli::run_mcp_login_broker(std::env::args_os().skip(1)) {
+        return DaloExitCode::Success.into();
+    }
     let binary = BinaryCli::parse();
     dalo::telemetry::record_invocation(&binary);
     term::set_color_choice(binary.cli.color);

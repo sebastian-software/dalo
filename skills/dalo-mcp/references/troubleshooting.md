@@ -3,7 +3,8 @@
 ## Exit codes
 
 0 success (relay the warnings in `problems`); 1 an expected refusal (`error.reason`, and the stdout
-report for `sync`, `adopt`, `uninstall`, `doctor`, a blocked `approve` and the `assistant` commands); 2 a usage error,
+report for `sync`, `adopt`, `uninstall`, `doctor`, a blocked `approve`, a `login` that ended without
+success (exit 4) and the `assistant` commands); 2 a usage error,
 nothing ran (fix the command against `--help`); 3 an unsafe state (stop, explain, preview again,
 never force); 4 an environment problem (look up `error.reason` below; `dalo mcp doctor --json` for a
 harness or store problem). The rules are in `SKILL.md`.
@@ -31,7 +32,15 @@ Relay `error.message` in plain words, then take the next step:
 | `uninstall_incomplete`, `purge_blocked` | See [uninstall](uninstall.md). |
 | `doctor_failed` | Read the checks at `error` (below). |
 | `not_selected`, `not_managed`, `unknown_take_over` | The server is not selected, not managed, or unknown: check `dalo mcp status --json`. The message may name a similar name ("did you mean"); confirm it with the user. |
-| `harness_cli_not_found` | Claude Code is written only through `claude`, which is not on `PATH` for dalo mcp; the user installs it or fixes `PATH`. |
+| `login_unsupported` | Dalo cannot log in here, for the reason in the message: Google Antigravity, a stdio server, a static token or an unusual name. For Antigravity, the user logs in inside the client. |
+| `login_entry_not_found` | The harness has no user-scope entry of this name. The message may name a similar one; confirm it with the user. A selected server may only need a sync; for a claude.ai connector or a project-scope entry, the user logs in inside the harness. |
+| `login_not_pending` | No login is waiting; the message says why. Unless the last one succeeded, start anew and show the new link ([auth and logins](auth-and-logins.md#guided-login)). |
+| `login_callback_mismatch` | The pasted address is incomplete or belongs to another login. Nothing was sent and the login still waits: ask for the complete address of the current link. |
+| `login_callback_unreachable` | The harness no longer listens for the address, or not on this machine; in a sandbox, escalate and retry first. Otherwise `--cancel`, start anew and show the new link. |
+| `login_failed` | The login ended without success; `detail` in the report says why. Offer a new start; if it fails again, give the user the command from the message for their own terminal. |
+| `login_target_invalid` | `login` takes one target: pass a single `--target <id>`, or none. |
+| `login_state_unsafe` | Stop (exit 3): an entry in the store's `mcp/logins/` is not what dalo mcp wrote. The user checks the named path and removes it by hand. |
+| `harness_cli_not_found` | The harness CLI (`claude` for Claude Code writes, `claude` or `codex` for a login) is not on `PATH` for dalo mcp; the user installs it or fixes `PATH`. |
 | `harness_cli_failed` | The harness CLI rejected a write. Run `dalo mcp doctor --json` and check `harness_version`. |
 | `harness_cli_timeout` | The write took too long; dalo mcp settled it from the file. Preview and sync again. |
 | `harness_file_changed` | Something changed the harness file during the write (often a running session). Preview again. |
@@ -50,7 +59,7 @@ Relay `error.message` in plain words, then take the next step:
 | `invalid_name`, `source_id_reserved`, `source_id_taken`, `priority_taken`, `priority_invalid` | Choose another name, id or priority. |
 | `source_not_found`, `source_path_not_found`, `source_path_not_directory`, `source_path_registered`, `source_path_in_store` | Check the id or path with `dalo mcp source list --json`. |
 | `assistant_blocked` | The skill in `local/skills/dalo-mcp` was left unchanged: relay the message. See the skill installation in [setup](setup.md). |
-| `target_...` reasons, `selection_source_invalid`, `mcp_store_redirected` | A target, selector, filter or store path problem. Relay the message; it names the problem and the next step. `target_context_changed`, `target_adoption_origin_mismatch` and `target_harness_mismatch` exit 3: stop and preview again. |
+| `target_...` reasons, `selection_source_invalid`, `mcp_store_redirected` | A target, selector, filter or store path problem. Relay the message; it names the problem and the next step. `target_context_changed`, `target_adoption_origin_mismatch` and `target_harness_mismatch` exit 3: stop and preview again; for a login, see [auth and logins](auth-and-logins.md#act-on-the-report). |
 
 ## Next step
 
@@ -104,8 +113,8 @@ gets its environment, or starts the harness from a terminal.
 ## Sandboxes
 
 In a sandboxed harness, local previews and reads run inside the sandbox. Each apply, and each
-command that reaches the network even as a preview or read (`status --auth`, `doctor --auth`),
-needs an escalation for that one dalo mcp command, naming the store, harness file or skill folders
+command that reaches the network even as a preview or read (`status --auth`, `doctor --auth`) or
+handles a `login`, needs an escalation for that one dalo mcp command, naming the store, harness file or skill folders
 it writes, or the OAuth servers it reaches. Never
 suggest a prefix rule for dalo mcp as a whole, and never ask for blanket bypass modes
 ([Harness sandbox in SKILL.md](../SKILL.md)).

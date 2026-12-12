@@ -12,6 +12,7 @@ use super::{Cli, Command, Ui};
 use crate::mcp::config::Harness;
 use crate::mcp::definition::is_valid_name;
 use crate::mcp::error::{Error, Result, TargetError};
+use crate::mcp::login::{Action, LoginOptions, login};
 use crate::mcp::output::Report;
 use crate::mcp::store::{self, Environment, StorePaths};
 use crate::mcp::target::{self, Registry, Target, TargetState};
@@ -352,6 +353,59 @@ fn registry_command(
     ))
 }
 
+/// `login` works on one target and reports it directly. It gets the lock of
+/// the Dalo store to release it before it waits.
+fn login_command(
+    cli: &Cli,
+    paths: &StorePaths,
+    env: &Environment,
+    ui: &mut Ui<'_>,
+    parent_lock: Option<fs::File>,
+) -> Result<(Report, Option<Error>)> {
+    let Command::Login {
+        server,
+        harness,
+        callback_stdin,
+        check,
+        cancel,
+    } = &cli.command
+    else {
+        unreachable!("only the login command gets here")
+    };
+    paths.require_initialized()?;
+    let id = match cli.targets.as_slice() {
+        _ if cli.all_targets => return Err(invalid(TargetError::LoginTargetInvalid)),
+        [] => target::default_id(*harness),
+        [id] => id,
+        _ => return Err(invalid(TargetError::LoginTargetInvalid)),
+    };
+    let registry = Registry::load(paths)?;
+    let target = registry
+        .targets
+        .get(id)
+        .ok_or_else(|| invalid(TargetError::Unknown))?;
+    if target.harness != *harness {
+        return Err(invalid(TargetError::FilterIncompatible));
+    }
+    let action = match (callback_stdin, check, cancel) {
+        (true, _, _) => Action::Complete,
+        (_, true, _) => Action::Check,
+        (_, _, true) => Action::Cancel,
+        _ => Action::Start,
+    };
+    if action == Action::Check && cli.dry_run {
+        ui.warn("--dry-run has no effect on read-only commands");
+    }
+    let options = LoginOptions {
+        server,
+        action,
+        dry_run: cli.dry_run,
+    };
+    super::with_warnings(ui, |warnings| {
+        login(paths, env, target, options, parent_lock, warnings)
+    })
+}
+
 fn harness_filter(command: &Command) -> BTreeSet<Harness> {
     match command {
         Command::Select { harnesses, .. } => harnesses.iter().copied().collect(),
@@ -373,7 +427,7 @@ pub(super) fn dispatch(
     // `assistant install` and `uninstall` take the exclusive core lock of the
     // parent store themselves; a shared handle of this process would conflict
     // with it.
-    let _parent_lock = if super::assistant::takes_core_lock(&cli.command, cli.dry_run) {
+    let parent_lock = if super::assistant::takes_core_lock(&cli.command, cli.dry_run) {
         None
     } else {
         crate::mcp::source::inherited::parent_lock(&paths)?
@@ -400,6 +454,9 @@ pub(super) fn dispatch(
             return Err(invalid(TargetError::FilterInvalid));
         }
         return registry_command(command, cli, &paths, env, ui);
+    }
+    if let Command::Login { .. } = &cli.command {
+        return login_command(cli, &paths, env, ui, parent_lock);
     }
     let explicit = !cli.targets.is_empty() || cli.all_targets;
     if !explicit {

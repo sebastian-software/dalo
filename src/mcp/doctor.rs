@@ -32,6 +32,7 @@ use crate::mcp::definition::{Auth, MAX_NAME_LEN, Transport};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey;
 use crate::mcp::inventory::{self, Class, Inventory, InventoryOptions};
+use crate::mcp::login;
 use crate::mcp::output::Report;
 use crate::mcp::resolver::{Resolution, Status};
 use crate::mcp::source::load_resolution;
@@ -736,7 +737,7 @@ fn static_token_checks(resolution: &Resolution) -> Vec<Check> {
         .collect()
 }
 
-fn login_checks(inventory: &Inventory, env: &Environment) -> Vec<Check> {
+fn login_checks(paths: &StorePaths, inventory: &Inventory, env: &Environment) -> Vec<Check> {
     let mut checks = Vec::new();
     for harness in &inventory.harnesses {
         let Some(adapter) = adapter::adapter_for(harness.harness) else {
@@ -756,8 +757,18 @@ fn login_checks(inventory: &Inventory, env: &Environment) -> Vec<Check> {
                     Check::ok(CheckId::Login, format!("`{name}`: {}", login.as_str()))
                 }
                 LoginState::NeedsLogin => {
-                    Check::warn(CheckId::Login, format!("`{name}` needs a login"))
-                        .hint(format!("run `{} mcp login {name}`", adapter.program()))
+                    Check::warn(CheckId::Login, format!("`{name}` needs a login")).hint(format!(
+                        "run `{}`",
+                        login::start_command(
+                            paths
+                                .target
+                                .as_ref()
+                                .filter(|target| target.config_dir.is_some())
+                                .map(|target| target.id.as_str()),
+                            harness.harness,
+                            &name,
+                        )
+                    ))
                 }
                 LoginState::Unknown => Check::warn(
                     CheckId::Login,
@@ -865,7 +876,7 @@ pub fn build(
         warnings.push(AUTH_WARNING.to_owned());
         match &inventory {
             Some(inventory) => {
-                let found = login_checks(inventory, env);
+                let found = login_checks(paths, inventory, env);
                 or_ok(
                     &mut checks,
                     found,

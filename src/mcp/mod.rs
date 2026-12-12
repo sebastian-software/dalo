@@ -22,6 +22,8 @@
 //! of a harness location; [`doctor`] runs health checks over the store, the
 //! harness CLIs and the inventory. `uninstall --apply` removes entries only
 //! through a scoped sync and releases adopted ones as `unmanage` does.
+//! [`login`] holds a harness CLI login in a background process, so an OAuth
+//! login can be completed with the callback URL of a browser elsewhere.
 //! [`next`] reduces the store, the sources and the `status` facts (plus the
 //! inventory, read separately and only for its adopt rule) to one
 //! recommended step, read-only; [`suggest`] names similar
@@ -52,6 +54,7 @@ pub mod doctor;
 pub mod error;
 pub mod hashkey;
 pub mod inventory;
+pub mod login;
 pub mod next;
 pub mod output;
 pub mod redact;

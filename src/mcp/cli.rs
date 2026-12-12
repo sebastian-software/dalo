@@ -4,7 +4,8 @@
 //! remove`, `select`, `unselect`, `approve`, `accept-risk`, `revoke`, `sync`,
 //! `unmanage`, `adopt --apply`, `uninstall --apply`) take the store lock,
 //! then read `config.toml`, then write; each creates a missing display-hash
-//! key (`.hash-key`) under the lock. Read-only
+//! key (`.hash-key`) under the lock. `login` takes the store lock only while
+//! it starts or cancels a login and writes only in `logins/`. Read-only
 //! commands (`resolve`, `source list`, `inventory`, `status`, `doctor`,
 //! `next`, `adopt` and `uninstall` without `--apply`) and every `--dry-run`
 //! take no lock and write nothing in the store. The `assistant` commands write only
@@ -59,7 +60,8 @@ use crate::mcp::uninstall::{UninstallOptions, uninstall};
                   dalo mcp select github --harness claude\n  dalo mcp select --all-from team\n  \
                   dalo mcp resolve --json\n  \
                   dalo mcp inventory\n  dalo mcp adopt claude:user:github codex:user:github\n  \
-                  dalo mcp sync --dry-run\n  dalo mcp status --auth\n  dalo mcp doctor\n  dalo mcp next\n  \
+                  dalo mcp sync --dry-run\n  dalo mcp status --auth\n  \
+                  dalo mcp login linear --harness claude\n  dalo mcp doctor\n  dalo mcp next\n  \
                   dalo mcp unmanage github --harness codex\n  dalo mcp uninstall\n  \
                   dalo mcp assistant status\n  dalo mcp assistant install --dry-run"
 )]
@@ -283,6 +285,31 @@ pub enum Command {
         #[arg(value_name = "SERVER")]
         names: Vec<String>,
     },
+    /// Log a server in to a harness through OAuth without a local browser.
+    /// Starts `claude mcp login` or `codex mcp login` in the background and
+    /// shows the authorization URL; the login waits for five minutes. A
+    /// browser on this machine completes it by itself. From another machine
+    /// the browser ends on a localhost page it cannot open: pass the address
+    /// of that page with `--callback-stdin`. Calling it again shows the
+    /// running login.
+    Login {
+        /// The entry name in the harness.
+        server: String,
+        /// The harness to log in to.
+        #[arg(long, value_enum, value_name = "HARNESS")]
+        harness: Harness,
+        /// Read the callback URL from stdin and deliver it to the waiting
+        /// login. It holds a one-time code, so it is never taken as an
+        /// argument and never shown.
+        #[arg(long, conflicts_with_all = ["check", "cancel"])]
+        callback_stdin: bool,
+        /// Show where the login stands (read-only).
+        #[arg(long, conflicts_with = "cancel")]
+        check: bool,
+        /// End the waiting login.
+        #[arg(long)]
+        cancel: bool,
+    },
     /// Check the store, the harnesses and the managed entries; exits 1 when
     /// a check is at `error` (read-only).
     Doctor {
@@ -453,7 +480,9 @@ fn dispatch_one(
     }
     let dry_run = cli.dry_run;
     let report = match command {
-        Command::Target { .. } => unreachable!("registry handled before target dispatch"),
+        Command::Target { .. } | Command::Login { .. } => {
+            unreachable!("handled in the target dispatch")
+        }
         Command::Sync {
             harnesses,
             take_over,
