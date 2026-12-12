@@ -876,15 +876,15 @@ pub struct MigrateV2Args {
 /// `instructions` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum InstructionsSubcommand {
-    /// Enable an instruction pack globally across all linked targets (default), or into an explicit file / `--target`.
+    /// Enable a pack globally, in one file, or on selected agents. Use `--target` to clear an exclusion.
     Enable(InstructionsFileArgs),
-    /// Disable an instruction pack globally across all linked targets (default), or from an explicit file / `--target`.
+    /// Disable a pack globally or in one file. Use `--target` to exclude an agent from a global pack.
     Disable(InstructionsFileArgs),
     /// Restore missing blocks for globally enabled packs on linked targets.
     Reconcile(InstructionsReconcileArgs),
     /// Keep an edited source-backed block as a local instruction pack.
     Adopt(InstructionsAdoptArgs),
-    /// List active instruction packs recorded in the user lock.
+    /// List active instruction packs and target exclusions.
     List,
 }
 
@@ -919,7 +919,7 @@ pub struct InstructionsFileArgs {
     #[arg(value_name = "FILE", conflicts_with = "targets")]
     pub file: Option<PathBuf>,
 
-    /// Optional specific logical agent target override. Repeat to target several agents.
+    /// Repeat for multiple agents. For global packs, disable saves an exclusion and enable clears it.
     #[arg(long = "target", value_name = "TARGET", conflicts_with = "file")]
     pub targets: Vec<String>,
 }
@@ -3522,17 +3522,17 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                     status::print_instruction_pack_report(&report);
                 }
             } else if !args.targets.is_empty() {
-                let destinations = target::resolve_instruction_files(&args.targets)?;
-                let report = instructions::enable_pack_for_targets(
+                let report = instructions::set_target_pack(
                     &paths,
                     &args.pack,
-                    &destinations,
+                    &args.targets,
+                    true,
                     options.dry_run,
                 )?;
                 if options.json {
                     print_json(&report)?;
                 } else {
-                    print_instruction_pack_batch_report(&report);
+                    print_instruction_pack_batch_report(&report, true);
                 }
             } else {
                 let report =
@@ -3540,7 +3540,7 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                 if options.json {
                     print_json(&report)?;
                 } else {
-                    print_instruction_pack_batch_report(&report);
+                    print_instruction_pack_batch_report(&report, true);
                 }
             }
             Ok(())
@@ -3561,39 +3561,17 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                     status::print_instruction_pack_report(&report);
                 }
             } else if !args.targets.is_empty() {
-                let destinations = target::resolve_instruction_files(&args.targets)?;
-                let config = store::read_config(&paths)?;
-                let global = config.instructions.global.iter().any(|entry| {
-                    entry.strip_prefix("local:").unwrap_or(entry)
-                        == args.pack.strip_prefix("local:").unwrap_or(&args.pack)
-                });
-                let linked = if global {
-                    target::resolve_linked_instruction_files(&store::read_state(&paths)?.targets)?
-                        .destinations
-                } else {
-                    Vec::new()
-                };
-                let mut report = instructions::disable_pack_for_targets(
+                let report = instructions::set_target_pack(
                     &paths,
                     &args.pack,
-                    &destinations,
+                    &args.targets,
+                    false,
                     options.dry_run,
                 )?;
-                for op in &mut report.operations {
-                    if linked.iter().any(|dest| {
-                        store::comparable_path(&dest.path) == store::comparable_path(&op.target)
-                    }) {
-                        let note = "This pack is enabled globally. The next `dalo sync` will restore the block. Disable without --target to remove it globally.";
-                        op.warning = Some(match op.warning.take() {
-                            Some(w) => format!("{w} {note}"),
-                            None => note.to_owned(),
-                        });
-                    }
-                }
                 if options.json {
                     print_json(&report)?;
                 } else {
-                    print_instruction_pack_batch_report(&report);
+                    print_instruction_pack_batch_report(&report, false);
                 }
             } else {
                 let report =
@@ -3601,7 +3579,7 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                 if options.json {
                     print_json(&report)?;
                 } else {
-                    print_instruction_pack_batch_report(&report);
+                    print_instruction_pack_batch_report(&report, false);
                 }
             }
             Ok(())
@@ -3655,12 +3633,42 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
         }
         InstructionsSubcommand::List => {
             let lock = store::read_user_lock(&paths)?;
+            let settings = store::read_config(&paths)?.instructions;
+            let global_packs = settings
+                .global
+                .into_iter()
+                .map(|pack| {
+                    if pack.contains(':') {
+                        pack
+                    } else {
+                        format!("local:{pack}")
+                    }
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            let excluded_targets = settings.exclusions.packs;
             if options.json {
-                print_json(&instructions::InstructionPackListReport {
+                return print_json(&instructions::InstructionPackListReport {
                     active_instruction_packs: lock.active_instruction_packs,
-                })?;
-            } else if lock.active_instruction_packs.is_empty() {
-                println!("no active instruction packs");
+                    global_packs,
+                    excluded_targets,
+                });
+            }
+            for pack in &global_packs {
+                if let Some(ids) = excluded_targets.get(pack) {
+                    println!(
+                        "{pack} (global, excluded from {})",
+                        ids.iter().cloned().collect::<Vec<_>>().join(", ")
+                    );
+                } else {
+                    println!("{pack} (global)");
+                }
+            }
+            if lock.active_instruction_packs.is_empty() {
+                if global_packs.is_empty() {
+                    println!("no active instruction packs");
+                } else {
+                    println!("no instruction blocks currently delivered");
+                }
             } else {
                 for pack in &lock.active_instruction_packs {
                     let pack_ref = if pack.source_id == "local" {
@@ -3680,7 +3688,10 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
     }
 }
 
-fn print_instruction_pack_batch_report(report: &instructions::InstructionPackBatchReport) {
+fn print_instruction_pack_batch_report(
+    report: &instructions::InstructionPackBatchReport,
+    enable: bool,
+) {
     let dry_run = if report.dry_run { " (dry-run)" } else { "" };
     for operation in &report.operations {
         let targets = operation.logical_targets.join(", ");
@@ -3697,9 +3708,23 @@ fn print_instruction_pack_batch_report(report: &instructions::InstructionPackBat
             println!("  warning: {}", status::compact_human_text(warning));
         }
     }
-    if report.global && report.operations.is_empty() {
+    if !report.excluded_targets.is_empty() {
         println!(
-            "{}:{}: recorded globally (no linked targets with a native global instruction file yet){}",
+            "{}:{} excluded from {}{}",
+            report.source_id,
+            report.pack_id,
+            report
+                .excluded_targets
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", "),
+            dry_run
+        );
+    } else if report.global && report.operations.is_empty() {
+        let action = if enable { "enabled" } else { "disabled" };
+        println!(
+            "{}:{}: {action} globally (no matching files to update){}",
             report.source_id, report.pack_id, dry_run
         );
     }
@@ -4709,12 +4734,12 @@ where
             live.scans.iter().filter_map(|scan| scan.inventory.as_ref()),
         );
         let sync_state = store::read_state(&paths)?;
-        let instruction_sync = match instructions::sync_global_and_active_packs(
+        let instruction_sync = match instructions::sync_configured_packs(
             &paths,
             &config.sources,
             &approvals.approvals,
             &lock_for_instructions.active_instruction_packs,
-            &config.instructions.global,
+            &config.instructions,
             &sync_state.targets,
             &removed_manifest_source_ids,
             options.dry_run,
@@ -5825,6 +5850,11 @@ fn run_source_remove(
             .map(|(source, _)| source)
             .unwrap_or("local");
         !removed_source_ids.contains(source_id)
+    });
+    plan.config.instructions.exclusions.packs.retain(|pack, _| {
+        !pack
+            .split_once(':')
+            .is_some_and(|(source, _)| removed_source_ids.contains(source))
     });
     let instruction_removal = match instructions::remove_active_packs_for_sources(
         paths,

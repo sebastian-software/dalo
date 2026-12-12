@@ -84,10 +84,20 @@ without failing. Use an explicit `<file>` (such as `./AGENTS.md`) for
 project-scoped instructions. On v3, preview missing global blocks with
 `dalo --store "$store" --dry-run --json instructions reconcile`. After approval,
 apply with `dalo --store "$store" instructions reconcile --yes`. This preserves
-scoped bindings. Explain that disabling a global pack with `--target` lasts
-only until the next sync. If the lock is missing, preview `dalo --store "$store"
---dry-run sync`. Stop on conflicting edits and help the user preserve them
-before re-enabling anything.
+scoped bindings. If the lock is missing, preview `dalo --store "$store" --dry-run sync`.
+Stop on conflicting edits and help the user preserve them before re-enabling anything.
+
+For “everywhere except Codex”, first inspect `dalo --store "$store" --json instructions list`.
+Check `global_packs` for the canonical reference, such as `local:team-style`.
+For a global pack, preview `dalo --store "$store" --dry-run --json instructions disable <pack> --target codex`.
+Apply without `--dry-run` when authorized. Verify `excluded_targets` in the list
+report. This exclusion survives sync, reconciliation, and relinking. Use
+`instructions enable <pack> --target codex` to undo it. Repeat `--target` for
+agents sharing one file and confirm the wider scope with the user first.
+Disabling without a target clears the global selection and its exceptions.
+For a pack that is only active on specific targets, disabling one binding
+does not create an exclusion. Never enable a pack on an unwanted agent as
+an intermediate step.
 
 ## MCP requests
 

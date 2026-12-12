@@ -588,6 +588,12 @@ called out in the release notes, and the reasoning is recorded.</li>
 1.0</a> walks through the same rules with the real first-run output,
 the removed CLI spellings, and how to recover from a downgrade.</p>
 <h3 id="upgrade"><a class="doc-anchor" href="#upgrade">Upgrade</a></h3>
+<p>Config v3 supports an optional <code>[instructions.exclusions]</code> table with its own
+<code>version = 1</code>. Existing stores need no changes. Older binaries that reject
+the table cannot read a store with exclusions. Before downgrading, review
+<code>dalo instructions list</code> and use the current binary to restore any excluded
+targets with <code>instructions enable &lt;pack&gt; --target &lt;id&gt;</code> or disable the pack
+globally. Check the <a href="/docs/reference.html#configtoml">config reference</a> for the format.</p>
 <p>Dalo can read older stores. To move linked targets and global instructions
 into <code>config.toml</code> v3, preview <code>dalo --dry-run migrate-v2</code>, then confirm with
 <code>dalo migrate-v2</code>. Review the <a href="/docs/upgrading.html">upgrade guide</a> for backup and

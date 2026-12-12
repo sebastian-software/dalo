@@ -325,6 +325,18 @@ pub fn is_known_native_instruction_file(path: &Path) -> bool {
     false
 }
 
+pub(crate) fn required_instruction_file(target_id: &str) -> DaloResult<PathBuf> {
+    registry_entry(target_id)?;
+    let Some(path) = native_instruction_file_for_provider(target_id)? else {
+        return Err(DaloError::InvalidArgument {
+            reason: format!(
+                "target `{target_id}` has no verified native instruction-file mapping; use an explicit file instead"
+            ),
+        });
+    };
+    Ok(path)
+}
+
 /// Resolve logical agent targets to verified native user-level instruction files.
 ///
 /// Physical destinations are de-duplicated after resolving existing symlinks.
@@ -335,14 +347,7 @@ pub fn resolve_instruction_files(
     let mut destinations = BTreeMap::<PathBuf, Vec<String>>::new();
 
     for target_id in target_ids {
-        registry_entry(target_id)?;
-        let Some(path) = native_instruction_file_for_provider(target_id)? else {
-            return Err(DaloError::InvalidArgument {
-                reason: format!(
-                    "target `{target_id}` has no verified native instruction-file mapping; use an explicit file instead"
-                ),
-            });
-        };
+        let path = required_instruction_file(target_id)?;
         destinations
             .entry(path)
             .or_default()
@@ -795,10 +800,29 @@ pub fn unlink_target(
             });
         if !still_shared {
             let config = store::read_config(&paths)?;
-            if !config.instructions.global.is_empty() {
+            let included = config
+                .instructions
+                .global
+                .iter()
+                .filter(|selector| {
+                    let canonical = if selector.contains(':') {
+                        (*selector).clone()
+                    } else {
+                        format!("local:{selector}")
+                    };
+                    !config
+                        .instructions
+                        .exclusions
+                        .packs
+                        .get(&canonical)
+                        .is_some_and(|ids| ids.contains(target_id))
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if !included.is_empty() {
                 instruction_removals = crate::instructions::remove_global_packs_from_target(
                     &paths,
-                    &config.instructions.global,
+                    &included,
                     target_id,
                     &native_file,
                     dry_run,

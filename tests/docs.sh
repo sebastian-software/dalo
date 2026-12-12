@@ -14,6 +14,13 @@ refute() {
   fi
 }
 
+for document in "$root/README.md" "$root/README.md.src" "$root/docs/reference.md" "$root/skills/dalo/SKILL.md" "$root/site/llms.txt"; do
+  grep -Eq 'instructions disable [^ ]+ --target codex' "$document"
+  grep -Eq 'instructions enable [^ ]+ --target codex' "$document"
+done
+grep -Fq '[instructions.exclusions.packs]' "$root/docs/reference.md"
+grep -Fq 'excluded_targets' "$root/skills/dalo/SKILL.md"
+
 # Recovery guidance must travel with the CLI, including offline assistant installs.
 for document in "$root/README.md" "$root/README.md.src" "$root/docs/reference.md" "$root/skills/dalo/SKILL.md" "$root/site/llms.txt"; do
   grep -Fq 'target-specific' "$document"

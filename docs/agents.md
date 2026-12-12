@@ -219,7 +219,8 @@ OpenCode also has a native user instruction file mapping in Dalo 2.0:
 `$XDG_CONFIG_HOME/opencode/AGENTS.md` (defaulting to
 `~/.config/opencode/AGENTS.md`). Global instruction packs enabled with
 `dalo instructions enable <pack-ref>` deliver there automatically whenever
-`opencode` is linked.
+`opencode` is linked unless you excluded it with
+`dalo instructions disable <pack-ref> --target opencode`.
 
 How this row was verified: ran `opencode --pure debug skill` with `HOME` pointed
 at the throwaway home. Both probe skills were listed with their symlinked
@@ -314,7 +315,7 @@ Google Antigravity has full agent-stack parity in Dalo 2.0:
   global instruction file for Antigravity (Dalo intentionally does not duplicate
   blocks into `~/.gemini/GEMINI.md` so Antigravity does not load the same rules
   twice). Global packs enabled via `dalo instructions enable <pack-ref>` deliver
-  there automatically when `antigravity` is linked, or target it explicitly with
+  there when `antigravity` is linked and included. Restore delivery with
   `--target antigravity`.
 - **Canonical agents and native plugins:** projected into
   `~/.gemini/config/plugins/<name>/` with a root `plugin.json`, `skills/`, and

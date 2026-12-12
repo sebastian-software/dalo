@@ -205,6 +205,13 @@ fn build_plan(
             continue;
         }
         for dest in &linked.destinations {
+            if config
+                .instructions
+                .exclusions
+                .excludes(pack_ref, &dest.logical_targets)?
+            {
+                continue;
+            }
             let tracked = lock.active_instruction_packs.iter().find(|entry| {
                 entry.source_id == source_id
                     && entry.pack_id == pack_id
@@ -440,24 +447,7 @@ fn commit_plan(
 // rendering, never replace a newer external edit with the backup.
 fn restore_metadata(file: &Path, backup: &Path, written: &impl Serialize) -> DaloResult<()> {
     let original = fs::read(backup)?;
-    let current = fs::read(file)?;
-    if current == original {
-        return Ok(());
-    }
-    if current != toml::to_string_pretty(written)?.as_bytes() {
-        return Err(DaloError::StateError {
-            reason: format!("{} changed during migration", file.display()),
-        });
-    }
-    crate::store_io::write_atomic(
-        file,
-        &original,
-        None,
-        crate::store_io::Persist::Replace,
-        |_| Ok(()),
-        DaloError::Io,
-    )??;
-    Ok(())
+    store::restore_metadata_if_unchanged(file, &original, written)
 }
 
 #[cfg(test)]

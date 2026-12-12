@@ -50,7 +50,9 @@ The preview checks planned deliveries for missing packs and conflicting blocks.
 If a write fails, Dalo attempts to restore the previous files. Check the reported
 backup if recovery fails. After migration, use `dalo --dry-run instructions
 reconcile` to preview missing global blocks. Packs enabled with `--target` on
-v3 stay scoped to those targets.
+v3 stay scoped to those targets unless already global. For a global pack,
+`dalo instructions disable <pack> --target codex` persists an exclusion in
+config. Restore it with `dalo instructions enable <pack> --target codex`.
 
 What changed in Dalo 2.0 CLI behavior:
 

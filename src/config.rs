@@ -1,6 +1,6 @@
 //! User configuration schema and validation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -77,13 +77,71 @@ pub struct InstructionConfig {
     /// all linked targets with a verified native global instruction file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub global: Vec<String>,
+    /// Optional versioned exceptions for global packs, keyed by canonical reference.
+    #[serde(skip_serializing_if = "InstructionExclusions::is_empty")]
+    pub exclusions: InstructionExclusions,
+}
+
+/// Versioned extension of config v3. Stores without exceptions keep their original shape.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstructionExclusions {
+    /// Format version of this table.
+    pub version: u32,
+    /// Logical target IDs excluded per source-qualified instruction pack.
+    pub packs: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Default for InstructionExclusions {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            packs: BTreeMap::new(),
+        }
+    }
+}
+
+impl InstructionExclusions {
+    fn is_empty(&self) -> bool {
+        self.packs.is_empty()
+    }
+
+    pub(crate) fn excludes(
+        &self,
+        canonical: &str,
+        ids: &[String],
+    ) -> crate::error::DaloResult<bool> {
+        let Some(targets) = self.packs.get(canonical) else {
+            return Ok(false);
+        };
+        let count = ids.iter().filter(|id| targets.contains(*id)).count();
+        if count > 0 && count < ids.len() {
+            return Err(crate::error::DaloError::InvalidArgument {
+                reason: format!(
+                    "{} share one instruction file for `{canonical}`. Specify {} together or give the agents separate files",
+                    ids.join(", "),
+                    ids.iter()
+                        .map(|id| format!("--target {id}"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ),
+            });
+        }
+        Ok(count > 0)
+    }
 }
 
 impl InstructionConfig {
     /// Return whether no global instruction packs are declared.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.global.is_empty()
+        self.global.is_empty() && self.exclusions.is_empty()
+    }
+
+    pub(crate) fn is_global(&self, canonical: &str) -> bool {
+        self.global.iter().any(|entry| {
+            entry == canonical || canonical.strip_prefix("local:") == Some(entry.as_str())
+        })
     }
 }
 
