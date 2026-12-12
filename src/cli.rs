@@ -348,7 +348,7 @@ pub fn binary_command() -> clap::Command {
     command
 }
 
-/// A parsed `dalo` command line: a core command, or the `dalo mcp` beta
+/// A parsed `dalo` command line: a core command, or the `dalo mcp`
 /// namespace with the global options it shares with the core.
 ///
 /// [`Cli`] keeps its public shape, so the MCP command line travels next to
@@ -392,7 +392,7 @@ impl BinaryCli {
         Self { cli, mcp: None }
     }
 
-    /// Return whether this invocation targets the `dalo mcp` beta namespace.
+    /// Return whether this invocation targets the `dalo mcp` namespace.
     pub(crate) fn is_mcp(&self) -> bool {
         self.mcp.is_some()
     }
@@ -880,7 +880,7 @@ pub enum InstructionsSubcommand {
     Enable(InstructionsFileArgs),
     /// Disable an instruction pack globally across all linked targets (default), or from an explicit file / `--target`.
     Disable(InstructionsFileArgs),
-    /// Promote legacy partial global instruction packs to the unified linked-target model with backup and confirmation.
+    /// Restore missing blocks for globally enabled packs on linked targets.
     Reconcile(InstructionsReconcileArgs),
     /// Keep an edited source-backed block as a local instruction pack.
     Adopt(InstructionsAdoptArgs),
@@ -1941,7 +1941,7 @@ fn run_cli_inner(cli: Cli) -> DaloResult<()> {
         Command::Audit(command) => run_audit(&options, command),
         Command::Approve(command) => run_approve(&options, command),
         Command::Instructions(command) => run_instructions(&options, command),
-        Command::MigrateV2(args) => run_migrate_v2(&options, None, args.yes),
+        Command::MigrateV2(args) => run_instruction_plan(&options, None, args.yes, false),
         Command::Completions(_) | Command::Manpage | Command::Telemetry(_) => {
             unreachable!("handled before store resolution")
         }
@@ -3562,12 +3562,34 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                 }
             } else if !args.targets.is_empty() {
                 let destinations = target::resolve_instruction_files(&args.targets)?;
-                let report = instructions::disable_pack_for_targets(
+                let config = store::read_config(&paths)?;
+                let global = config.instructions.global.iter().any(|entry| {
+                    entry.strip_prefix("local:").unwrap_or(entry)
+                        == args.pack.strip_prefix("local:").unwrap_or(&args.pack)
+                });
+                let linked = if global {
+                    target::resolve_linked_instruction_files(&store::read_state(&paths)?.targets)?
+                        .destinations
+                } else {
+                    Vec::new()
+                };
+                let mut report = instructions::disable_pack_for_targets(
                     &paths,
                     &args.pack,
                     &destinations,
                     options.dry_run,
                 )?;
+                for op in &mut report.operations {
+                    if linked.iter().any(|dest| {
+                        store::comparable_path(&dest.path) == store::comparable_path(&op.target)
+                    }) {
+                        let note = "This pack is enabled globally. The next `dalo sync` will restore the block. Disable without --target to remove it globally.";
+                        op.warning = Some(match op.warning.take() {
+                            Some(w) => format!("{w} {note}"),
+                            None => note.to_owned(),
+                        });
+                    }
+                }
                 if options.json {
                     print_json(&report)?;
                 } else {
@@ -3585,7 +3607,7 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
             Ok(())
         }
         InstructionsSubcommand::Reconcile(args) => {
-            run_migrate_v2(options, args.pack.as_deref(), args.yes)
+            run_instruction_plan(options, args.pack.as_deref(), args.yes, true)
         }
         InstructionsSubcommand::Adopt(args) => {
             ensure_initialized(&paths)?;
@@ -3686,7 +3708,12 @@ fn print_instruction_pack_batch_report(report: &instructions::InstructionPackBat
     }
 }
 
-fn run_migrate_v2(options: &GlobalOptions, pack_filter: Option<&str>, yes: bool) -> DaloResult<()> {
+fn run_instruction_plan(
+    options: &GlobalOptions,
+    pack_filter: Option<&str>,
+    yes: bool,
+    reconcile: bool,
+) -> DaloResult<()> {
     let paths = store::StorePaths::new(options.store.clone());
     ensure_initialized(&paths)?;
     let _lock = if options.dry_run {
@@ -3695,7 +3722,17 @@ fn run_migrate_v2(options: &GlobalOptions, pack_filter: Option<&str>, yes: bool)
         Some(acquire_mutating_lock(&paths)?)
     };
 
-    let plan = crate::store_migration::plan_v2_migration(&paths, pack_filter)?;
+    let action = if reconcile {
+        "instruction reconciliation"
+    } else {
+        "store migration"
+    };
+    let plan = if reconcile {
+        crate::store_migration::plan_reconciliation(&paths, pack_filter)?
+    } else {
+        crate::store_migration::plan_v2_migration(&paths, None)?
+    };
+    crate::store_migration::validate_plan(&paths, &plan)?;
     if !plan.needs_migration {
         let report = crate::store_migration::StoreV2MigrationReport {
             applied: false,
@@ -3705,6 +3742,8 @@ fn run_migrate_v2(options: &GlobalOptions, pack_filter: Option<&str>, yes: bool)
         };
         if options.json {
             print_json(&report)?;
+        } else if reconcile {
+            println!("global instruction blocks are up to date");
         } else {
             println!("store is already up to date with the Dalo 2.0 declarative model");
         }
@@ -3737,31 +3776,35 @@ fn run_migrate_v2(options: &GlobalOptions, pack_filter: Option<&str>, yes: bool)
             };
             print_json(&report)?;
             return Err(DaloError::InvalidArgument {
-                reason:
-                    "store migration requires confirmation; review the plan and re-run with `--yes`"
-                        .to_owned(),
+                reason: format!(
+                    "{action} requires confirmation; review the plan and re-run with `--yes`"
+                ),
             });
         }
         print_v2_migration_plan(&plan);
         if !io::stdin().is_terminal() {
             return Err(DaloError::InvalidArgument {
-                reason:
-                    "store migration requires confirmation; re-run interactively or pass `--yes`"
-                        .to_owned(),
+                reason: format!(
+                    "{action} requires confirmation; re-run interactively or pass `--yes`"
+                ),
             });
         }
         use std::io::Write;
-        print!("Migrate store to Dalo 2.0? [y/N] ");
+        if reconcile {
+            print!("Restore missing global instruction blocks? [y/N] ");
+        } else {
+            print!("Migrate store to Dalo 2.0? [y/N] ");
+        }
         io::stdout().flush()?;
         let mut answer = String::new();
         io::stdin().read_line(&mut answer)?;
         if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-            println!("migration cancelled; no files were modified");
+            println!("{action} cancelled; no files were modified");
             return Ok(());
         }
     }
 
-    let report = crate::store_migration::apply_v2_migration(&paths, pack_filter, false)?;
+    let report = crate::store_migration::apply_plan(&paths, plan)?;
     if options.json {
         print_json(&report)?;
     } else {
@@ -3769,16 +3812,24 @@ fn run_migrate_v2(options: &GlobalOptions, pack_filter: Option<&str>, yes: bool)
             println!("backup: {}", status::compact_human_path(backup));
         }
         print_v2_migration_plan(&report.plan);
-        println!("migrated store to Dalo 2.0");
+        if reconcile {
+            println!("restored missing global instruction blocks");
+        } else {
+            println!("migrated store to Dalo 2.0");
+        }
     }
     Ok(())
 }
 
 fn print_v2_migration_plan(plan: &crate::store_migration::StoreV2MigrationPlan) {
-    println!(
-        "Dalo 2.0 store migration (config schema v{} -> v{}):",
-        plan.config_version_from, plan.config_version_to
-    );
+    if plan.config_version_from == plan.config_version_to {
+        println!("Global instruction reconciliation:");
+    } else {
+        println!(
+            "Dalo 2.0 store migration (config schema v{} -> v{}):",
+            plan.config_version_from, plan.config_version_to
+        );
+    }
     if !plan.targets_to_declare.is_empty() {
         println!(
             "  declare linked targets in config.toml: {}",
@@ -4516,18 +4567,18 @@ where
     // overwrite after a successful materialization pass. In a declarative v3
     // store where derived cache (`lock.toml` / `state.toml`) was cleared while
     // `config.toml` + `approvals.toml` remain intact, rebuild cleanly from empty.
-    let previous = if options.dry_run {
-        None
-    } else if !paths.lock_file.exists()
+    let previous = if !paths.lock_file.try_exists()?
         && paths.config_file.exists()
         && paths.approvals_file.exists()
         && store::read_raw_config_version(&paths).ok() == Some(crate::config::CONFIG_VERSION)
     {
-        if !paths.state_file.exists() {
+        if !options.dry_run && !paths.state_file.exists() {
             let state = store::read_state(&paths)?;
             store::write_state(&paths, &state)?;
         }
         Some(lockfile::UserLock::empty())
+    } else if options.dry_run {
+        None
     } else {
         Some(store::read_user_lock(&paths)?)
     };

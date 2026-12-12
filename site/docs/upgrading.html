@@ -125,13 +125,13 @@ dalo --dry-run migrate-v2
 <li><strong>Automatic backup first:</strong> copies <code>config.toml</code>, <code>state.toml</code>, <code>lock.toml</code>,
 and <code>approvals.toml</code> into <code>&lt;store&gt;/backup-v1/v1-&lt;timestamp&gt;/</code> before writing.</li>
 <li><strong>Declarative targets (<code>config.toml</code> v3):</strong> copies your linked targets from
-<code>state.toml</code> into <code>[[targets]]</code> in <code>config.toml</code>. Clearing <code>state.toml</code> and
-<code>lock.toml</code> now rebuilds cleanly on the next <code>dalo sync</code> for all declarative
-sources, targets, and global instruction packs (explicit file-scoped bindings
-such as <code>./AGENTS.md</code> live in <code>lock.toml</code> and need a fresh
-<code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> if <code>lock.toml</code> is deleted; if you use
-<code>dalo mcp</code>, include <code>mcp/</code> alongside <code>config.toml</code>, <code>approvals.toml</code>, and
-<code>local/</code> in backups).</li>
+<code>state.toml</code> into <code>[[targets]]</code> in <code>config.toml</code>. An empty list means no
+linked targets. Use <code>dalo target unlink &lt;target&gt;</code> to clean up managed files.</li>
+<li><strong>Recovery:</strong> Keep <code>lock.toml</code> for file-specific and target-specific
+instruction bindings. If you lose it, <code>dalo sync</code> rebuilds global packs.
+Review any changed blocks before re-enabling individual bindings with
+<code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> or <code>--target &lt;agent&gt;</code>. Include
+<code>mcp/</code> in your backups if you use MCP.</li>
 <li><strong>Global instruction packs:</strong> promotes active packs that targeted native user
 instruction files (<code>~/.codex/AGENTS.md</code>, <code>~/.claude/CLAUDE.md</code>,
 <code>~/.gemini/AGENTS.md</code>, <code>~/.config/opencode/AGENTS.md</code>) into
@@ -140,6 +140,10 @@ your other linked native targets. Explicit project instruction files (such as
 <code>./AGENTS.md</code>) stay file-scoped and untouched.</li>
 <li><strong>No approvals lost:</strong> existing <code>approvals.toml</code> records stay intact.</li>
 </ul>
+<p>The preview checks planned deliveries for missing packs and conflicting blocks.
+If a write fails, Dalo attempts to restore the previous files. Check the reported
+backup if recovery fails. After migration, use <code>dalo --dry-run instructions reconcile</code> to preview missing global blocks. Packs enabled with <code>--target</code> on
+v3 stay scoped to those targets.</p>
 <p>What changed in Dalo 2.0 CLI behavior:</p>
 <ul>
 <li><code>dalo instructions enable &lt;pack&gt;</code> and <code>dalo instructions disable &lt;pack&gt;</code> now

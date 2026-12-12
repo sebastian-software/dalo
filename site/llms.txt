@@ -33,6 +33,11 @@ verification. The user does not need a preinstalled skill or a special prompt.
 For an existing installation, inspect it before changing anything. Installing
 Dalo does not imply migrating existing skills.
 
+Keep `lock.toml` for file-specific and target-specific instruction bindings.
+Back up `mcp/` when using MCP. Preview a 1.x upgrade with `dalo --dry-run migrate-v2`.
+On v3, `dalo --dry-run instructions reconcile` checks missing global blocks.
+Preserve manual edits before re-enabling a pack.
+
 Use the command reference for capabilities and JSON reports. Read compatibility
 before scripting against a version. These pages can be fetched directly.
 

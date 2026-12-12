@@ -1798,7 +1798,7 @@ mod tests {
                 extra: Default::default(),
             },
         ];
-        store::write_state(&paths, &state).expect("state should be written");
+        store::write_state_with_declared_targets(&paths, &state).expect("state should be written");
         let mut resolution = resolution_with_skill("impeccable", &logical);
         resolution.active_skills[0].delivery =
             prebuilt_delivery(&[("codex", &codex_artifact), ("claude", &claude_artifact)]);
@@ -1859,7 +1859,7 @@ mod tests {
 
     #[test]
     fn materialize_should_preserve_owned_link_when_prebuilt_mapping_becomes_missing() {
-        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let temp_dir = canonical_tempdir();
         let store_root = temp_dir.path().join("store");
         let target = temp_dir.path().join("skills");
         let logical = store_root.join("local/skills/review");
@@ -2023,7 +2023,7 @@ mod tests {
 
     #[test]
     fn materialize_should_remove_existing_dependent_when_requirement_becomes_blocked() {
-        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let temp_dir = canonical_tempdir();
         let store_root = temp_dir.path().join("store");
         let target_dir = temp_dir.path().join("target");
         store::init_store(store_root.clone(), false).expect("init should succeed");
@@ -2054,7 +2054,7 @@ mod tests {
 
     #[test]
     fn materialize_should_keep_dependent_in_unaffected_target() {
-        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let temp_dir = canonical_tempdir();
         let store_root = temp_dir.path().join("store");
         let blocked_target = temp_dir.path().join("blocked-target");
         let clean_target = temp_dir.path().join("clean-target");
@@ -2095,7 +2095,7 @@ mod tests {
                 extra: Default::default(),
             },
         ];
-        store::write_state(&paths, &state).expect("state should be written");
+        store::write_state_with_declared_targets(&paths, &state).expect("state should be written");
 
         let report = materialize(
             &paths,
@@ -2194,7 +2194,7 @@ mod tests {
 
     #[test]
     fn materialize_should_relink_owned_symlink_pointing_elsewhere() {
-        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let temp_dir = canonical_tempdir();
         let store_root = temp_dir.path().join("store");
         let target_dir = temp_dir.path().join("target");
         store::init_store(store_root.clone(), false).expect("init should succeed");
@@ -2221,7 +2221,7 @@ mod tests {
 
     #[test]
     fn materialize_should_relink_unrecorded_store_symlink() {
-        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let temp_dir = canonical_tempdir();
         let store_root = temp_dir.path().join("store");
         let target_dir = temp_dir.path().join("target");
         store::init_store(store_root.clone(), false).expect("init should succeed");
@@ -2342,7 +2342,7 @@ mod tests {
 
     #[test]
     fn materialize_should_roll_back_links_when_apply_fails_midway() {
-        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let temp_dir = canonical_tempdir();
         let store_root = temp_dir.path().join("store");
         let first_target = temp_dir.path().join("a-target");
         let failing_target = temp_dir.path().join("z-target");
@@ -2381,7 +2381,7 @@ mod tests {
                 extra: Default::default(),
             },
         ];
-        store::write_state(&paths, &state).expect("state should be written");
+        store::write_state_with_declared_targets(&paths, &state).expect("state should be written");
         TEST_APPLY_FAILURE_PATH.with(|failure_path| {
             *failure_path.borrow_mut() = Some(failing_target.join("review"));
         });
@@ -2429,7 +2429,7 @@ mod tests {
 
     #[test]
     fn materialize_should_accept_owned_symlink_to_store_equivalent_path() {
-        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let temp_dir = canonical_tempdir();
         let store_root = temp_dir.path().join("store");
         let store_alias = temp_dir.path().join("store-alias");
         let target_dir = temp_dir.path().join("target");
@@ -2743,6 +2743,12 @@ mod tests {
         assert_eq!(links[0].target_id, "codex");
     }
 
+    // Declarative targets resolve to physical paths. Keep the fixture's owned
+    // link records and injected failure paths in that same namespace on macOS.
+    fn canonical_tempdir() -> tempfile::TempDir {
+        tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap()
+    }
+
     fn write_state_with_target(store_root: &Path, target_dir: &Path) {
         write_state_with_target_id(store_root, target_dir, "generic");
     }
@@ -2762,7 +2768,7 @@ mod tests {
             logical_targets: vec![target_id.to_owned()],
             extra: Default::default(),
         }];
-        store::write_state(&paths, &state).expect("state should be written");
+        store::write_state_with_declared_targets(&paths, &state).expect("state should be written");
     }
 
     fn prebuilt_delivery(providers: &[(&str, &PathBuf)]) -> crate::inventory::SkillDelivery {
@@ -2812,7 +2818,7 @@ mod tests {
             store_path: store_path.to_path_buf(),
             extra: Default::default(),
         }];
-        store::write_state(&paths, &state).expect("state should be written");
+        store::write_state_with_declared_targets(&paths, &state).expect("state should be written");
     }
 
     fn resolution_with_skill(slot_name: &str, path: &Path) -> Resolution {

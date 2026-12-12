@@ -31,13 +31,13 @@ What `dalo migrate-v2` does:
 - **Automatic backup first:** copies `config.toml`, `state.toml`, `lock.toml`,
   and `approvals.toml` into `<store>/backup-v1/v1-<timestamp>/` before writing.
 - **Declarative targets (`config.toml` v3):** copies your linked targets from
-  `state.toml` into `[[targets]]` in `config.toml`. Clearing `state.toml` and
-  `lock.toml` now rebuilds cleanly on the next `dalo sync` for all declarative
-  sources, targets, and global instruction packs (explicit file-scoped bindings
-  such as `./AGENTS.md` live in `lock.toml` and need a fresh
-  `dalo instructions enable <pack> <file>` if `lock.toml` is deleted; if you use
-  `dalo mcp`, include `mcp/` alongside `config.toml`, `approvals.toml`, and
-  `local/` in backups).
+  `state.toml` into `[[targets]]` in `config.toml`. An empty list means no
+  linked targets. Use `dalo target unlink <target>` to clean up managed files.
+- **Recovery:** Keep `lock.toml` for file-specific and target-specific
+  instruction bindings. If you lose it, `dalo sync` rebuilds global packs.
+  Review any changed blocks before re-enabling individual bindings with
+  `dalo instructions enable <pack> <file>` or `--target <agent>`. Include
+  `mcp/` in your backups if you use MCP.
 - **Global instruction packs:** promotes active packs that targeted native user
   instruction files (`~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md`,
   `~/.gemini/AGENTS.md`, `~/.config/opencode/AGENTS.md`) into
@@ -45,6 +45,12 @@ What `dalo migrate-v2` does:
   your other linked native targets. Explicit project instruction files (such as
   `./AGENTS.md`) stay file-scoped and untouched.
 - **No approvals lost:** existing `approvals.toml` records stay intact.
+
+The preview checks planned deliveries for missing packs and conflicting blocks.
+If a write fails, Dalo attempts to restore the previous files. Check the reported
+backup if recovery fails. After migration, use `dalo --dry-run instructions
+reconcile` to preview missing global blocks. Packs enabled with `--target` on
+v3 stay scoped to those targets.
 
 What changed in Dalo 2.0 CLI behavior:
 

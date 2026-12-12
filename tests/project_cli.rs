@@ -3432,7 +3432,13 @@ fn project_install_withdraws_undeclared_skills_and_stale_plugin_projections() {
     // store resolves like any other store.
     let receipt = store.join("project-owner");
     let saved_receipt = fs::read(&receipt).unwrap();
+    // A v3 user store declares the same linked targets in config.toml.
+    let paths = dalo::store::StorePaths::new(store.clone());
+    let cached = dalo::store::read_state(&paths).unwrap();
     fs::remove_file(&receipt).unwrap();
+    let mut config = dalo::store::read_config(&paths).unwrap();
+    config.targets = dalo::store::configured_targets_from_state(&cached);
+    dalo::store::write_config(&paths, &config).unwrap();
     dalo_command()
         .arg("--store")
         .arg(&store)

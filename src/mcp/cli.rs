@@ -51,7 +51,7 @@ use crate::mcp::uninstall::{UninstallOptions, uninstall};
 #[command(
     name = "mcp",
     version,
-    about = "Manage MCP server definitions (beta)",
+    about = "Manage MCP server definitions across linked agents",
     long_about = None,
     arg_required_else_help = true,
     after_help = "Examples:\n  dalo mcp init\n  dalo mcp source add ~/team-mcp --id team --priority 10\n  \

@@ -216,8 +216,10 @@ list of things Dalo deliberately does not protect against — read the
   (`~/.gemini/config/mcp_config.json`) without touching unmanaged servers.
   [Command reference](docs/reference.md#dalo-mcp)
 - **Declarative store.** Back up `config.toml`, `approvals.toml`, and `local/`
-  (plus `mcp/` if you use `dalo mcp`); derived caches (`state.toml`,
-  `lock.toml`) rebuild automatically on `dalo sync`. Upgrading from 1.x? Run
+  plus `mcp/` if you use MCP. Keep `lock.toml` for file-specific and
+  target-specific instruction bindings. `dalo sync` can rebuild global packs
+  from config and stops if an existing block differs from the expected text.
+  Upgrading from 1.x? Run
   `dalo migrate-v2` for a guided migration with an automatic backup.
   [Upgrading](docs/upgrading.md)
 - **Updates through your agent.** Refresh tracking sources and review catalog or

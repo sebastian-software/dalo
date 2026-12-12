@@ -548,3 +548,166 @@ members = [
     );
     assert!(!home.join(".codex/AGENTS.md").exists());
 }
+
+fn instruction_store() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("home");
+    let store = temp.path().join("store");
+    fs::create_dir_all(&home).unwrap();
+    dalo_in(&home, &store).arg("init").assert().success();
+    for agent in ["codex", "claude"] {
+        dalo_in(&home, &store)
+            .args(["target", "link", agent])
+            .assert()
+            .success();
+    }
+    fs::create_dir_all(store.join("local/instructions")).unwrap();
+    fs::write(
+        store.join("local/instructions/style.md"),
+        "Original rule.\n",
+    )
+    .unwrap();
+    (temp, home, store)
+}
+
+#[test]
+fn sync_rebuild_accepts_matching_blocks_but_preserves_edits() {
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let file = home.join(".codex/AGENTS.md");
+    let original = fs::read_to_string(&file).unwrap();
+    let edited = original.replace("Original", "Personal");
+    fs::write(&file, &edited).unwrap();
+    fs::remove_file(store.join("lock.toml")).unwrap();
+    for args in [vec!["--dry-run", "sync"], vec!["sync"]] {
+        dalo_in(&home, &store)
+            .args(args)
+            .assert()
+            .failure()
+            .stderr(predicates::str::contains("changed outside Dalo"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    }
+    dalo_in(&home, &store)
+        .args(["instructions", "reconcile", "--yes"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("dalo --store"))
+        .stderr(predicates::str::contains("--dry-run sync"));
+    fs::write(&file, &original).unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert_eq!(fs::read_to_string(file).unwrap(), original);
+}
+
+#[test]
+fn scoped_packs_stay_scoped_and_reconcile_repairs_missing_global_blocks() {
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", "--target", "codex"])
+        .assert()
+        .success();
+    for command in [
+        vec!["instructions", "reconcile", "--yes"],
+        vec!["migrate-v2", "--yes"],
+    ] {
+        dalo_in(&home, &store).args(command).assert().success();
+        assert!(!home.join(".claude/CLAUDE.md").exists());
+    }
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let file = home.join(".codex/AGENTS.md");
+    let edited = fs::read_to_string(&file)
+        .unwrap()
+        .replace("Original", "Edited");
+    fs::write(&file, &edited).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "reconcile", "--yes"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("cannot reconcile"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), edited);
+    fs::write(&file, "Personal notes\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["--dry-run", "instructions", "reconcile", "style"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("AGENTS.md"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "Personal notes\n");
+    dalo_in(&home, &store)
+        .args(["instructions", "reconcile", "style", "--yes"])
+        .assert()
+        .success();
+    let content = fs::read_to_string(file).unwrap();
+    assert!(content.contains("Personal notes") && content.contains("Original rule."));
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style", "--target", "codex"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("next `dalo sync`"));
+}
+
+#[test]
+fn missing_pack_blocks_preview_and_apply_before_any_store_change() {
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", "--target", "codex"])
+        .assert()
+        .success();
+    let paths = dalo::store::StorePaths::new(store.clone());
+    let mut config = dalo::store::read_config(&paths).unwrap();
+    config.version = 2;
+    config.targets.clear();
+    dalo::store::write_config(&paths, &config).unwrap();
+    let before = fs::read(&paths.config_file).unwrap();
+    let lock = fs::read(&paths.lock_file).unwrap();
+    fs::remove_file(store.join("local/instructions/style.md")).unwrap();
+    for args in [
+        ["--dry-run", "migrate-v2"],
+        ["migrate-v2", "--yes"],
+        ["instructions", "reconcile"],
+    ] {
+        dalo_in(&home, &store).args(args).assert().failure();
+        assert_eq!(fs::read(&paths.config_file).unwrap(), before);
+        assert_eq!(fs::read(&paths.lock_file).unwrap(), lock);
+        assert!(!home.join(".claude/CLAUDE.md").exists());
+        assert!(!store.join("backup-v1").exists());
+    }
+}
+
+#[test]
+fn failed_global_sync_leaves_active_targets_and_lock_intact() {
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let paths = dalo::store::StorePaths::new(store.clone());
+    let mut config = dalo::store::read_config(&paths).unwrap();
+    config.instructions.global.push("local:missing".into());
+    dalo::store::write_config(&paths, &config).unwrap();
+    let lock = fs::read(&paths.lock_file).unwrap();
+    fs::write(store.join("local/instructions/style.md"), "Updated rule.").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().failure();
+    assert_eq!(fs::read(&paths.lock_file).unwrap(), lock);
+    assert!(
+        fs::read_to_string(home.join(".codex/AGENTS.md"))
+            .unwrap()
+            .contains("Original rule.")
+    );
+}
+
+#[test]
+fn clearing_last_declaration_does_not_revive_cached_targets() {
+    let (_temp, home, store) = instruction_store();
+    let paths = dalo::store::StorePaths::new(store.clone());
+    let mut config = dalo::store::read_config(&paths).unwrap();
+    config.targets.clear();
+    dalo::store::write_config(&paths, &config).unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(dalo::store::read_state(&paths).unwrap().targets.is_empty());
+    assert!(dalo::store::read_config(&paths).unwrap().targets.is_empty());
+}

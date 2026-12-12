@@ -562,15 +562,14 @@ Go to the checkout shown by `dalo doctor`, or by the `inspect:` line under `need
 
 ### I upgraded and doctor reports `schema_migration_pending`
 
-Nothing is wrong. Dalo migrates a persisted file the next time it writes that
-file, so a store carried over from 0.x keeps the old version on disk until
-then, and `doctor` prints one `info` line per file that is still waiting. Run
-`dalo sync` and the `lock.toml`, state, and instruction-block lines clear;
-`config.toml` clears the next time you change a setting, add a source, or link
-a target, and `source-lock.toml` on the next `source select`, `source
-unselect`, or `source refresh`. These are `info` findings, so `doctor --check`
-still exits `0`. See [Upgrading to 1.0](upgrading.md) for the full first-run
-transcript.
+For `config.toml`, preview `dalo --dry-run migrate-v2` and review the planned
+targets and instruction packs. Run `dalo migrate-v2` when you are ready.
+Changing a setting or adding a source leaves the schema unchanged.
+
+Run `dalo sync` for pending lock, state, and instruction-block updates.
+`source-lock.toml` updates on the next `source select`, `source unselect`,
+or `source refresh`. These findings are informational and do not fail
+`doctor --check`. See [Upgrading Dalo](upgrading.md).
 
 ### My script uses a flag Dalo no longer accepts
 

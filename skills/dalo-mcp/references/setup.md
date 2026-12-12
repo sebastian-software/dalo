@@ -2,8 +2,8 @@
 
 ## Find the CLI
 
-Run `dalo mcp --version` to check whether the installed Dalo provides the MCP
-beta. If the subcommand is missing, update Dalo through its existing install
+Run `dalo mcp --version` to check whether the installed Dalo includes MCP
+support for Claude Code, Codex, and Google Antigravity. If the subcommand is missing, update Dalo through its existing install
 channel. See the [Dalo installation guide](https://dalo.sh/docs/getting-started.html).
 
 ## Create the store

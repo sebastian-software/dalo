@@ -34,7 +34,8 @@ fn store_written_by_0_6_0_upgrades_without_manual_steps() {
         "approve skill public:launch-copy",
     );
     upgraded.assert_migrations_reported(&[
-        "`config.toml` is at schema version 1 and is read as 3",
+        "`config.toml` is at schema version 1. Preview the upgrade to version 3",
+        "--dry-run migrate-v2",
         "`source-lock.toml` is at schema version 2 and is read as 3",
     ]);
 }
@@ -42,7 +43,10 @@ fn store_written_by_0_6_0_upgrades_without_manual_steps() {
 #[test]
 fn store_written_by_0_9_2_upgrades_without_manual_steps() {
     let upgraded = upgrade("0.9.2");
-    upgraded.assert_migrations_reported(&["`config.toml` is at schema version 1 and is read as 3"]);
+    upgraded.assert_migrations_reported(&[
+        "`config.toml` is at schema version 1. Preview the upgrade to version 3",
+        "--dry-run migrate-v2",
+    ]);
 }
 
 #[test]
@@ -53,8 +57,11 @@ fn store_written_by_0_12_0_upgrades_without_manual_steps() {
 #[test]
 fn store_written_by_0_15_1_upgrades_without_manual_steps() {
     let upgraded = upgrade("0.15.1");
-    // 0.15.1 wrote config.toml schema v2; Dalo 2.0 reads it as v3 until migrated.
-    upgraded.assert_migrations_reported(&["`config.toml` is at schema version 2 and is read as 3"]);
+    // 0.15.1 wrote config.toml schema v2; only explicit migration should change it.
+    upgraded.assert_migrations_reported(&[
+        "`config.toml` is at schema version 2. Preview the upgrade to version 3",
+        "--dry-run migrate-v2",
+    ]);
 }
 
 #[test]

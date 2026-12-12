@@ -6,7 +6,7 @@
 //! Derived cache files (`state.toml`, `lock.toml`, target symlinks, managed
 //! instruction blocks) can be rebuilt deterministically via `dalo sync`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::config::CONFIG_VERSION;
-use crate::error::DaloResult;
+use crate::error::{DaloError, DaloResult};
 use crate::instructions;
 use crate::store::{self, StorePaths};
 use crate::target::{self, SkippedInstructionTarget};
@@ -80,13 +80,13 @@ fn matches_filter(filter: Option<&str>, source_id: &str, pack_id: &str) -> bool 
         return true;
     };
     let canonical = canonical_pack_ref(source_id, pack_id);
-    filter == canonical || (source_id == "local" && filter == pack_id) || filter == pack_id
+    filter == canonical || (source_id == "local" && filter == pack_id)
 }
 
 fn default_backup_dir(paths: &StorePaths) -> PathBuf {
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|d| d.as_nanos())
         .unwrap_or(0);
     paths.root.join("backup-v1").join(format!("v1-{ts}"))
 }
@@ -96,8 +96,25 @@ pub fn plan_v2_migration(
     paths: &StorePaths,
     pack_filter: Option<&str>,
 ) -> DaloResult<StoreV2MigrationPlan> {
+    build_plan(paths, pack_filter, false)
+}
+
+pub(crate) fn plan_reconciliation(
+    paths: &StorePaths,
+    pack_filter: Option<&str>,
+) -> DaloResult<StoreV2MigrationPlan> {
+    build_plan(paths, pack_filter, true)
+}
+
+fn build_plan(
+    paths: &StorePaths,
+    pack_filter: Option<&str>,
+    reconcile: bool,
+) -> DaloResult<StoreV2MigrationPlan> {
     let backup_dir = default_backup_dir(paths);
-    if crate::project::is_project_store(&paths.root) {
+    if crate::project::is_project_store(&paths.root)
+        || (!reconcile && store::read_raw_config_version(paths)? == CONFIG_VERSION)
+    {
         return Ok(StoreV2MigrationPlan {
             needs_migration: false,
             config_version_from: CONFIG_VERSION,
@@ -114,6 +131,17 @@ pub fn plan_v2_migration(
     let config_version_from = store::read_raw_config_version(paths)?;
     let config = store::read_config(paths)?;
     let state = store::read_state(paths)?;
+    let legacy = config_version_from < CONFIG_VERSION;
+    if reconcile && legacy {
+        return Err(DaloError::StateError {
+            reason: "preview this 1.x store with `dalo --dry-run migrate-v2` and migrate it before reconciling global instructions".into(),
+        });
+    }
+    if !legacy && !paths.lock_file.try_exists()? {
+        return Err(DaloError::StateError {
+            reason: "lock.toml is missing. Preview `dalo --dry-run sync` and rebuild the lock with `dalo sync` before reconciling instructions".into(),
+        });
+    }
     let lock = store::read_user_lock(paths)?;
 
     let declared_target_ids = config
@@ -150,6 +178,9 @@ pub fn plan_v2_migration(
         let is_global_target = !entry.logical_targets.is_empty()
             || target::is_known_native_instruction_file(&entry.target);
         if is_global_target {
+            if !legacy {
+                continue;
+            }
             if !matches_filter(pack_filter, &entry.source_id, &entry.pack_id) {
                 continue;
             }
@@ -174,16 +205,31 @@ pub fn plan_v2_migration(
             continue;
         }
         for dest in &linked.destinations {
-            let dest_comparable = store::comparable_path(&dest.path);
-            let already_active = lock.active_instruction_packs.iter().any(|entry| {
+            let tracked = lock.active_instruction_packs.iter().find(|entry| {
                 entry.source_id == source_id
                     && entry.pack_id == pack_id
-                    && store::absolute_path(&entry.target)
-                        .map(|abs| store::comparable_path(&abs))
-                        .unwrap_or_else(|_| store::comparable_path(&entry.target))
-                        == dest_comparable
+                    && instructions::targets_match(entry, &dest.path)
             });
-            if !already_active {
+            // Legacy blocks, including manual edits, stay untouched on upgrade.
+            // In v3 inspect the actual file even when the lock claims delivery.
+            let mut missing = tracked.is_none();
+            if !legacy
+                && let Some(entry) = tracked
+                && let Some(drift) =
+                    instructions::instruction_block_drift(paths, &config.sources, entry)
+            {
+                if drift.kind != instructions::InstructionBlockDriftKind::Missing {
+                    return Err(DaloError::StateError {
+                        reason: format!(
+                            "cannot reconcile `{pack_ref}` in `{}`: {}; review the file and run `dalo status`",
+                            dest.path.display(),
+                            drift.message
+                        ),
+                    });
+                }
+                missing = true;
+            }
+            if missing {
                 instruction_deliveries.push(PlannedInstructionDelivery {
                     pack_ref: pack_ref.clone(),
                     target_file: dest.path.clone(),
@@ -219,7 +265,19 @@ pub fn plan_v2_migration(
 }
 
 fn backup_v1_metadata(paths: &StorePaths, backup_dir: &Path) -> DaloResult<()> {
-    fs::create_dir_all(backup_dir)?;
+    let parent = paths.root.join("backup-v1");
+    if !parent.try_exists()? {
+        crate::store_io::create_private_dir(&parent)?;
+    }
+    if !fs::symlink_metadata(&parent)?.is_dir() {
+        return Err(DaloError::StateError {
+            reason: format!(
+                "expected a regular backup directory at `{}`",
+                parent.display()
+            ),
+        });
+    }
+    crate::store_io::create_private_dir(backup_dir)?;
     for (src, name) in [
         (&paths.config_file, "config.toml"),
         (&paths.state_file, "state.toml"),
@@ -243,6 +301,7 @@ pub fn apply_v2_migration(
     dry_run: bool,
 ) -> DaloResult<StoreV2MigrationReport> {
     let plan = plan_v2_migration(paths, pack_filter)?;
+    validate_plan(paths, &plan)?;
     if !plan.needs_migration || dry_run {
         return Ok(StoreV2MigrationReport {
             applied: false,
@@ -252,6 +311,37 @@ pub fn apply_v2_migration(
         });
     }
 
+    apply_plan(paths, plan)
+}
+
+pub(crate) fn validate_plan(paths: &StorePaths, plan: &StoreV2MigrationPlan) -> DaloResult<()> {
+    for selector in &plan.global_instructions_to_promote {
+        if !plan
+            .instruction_deliveries
+            .iter()
+            .any(|d| d.pack_ref == *selector)
+        {
+            instructions::validate_global_pack(paths, selector)?;
+        }
+    }
+    if !plan.instruction_deliveries.is_empty() {
+        instructions::deliver_missing_blocks(paths, &plan.instruction_deliveries, true)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn apply_plan(
+    paths: &StorePaths,
+    plan: StoreV2MigrationPlan,
+) -> DaloResult<StoreV2MigrationReport> {
+    commit_plan(paths, plan, store::write_config)
+}
+
+fn commit_plan(
+    paths: &StorePaths,
+    plan: StoreV2MigrationPlan,
+    write_config: impl FnOnce(&StorePaths, &crate::config::UserConfig) -> DaloResult<()>,
+) -> DaloResult<StoreV2MigrationReport> {
     backup_v1_metadata(paths, &plan.backup_dir)?;
 
     let state = store::read_state(paths)?;
@@ -265,21 +355,12 @@ pub fn apply_v2_migration(
     }
     config.instructions.global.sort();
     config.instructions.global.dedup();
-    store::write_config(paths, &config)?;
 
-    let mut deliveries_by_pack =
-        BTreeMap::<String, Vec<crate::target::InstructionFileDestination>>::new();
-    let mut target_files_to_backup = BTreeSet::new();
-    for delivery in &plan.instruction_deliveries {
-        deliveries_by_pack
-            .entry(delivery.pack_ref.clone())
-            .or_default()
-            .push(crate::target::InstructionFileDestination {
-                logical_targets: delivery.logical_targets.clone(),
-                path: delivery.target_file.clone(),
-            });
-        target_files_to_backup.insert(delivery.target_file.clone());
-    }
+    let target_files_to_backup = plan
+        .instruction_deliveries
+        .iter()
+        .map(|d| &d.target_file)
+        .collect::<BTreeSet<_>>();
     if !target_files_to_backup.is_empty() {
         let targets_backup_dir = plan.backup_dir.join("targets");
         for (idx, file) in target_files_to_backup.iter().enumerate() {
@@ -293,8 +374,58 @@ pub fn apply_v2_migration(
             }
         }
     }
-    for (pack_ref, destinations) in &deliveries_by_pack {
-        instructions::enable_pack_for_targets(paths, pack_ref, destinations, false)?;
+    let mut lock = store::read_user_lock(paths)?;
+    let result = instructions::deliver_missing_blocks(paths, &plan.instruction_deliveries, false)?;
+    for added in result.active_instruction_packs {
+        lock.active_instruction_packs.retain(|entry| {
+            !(entry.source_id == added.source_id
+                && entry.pack_id == added.pack_id
+                && instructions::targets_match(entry, &added.target))
+        });
+        lock.active_instruction_packs.push(added);
+    }
+    instructions::sort_instruction_lock_entries(&mut lock.active_instruction_packs);
+    let commit = (|| {
+        if !plan.instruction_deliveries.is_empty() {
+            store::write_user_lock(paths, &lock)?;
+        }
+        if plan.config_version_from < CONFIG_VERSION {
+            write_config(paths, &config)?;
+        }
+        Ok::<_, DaloError>(())
+    })();
+    if let Err(error) = commit {
+        let mut failures = Vec::new();
+        if let Some(rollback) = result.rollback
+            && let Err(err) = rollback.restore()
+        {
+            failures.push(err.to_string());
+        }
+        if !plan.instruction_deliveries.is_empty()
+            && let Err(err) =
+                restore_metadata(&paths.lock_file, &plan.backup_dir.join("lock.toml"), &lock)
+        {
+            failures.push(err.to_string());
+        }
+        if plan.config_version_from < CONFIG_VERSION
+            && let Err(err) = restore_metadata(
+                &paths.config_file,
+                &plan.backup_dir.join("config.toml"),
+                &config,
+            )
+        {
+            failures.push(err.to_string());
+        }
+        if failures.is_empty() {
+            return Err(error);
+        }
+        return Err(DaloError::StateError {
+            reason: format!(
+                "{error}; rollback failed: {}; backup: {}",
+                failures.join(", "),
+                plan.backup_dir.display()
+            ),
+        });
     }
 
     Ok(StoreV2MigrationReport {
@@ -303,4 +434,76 @@ pub fn apply_v2_migration(
         backup_created: Some(plan.backup_dir.clone()),
         plan,
     })
+}
+
+// A directory sync can fail after the atomic rename. Only undo our own
+// rendering, never replace a newer external edit with the backup.
+fn restore_metadata(file: &Path, backup: &Path, written: &impl Serialize) -> DaloResult<()> {
+    let original = fs::read(backup)?;
+    let current = fs::read(file)?;
+    if current == original {
+        return Ok(());
+    }
+    if current != toml::to_string_pretty(written)?.as_bytes() {
+        return Err(DaloError::StateError {
+            reason: format!("{} changed during migration", file.display()),
+        });
+    }
+    crate::store_io::write_atomic(
+        file,
+        &original,
+        None,
+        crate::store_io::Persist::Replace,
+        |_| Ok(()),
+        DaloError::Io,
+    )??;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_failure_restores_targets_and_metadata_without_reusing_backups() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().join("store"));
+        store::init_store(paths.root.clone(), false).unwrap();
+        fs::create_dir_all(&paths.local_instructions_dir).unwrap();
+        fs::write(paths.local_instructions_dir.join("rules.md"), "Rule").unwrap();
+        let mut config = store::read_config(&paths).unwrap();
+        config.version = 2;
+        store::write_config(&paths, &config).unwrap();
+        let before = fs::read(&paths.config_file).unwrap();
+        let lock = fs::read(&paths.lock_file).unwrap();
+        let file = temp.path().join("AGENTS.md");
+        fs::write(&file, "Personal notes").unwrap();
+        let mut plan = plan_v2_migration(&paths, None).unwrap();
+        plan.instruction_deliveries
+            .push(PlannedInstructionDelivery {
+                pack_ref: "local:rules".into(),
+                target_file: file.clone(),
+                logical_targets: vec!["codex".into()],
+            });
+        let backup = plan.backup_dir.clone();
+        let error = commit_plan(&paths, plan, |paths, config| {
+            assert!(fs::read_to_string(&file).unwrap().contains("Rule"));
+            assert_ne!(fs::read(&paths.lock_file).unwrap(), lock);
+            store::write_config(paths, config)?;
+            Err(DaloError::Io(std::io::Error::other(
+                "simulated directory sync failure",
+            )))
+        })
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("simulated directory sync failure")
+        );
+        assert_eq!(fs::read(&paths.config_file).unwrap(), before);
+        assert_eq!(fs::read(&paths.lock_file).unwrap(), lock);
+        assert_eq!(fs::read_to_string(file).unwrap(), "Personal notes");
+        assert!(backup_v1_metadata(&paths, &backup).is_err());
+        assert_eq!(fs::read(backup.join("config.toml")).unwrap(), before);
+    }
 }
