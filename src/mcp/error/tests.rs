@@ -409,6 +409,26 @@ fn samples() -> Vec<Error> {
             column: 1,
             field: String::new(),
         },
+        Error::BindingsCorrupt {
+            path: path.clone(),
+            line: 2,
+            column: 1,
+            field: "binding[0].targets".into(),
+        },
+        Error::BindingCommandInvalid {
+            why: "the path is not absolute",
+        },
+        Error::BindingUnsupported {
+            server: "github".into(),
+            why: "it is a stdio server".into(),
+        },
+        Error::BindingAuthConflict {
+            server: "github".into(),
+        },
+        Error::BindingNoNativeHelper {
+            server: "github".into(),
+            target: "default-codex".into(),
+        },
         Error::GitNotFound,
         Error::GitTimeout { operation: "clone" },
         Error::GitFailed {
@@ -488,6 +508,11 @@ fn samples() -> Vec<Error> {
             | Error::ReasonInvalid { .. }
             | Error::ApprovalChanged { .. }
             | Error::ApprovalsCorrupt { .. }
+            | Error::BindingsCorrupt { .. }
+            | Error::BindingCommandInvalid { .. }
+            | Error::BindingUnsupported { .. }
+            | Error::BindingAuthConflict { .. }
+            | Error::BindingNoNativeHelper { .. }
             | Error::GitNotFound
             | Error::GitTimeout { .. }
             | Error::GitFailed { .. }
@@ -532,6 +557,7 @@ fn exit_classes_should_follow_the_core_taxonomy() {
         "config_corrupt",
         "state_corrupt",
         "approvals_corrupt",
+        "bindings_corrupt",
         "hash_key_corrupt",
         "schema_unsupported",
         "server_not_offered",

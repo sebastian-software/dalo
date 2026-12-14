@@ -1,6 +1,6 @@
 //! Discovery of the Claude Code scopes: the user scope of its configuration
-//! file, the local scope of every project in it (names and project paths
-//! only; local-scope values are never read), and the project scope of the current repository
+//! file, the local scope of every project in it (names, project paths and
+//! each entry's header helper only; no other local-scope value is read), and the project scope of the current repository
 //! (`<repository>/.mcp.json`), with each entry's approval (see `settings`).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +12,7 @@ use super::file::{self, Parsed, entry_hash, invalid};
 use super::settings::ProjectApprovals;
 use super::{ClaudeAdapter, harness_read};
 use crate::mcp::adapter::{
-    Adapter, DiscoveredEntry, DiscoveredScope, RawEntry, Scope, ScopeRead, path_exists,
+    Adapter, DiscoveredEntry, DiscoveredScope, Literal, RawEntry, Scope, ScopeRead, path_exists,
     read_repository_file,
 };
 use crate::mcp::error::Result;
@@ -45,6 +45,7 @@ fn discovered(value: Value) -> DiscoveredEntry {
         raw: Some(RawEntry::new(value)),
         preserved: BTreeSet::new(),
         approval: None,
+        local_helper: None,
     }
 }
 
@@ -68,7 +69,15 @@ fn local_scopes(file: &Path, parsed: &Parsed) -> Vec<ScopeRead> {
                 .is_err_and(|error| crate::mcp::adapter::is_absent(&error));
             read.entries = names
                 .into_iter()
-                .map(|name| (name.to_owned(), DiscoveredEntry::name_only()))
+                .map(|name| {
+                    let mut entry = DiscoveredEntry::name_only();
+                    entry.local_helper = parsed
+                        .local_helpers
+                        .get(name)
+                        .and_then(|helpers| helpers.get(project))
+                        .map(Literal::new);
+                    (name.to_owned(), entry)
+                })
                 .collect();
             read
         })
@@ -206,7 +215,8 @@ mod tests {
         let config = serde_json::json!({
             "mcpServers": {"u": {"command": "x"}},
             "projects": {
-                repo.to_string_lossy(): {"hasTrustDialogAccepted": true, "mcpServers": {"l": {"env": {"T": "CANARY"}}},
+                repo.to_string_lossy(): {"hasTrustDialogAccepted": true,
+                                         "mcpServers": {"l": {"env": {"T": "CANARY"}, "headersHelper": "/opt/CANARY-helper"}},
                                          "enabledMcpjsonServers": ["p"]},
                 "/gone/project": {"mcpServers": {"l": {}, "m": {}}}
             }
@@ -238,6 +248,15 @@ mod tests {
         assert_eq!(reads[1].entries.len(), 2);
         assert!(!reads[2].orphaned);
         assert!(reads[2].entries["l"].raw.is_none());
+        // The helper is the one value read from the local scope.
+        assert_eq!(
+            reads[2].entries["l"]
+                .local_helper
+                .as_ref()
+                .map(Literal::expose),
+            Some("/opt/CANARY-helper")
+        );
+        assert!(reads[1].entries["l"].local_helper.is_none());
         assert_eq!(reads[3].trust, Some(Trust::Trusted));
         assert_eq!(reads[3].entries["p"].approval, Some(Approval::Approved));
         assert_eq!(reads[3].entries["q"].approval, Some(Approval::Pending));

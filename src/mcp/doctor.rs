@@ -16,11 +16,15 @@
 //! `drift`, `location_changed`, `pending`, `recurring_vanish`, `shadowing`,
 //! `static_token`, `pending_approval`, `name_length`, `permission_rules`
 //! (only when the store holds owned `deny` or `ask` rule records),
-//! `credential_names`, `managed_policy`, and with `--auth` `login`. A check
+//! `credential_binding` (only when `bindings.toml` holds a binding for the
+//! store view, see `bindings`; a corrupt file is an `error` check right
+//! after `approvals`), `credential_names`, `managed_policy`, and with
+//! `--auth` `login`. A check
 //! without findings reports one `ok`. Messages name harnesses, scopes, files, entries and
 //! variables only. A corrupt `approvals.toml` is an `error` check like a
 //! corrupt `config.toml` (see `sources`), and `git` is never run.
 
+mod bindings;
 mod render;
 mod sources;
 mod version;
@@ -103,6 +107,10 @@ pub enum CheckId {
     /// An owned `deny` or `ask` permission rule is missing from, or cannot
     /// be verified in, the Claude Code user settings file.
     PermissionRules,
+    /// `bindings.toml` and its credential bindings: a helper that cannot
+    /// run or has unsafe permissions, an orphaned binding, an origin that
+    /// changed (ADR 0015).
+    CredentialBinding,
     /// The credential-name list can be incomplete (informational).
     CredentialNames,
     /// Managed-policy deny lists are invisible to dalo mcp (informational).
@@ -133,6 +141,7 @@ impl CheckId {
             CheckId::PendingApproval => "pending_approval",
             CheckId::NameLength => "name_length",
             CheckId::PermissionRules => "permission_rules",
+            CheckId::CredentialBinding => "credential_binding",
             CheckId::CredentialNames => "credential_names",
             CheckId::ManagedPolicy => "managed_policy",
             CheckId::Login => "login",
@@ -254,6 +263,9 @@ struct Loaded {
     /// `approvals.toml`; `None` when it is corrupt or the store is not
     /// initialized.
     approvals: Option<Approvals>,
+    /// `bindings.toml`; `None` when it is corrupt or the store is not
+    /// initialized.
+    bindings: Option<crate::mcp::binding::Bindings>,
 }
 
 fn store_checks(paths: &StorePaths, checks: &mut Vec<Check>) -> Loaded {
@@ -266,6 +278,7 @@ fn store_checks(paths: &StorePaths, checks: &mut Vec<Check>) -> Loaded {
             config: None,
             state: None,
             approvals: None,
+            bindings: None,
         };
     }
     // Loading `config.toml` also reads `state.toml`, and `state.toml` is
@@ -352,10 +365,20 @@ fn store_checks(paths: &StorePaths, checks: &mut Vec<Check>) -> Loaded {
             .hint("remove .hash-key and run `dalo mcp init` to create a new one"),
     });
     let approvals = sources::file_checks(paths, config.as_ref(), checks);
+    let bindings = match crate::mcp::binding::load(paths) {
+        Ok(bindings) => Some(bindings),
+        Err(error) => {
+            checks.push(Check::error(CheckId::CredentialBinding, &error).hint(
+                "fix bindings.toml by hand (dalo mcp never rewrites a corrupt file); the checks that need the store are skipped",
+            ));
+            None
+        }
+    };
     Loaded {
         config,
         state,
         approvals,
+        bindings,
     }
 }
 
@@ -806,7 +829,10 @@ pub fn build(
         checks.push(sources::git_check(config, env));
     }
     let store_ok = !paths.is_initialized()
-        || (loaded.config.is_some() && loaded.state.is_some() && loaded.approvals.is_some());
+        || (loaded.config.is_some()
+            && loaded.state.is_some()
+            && loaded.approvals.is_some()
+            && loaded.bindings.is_some());
     // The one shared resolution of the store; `None` when it cannot be
     // read (then `store_ok` is false) or is not initialized.
     let resolution = match (&loaded.config, &loaded.approvals) {
@@ -852,6 +878,11 @@ pub fn build(
         }
         if paths.accepts(Harness::Claude)
             && let Some(found) = state.and_then(|state| permission_rule_checks(state, env))
+        {
+            checks.extend(found);
+        }
+        if let (Some(bindings), Some(approvals)) = (&loaded.bindings, &loaded.approvals)
+            && let Some(found) = bindings::checks(paths, bindings, approvals)
         {
             checks.extend(found);
         }

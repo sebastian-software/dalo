@@ -17,6 +17,9 @@
 //!   --client-secret` through `MCP_CLIENT_SECRET` in the child environment
 //!   only, on Add and Update.
 //! - `harness.claude.timeout` becomes `timeout` (milliseconds).
+//! - A machine-local credential binding of an http entry becomes
+//!   `headersHelper` (the shell-quoted command and arguments) in place of
+//!   the `headers` of `bearer_env` or `header_env` ([`HEADERS_HELPER_KEY`]).
 //!
 //! The entry hash (`dalo-mcp-claude-entry-v1`) is semantic and applied alike to
 //! the rendering and the read-back entry (see [`file::canonical_entry`]), so
@@ -41,6 +44,7 @@ use super::{
     HarnessRead, Hooks, ImportGap, Imported, Journal, Location, LoginCall, LoginState, OverrideKey,
     OverrideType, PrivateRead, RawEntry, Rendered, Scope, ScopeRead,
 };
+use crate::mcp::binding::HeaderHelper;
 use crate::mcp::config::Harness;
 use crate::mcp::definition::{Auth, Definition, EnvValue, Transport};
 use crate::mcp::error::{Error, Result};
@@ -103,6 +107,18 @@ pub const OVERRIDE_KEYS: &[OverrideKey] = &[
 /// `headersHelper` runs a local command (like Codex's
 /// `http_headers_helper`), and `env` belongs to the neutral definition.
 pub const EXCLUDED_OVERRIDE_KEYS: &[&str] = &["headersHelper", "headers_helper", "env"];
+
+/// The native header helper key Dalo writes for a machine-local credential
+/// binding ([`crate::mcp::binding`], ADR 0015), never from a definition.
+/// Verified with Claude Code 2.1.346 (2026-12-14): `add-json` keeps the key
+/// verbatim; Claude Code runs the value as a shell string once per
+/// connection, with no stdin, and expects one JSON object of string headers
+/// on stdout. It gives the helper a fixed 10 s, which neither `MCP_TIMEOUT`
+/// nor the entry's `timeout` changes; a failed or slow helper makes it
+/// connect without the headers and show no error. It passes
+/// `CLAUDE_CODE_MCP_SERVER_NAME` and `CLAUDE_CODE_MCP_SERVER_URL` to the
+/// helper. Claude Code also reads the alias `headers_helper`.
+pub const HEADERS_HELPER_KEY: &str = "headersHelper";
 
 /// Variable names Claude Code reads as empty in a remote server's `url` and
 /// `headers`, ignoring a `:-default` (code.claude.com/docs/en/mcp, and
@@ -194,7 +210,10 @@ fn harness_read(location: &Location, parsed: &Parsed) -> HarnessRead {
 }
 
 impl ClaudeAdapter {
-    fn render_entry(definition: &Definition) -> (Vec<(String, Value)>, Vec<Gap>, Option<String>) {
+    fn render_entry(
+        definition: &Definition,
+        helper: Option<&HeaderHelper>,
+    ) -> (Vec<(String, Value)>, Vec<Gap>, Option<String>) {
         let mut entry: Vec<(String, Value)> = Vec::new();
         let mut gaps = Vec::new();
         let mut secret_env = None;
@@ -224,59 +243,67 @@ impl ClaudeAdapter {
             Transport::Http { url, auth, .. } => {
                 entry.push(("type".to_owned(), json!("http")));
                 entry.push(("url".to_owned(), json!(url)));
-                match auth {
-                    Auth::OAuth {
-                        client_id,
-                        scopes,
-                        client_secret_env,
-                    } => {
-                        let mut oauth = Map::new();
-                        if let Some(client_id) = client_id {
-                            oauth.insert("clientId".to_owned(), json!(client_id));
+                // A bound entry sends only the helper's headers: no env
+                // header, so no credential-name gap either. OAuth is never
+                // bound (sync blocks it first); it keeps its rendering here.
+                let helper = helper.filter(|_| !matches!(auth, Auth::OAuth { .. }));
+                if let Some(helper) = helper {
+                    entry.push((HEADERS_HELPER_KEY.to_owned(), json!(helper.shell_command())));
+                } else {
+                    match auth {
+                        Auth::OAuth {
+                            client_id,
+                            scopes,
+                            client_secret_env,
+                        } => {
+                            let mut oauth = Map::new();
+                            if let Some(client_id) = client_id {
+                                oauth.insert("clientId".to_owned(), json!(client_id));
+                            }
+                            if !scopes.is_empty() {
+                                oauth.insert("scopes".to_owned(), json!(scopes.join(" ")));
+                            }
+                            if let Some(port) = port {
+                                oauth.insert("callbackPort".to_owned(), port.clone());
+                                port_used = true;
+                            }
+                            if !oauth.is_empty() {
+                                entry.push(("oauth".to_owned(), Value::Object(oauth)));
+                            }
+                            secret_env.clone_from(client_secret_env);
                         }
-                        if !scopes.is_empty() {
-                            oauth.insert("scopes".to_owned(), json!(scopes.join(" ")));
-                        }
-                        if let Some(port) = port {
-                            oauth.insert("callbackPort".to_owned(), port.clone());
-                            port_used = true;
-                        }
-                        if !oauth.is_empty() {
-                            entry.push(("oauth".to_owned(), Value::Object(oauth)));
-                        }
-                        secret_env.clone_from(client_secret_env);
-                    }
-                    Auth::BearerEnv {
-                        var,
-                        oauth_supported,
-                    } => {
-                        entry.push((
-                            "headers".to_owned(),
-                            json!({ "Authorization": format!("Bearer ${{{var}}}") }),
-                        ));
-                        if is_credential_name(var) {
-                            gaps.push(credential_gap(var));
-                        }
-                        if *oauth_supported {
-                            gaps.push(Gap::note(
+                        Auth::BearerEnv {
+                            var,
+                            oauth_supported,
+                        } => {
+                            entry.push((
+                                "headers".to_owned(),
+                                json!({ "Authorization": format!("Bearer ${{{var}}}") }),
+                            ));
+                            if is_credential_name(var) {
+                                gaps.push(credential_gap(var));
+                            }
+                            if *oauth_supported {
+                                gaps.push(Gap::note(
                                 "auth.oauth_supported",
                                 "Claude Code ignores `oauth_supported`; it sends the bearer token",
                             ));
+                            }
                         }
-                    }
-                    Auth::HeaderEnv { header, var } => {
-                        let mut headers = Map::new();
-                        headers.insert(header.clone(), Value::String(format!("${{{var}}}")));
-                        entry.push(("headers".to_owned(), Value::Object(headers)));
-                        if is_credential_name(var) {
-                            gaps.push(credential_gap(var));
+                        Auth::HeaderEnv { header, var } => {
+                            let mut headers = Map::new();
+                            headers.insert(header.clone(), Value::String(format!("${{{var}}}")));
+                            entry.push(("headers".to_owned(), Value::Object(headers)));
+                            if is_credential_name(var) {
+                                gaps.push(credential_gap(var));
+                            }
                         }
-                    }
-                    Auth::None => gaps.push(Gap::note(
-                        "auth",
-                        "Claude Code has no explicit no-auth setting; it falls back to OAuth \
+                        Auth::None => gaps.push(Gap::note(
+                            "auth",
+                            "Claude Code has no explicit no-auth setting; it falls back to OAuth \
                          discovery",
-                    )),
+                        )),
+                    }
                 }
             }
         }
@@ -438,8 +465,16 @@ impl Adapter for ClaudeAdapter {
         import::normalized(raw.value(), imported)
     }
 
-    fn render(&self, definition: &Definition) -> Rendered {
-        let (entry, gaps, secret_env) = Self::render_entry(definition);
+    fn headers_helper_key(&self) -> Option<&'static str> {
+        Some(HEADERS_HELPER_KEY)
+    }
+
+    fn native_helper_keys(&self) -> &'static [&'static str] {
+        &[HEADERS_HELPER_KEY, "headers_helper"]
+    }
+
+    fn render(&self, definition: &Definition, helper: Option<&HeaderHelper>) -> Rendered {
+        let (entry, gaps, secret_env) = Self::render_entry(definition, helper);
         Rendered {
             local_policy: None,
             sent_hash: entry_hash(&cli::entry_object(&entry)),

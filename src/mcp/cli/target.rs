@@ -458,6 +458,10 @@ pub(super) fn dispatch(
     if let Command::Login { .. } = &cli.command {
         return login_command(cli, &paths, env, ui, parent_lock);
     }
+    // `--target` names the targets to bind, not a scoped store view.
+    if matches!(cli.command, Command::Bind { .. } | Command::Unbind { .. }) {
+        return super::binding::run(cli, env, ui, &paths);
+    }
     let explicit = !cli.targets.is_empty() || cli.all_targets;
     if !explicit {
         if let Command::Adopt {

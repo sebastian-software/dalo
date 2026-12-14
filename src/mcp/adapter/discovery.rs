@@ -1,8 +1,9 @@
 //! Discovery and import types of the adapter contract.
 //!
 //! Writes and the write state stay at [`super::Scope::User`]. Discovery reads
-//! more scopes: the user scope, Claude Code's local scope (entry names and
-//! project paths only; its values are never read), and the project scope of the current
+//! more scopes: the user scope, Claude Code's local scope (entry names,
+//! project paths and each entry's header helper only; no other value is
+//! read), and the project scope of the current
 //! repository (`.mcp.json` for Claude Code, `.codex/config.toml` for Codex).
 //! Each scope is read on its own into a [`ScopeRead`]; an unreadable file is
 //! that scope's error and never aborts the discovery of the others.
@@ -25,6 +26,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::HarnessRead;
+use crate::mcp::binding::HeaderHelper;
 use crate::mcp::config::Harness;
 use crate::mcp::definition::{Definition, Transport, is_valid_variable_name};
 use crate::mcp::error::{Error, Result};
@@ -40,7 +42,8 @@ pub enum DiscoveredScope {
     /// The user's global configuration (the write scope).
     User,
     /// Claude Code's local scope of one project: `projects.<path>.mcpServers`
-    /// in its configuration file. Names only.
+    /// in its configuration file. Names only, and each entry's header helper
+    /// ([`DiscoveredEntry::local_helper`]).
     Local {
         /// The project path, as written in the file.
         project: PathBuf,
@@ -173,6 +176,11 @@ pub struct DiscoveredEntry {
     pub preserved: BTreeSet<&'static str>,
     /// The approval of a Claude Code `.mcp.json` entry; `None` elsewhere.
     pub approval: Option<Approval>,
+    /// The header helper of a Claude Code local-scope entry, the one value
+    /// read from that names-only scope (for `bind --from-harness`); a helper
+    /// that is not a string reads as an empty one. `None` elsewhere and
+    /// without a helper.
+    pub local_helper: Option<Literal>,
 }
 
 impl DiscoveredEntry {
@@ -184,8 +192,45 @@ impl DiscoveredEntry {
             supported_style: true,
             preserved: BTreeSet::new(),
             approval: None,
+            local_helper: None,
         }
     }
+}
+
+/// The native header helper of a discovered entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NativeHelper {
+    /// The entry has no helper key.
+    Absent,
+    /// One absolute command with literal arguments.
+    Captured(HeaderHelper),
+    /// A helper that is not one absolute command with literal arguments
+    /// (a relative command, a shell expansion, not a string, or two helper
+    /// keys at once); it can only be bound explicitly.
+    Unusable,
+}
+
+/// Reads the native header helper of an entry from the adapter's helper
+/// keys (`keys`, see [`super::Adapter::native_helper_keys`]): from the value
+/// of a value-read scope, or from the one helper value of a Claude Code
+/// local-scope entry.
+pub fn native_helper(keys: &[&str], entry: &DiscoveredEntry) -> NativeHelper {
+    let text = match (&entry.raw, &entry.local_helper) {
+        (Some(raw), _) => {
+            let Some(object) = raw.value().as_object() else {
+                return NativeHelper::Absent;
+            };
+            let mut values = keys.iter().filter_map(|key| object.get(*key));
+            match (values.next(), values.next()) {
+                (None, _) => return NativeHelper::Absent,
+                (Some(Value::String(text)), None) => text.as_str(),
+                _ => return NativeHelper::Unusable,
+            }
+        }
+        (None, Some(literal)) => literal.expose(),
+        (None, None) => return NativeHelper::Absent,
+    };
+    HeaderHelper::from_shell_command(text).map_or(NativeHelper::Unusable, NativeHelper::Captured)
 }
 
 /// What an adapter read from one discovered scope.
@@ -349,6 +394,10 @@ pub struct Imported {
     pub replacements: Vec<Replacement>,
     /// The declared normalizations, in field order.
     pub normalizations: Vec<Normalization>,
+    /// The native header helper of a user-scope HTTP entry, which adoption
+    /// proposes as a credential binding instead of importing it; never part
+    /// of the definition, its hashes or [`Imported::same_core`].
+    pub helper: Option<HeaderHelper>,
 }
 
 impl fmt::Debug for Imported {
@@ -367,6 +416,7 @@ impl fmt::Debug for Imported {
                     .collect::<Vec<_>>(),
             )
             .field("normalizations", &self.normalizations)
+            .field("helper", &self.helper)
             .finish()
     }
 }
@@ -515,6 +565,8 @@ pub(super) struct Import<'a, A> {
     pub(super) replacements: Vec<Replacement>,
     pub(super) normalizations: Vec<Normalization>,
     pub(super) overrides: Map<String, Value>,
+    /// The captured header helper (see [`Imported::helper`]).
+    pub(super) helper: Option<HeaderHelper>,
     adapter: PhantomData<A>,
 }
 
@@ -527,6 +579,7 @@ impl<'a, A> Import<'a, A> {
             replacements: Vec::new(),
             normalizations: Vec::new(),
             overrides: Map::new(),
+            helper: None,
             adapter: PhantomData,
         }
     }
@@ -559,6 +612,7 @@ impl<'a, A> Import<'a, A> {
                     },
                     replacements: self.replacements,
                     normalizations: self.normalizations,
+                    helper: self.helper,
                 })
             }
             _ => Err(self.gaps),
@@ -783,6 +837,7 @@ mod tests {
                 literal: Literal::new("CANARYLIT"),
             }],
             normalizations: Vec::new(),
+            helper: None,
         };
         let text = format!("{imported:?}");
         assert!(!text.contains("CANARY"), "{text}");
@@ -806,6 +861,7 @@ mod tests {
                 literal: Literal::new(literal),
             }],
             normalizations: Vec::new(),
+            helper: None,
         };
         assert!(with("a").same_core(&with("a")));
         assert!(!with("a").same_core(&with("b")));

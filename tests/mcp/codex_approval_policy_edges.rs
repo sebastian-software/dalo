@@ -286,13 +286,14 @@ fn invalid_definition_policies_should_be_refused_without_an_echo() {
     }
 }
 
-/// `http_headers_helper` and `experimental_environment` stay refused, with
-/// or without a policy next to them, and adoption writes nothing for them.
+/// A helper that cannot become a credential binding (a relative command)
+/// and `experimental_environment` stay refused, with or without a policy
+/// next to them, and adoption writes nothing for them.
 #[test]
 fn helper_and_environment_should_stay_refused_next_to_a_policy() {
     let env = setup();
     let config = "[mcp_servers.helper]\nurl = \"https://helper.example.test/mcp\"\n\
-                  http_headers_helper = \"/usr/local/bin/CANARY_HELPER\"\n\
+                  http_headers_helper = \"bin/CANARY_HELPER\"\n\
                   default_tools_approval_mode = \"approve\"\n\n\
                   [mcp_servers.environment]\ncommand = \"env-mcp\"\n\
                   experimental_environment = \"remote\"\n\

@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "alpha-knowledge": {
+      "type": "http",
+      "url": "https://alpha.example.test/mcp",
+      "headers": { "Authorization": "Bearer FAKE-STATIC-TOKEN" }
+    },
+    "beta-mail": {
+      "type": "http",
+      "url": "https://beta.example.test/mcp",
+      "headersHelper": "@BETA_HELPER@"
+    }
+  }
+}

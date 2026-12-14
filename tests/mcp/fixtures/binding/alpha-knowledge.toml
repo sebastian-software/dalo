@@ -1,0 +1,10 @@
+name = "alpha-knowledge"
+description = "Alpha knowledge base"
+
+[transport]
+type = "http"
+url = "https://alpha.example.test/mcp"
+
+[auth]
+type = "bearer_env"
+var = "ALPHA_TOKEN"

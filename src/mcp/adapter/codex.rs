@@ -9,7 +9,10 @@
 //! - http: `url`; `bearer_env` becomes `bearer_token_env_var`, `header_env`
 //!   becomes `env_http_headers`; OAuth's `client_id` goes to
 //!   `oauth.client_id`, `scopes` to `scopes`, and `auth` is omitted (Codex's
-//!   default).
+//!   default). A machine-local credential binding becomes
+//!   `http_headers_helper` (the shell-quoted command and arguments, a
+//!   string) in place of `bearer_token_env_var` or `env_http_headers`
+//!   ([`HEADERS_HELPER_KEY`]).
 //! - `oauth.client_secret` is a harness-local preserved key: Codex has no
 //!   environment form for it, so dalo mcp never writes, reads, hashes or shows
 //!   it and keeps it on Update. A missing one is a manual step (`note` gap).
@@ -51,6 +54,7 @@ use super::{
     LoginState, OverrideKey, OverrideType, PrivateRead, RawEntry, Rendered, Scope, ScopeRead,
     WriteKind,
 };
+use crate::mcp::binding::HeaderHelper;
 use crate::mcp::config::Harness;
 use crate::mcp::definition::{Auth, Definition, EnvValue, Transport};
 use crate::mcp::error::{Error, Result};
@@ -125,6 +129,18 @@ pub const OVERRIDE_KEYS: &[OverrideKey] = &[
 /// security reasons: `http_headers_helper` (it runs a local command) and
 /// `experimental_environment`.
 pub const EXCLUDED_OVERRIDE_KEYS: &[&str] = &["http_headers_helper", "experimental_environment"];
+
+/// The native header helper key Dalo writes for a machine-local credential
+/// binding ([`crate::mcp::binding`], ADR 0015), never from a definition.
+/// Verified with codex-cli 0.177.4 (2026-12-14): the value must be a string
+/// (an array makes Codex refuse to load its whole configuration); Codex runs
+/// it as a shell string once per connection, with no stdin and no extra
+/// environment, and expects one JSON object of string headers on stdout. It
+/// gives the helper a fixed 10 s that `startup_timeout_sec` does not cover; a
+/// failed or slow helper makes it skip the server. A static or env
+/// `Authorization` silently wins over the helper, so a bound entry keeps
+/// neither.
+pub const HEADERS_HELPER_KEY: &str = "http_headers_helper";
 
 /// The Codex adapter's report texts.
 pub const TEXTS: AdapterTexts = AdapterTexts {
@@ -367,7 +383,10 @@ impl CodexAdapter {
         Ok((read, parsed.entries))
     }
 
-    fn render_entry(definition: &Definition) -> (Vec<(String, Value)>, Vec<Gap>) {
+    fn render_entry(
+        definition: &Definition,
+        helper: Option<&HeaderHelper>,
+    ) -> (Vec<(String, Value)>, Vec<Gap>) {
         let mut entry: Vec<(String, Value)> = Vec::new();
         let mut tables: Vec<(String, Value)> = Vec::new();
         let mut gaps = Vec::new();
@@ -398,7 +417,15 @@ impl CodexAdapter {
             }
             Transport::Http { url, auth, .. } => {
                 entry.push(("url".to_owned(), json!(url)));
-                match auth {
+                // A bound entry carries only the helper: Codex lets a static
+                // or env `Authorization` win over it silently, so neither
+                // `bearer_token_env_var` nor `env_http_headers` is written.
+                // OAuth is never bound (sync blocks it first).
+                let helper = helper.filter(|_| !matches!(auth, Auth::OAuth { .. }));
+                if let Some(helper) = helper {
+                    entry.push((HEADERS_HELPER_KEY.to_owned(), json!(helper.shell_command())));
+                } else {
+                    match auth {
                     Auth::OAuth {
                         client_id,
                         scopes,
@@ -446,6 +473,7 @@ impl CodexAdapter {
                         "auth",
                         "Codex has no explicit no-auth setting; it falls back to OAuth discovery",
                     )),
+                }
                 }
             }
         }
@@ -596,8 +624,16 @@ impl Adapter for CodexAdapter {
         import::normalized(raw.value(), imported)
     }
 
-    fn render(&self, definition: &Definition) -> Rendered {
-        let (entry, gaps) = Self::render_entry(definition);
+    fn headers_helper_key(&self) -> Option<&'static str> {
+        Some(HEADERS_HELPER_KEY)
+    }
+
+    fn native_helper_keys(&self) -> &'static [&'static str] {
+        &[HEADERS_HELPER_KEY]
+    }
+
+    fn render(&self, definition: &Definition, helper: Option<&HeaderHelper>) -> Rendered {
+        let (entry, gaps) = Self::render_entry(definition, helper);
         let object: Map<String, Value> = entry.iter().cloned().collect();
         Rendered {
             local_policy: (ownership::PolicyOwnership::of(definition)
@@ -924,6 +960,7 @@ fn uses_oauth(entry: &Value) -> bool {
     });
     entry.get("url").is_some_and(Value::is_string)
         && entry.get("bearer_token_env_var").is_none()
+        && entry.get(HEADERS_HELPER_KEY).is_none()
         && !authorization
 }
 
@@ -1031,9 +1068,70 @@ mod tests {
                 false,
             ),
             (json!({"command": "x"}), false),
+            (json!({"url": "u", "http_headers_helper": "/opt/h"}), false),
         ] {
             assert_eq!(uses_oauth(&entry), expected, "{entry}");
         }
+    }
+
+    #[test]
+    fn bound_rendering_should_write_only_the_helper_string() {
+        let helper = crate::mcp::binding::HeaderHelper {
+            command: "/opt/helper".to_owned(),
+            args: vec!["$alias".to_owned()],
+        };
+        let parse = |auth: &str| {
+            crate::mcp::definition::parse_definition(
+                &format!(
+                    "name = \"s\"\n[transport]\ntype = \"http\"\nurl = \"https://x.test/mcp\"\n{auth}\
+                     [harness.codex]\ntool_timeout_sec = 5\n"
+                ),
+                "s",
+            )
+            .unwrap()
+        };
+        for auth in [
+            "[auth]\ntype = \"bearer_env\"\nvar = \"T\"\n",
+            "[auth]\ntype = \"header_env\"\nheader = \"Authorization\"\nvar = \"T\"\n",
+            "[auth]\ntype = \"none\"\n",
+        ] {
+            let definition = parse(auth);
+            let (bound, text) = {
+                let rendered = CodexAdapter.render(&definition, Some(&helper));
+                let text = document::entry_text("s", &rendered.entry, Vec::new(), "\n");
+                (rendered, text)
+            };
+            assert_eq!(
+                text,
+                "[mcp_servers.s]\nurl = \"https://x.test/mcp\"\n\
+                 http_headers_helper = \"/opt/helper '$alias'\"\ntool_timeout_sec = 5\n",
+                "{auth}"
+            );
+            assert!(bound.gaps.is_empty(), "{auth}");
+            assert!(!text.contains("bearer_token_env_var") && !text.contains("env_http_headers"));
+            let parsed = document::parse(&text).unwrap();
+            assert_eq!(parsed.entries["s"].hash, bound.sent_hash, "{auth}");
+            assert!(!document::preserved_key_fits(
+                "oauth.callback_url",
+                &bound.entry
+            ));
+            let unbound = CodexAdapter.render(&definition, None);
+            assert!(
+                unbound
+                    .entry
+                    .iter()
+                    .all(|(key, _)| key != HEADERS_HELPER_KEY)
+            );
+        }
+        let oauth = crate::mcp::definition::parse_definition(
+            "name = \"s\"\n[transport]\ntype = \"http\"\nurl = \"https://x.test/mcp\"\n",
+            "s",
+        )
+        .unwrap();
+        assert_eq!(
+            CodexAdapter.render(&oauth, Some(&helper)),
+            CodexAdapter.render(&oauth, None)
+        );
     }
 
     #[test]
@@ -1045,7 +1143,7 @@ mod tests {
             "a",
         )
         .unwrap();
-        let rendered = CodexAdapter.render(&definition);
+        let rendered = CodexAdapter.render(&definition, None);
         let keys: Vec<&str> = rendered.entry.iter().map(|(key, _)| key.as_str()).collect();
         assert_eq!(keys, ["command", "tool_timeout_sec"]);
         let explicit = crate::mcp::definition::parse_definition(
@@ -1055,7 +1153,7 @@ mod tests {
         )
         .unwrap();
         let keys: Vec<String> = CodexAdapter
-            .render(&explicit)
+            .render(&explicit, None)
             .entry
             .into_iter()
             .map(|(key, _)| key)
@@ -1137,7 +1235,7 @@ mod tests {
 
     /// The entry and its TOML text, as the adapter writes it.
     fn rendered_text(definition: &Definition) -> (Rendered, String) {
-        let rendered = CodexAdapter.render(definition);
+        let rendered = CodexAdapter.render(definition, None);
         let text = document::entry_text(&definition.name, &rendered.entry, Vec::new(), "\n");
         (rendered, text)
     }
@@ -1203,8 +1301,8 @@ mod tests {
         .unwrap();
         assert_eq!(rendered_text(&claude_only).1, rendered_text(&plain).1);
         assert_eq!(
-            CodexAdapter.render(&claude_only).sent_hash,
-            CodexAdapter.render(&plain).sent_hash
+            CodexAdapter.render(&claude_only, None).sent_hash,
+            CodexAdapter.render(&plain, None).sent_hash
         );
         // Without `limit_to`, the policy reaches Codex too; only `deny`
         // rules here, so only `disabled_tools`.
@@ -1214,7 +1312,7 @@ mod tests {
         )
         .unwrap();
         let keys: Vec<String> = CodexAdapter
-            .render(&every)
+            .render(&every, None)
             .entry
             .into_iter()
             .map(|(key, _)| key)

@@ -12,7 +12,7 @@ fn render(text: &str) -> Rendered {
         .find_map(|line| line.strip_prefix("name = \""))
         .and_then(|rest| rest.strip_suffix('"'))
         .unwrap();
-    ClaudeAdapter.render(&parse_definition(text, name).unwrap())
+    ClaudeAdapter.render(&parse_definition(text, name).unwrap(), None)
 }
 
 fn object(rendered: &Rendered) -> Value {
@@ -594,7 +594,7 @@ fn a_native_disabled_tools_should_block_but_an_excluded_neutral_deny_is_a_note()
     )
     .unwrap();
     assert!(crate::mcp::adapter::foreign_security_gaps(&ClaudeAdapter, &neutral).is_empty());
-    let rendered = ClaudeAdapter.render(&neutral);
+    let rendered = ClaudeAdapter.render(&neutral, None);
     let gaps: Vec<_> = rendered
         .gaps
         .iter()
@@ -617,4 +617,60 @@ fn a_native_disabled_tools_should_block_but_an_excluded_neutral_deny_is_a_note()
             .reason
             .contains("`mcp__gh__get_user` also matches a tool named `get_user`")
     );
+}
+
+fn helper() -> HeaderHelper {
+    HeaderHelper {
+        command: "/opt/my helpers/stellara".to_owned(),
+        args: vec!["--alias".to_owned(), "it's".to_owned()],
+    }
+}
+
+#[test]
+fn bound_rendering_should_replace_the_env_header_with_the_helper() {
+    let helper = helper();
+    for auth in [
+        "[auth]\ntype = \"bearer_env\"\nvar = \"ANTHROPIC_API_KEY\"\n",
+        "[auth]\ntype = \"header_env\"\nheader = \"X-Key\"\nvar = \"KEY\"\n",
+        "[auth]\ntype = \"none\"\n",
+    ] {
+        let definition = parse_definition(&http(auth), "h").unwrap();
+        let bound = ClaudeAdapter.render(&definition, Some(&helper));
+        assert_eq!(
+            object(&bound),
+            json!({"type": "http", "url": "https://x.test/mcp",
+                   "headersHelper": "'/opt/my helpers/stellara' --alias 'it'\\''s'"}),
+            "{auth}"
+        );
+        assert!(bound.gaps.is_empty(), "{auth}: {:?}", bound.gaps);
+        let unbound = ClaudeAdapter.render(&definition, None);
+        assert_ne!(bound.sent_hash, unbound.sent_hash);
+        assert!(object(&unbound).get("headersHelper").is_none());
+    }
+    // OAuth is never bound: the helper is ignored.
+    let oauth = parse_definition(&http(""), "h").unwrap();
+    assert_eq!(
+        ClaudeAdapter.render(&oauth, Some(&helper)),
+        ClaudeAdapter.render(&oauth, None)
+    );
+    let stdio = parse_definition(
+        "name = \"s\"\n[transport]\ntype = \"stdio\"\ncommand = \"x\"\n",
+        "s",
+    )
+    .unwrap();
+    assert_eq!(
+        ClaudeAdapter.render(&stdio, Some(&helper)),
+        ClaudeAdapter.render(&stdio, None)
+    );
+    assert_eq!(ClaudeAdapter.headers_helper_key(), Some("headersHelper"));
+}
+
+#[test]
+fn bound_rendering_should_round_trip_through_the_helper_value() {
+    let helper = helper();
+    let definition =
+        parse_definition(&http("[auth]\ntype = \"bearer_env\"\nvar = \"T\"\n"), "h").unwrap();
+    let bound = ClaudeAdapter.render(&definition, Some(&helper));
+    let value = object(&bound)["headersHelper"].as_str().unwrap().to_owned();
+    assert_eq!(HeaderHelper::from_shell_command(&value), Some(helper));
 }

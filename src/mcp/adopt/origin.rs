@@ -40,6 +40,21 @@ impl WriteMode {
     }
 }
 
+/// The credential binding adoption proposes for the captured header helper
+/// of an origin (ADR 0015). Its `command` and `args` are shown only in the
+/// adoption preview.
+#[derive(Clone)]
+pub struct ProposedBinding {
+    /// The target it binds.
+    pub target: String,
+    /// The native helper key of the origin's harness.
+    pub key: &'static str,
+    /// The helper.
+    pub helper: crate::mcp::binding::HeaderHelper,
+    /// The origin of the definition's URL.
+    pub origin: String,
+}
+
 /// The plan of one origin entry.
 #[derive(Clone)]
 pub struct OriginPlan {
@@ -69,6 +84,8 @@ pub struct OriginPlan {
     pub outcome: Option<String>,
     /// The error of the scoped sync, after an apply: `code` and `hint`.
     pub error: Option<Value>,
+    /// The credential binding proposed for the entry's header helper.
+    pub binding: Option<ProposedBinding>,
     /// The plain entry hash; never output.
     pub(super) hash: Option<String>,
     /// The origin entry value; never output, only through `redact`.
@@ -93,6 +110,7 @@ impl OriginPlan {
             replaced_fields: Vec::new(),
             outcome: None,
             error: None,
+            binding: None,
             hash: None,
             raw: None,
             imported: None,
@@ -282,7 +300,16 @@ fn locate_and_import(
     } else {
         Some(adapter.entry_hash(&normalized))
     };
-    if normalized_hash.as_deref() != Some(adapter.render(&imported.definition).sent_hash.as_str()) {
+    // A captured helper becomes a credential binding, so the entry must
+    // round-trip through the bound rendering (ADR 0015).
+    if normalized_hash.as_deref()
+        != Some(
+            adapter
+                .render(&imported.definition, imported.helper.as_ref())
+                .sent_hash
+                .as_str(),
+        )
+    {
         refusals.push(Refusal::new(label, "", "round_trip"));
     } else {
         plan.imported = Some(imported);

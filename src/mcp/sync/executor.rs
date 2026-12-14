@@ -24,6 +24,7 @@ use crate::mcp::adapter::{
     HarnessRead, Hooks, Intent, Journal, Scope, VarLookup, WriteOp,
 };
 use crate::mcp::approval;
+use crate::mcp::binding::{self, Binding, BindingLookup, Bindings};
 use crate::mcp::config::Harness;
 use crate::mcp::definition::Definition;
 use crate::mcp::error::{Error, Result};
@@ -146,10 +147,12 @@ impl Journal for StateJournal<'_> {
 /// What the resolver wants for each server selected for a harness. Also the
 /// input of the read-only inventory classification. A `revoked` server is
 /// left out, so the planner removes an owned entry as for an unselected
-/// one.
+/// one. A resolved server is rendered with its credential binding in this
+/// view, if any; a held one is unaffected by it.
 pub(crate) fn desired_for(
     adapter: &dyn Adapter,
     resolution: &Resolution,
+    bindings: BindingLookup<'_>,
 ) -> BTreeMap<String, Desired> {
     let harness = adapter.harness();
     resolution
@@ -159,7 +162,12 @@ pub(crate) fn desired_for(
         .filter_map(|server| {
             let desired = match server.status {
                 Status::Resolved => match &server.definition {
-                    Some(definition) => render_desired(adapter, &server.name, definition),
+                    Some(definition) => render_desired(
+                        adapter,
+                        &server.name,
+                        definition,
+                        bindings.get(&server.name, harness),
+                    ),
                     // A resolved server always has a definition; fail
                     // closed if not.
                     None => Desired::Held(HeldReason::InvalidWinner),
@@ -179,10 +187,16 @@ pub(crate) fn desired_for(
         .collect()
 }
 
-/// The rendering of a resolved server for one harness.
-fn render_desired(adapter: &dyn Adapter, name: &str, definition: &Definition) -> Desired {
+/// The rendering of a resolved server for one harness, with its credential
+/// binding: one that no longer fits the definition blocks the entry.
+fn render_desired(
+    adapter: &dyn Adapter,
+    name: &str,
+    definition: &Definition,
+    binding: Option<&Binding>,
+) -> Desired {
     let harness = adapter.harness();
-    let mut rendered = adapter.render(definition);
+    let mut rendered = binding::render(adapter, definition, binding);
     rendered
         .gaps
         .extend(adapter::foreign_security_gaps(adapter, definition));
@@ -262,6 +276,8 @@ struct Context<'a> {
     key: Option<&'a HashKey>,
     /// The records of every target at the start of the run (`widening`).
     baseline: &'a Baseline,
+    /// `bindings.toml`, loaded once per run.
+    bindings: &'a Bindings,
 }
 
 impl Context<'_> {
@@ -303,7 +319,8 @@ fn sync_harness(
 ) -> Result<HarnessReport> {
     let harness = adapter.harness();
     let mut report = HarnessReport::new(harness, scope);
-    let desired: BTreeMap<String, Desired> = desired_for(adapter, context.resolution)
+    let lookup = BindingLookup::new(context.bindings, context.paths);
+    let desired: BTreeMap<String, Desired> = desired_for(adapter, context.resolution, lookup)
         .into_iter()
         .filter(|(name, _)| context.in_scope(name))
         .collect();
@@ -1092,6 +1109,8 @@ fn run(
         }
     }
     let baseline = Baseline::load(paths)?;
+    // Read once, before any harness is touched: a corrupt file stops the run.
+    let bindings = binding::load(paths)?;
     let claude_in_scope = paths.accepts(Harness::Claude)
         && (options.harnesses.is_empty() || options.harnesses.contains(&Harness::Claude));
     if claude_in_scope && receives_rules(&resolution, &state, options) {
@@ -1106,6 +1125,7 @@ fn run(
         resolution: &resolution,
         key: key.as_ref(),
         baseline: &baseline,
+        bindings: &bindings,
     };
     let mut reports = Vec::new();
     for adapter in adapter::registry() {

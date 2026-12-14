@@ -146,6 +146,15 @@ dalo mcp does not resolve DNS or classify private networks. The user must still 
 with `accept-risk`, then approve the definition. Prefer HTTPS through a TLS reverse proxy, or
 leave the entry unmanaged.
 
+## A local header helper does not change approval
+
+A machine can bind an approved server to a header helper of its own with `dalo mcp bind`
+([auth and logins](auth-and-logins.md#local-credential-bindings)). The binding is not part of the
+definition and never of its hash: it approves nothing and has no effect while an approval is
+pending or revoked (a held or revoked server is not written, bound or not, and `bind` refuses it).
+It does not change what `approve` shows. Team approvals stay valid when a machine binds or unbinds.
+Approval views never show a helper, and the team repository never contains one.
+
 ## Select every server of a source
 
 `dalo mcp select --all-from <source> --dry-run --json`, then without `--dry-run`. It lists

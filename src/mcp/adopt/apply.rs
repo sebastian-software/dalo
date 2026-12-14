@@ -1,12 +1,13 @@
 //! `adopt --apply` under the store lock: the `--expect` binding, then the
-//! definition, then the selection, then the take-over as a scoped sync.
+//! definition, then the proposed credential bindings, then the selection,
+//! then the take-over as a scoped sync.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
 use super::origin::WriteMode;
-use super::{Adoption, Context, Refusal, ScopeKind, Written};
+use super::{Adoption, Context, Refusal, ScopeKind, ServerPlan, Written};
 use crate::mcp::config::{Config, Harness, HarnessSet, Selection};
 use crate::mcp::definition::to_toml;
 use crate::mcp::error::Error;
@@ -72,7 +73,58 @@ pub(super) fn apply(
     if let Some(error) = write_definitions(adoption, warnings) {
         return Some(error);
     }
+    let servers: Vec<&ServerPlan> = adoption.servers.iter().collect();
+    match write_bindings(paths, lock, &servers, warnings) {
+        Ok(bound) => {
+            if let Some(written) = &mut adoption.written {
+                written.bindings = bound;
+            }
+        }
+        Err(error) => return Some(error),
+    }
     select_and_sync(context, lock, config, adoption, warnings)
+}
+
+/// Writes the credential bindings the plans propose, in one write of
+/// `bindings.toml` read fresh under the lock, after the definitions and
+/// before the selections, so the scoped sync renders them. Returns them as
+/// `<server>@<target>`; nothing is written without one.
+pub(super) fn write_bindings(
+    paths: &crate::mcp::store::StorePaths,
+    lock: &StoreLock,
+    servers: &[&ServerPlan],
+    warnings: &mut Vec<String>,
+) -> Result<Vec<String>, Error> {
+    let proposed: Vec<(&str, &super::origin::ProposedBinding)> = servers
+        .iter()
+        .filter(|server| server.definition.is_some())
+        .flat_map(|server| {
+            server
+                .origins
+                .iter()
+                .filter_map(|origin| Some((server.name.as_str(), origin.binding.as_ref()?)))
+        })
+        .collect();
+    if proposed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut bindings = crate::mcp::binding::load(paths)?;
+    let now = crate::mcp::state::now();
+    let mut bound = Vec::new();
+    for (server, binding) in proposed {
+        bindings.bind(
+            server,
+            &binding.target,
+            &binding.helper,
+            &binding.origin,
+            now,
+        );
+        bound.push(format!("{server}@{}", binding.target));
+    }
+    if let Some(warning) = crate::mcp::binding::save(paths, lock, &bindings)? {
+        warnings.push(warning.to_string());
+    }
+    Ok(bound)
 }
 
 pub(super) fn write_definitions(

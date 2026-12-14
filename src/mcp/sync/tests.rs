@@ -61,7 +61,11 @@ impl Adapter for TestAdapter {
     fn read(&self, location: &Location) -> Result<HarnessRead> {
         Ok(read(location.clone(), BTreeMap::new()))
     }
-    fn render(&self, definition: &Definition) -> Rendered {
+    fn render(
+        &self,
+        definition: &Definition,
+        _helper: Option<&crate::mcp::binding::HeaderHelper>,
+    ) -> Rendered {
         let mut gaps = Vec::new();
         gaps.extend(foreign_security_gaps(self, definition));
         Rendered {
@@ -510,7 +514,7 @@ fn an_important_gap_should_block_the_entry() {
         "a",
     )
     .unwrap();
-    let rendered = adapter.render(&definition);
+    let rendered = adapter.render(&definition, None);
     assert_eq!(rendered.gaps.len(), 1);
     assert_eq!(rendered.gaps[0].field, "harness.codex.disabled_tools");
     let case = Case::new().desire(

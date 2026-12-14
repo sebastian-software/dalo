@@ -193,3 +193,153 @@ variable, never ask for its value, and recommend a secret manager or an untracke
 mode 0600 sourced by the shell profile. `dalo mcp status --json` lists unset variables in
 `missing_variables`. A definition that keeps a static token but marks OAuth support makes
 `dalo mcp doctor --json` warn `static_token`: suggest switching to OAuth when the user is ready.
+A machine that cannot hand the variable to its harness can bind a header helper instead
+([local credential bindings](#local-credential-bindings)).
+
+## Local credential bindings
+
+A team definition names its token variable (`bearer_env` or `header_env`), and that is the right
+default for a machine whose harness inherits the variable. A machine whose harness does not (a
+desktop-launched Claude Code or Codex on macOS) or that reads its token from a secret manager binds
+the server to a header helper instead. The binding lives only in this machine's
+`mcp/bindings.toml`; the definition and the team repository stay the same, so unbound machines keep
+the environment token and no machine shows drift. The helper is a program the user owns and the
+harness runs; Dalo never runs it, reads its output or stores a header value. A binding never
+replaces an approval ([sources and approval](sources-and-approval.md)) and is not part of the
+definition hash.
+
+It fits `auth = none`, `bearer_env` and `header_env` over HTTP. An OAuth server refuses it
+(`binding_auth_conflict`), a stdio server too (`binding_unsupported`), and Google Antigravity has
+no helper setting: its entry keeps the environment token and sync adds a note. Say this when the
+user asks.
+
+### Bind a team server
+
+1. The team source offers the server, and the user has approved and selected it
+   ([sources and approval](sources-and-approval.md)). `bind` refuses a held, revoked or unselected
+   server.
+2. Ask first, then preview:
+   - (ask first) `dalo mcp bind <server> --from-harness --dry-run --json` takes the helper each
+     target's existing same-name entry already has: the user scope, or for Claude Code a
+     local-scope entry. A `.mcp.json` helper is never captured.
+   - (ask first) `dalo mcp bind <server> --headers-helper <absolute-path> [--arg <a>]... --dry-run --json`
+     names the helper the user wrote. Add `--target <id>` to bind one target; different harnesses
+     on one machine may use different helper paths. Ask for the path and arguments; never for the
+     token. Arguments are stored in plain text, so the user must not put a secret value in one: a
+     reference such as an item name is fine.
+
+   <!-- json-fields: bind --dry-run -->
+   - `targets[].target`
+   - `targets[].origin`
+   - `targets[].native_key`
+   - `targets[].command`
+   - `targets[].args`
+   - `targets[].captured_from`: `user`, `local`
+   - `targets[].replaces`
+   - `targets[].dropped_timeout`
+   - `targets[].next`: `sync`, `take_over`
+   - `skipped[].target`
+   - `skipped[].reason`
+   - `skipped[].command`
+   - `notices`
+   - `helper_time_limit_seconds`
+   - `command`
+3. Show the user, per target: the origin the binding is pinned to, the native key and the helper
+   with its arguments (the preview is the one place that shows them; they can hold a secret-manager
+   reference, so show them only to the user), the environment header the entry drops
+   (`replaces`), any hand-set timeout a take-over drops (`dropped_timeout`), the `skipped` targets
+   and the `notices`, such as a local-scope entry that keeps shadowing in its project. A
+   `binding_no_native_helper` target had no helper to capture; its `command` binds it explicitly.
+   Relay warnings in `problems`, such as a helper or directory that others can write.
+4. State the 10 s limit of the clients ([below](#the-10-second-limit)). Ask whether the helper
+   answers from a cache.
+5. After the user confirms this preview, (ask first) run the same command without `--dry-run`. It
+   writes only `bindings.toml`, never a harness file.
+6. Apply the binding with the sync the preview names in `command`. For an existing unmanaged or
+   hand-edited entry that is `dalo mcp sync --take-over <server> --dry-run --json`, then
+   `dalo mcp sync --take-over <server> --json` (ask first): the entry is replaced by the
+   definition rendered with the helper, so the static token header and any hand-set timeout are
+   gone ([conflicts and drift](conflicts-and-drift.md#drift)). Otherwise it is
+   `dalo mcp sync --dry-run --json`, then `dalo mcp sync --json`. Finish with
+   `dalo mcp status --json`: the entry shows `credential_binding` without the command, and a
+   second sync reports `unchanged`.
+
+(ask first) `dalo mcp unbind <server> --dry-run --json`, then without `--dry-run`, removes the
+binding of the named targets; the next sync renders the environment token again. A rebind shows the
+previous helper in `targets[].previous`.
+
+A binding is pinned to the origin (scheme, host and port) of the definition's URL. If a team update
+moves the URL to another origin, `dalo mcp sync` blocks that entry (`binding_origin_changed`) and
+writes nothing until the user confirms the new origin with `dalo mcp bind` again; a path change on
+the same origin needs nothing. `dalo mcp doctor --json` reports a `credential_binding` check for a
+helper that is missing or not executable, a helper or directory that others can write, and a
+binding whose target or server is gone. It cannot tell whether the helper works, because nothing
+runs it.
+
+### The 10-second limit
+
+Claude Code and Codex give a header helper a fixed 10 seconds per connection (measured with Claude
+Code 2.1.346 and codex-cli 0.177.4). No setting extends it, and the Codex `startup_timeout_sec`
+does not cover the helper. A slow or failing helper fails quietly in the client: Claude Code
+connects without headers and shows no error, and Codex skips the server. The usual symptom is a
+server that connects but answers `401`, or that is missing in Codex, while `status` and `doctor`
+look fine ([troubleshooting](troubleshooting.md#a-bound-server-has-no-credentials)). A secret
+manager that asks for a fingerprint or a password can take longer than that, so the helper should
+answer from a cache.
+
+### Helper examples
+
+These are examples for the user to adapt, not something Dalo installs or you run. Never read a
+secret manager or run a helper yourself; offer the example, and let the user write the file, make it
+executable for the owner only (mode `0700`) and keep it out of shared repositories and team
+sources. Use absolute paths inside the helper too: a desktop-launched client lacks the terminal
+`PATH`, so `jq` and the secret tool need their full paths.
+
+The contract of every helper (the harness runs it without stdin):
+
+- Print one JSON object of header names to string values on stdout, and nothing else. Send
+  diagnostics to stderr.
+- Exit `0` on success and nonzero on failure, so the client sees "no headers" instead of a broken
+  header.
+- JSON-escape the token. `jq` does it:
+  `jq -n --arg t "$token" '{Authorization: ("Bearer " + $t)}'`. For a `header_env` definition
+  print the definition's header name instead of `Authorization`.
+- Claude Code passes `CLAUDE_CODE_MCP_SERVER_NAME` and `CLAUDE_CODE_MCP_SERVER_URL`, which one
+  script can use to serve several servers; Codex passes nothing, so give the script an argument
+  (`--arg <alias>`).
+
+**Caching local service (the pattern for a slow secret manager).** A user LaunchAgent (macOS) or
+systemd user service (Linux) fetches each token from the secret manager once and keeps it in
+memory, behind a Unix socket that only the user can use (directory `0700`, socket `0600`, with an
+owner check). A thin per-server wrapper asks the service for the alias and prints the JSON object:
+
+```sh
+#!/bin/sh
+# /Users/me/.local/bin/stellara-headers, mode 0700
+exec /Users/me/.local/bin/secrets-cache-client headers stellara
+```
+
+Warm the cache after a login and after every token rotation, for example with a `probe` per alias,
+so the first connection after it never waits for a fingerprint prompt. The honest limit: any other
+process of the same operating system user can read the cached tokens too. This pattern exists
+because of the 10 s limit; the next examples fit only when they reliably finish within it.
+
+**macOS Keychain.**
+
+```sh
+#!/bin/sh
+token="$(security find-generic-password -s dalo-stellara -w)" || exit 1
+/usr/bin/jq -n --arg t "$token" '{Authorization: ("Bearer " + $t)}'
+```
+
+**Linux Secret Service** (`libsecret`):
+
+```sh
+#!/bin/sh
+token="$(secret-tool lookup service dalo-stellara)" || exit 1
+/usr/bin/jq -n --arg t "$token" '{Authorization: ("Bearer " + $t)}'
+```
+
+**1Password CLI.** `op read "op://<vault>/<item>/<field>"` in the same shape, with the desktop app
+integration enabled. Use it directly only when the fetch reliably finishes within 10 s; a biometric
+prompt often does not, and then the caching service above is the right place for `op read`.

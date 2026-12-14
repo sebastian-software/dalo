@@ -2,7 +2,8 @@
 //!
 //! Mutating commands (`init`, `source add`, `source
 //! remove`, `select`, `unselect`, `approve`, `accept-risk`, `revoke`, `sync`,
-//! `unmanage`, `adopt --apply`, `uninstall --apply`) take the store lock,
+//! `unmanage`, `adopt --apply`, `uninstall --apply`, `bind`, `unbind`) take
+//! the store lock,
 //! then read `config.toml`, then write; each creates a missing display-hash
 //! key (`.hash-key`) under the lock. `login` takes the store lock only while
 //! it starts or cancels a login and writes only in `logins/`. Read-only
@@ -13,6 +14,7 @@
 
 mod approval;
 mod assistant;
+mod binding;
 mod target;
 
 use std::collections::BTreeSet;
@@ -61,6 +63,7 @@ use crate::mcp::uninstall::{UninstallOptions, uninstall};
                   dalo mcp resolve --json\n  \
                   dalo mcp inventory\n  dalo mcp adopt claude:user:github codex:user:github\n  \
                   dalo mcp sync --dry-run\n  dalo mcp status --auth\n  \
+                  dalo mcp bind github --headers-helper ~/.local/bin/github-headers --dry-run\n  \
                   dalo mcp login linear --harness claude\n  dalo mcp doctor\n  dalo mcp next\n  \
                   dalo mcp unmanage github --harness codex\n  dalo mcp uninstall\n  \
                   dalo mcp assistant status\n  dalo mcp assistant install --dry-run"
@@ -347,6 +350,53 @@ pub enum Command {
         #[command(subcommand)]
         command: AssistantSubcommand,
     },
+    /// Bind a selected, approved HTTP server to a header helper on this
+    /// machine (a credential binding in `bindings.toml`): the next sync
+    /// writes Claude Code `headersHelper` and Codex `http_headers_helper`
+    /// in place of the definition's environment-based auth. `--target`
+    /// binds only those targets; without it, every target that selects the
+    /// server and has a helper setting. `--from-harness` takes each
+    /// target's helper from its existing same-name entry instead. Dalo
+    /// never runs the helper; both clients give it a fixed 10 s per
+    /// connection. Never syncs.
+    #[command(after_help = binding::BIND_EXAMPLES)]
+    Bind {
+        /// The server name.
+        server: String,
+        /// The absolute path of the helper. It must be executable, print one
+        /// JSON object of header names to string values on stdout, and exit
+        /// 0; it gets no stdin.
+        #[arg(
+            long = "headers-helper",
+            value_name = "PATH",
+            required_unless_present = "from_harness",
+            conflicts_with = "from_harness"
+        )]
+        headers_helper: Option<PathBuf>,
+        /// An argument for the helper; repeat for several. Passed verbatim,
+        /// never expanded by a shell.
+        #[arg(
+            long = "arg",
+            value_name = "ARG",
+            allow_hyphen_values = true,
+            requires = "headers_helper"
+        )]
+        args: Vec<String>,
+        /// Take each target's helper from its existing same-name entry: the
+        /// user scope (Claude Code `headersHelper` or `headers_helper`, Codex
+        /// `http_headers_helper`), or a Claude Code local-scope entry, never
+        /// a project's `.mcp.json`.
+        #[arg(long = "from-harness")]
+        from_harness: bool,
+    },
+    /// Remove the credential binding of a server on this machine; the next
+    /// sync renders the definition's environment-based auth again.
+    /// `--target` removes only those targets. Never syncs.
+    #[command(after_help = binding::UNBIND_EXAMPLES)]
+    Unbind {
+        /// The server name.
+        server: String,
+    },
     /// Stop managing a server's harness entries and drop those harnesses
     /// from its selection. The entries are left as they are.
     Unmanage {
@@ -480,7 +530,10 @@ fn dispatch_one(
     }
     let dry_run = cli.dry_run;
     let report = match command {
-        Command::Target { .. } | Command::Login { .. } => {
+        Command::Target { .. }
+        | Command::Login { .. }
+        | Command::Bind { .. }
+        | Command::Unbind { .. } => {
             unreachable!("handled in the target dispatch")
         }
         Command::Sync {
@@ -1257,6 +1310,210 @@ mod tests {
         let (code, _, err) = f.run(&["--dry-run", "source", "list"]);
         assert_eq!(code, 0);
         assert!(err.starts_with("warning: --dry-run has no effect"), "{err}");
+    }
+
+    fn codex_entry(value: &Value) -> &Value {
+        value["harnesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|harness| harness["harness"] == "codex")
+            .and_then(|harness| {
+                harness["entries"]
+                    .as_array()?
+                    .iter()
+                    .find(|entry| entry["name"] == "stellara")
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn bind_should_preview_write_and_drive_the_bound_sync() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = Fixture::new();
+        f.run(&["init"]);
+        let team = f.source_dir("team");
+        let definition = |url: &str| {
+            format!(
+                "name = \"stellara\"\n[transport]\ntype = \"http\"\nurl = \"{url}\"\n\
+                 [auth]\ntype = \"bearer_env\"\nvar = \"STELLARA_TOKEN\"\n"
+            )
+        };
+        let server = team.join("servers/stellara.toml");
+        fs::write(&server, definition("https://knowledge.example/mcp")).unwrap();
+        fs::write(
+            team.join("servers/local-tool.toml"),
+            GITHUB.replace("github", "local-tool"),
+        )
+        .unwrap();
+        fs::write(
+            team.join("servers/oauth.toml"),
+            "name = \"oauth\"\n[transport]\ntype = \"http\"\nurl = \"https://o.example/mcp\"\n",
+        )
+        .unwrap();
+        let team_arg = team.to_str().unwrap();
+        f.run(&["source", "add", team_arg, "--id", "team", "--priority", "5"]);
+        for name in ["stellara", "local-tool", "oauth"] {
+            assert_eq!(f.run(&["select", name, "--harness", "codex"]).0, 0);
+        }
+        let codex = f.temp.path().join("home/.codex");
+        fs::create_dir_all(&codex).unwrap();
+        let config = codex.join("config.toml");
+        fs::write(
+            &config,
+            "[mcp_servers.stellara]\nurl = \"https://knowledge.example/mcp\"\n\
+             http_headers_helper = \"/old/helper\"\nstartup_timeout_sec = 65\n",
+        )
+        .unwrap();
+        let bin = f.temp.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        let helper = bin.join("stellara headers");
+        fs::write(&helper, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+        let helper_arg = helper.to_str().unwrap();
+        let bindings = f.temp.path().join("store/bindings.toml");
+
+        let (code, preview) = f.json(&[
+            "--dry-run",
+            "bind",
+            "stellara",
+            "--headers-helper",
+            helper_arg,
+        ]);
+        assert_eq!(code, 0, "{preview:#}");
+        assert!(!bindings.exists());
+        let target = &preview["targets"][0];
+        assert_eq!(target["target"], "default-codex");
+        assert_eq!(target["native_key"], "http_headers_helper");
+        assert_eq!(target["origin"], "https://knowledge.example:443");
+        assert_eq!(
+            target["replaces"],
+            "bearer_token_env_var = \"STELLARA_TOKEN\""
+        );
+        assert_eq!(target["current_helper"]["command"], "/old/helper");
+        assert_eq!(target["dropped_timeout"], "startup_timeout_sec");
+        assert_eq!(target["next"], "take_over");
+        assert_eq!(preview["command"], "dalo mcp sync --take-over stellara");
+        assert_eq!(preview["helper_time_limit_seconds"], 10);
+        assert_eq!(preview["credential_binding"]["command"], helper_arg);
+
+        let (code, out, _) = f.run(&["bind", "stellara", "--headers-helper", helper_arg]);
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.starts_with("Bound `stellara` to a header helper"),
+            "{out}"
+        );
+        assert!(out.contains("fixed 10 s"), "{out}");
+        let mode = fs::metadata(&bindings).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(
+            fs::read_to_string(&bindings)
+                .unwrap()
+                .contains("targets = [\"default-codex\"]")
+        );
+
+        let (code, value) = f.json(&["sync", "--take-over", "stellara"]);
+        assert_eq!(code, 0, "{value:#}");
+        let written = fs::read_to_string(&config).unwrap();
+        let quoted = format!("http_headers_helper = \"'{helper_arg}'\"");
+        assert!(written.contains(&quoted), "{written}");
+        assert!(!written.contains("bearer_token_env_var"), "{written}");
+        assert!(!written.contains("startup_timeout_sec"), "{written}");
+        let (_, value) = f.json(&["sync"]);
+        assert_eq!(codex_entry(&value)["operation"], "unchanged", "{value:#}");
+
+        // A rebind shows the old helper; the managed entry is not drifted.
+        let (_, preview) = f.json(&[
+            "--dry-run",
+            "bind",
+            "stellara",
+            "--headers-helper",
+            helper_arg,
+            "--arg",
+            "x",
+        ]);
+        assert_eq!(preview["targets"][0]["previous"]["command"], helper_arg);
+        assert_eq!(preview["targets"][0]["next"], "sync");
+        assert_eq!(preview["command"], "dalo mcp sync");
+
+        // An origin change blocks the entry and leaves the file as it is.
+        fs::write(&server, definition("https://moved.example/mcp")).unwrap();
+        let (code, value) = f.json(&["sync"]);
+        assert_eq!(code, 1, "{value:#}");
+        let entry = codex_entry(&value);
+        assert_eq!(entry["operation"], "blocked");
+        assert!(
+            entry["gaps"][0]["reason"]
+                .as_str()
+                .unwrap()
+                .starts_with("`binding_origin_changed`"),
+            "{entry:#}"
+        );
+        assert_eq!(fs::read_to_string(&config).unwrap(), written);
+        // A path change on the same origin is an ordinary update.
+        fs::write(&server, definition("https://knowledge.example/v2")).unwrap();
+        let (code, value) = f.json(&["sync"]);
+        assert_eq!(code, 0, "{value:#}");
+        assert_eq!(codex_entry(&value)["operation"], "update");
+        assert!(fs::read_to_string(&config).unwrap().contains(&quoted));
+
+        let (code, value) = f.json(&["--dry-run", "unbind", "stellara"]);
+        assert_eq!(code, 0);
+        assert_eq!(value["removed"][0]["target"], "default-codex");
+        assert!(
+            fs::read_to_string(&bindings)
+                .unwrap()
+                .contains("default-codex")
+        );
+        let (code, out, _) = f.run(&["unbind", "stellara"]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.contains("Next: dalo mcp sync"), "{out}");
+        assert_eq!(
+            fs::read_to_string(&bindings).unwrap(),
+            "schema_version = 1\n"
+        );
+        let (_, value) = f.json(&["sync"]);
+        assert_eq!(codex_entry(&value)["operation"], "update");
+        let written = fs::read_to_string(&config).unwrap();
+        assert!(
+            written.contains("bearer_token_env_var = \"STELLARA_TOKEN\""),
+            "{written}"
+        );
+        assert!(!written.contains("http_headers_helper"), "{written}");
+        let (_, value) = f.json(&["unbind", "stellara"]);
+        assert_eq!(value["removed"], json!([]));
+
+        // Refusals write nothing.
+        let reason = |args: &[&str]| f.json(args).1["error"]["reason"].clone();
+        let bind = |server: &str, path: &str| reason(&["bind", server, "--headers-helper", path]);
+        assert_eq!(bind("stellara", "bin/helper"), "binding_command_invalid");
+        assert_eq!(
+            bind("stellara", "/nonexistent/helper"),
+            "binding_command_invalid"
+        );
+        assert_eq!(bind("local-tool", helper_arg), "binding_unsupported");
+        assert_eq!(bind("oauth", helper_arg), "binding_auth_conflict");
+        assert_eq!(bind("nothing", helper_arg), "not_selected");
+        assert_eq!(bind("Bad__name", helper_arg), "invalid_name");
+        assert_eq!(
+            reason(&[
+                "--target",
+                "default-claude",
+                "bind",
+                "stellara",
+                "--headers-helper",
+                helper_arg
+            ]),
+            "not_selected"
+        );
+        assert_eq!(
+            fs::read_to_string(&bindings).unwrap(),
+            "schema_version = 1\n"
+        );
+        fs::write(&bindings, "schema_version = 1\nx = 1\n").unwrap();
+        assert_eq!(reason(&["sync"]), "bindings_corrupt");
+        assert_eq!(reason(&["status"]), "bindings_corrupt");
     }
 
     #[test]

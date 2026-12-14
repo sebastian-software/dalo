@@ -45,6 +45,7 @@ pub mod adapter;
 pub mod adopt;
 pub mod approval;
 pub mod audit;
+pub mod binding;
 pub mod canonical;
 pub mod cli;
 pub mod config;

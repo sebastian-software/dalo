@@ -119,6 +119,7 @@
       "pending_approval",
       "name_length",
       "permission_rules",
+      "credential_binding",
       "credential_names",
       "managed_policy",
       "login"
@@ -318,6 +319,11 @@
     "approval_not_needed": 1,
     "approvals_corrupt": 1,
     "assistant_blocked": 1,
+    "binding_auth_conflict": 1,
+    "binding_command_invalid": 1,
+    "binding_no_native_helper": 1,
+    "binding_unsupported": 1,
+    "bindings_corrupt": 1,
     "claude_settings_refused": 3,
     "config_corrupt": 1,
     "cwd_unavailable": 4,
@@ -503,6 +509,7 @@
                 "variables": []
               },
               "changed": ["env.TASKS_TOKEN"],
+              "credential_binding": null,
               "display_hash": "<64 hex>",
               "entry": "claude:user:tasks",
               "error": null,
@@ -630,6 +637,7 @@
                 {
                   "approval": null,
                   "class": "unmanaged",
+                  "credential_binding": null,
                   "display_hash": "<64 hex>",
                   "hash": null,
                   "hash_domain": null,
@@ -927,6 +935,7 @@
             {
               "actual": "present",
               "adopted_from": null,
+              "credential_binding": null,
               "desired": "resolved",
               "display_hash": null,
               "hash": "<64 hex>",

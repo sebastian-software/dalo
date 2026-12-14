@@ -275,9 +275,24 @@ impl Adapter for AntigravityAdapter {
         })
     }
 
-    fn render(&self, definition: &Definition) -> Rendered {
+    fn render(
+        &self,
+        definition: &Definition,
+        helper: Option<&crate::mcp::binding::HeaderHelper>,
+    ) -> Rendered {
         let mut entry = Vec::new();
         let mut gaps = tool_policy_gaps(Harness::Antigravity, definition);
+        // Antigravity has no header helper key: a bound target keeps the
+        // definition's environment-based auth.
+        if helper.is_some() && matches!(definition.transport, Transport::Http { .. }) {
+            gaps.push(Gap::note(
+                crate::mcp::binding::GAP_FIELD,
+                format!(
+                    "`{}`: Antigravity has no header helper setting; the entry keeps the definition's environment-based auth",
+                    crate::mcp::binding::UNSUPPORTED
+                ),
+            ));
+        }
 
         match &definition.transport {
             Transport::Stdio { command, args, env } => {
@@ -509,6 +524,7 @@ impl Adapter for AntigravityAdapter {
                                     supported_style: actual.supported_style,
                                     preserved: actual.preserved.clone(),
                                     approval: None,
+                                    local_helper: None,
                                 },
                             );
                         }
@@ -586,6 +602,7 @@ impl Adapter for AntigravityAdapter {
             },
             replacements: Vec::new(),
             normalizations: Vec::new(),
+            helper: None,
         })
     }
 
@@ -654,8 +671,33 @@ mod tests {
             overrides: BTreeMap::new(),
             tool_policy: None,
         };
-        let rendered = adapter.render(&def);
+        let rendered = adapter.render(&def, None);
         assert!(rendered.gaps.is_empty());
+        let helper = crate::mcp::binding::HeaderHelper {
+            command: "/opt/h".to_owned(),
+            args: Vec::new(),
+        };
+        // A stdio entry carries no binding note; an HTTP one keeps its env
+        // rendering and gets the `binding_unsupported` note.
+        assert_eq!(adapter.render(&def, Some(&helper)), rendered);
+        let http = crate::mcp::definition::parse_definition(
+            "name = \"h\"\n[transport]\ntype = \"http\"\nurl = \"https://x.test/mcp\"\n\
+             [auth]\ntype = \"bearer_env\"\nvar = \"T\"\n",
+            "h",
+        )
+        .unwrap();
+        let unbound = adapter.render(&http, None);
+        let bound = adapter.render(&http, Some(&helper));
+        assert_eq!(bound.entry, unbound.entry);
+        assert_eq!(bound.sent_hash, unbound.sent_hash);
+        let note = bound
+            .gaps
+            .iter()
+            .find(|gap| gap.field == crate::mcp::binding::GAP_FIELD)
+            .unwrap();
+        assert_eq!(note.field, crate::mcp::binding::GAP_FIELD);
+        assert!(note.reason.starts_with("`binding_unsupported`"));
+        assert_eq!(adapter.headers_helper_key(), None);
 
         let plan = HarnessPlan {
             ops: vec![WriteOp {

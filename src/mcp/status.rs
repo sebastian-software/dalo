@@ -249,6 +249,9 @@ pub struct EntryStatus {
     /// The owned `deny` and `ask` permission rules of the server; `None`
     /// for a Codex entry and when the target holds no such rule record.
     pub permission_rules: Option<PermissionRules>,
+    /// The redacted credential binding of the server for this target
+    /// (ADR 0015); never its `command` or `args`.
+    pub credential_binding: Option<crate::mcp::binding::CredentialBindingView>,
 }
 
 /// The status of one harness location.
@@ -314,6 +317,7 @@ pub(crate) fn missing_variables(definition: &Definition, var: VarLookup<'_>) -> 
 
 struct Context<'a> {
     env: &'a Environment,
+    bindings: crate::mcp::binding::BindingLookup<'a>,
     store: &'a StoreView,
     resolution: &'a Resolution,
     options: &'a StatusOptions<'a>,
@@ -322,7 +326,7 @@ struct Context<'a> {
 
 fn location_status(context: &Context<'_>, adapter: &dyn Adapter, scope: Scope) -> HarnessStatus {
     let harness = adapter.harness();
-    let desired = desired_for(adapter, context.resolution);
+    let desired = desired_for(adapter, context.resolution, context.bindings);
     let mut settled = context.store.state.clone();
     let plan = plan_location(
         adapter,
@@ -459,7 +463,21 @@ fn location_status(context: &Context<'_>, adapter: &dyn Adapter, scope: Scope) -
             (None, DesiredState::Held) if read.is_some() => Some(Operation::Held),
             (None, _) => None,
         };
+        let credential_binding = context
+            .bindings
+            .get(name, harness)
+            .map(crate::mcp::binding::Binding::view);
+        let mut management_notices: Vec<String> = planned
+            .get(name)
+            .map(|entry| entry.gaps.iter().map(|gap| gap.reason.clone()).collect())
+            .unwrap_or_default();
+        if let Some(problem) = credential_binding.as_ref().and_then(|view| view.problem) {
+            management_notices.push(format!(
+                "the header helper of the credential binding cannot run here ({problem}); sync still writes it; run `dalo mcp doctor`"
+            ));
+        }
         status.entries.push(EntryStatus {
+            credential_binding,
             policy_ownership: (harness == Harness::Codex).then(|| {
                 record
                     .map(|record| record.meta.policy_ownership)
@@ -477,10 +495,7 @@ fn location_status(context: &Context<'_>, adapter: &dyn Adapter, scope: Scope) -
                     crate::mcp::redact::LocalPolicyObservation::of(raw.value(), "user")
                 }),
             revocation_blocked: record.is_some_and(|record| record.meta.revocation_blocked),
-            management_notices: planned
-                .get(name)
-                .map(|entry| entry.gaps.iter().map(|gap| gap.reason.clone()).collect())
-                .unwrap_or_default(),
+            management_notices,
             name: name.to_owned(),
             desired: state,
             reason,
@@ -643,6 +658,7 @@ pub(crate) fn build_from(
     }
     let context = Context {
         env,
+        bindings: crate::mcp::binding::BindingLookup::new(&store.bindings, paths),
         store,
         resolution,
         options,

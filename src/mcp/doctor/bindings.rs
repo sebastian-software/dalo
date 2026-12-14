@@ -1,0 +1,207 @@
+//! The `credential_binding` checks of `bindings.toml` (ADR 0015): a helper
+//! that cannot run or has unsafe permissions, a binding that is orphaned (an
+//! unknown target, a target that no longer selects the server, a server no
+//! source offers), and a binding that no longer fits its definition (an
+//! origin change, OAuth, stdio). Like every doctor check they run nothing:
+//! the helper is only inspected on disk, and messages never show its
+//! `command` or `args`.
+
+use crate::mcp::approval::Approvals;
+use crate::mcp::binding::{self, Binding, Bindings};
+use crate::mcp::resolver::Status;
+use crate::mcp::source::{inherited, load_resolution};
+use crate::mcp::store::StorePaths;
+use crate::mcp::target::Registry;
+
+use super::{Check, CheckId, Severity};
+
+/// The code of an orphaned binding.
+const ORPHANED: &str = "binding_orphaned";
+
+fn unbind_hint(server: &str, target: &str) -> String {
+    format!(
+        "keep it for later, or remove it with `dalo mcp unbind {server} --target {target}`; dalo mcp never removes a binding by itself"
+    )
+}
+
+/// The checks of the helper itself: whether it can run, and its
+/// permissions.
+fn helper_checks(binding: &Binding, checks: &mut Vec<Check>) {
+    let server = &binding.server;
+    let targets = binding
+        .targets
+        .iter()
+        .map(|target| format!("`{target}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let health = binding::inspect(&binding.helper.command);
+    if let Some(problem) = health.problem {
+        checks.push(
+            Check::new(
+                CheckId::CredentialBinding,
+                Severity::Error,
+                format!(
+                    "`{server}`: the header helper of the credential binding for {targets} cannot run: {}; the harness then connects without its headers (Claude Code) or skips the server (Codex)",
+                    problem.why()
+                ),
+            )
+            .code(problem.as_str())
+            .hint(format!(
+                "restore the helper, or bind an executable one with `dalo mcp bind {server} --headers-helper <path> --dry-run`"
+            ))
+            .server(server),
+        );
+    }
+    for risk in health.risks {
+        checks.push(
+            Check::warn(
+                CheckId::CredentialBinding,
+                format!("`{server}`: {}", risk.warning()),
+            )
+            .code(risk.as_str())
+            .hint("remove the write permission of group and others from the helper and its directory (for example `chmod go-w`)")
+            .server(server),
+        );
+    }
+}
+
+/// The checks of one target of a binding: orphaned, unsupported, or no
+/// longer fitting the definition.
+fn target_check(
+    paths: &StorePaths,
+    registry: &Registry,
+    approvals: &Approvals,
+    binding: &Binding,
+    id: &str,
+) -> Option<Check> {
+    let server = &binding.server;
+    let warn = |message: String, code: &'static str| {
+        Some(
+            Check::warn(CheckId::CredentialBinding, message)
+                .code(code)
+                .hint(unbind_hint(server, id))
+                .server(server),
+        )
+    };
+    let Some(target) = registry.targets.get(id) else {
+        return warn(
+            format!("`{server}`: the credential binding names the unknown target `{id}`"),
+            ORPHANED,
+        );
+    };
+    let harness = target.harness;
+    let adapter = crate::mcp::adapter::adapter_for(harness)?;
+    if adapter.headers_helper_key().is_none() {
+        return warn(
+            format!(
+                "`{server}`: the credential binding names the target `{id}`, and {} has no header helper setting",
+                harness.as_str()
+            ),
+            binding::UNSUPPORTED,
+        )
+        .map(|check| check.harness(harness));
+    }
+    if !registry
+        .targets_selecting(server)
+        .iter()
+        .any(|selecting| selecting.id == id)
+    {
+        return warn(
+            format!(
+                "`{server}`: the credential binding for `{id}` is orphaned: the target does not select the server"
+            ),
+            ORPHANED,
+        )
+        .map(|check| check.harness(harness));
+    }
+    let mut config = registry.view(Some(id)).ok()?;
+    inherited::extend(paths, &mut config).ok()?;
+    let resolution = load_resolution(paths, &config, approvals);
+    let resolved = resolution
+        .servers
+        .iter()
+        .find(|resolved| resolved.name == *server && resolved.harnesses.contains(harness));
+    let definition = match resolved {
+        None => None,
+        Some(resolved) if resolved.status == Status::NotOffered => None,
+        Some(resolved) if resolved.status == Status::Resolved => resolved.definition.as_ref(),
+        // Held or revoked: nothing is rendered, so the binding has no
+        // effect; the `pending_approval` check reports the hold.
+        Some(_) => return None,
+    };
+    let Some(definition) = definition else {
+        return warn(
+            format!(
+                "`{server}`: the credential binding for `{id}` is orphaned: no source offers the server"
+            ),
+            ORPHANED,
+        )
+        .map(|check| check.harness(harness));
+    };
+    let gap = binding::blocking_gap(definition, binding)?;
+    let code = [
+        binding::ORIGIN_CHANGED,
+        binding::AUTH_CONFLICT,
+        binding::UNSUPPORTED,
+    ]
+    .into_iter()
+    .find(|code| gap.reason.starts_with(&format!("`{code}`")))
+    .unwrap_or(binding::UNSUPPORTED);
+    Some(
+        Check::warn(
+            CheckId::CredentialBinding,
+            format!("`{server}` for `{id}`: sync blocks the entry: {}", gap.reason),
+        )
+        .code(code)
+        .hint(format!(
+            "confirm the binding for the definition again with `dalo mcp bind {server} --headers-helper <path> --target {id} --dry-run`, or remove it with `dalo mcp unbind {server} --target {id}`"
+        ))
+        .harness(harness)
+        .server(server),
+    )
+}
+
+/// The `credential_binding` checks of the bindings in this store view:
+/// every binding without a target filter, otherwise those of the target.
+/// `None` when there is none (the check is left out); one `ok` when none
+/// has a finding.
+pub(super) fn checks(
+    paths: &StorePaths,
+    bindings: &Bindings,
+    approvals: &Approvals,
+) -> Option<Vec<Check>> {
+    let scope = paths.target.as_ref().map(|target| target.id.as_str());
+    let relevant: Vec<&Binding> = bindings
+        .iter()
+        .filter(|binding| scope.is_none_or(|id| binding.targets.contains(id)))
+        .collect();
+    if relevant.is_empty() {
+        return None;
+    }
+    let mut checks = Vec::new();
+    match Registry::load(paths) {
+        Ok(registry) => {
+            for binding in &relevant {
+                helper_checks(binding, &mut checks);
+                for id in &binding.targets {
+                    if scope.is_some_and(|scope| scope != id) {
+                        continue;
+                    }
+                    checks.extend(target_check(paths, &registry, approvals, binding, id));
+                }
+            }
+        }
+        Err(error) => checks.push(Check::error(CheckId::CredentialBinding, &error)),
+    }
+    if checks.is_empty() {
+        checks.push(Check::ok(
+            CheckId::CredentialBinding,
+            format!(
+                "{} credential binding{}: every helper is an executable file, every target selects its server, and every origin matches its definition",
+                relevant.len(),
+                if relevant.len() == 1 { "" } else { "s" }
+            ),
+        ));
+    }
+    Some(checks)
+}

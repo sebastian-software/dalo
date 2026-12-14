@@ -19,6 +19,7 @@ context, the decision in present tense, and the consequences.
 | [0012](0012-scoped-project-source-checkouts.md) | Scoped Project Source Checkouts | — |
 | [0013](0013-shared-version-update-client.md) | Shared Version Update Client | [app-tracking issue #4](https://github.com/sebastian-software/app-tracking/issues/4) |
 | [0014](0014-unified-agent-stack-and-declarative-store.md) | Unified Agent Stack and Declarative Store Model (Dalo 2.0) | [Epic #1063](https://github.com/sebastian-software/dalo/issues/1063) |
+| [0015](0015-mcp-local-header-helper-bindings.md) | Machine-Local MCP Header Helper Bindings | [Issue 1117](https://github.com/sebastian-software/dalo/issues/1117) |
 
 [`docs/rfcs/`](../rfcs/) keeps the long-form proposals these records summarize.
 An RFC explains the reasoning and the rejected alternatives; the ADR is the

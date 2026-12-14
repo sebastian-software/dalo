@@ -1855,7 +1855,7 @@ approvals are never blind.</p>
 <ul>
 <li><code>dalo mcp target add &lt;id&gt; --harness &lt;claude|codex|antigravity&gt; --config-dir &lt;dir&gt;</code></li>
 <li><code>dalo mcp target list</code>, <code>dalo mcp target show &lt;id&gt;</code>, <code>dalo mcp target set-path &lt;id&gt; --config-dir &lt;dir&gt;</code>, <code>dalo mcp target remove &lt;id&gt;</code></li>
-<li>Pass <code>--target &lt;id&gt;</code> (repeatable) or <code>--all-targets</code> to <code>select</code>, <code>unselect</code>, <code>resolve</code>, <code>inventory</code>, <code>adopt</code>, <code>sync</code>, <code>status</code>, <code>doctor</code>, <code>next</code>, <code>unmanage</code>, and <code>uninstall</code>. <code>login</code> takes exactly one <code>--target &lt;id&gt;</code> and refuses <code>--all-targets</code>.</li>
+<li>Pass <code>--target &lt;id&gt;</code> (repeatable) or <code>--all-targets</code> to <code>select</code>, <code>unselect</code>, <code>resolve</code>, <code>inventory</code>, <code>adopt</code>, <code>sync</code>, <code>status</code>, <code>doctor</code>, <code>next</code>, <code>unmanage</code>, and <code>uninstall</code>. <code>login</code> takes exactly one <code>--target &lt;id&gt;</code> and refuses <code>--all-targets</code>. <code>bind</code> and <code>unbind</code> take <code>--target &lt;id&gt;</code> (repeatable) and no <code>--all-targets</code>.</li>
 </ul>
 <p>Key <code>dalo mcp sync</code> and <code>dalo mcp adopt</code> options:</p>
 <ul>
@@ -2000,6 +2000,259 @@ names <code>--check</code>. When a started or completed login ends as
 <code>failed</code> or <code>expired</code>, the command prints the report and exits <code>4</code> with
 <code>login_failed</code>; <code>--check</code> exits <code>0</code> for every recorded state. The other login
 reasons are listed in <a href="#mcp-errors-and-json-output">MCP errors and JSON output</a>.</p>
+<h3 id="dalo-mcp-bind-and-dalo-mcp-unbind"><a class="doc-anchor" href="#dalo-mcp-bind-and-dalo-mcp-unbind"><code>dalo mcp bind</code> and <code>dalo mcp unbind</code></a></h3>
+<pre><code class="language-sh">dalo mcp bind &lt;server&gt; --headers-helper &lt;path&gt; [--arg &lt;a&gt;]... [--target &lt;id&gt;]... [--dry-run]
+dalo mcp bind &lt;server&gt; --from-harness [--target &lt;id&gt;]... [--dry-run]
+dalo mcp unbind &lt;server&gt; [--target &lt;id&gt;]... [--dry-run]
+</code></pre>
+<p>A shared definition authenticates through environment variables (<code>bearer_env</code>
+or <code>header_env</code>), which a desktop-launched client often does not inherit, and
+the right credential source differs per machine. A <strong>credential binding</strong>
+connects a team-managed HTTP server to a header helper that you own on this
+machine. The definition stays machine-neutral. A machine without a binding
+keeps the definition&#39;s environment-based auth, and a machine with one renders
+the helper instead. Neither shows drift, and team updates keep flowing. The
+term is &quot;credential binding&quot; because &quot;binding&quot; alone already names instruction
+bindings in <code>lock.toml</code>. The trust decision is in
+<a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0015-mcp-local-header-helper-bindings.md" rel="noopener">ADR 0015</a>.</p>
+<p>The usual order is: the team source offers the server, you approve and select
+it, <code>bind</code> records the helper, and <code>dalo mcp sync --take-over &lt;server&gt;</code>
+replaces the entry you wrote by hand with the bound render of the definition.
+Afterwards the machine holds no MCP configuration of its own except
+<code>bindings.toml</code>. <code>bind</code> and <code>unbind</code> never sync, and they refuse to bind a
+server that is not selected, approved and offered.</p>
+<div class="doc-table"><table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>--headers-helper &lt;path&gt;</code></td>
+<td>The absolute path of the helper. It must exist, be an executable regular file and contain no control characters. A leading <code>~</code> the shell did not expand is expanded; any other relative path is refused with <code>binding_command_invalid</code>, and nothing is searched on <code>PATH</code>. Dalo warns when the helper, or its directory (a sticky directory excepted), is writable by group or others.</td>
+</tr>
+<tr>
+<td><code>--arg &lt;a&gt;</code></td>
+<td>An argument for the helper; repeat it for several. Arguments are stored and rendered verbatim, quoted for a POSIX shell, and never expanded. Requires <code>--headers-helper</code>.</td>
+</tr>
+<tr>
+<td><code>--from-harness</code></td>
+<td>Takes each target&#39;s helper from its existing same-name entry instead: the user scope (<code>headersHelper</code> or <code>headers_helper</code> for Claude Code, <code>http_headers_helper</code> for Codex) or, for Claude Code, a local-scope entry in <code>~/.claude.json</code>. A project&#39;s <code>.mcp.json</code> is never read, because a repository author writes it. Only a helper that is one absolute command with literal arguments is captured. A target whose entry has no usable helper is listed under <code>skipped[]</code> with <code>binding_no_native_helper</code> and the <code>bind --headers-helper &lt;path&gt; --target &lt;id&gt;</code> command that binds it; nothing is written for it. Excludes <code>--headers-helper</code>.</td>
+</tr>
+<tr>
+<td><code>--target &lt;id&gt;</code></td>
+<td>Binds only the named targets, so two harnesses on one machine can use different helper paths. Without it, <code>bind</code> binds every target that selects the server and has a helper setting. Every named target must select the server.</td>
+</tr>
+<tr>
+<td><code>--dry-run</code></td>
+<td>Shows the preview and writes nothing.</td>
+</tr>
+</tbody></table></div>
+<p><code>bind</code> previews and writes in one run: without <code>--dry-run</code> it prints the same
+preview and then writes <code>bindings.toml</code>. The preview is one of two places that
+show a helper&#39;s <code>command</code> and <code>args</code> (adoption is the other), because they can
+hold secret-manager item references. For each target it names the server,
+the origin, the native key, the helper, and the environment header the bound
+entry no longer renders (for example <code>bearer_token_env_var = &quot;STELLARA_TOKEN&quot;</code>).
+When the target already has a binding, it also shows the previous one. When
+the existing entry sets <code>startup_timeout_sec</code> (Codex) or <code>timeout</code> (Claude
+Code) by hand and the definition does not, it says that a take-over drops it.
+It ends with the command to run next: <code>dalo mcp sync --take-over &lt;server&gt;</code> when
+the same-name entry is unmanaged or a managed entry has drifted, and
+<code>dalo mcp sync</code> otherwise. A helper captured from a Claude Code local-scope
+entry is bound to the user-scope target; the local-scope entry keeps shadowing
+it in its project, and a notice names that project so you can remove the entry.
+A plain <code>http</code> URL to a non-loopback host gets a warning that the headers are
+sent unencrypted.</p>
+<p><code>unbind</code> removes the binding of a server for the named targets, or for every
+target without <code>--target</code>, and previews the same way. The next <code>dalo mcp sync</code>
+renders the definition&#39;s environment-based auth again. <code>unbind</code> of a server
+that has no binding succeeds and reports <code>removed: []</code>.</p>
+<p><code>bind</code> refuses, and writes nothing, when:</p>
+<ul>
+<li>the server is not selected for a target (<code>not_selected</code>), its name is
+invalid (<code>invalid_name</code>), or the server is held, revoked, not offered, a stdio
+server, or its URL has no <code>http</code> or <code>https</code> origin (<code>binding_unsupported</code>);</li>
+<li>a named target&#39;s harness has no helper setting, which is Google Antigravity
+(<code>binding_unsupported</code>; without <code>--target</code>, Antigravity targets are only listed
+under <code>skipped[]</code>);</li>
+<li>the definition authenticates through OAuth, which a header helper cannot
+replace (<code>binding_auth_conflict</code>);</li>
+<li>the helper path is relative, missing, not a regular executable file, or
+contains a control character (<code>binding_command_invalid</code>; the message never
+echoes the path);</li>
+<li>no target has a capturable helper under <code>--from-harness</code>
+(<code>binding_no_native_helper</code>);</li>
+<li><code>bindings.toml</code> is corrupt (<code>bindings_corrupt</code>).</li>
+</ul>
+<h4 id="the-helper-interface"><a class="doc-anchor" href="#the-helper-interface">The helper interface</a></h4>
+<p>Dalo never runs the helper, never sees a header value and does not check what
+it prints. The harness runs it. Both Claude Code and Codex honor the same
+contract:</p>
+<ul>
+<li>The harness runs the helper through a shell, without stdin, once per
+connection. Dalo renders the command and its arguments as one POSIX
+shell-quoted string, so a path with spaces or an argument with <code>$</code> or <code>&#39;</code>
+reaches the helper unchanged. Use absolute paths: a desktop-launched client
+lacks the terminal <code>PATH</code>.</li>
+<li>The helper prints one JSON object of header names to string values on stdout
+and exits <code>0</code>, for example <code>{&quot;Authorization&quot;: &quot;Bearer &lt;token&gt;&quot;}</code>. For a
+definition with <code>auth = bearer_env</code>, it prints <code>Authorization</code>; for
+<code>header_env</code>, it prints the definition&#39;s header name.</li>
+<li>Any other exit status, or output that is not such an object, means no
+headers.</li>
+<li><strong>Both clients give the helper a fixed 10 seconds per connection.</strong> Neither
+<code>MCP_TIMEOUT</code>, Claude Code&#39;s per-server <code>timeout</code> nor Codex&#39;s
+<code>startup_timeout_sec</code> changes it, so a binding carries no timeout. A helper
+that is slower, or that fails, is outside Dalo&#39;s view. Claude Code then
+connects without the headers and shows no error. Codex skips the server.
+<code>dalo mcp doctor</code> cannot detect it, because it never runs the helper. Use a
+helper that answers from a cache. The values were measured with Claude Code
+2.1.346 and codex-cli 0.177.4; later client versions can change them.</li>
+<li>Claude Code passes <code>CLAUDE_CODE_MCP_SERVER_NAME</code> and
+<code>CLAUDE_CODE_MCP_SERVER_URL</code> to the helper. Codex passes neither.</li>
+</ul>
+<h4 id="rendering"><a class="doc-anchor" href="#rendering">Rendering</a></h4>
+<div class="doc-table"><table>
+<thead>
+<tr>
+<th>Harness</th>
+<th>Bound entry</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>claude</code></td>
+<td><code>headersHelper</code> holds the quoted command and arguments. The entry carries no <code>Authorization</code> or other environment header from the definition. Claude Code also reads the alias <code>headers_helper</code>.</td>
+</tr>
+<tr>
+<td><code>codex</code></td>
+<td><code>http_headers_helper</code> holds the same string (Codex accepts only a string and refuses to load the whole configuration for an array). The entry carries no <code>bearer_token_env_var</code> or <code>env_http_headers</code>, because Codex lets a static <code>Authorization</code> win over the helper silently.</td>
+</tr>
+<tr>
+<td><code>antigravity</code></td>
+<td>The target has no helper setting. It keeps the environment-based rendering and the sync report carries a <code>note</code> gap <code>binding_unsupported</code>.</td>
+</tr>
+</tbody></table></div>
+<p>A binding changes the rendered entry, so it feeds the existing sent and
+read-back hashes: a correctly bound entry reads back identical, and a change
+of the binding is an ordinary <code>update</code>. It never enters the definition hash
+and never bypasses approval: a held or revoked definition is not written,
+bound or not. <code>[harness.claude]</code> <code>headersHelper</code> and <code>[harness.codex]</code>
+<code>http_headers_helper</code> in a definition are still rejected with <code>override_key</code>,
+and adoption keeps <code>excluded_key</code> for a helper in a project <code>.mcp.json</code> or in
+Codex <code>experimental_environment</code>. A hand-added helper on a managed entry is
+<code>drift</code> as before; bind the helper and run <code>dalo mcp sync --take-over &lt;server&gt;</code>.</p>
+<p><code>auth = none</code>, <code>bearer_env</code> and <code>header_env</code> can be bound. A binding is pinned
+to the <strong>origin</strong> it was confirmed for: the scheme, host and effective port of
+the definition&#39;s URL. When a team update moves the URL to another origin, or
+makes the server a stdio or OAuth server, <code>dalo mcp sync</code> reports the entry as
+<code>blocked</code> with an <code>important</code> gap on the field <code>credential_binding</code> and the
+reason <code>binding_origin_changed</code>, <code>binding_unsupported</code> or
+<code>binding_auth_conflict</code>, and writes nothing for it. Run <code>dalo mcp bind</code> again
+to confirm the new origin, or <code>dalo mcp unbind</code>. A change of the path on the
+same origin, of a tool policy or of the description needs no new <code>bind</code>.</p>
+<h4 id="bindingstoml"><a class="doc-anchor" href="#bindingstoml"><code>bindings.toml</code></a></h4>
+<p><code>mcp/bindings.toml</code> in the store is created by the first <code>bind</code>. It holds only
+the helper, never a header value, and is machine-local: it is not part of any
+source, and a team repository must not contain it. Keep it out of shared
+repositories and dotfile syncs that leave the machine.</p>
+<pre><code class="language-toml">schema_version = 1
+
+[[binding]]
+server = &quot;stellara-knowledge&quot;
+targets = [&quot;default-claude&quot;, &quot;default-codex&quot;]
+command = &quot;/Users/me/.local/bin/stellara-knowledge-headers&quot;
+args = [&quot;--alias&quot;, &quot;stellara&quot;]
+origin = &quot;https://knowledge.example:443&quot;
+created = 1793462400
+updated = 1793462400
+</code></pre>
+<div class="doc-table"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>schema_version</code></td>
+<td><code>1</code>. Any other value is refused.</td>
+</tr>
+<tr>
+<td><code>server</code></td>
+<td>The server name.</td>
+</tr>
+<tr>
+<td><code>targets</code></td>
+<td>The target IDs the helper serves; required and not empty. One server and target pair has at most one binding.</td>
+</tr>
+<tr>
+<td><code>command</code></td>
+<td>The absolute helper path.</td>
+</tr>
+<tr>
+<td><code>args</code></td>
+<td>Optional list of arguments.</td>
+</tr>
+<tr>
+<td><code>origin</code></td>
+<td>The origin the binding was confirmed for, as <code>scheme://host:port</code>.</td>
+</tr>
+<tr>
+<td><code>created</code>, <code>updated</code></td>
+<td>Unix seconds.</td>
+</tr>
+</tbody></table></div>
+<p>The file is parsed strictly. An unknown key, an unsupported schema version, a
+duplicate server and target pair or any other deviation makes it corrupt: every
+command that reads it fails with <code>bindings_corrupt</code> (exit <code>1</code>) before writing,
+and Dalo never rewrites it. Fix or restore the file by hand. Writes are atomic,
+happen under the MCP store lock and use mode <code>0600</code>. The file belongs to the
+<code>mcp/</code> directory that you back up. <code>dalo mcp unmanage</code> leaves it alone, and a
+binding whose server is unselected or no longer offered stays until you run
+<code>dalo mcp unbind</code>; <code>dalo mcp doctor</code> reports it as orphaned. Plain
+<code>dalo mcp uninstall --apply</code> keeps <code>bindings.toml</code>, like <code>config.toml</code> and
+<code>approvals.toml</code>; <code>--purge</code> removes it with the store.</p>
+<h4 id="reports"><a class="doc-anchor" href="#reports">Reports</a></h4>
+<ul>
+<li><code>bind --json</code> prints <code>action</code> (<code>bind</code>), <code>server</code>, <code>dry_run</code>, <code>from_harness</code>,
+<code>targets[]</code> (<code>target</code>, <code>harness</code>, <code>origin</code>, <code>native_key</code>, <code>command</code>, <code>args</code>,
+<code>value</code>, <code>captured_from</code> (<code>user</code>, <code>local</code> or <code>null</code>), <code>replaces</code>, <code>previous</code>,
+<code>current_helper</code>, <code>dropped_timeout</code>, <code>next</code> (<code>sync</code> or <code>take_over</code>)),
+<code>skipped[]</code> (<code>target</code>, <code>harness</code>, <code>reason</code>, <code>why</code>, <code>command</code>), <code>notices[]</code>,
+<code>helper_time_limit_seconds</code> (<code>10</code>) and <code>command</code>, the sync command to run next.
+With <code>--headers-helper</code>, <code>credential_binding</code> repeats <code>kind</code>, <code>command</code> and
+<code>args</code>. These previews are the only reports that show <code>command</code> and <code>args</code>.</li>
+<li><code>unbind --json</code> prints <code>action</code> (<code>unbind</code>), <code>server</code>, <code>dry_run</code>, <code>removed[]</code>
+(<code>target</code>, <code>harness</code>, <code>command</code>, <code>args</code>, <code>origin</code>), <code>not_bound[]</code> and <code>command</code>.</li>
+<li>Entries in <code>status --json</code> and <code>inventory --json</code> carry <code>credential_binding</code>:
+<code>null</code> without a binding, otherwise <code>kind</code> (always <code>headers_helper</code>),
+<code>origin</code>, <code>targets[]</code> and <code>problem</code>, a helper problem code
+(<code>helper_missing</code>, <code>helper_uninspectable</code>, <code>helper_not_regular</code> or
+<code>helper_not_executable</code>) or <code>null</code>. Text output prints the same as
+<code>credential_binding=headers_helper origin=… targets=…</code>. They never show the
+<code>command</code> or <code>args</code>, and neither do <code>doctor</code>, telemetry or audit
+fingerprints.</li>
+<li><code>adopt</code> previews a native user-scope helper of an HTTP entry as a proposed
+credential binding instead of importing it into the definition:
+<code>servers[].entries[].credential_binding</code> holds <code>kind</code>, <code>target</code>, <code>native_key</code>,
+<code>command</code>, <code>args</code> and <code>origin</code>. Applying writes the definition and
+<code>bindings.toml</code> together and reports <code>bound &lt;server&gt;@&lt;target&gt;</code>. Adoption still
+refuses Claude Code local-scope entries (<code>local_scope</code>); capture a local-scope
+helper with <code>bind --from-harness</code>.</li>
+</ul>
+<p><code>dalo mcp doctor</code> adds a <code>credential_binding</code> check when <code>bindings.toml</code> holds a
+binding for the selected view. It reads the helper&#39;s file metadata and runs
+nothing. Its <code>code</code> values are <code>helper_missing</code>, <code>helper_uninspectable</code>,
+<code>helper_not_regular</code> and <code>helper_not_executable</code> (severity <code>error</code>: the helper
+cannot run, so Claude Code connects without headers and Codex skips the server),
+<code>helper_writable</code> and <code>helper_directory_writable</code> (<code>warn</code>), <code>binding_orphaned</code>
+(<code>warn</code>: an unknown target, a target that no longer selects the server, or a
+server no source offers) and the sync gap reasons <code>binding_origin_changed</code>,
+<code>binding_auth_conflict</code> and <code>binding_unsupported</code> (<code>warn</code>). Without findings,
+one <code>ok</code> check says that every helper is an executable file and every origin
+matches. <code>dalo mcp status</code> shows a warning for a helper problem.</p>
 <h3 id="mcp-errors-and-json-output"><a class="doc-anchor" href="#mcp-errors-and-json-output">MCP errors and JSON output</a></h3>
 <p><code>dalo mcp</code> uses the <a href="#exit-codes">exit codes</a> and the
 <a href="#json-output-shapes">JSON error document</a> of core Dalo. Every MCP error also
@@ -2020,7 +2273,7 @@ to one exit code:</p>
 <tbody><tr>
 <td><code>1</code></td>
 <td><code>expected_failure</code></td>
-<td><code>adopt_refused</code>, <code>approval_blocked</code>, <code>approval_not_needed</code>, <code>approvals_corrupt</code>, <code>assistant_blocked</code>, <code>config_corrupt</code>, <code>doctor_failed</code>, <code>expect_required</code>, <code>foreign_directory</code>, <code>harness_config_invalid</code>, <code>hash_key_corrupt</code>, <code>invalid_name</code>, <code>login_callback_mismatch</code>, <code>login_entry_not_found</code>, <code>login_not_pending</code>, <code>login_target_invalid</code>, <code>login_unsupported</code>, <code>mcp_store_redirected</code>, <code>not_managed</code>, <code>not_selected</code>, <code>output_write_failed</code>, <code>priority_invalid</code>, <code>priority_taken</code>, <code>purge_blocked</code>, <code>reason_invalid</code>, <code>schema_unsupported</code>, <code>selection_source_invalid</code>, <code>server_not_offered</code>, <code>source_handoff_required</code>, <code>source_id_reserved</code>, <code>source_id_taken</code>, <code>source_not_found</code>, <code>source_path_in_store</code>, <code>source_path_not_directory</code>, <code>source_path_not_found</code>, <code>source_path_not_utf8</code>, <code>source_path_registered</code>, <code>source_selection_required</code>, <code>state_corrupt</code>, <code>store_not_initialized</code>, <code>store_path_invalid</code>, <code>sync_blocked</code>, <code>target_adoption_ambiguous</code>, <code>target_adoption_filter_required</code>, <code>target_destination_collision</code>, <code>target_filter_empty</code>, <code>target_filter_incompatible</code>, <code>target_filter_invalid</code>, <code>target_filtered_purge</code>, <code>target_harness_invalid</code>, <code>target_id_duplicate</code>, <code>target_id_invalid</code>, <code>target_not_empty</code>, <code>target_path_invalid</code>, <code>target_purge_blocked</code>, <code>target_reference_unknown</code>, <code>target_reserved</code>, <code>target_schema_unsupported</code>, <code>target_selection_duplicate</code>, <code>target_selection_invalid</code>, <code>target_store_corrupt</code>, <code>target_store_overlap</code>, <code>target_unknown</code>, <code>uninstall_incomplete</code>, <code>unknown_take_over</code></td>
+<td><code>adopt_refused</code>, <code>approval_blocked</code>, <code>approval_not_needed</code>, <code>approvals_corrupt</code>, <code>assistant_blocked</code>, <code>binding_auth_conflict</code>, <code>binding_command_invalid</code>, <code>binding_no_native_helper</code>, <code>binding_unsupported</code>, <code>bindings_corrupt</code>, <code>config_corrupt</code>, <code>doctor_failed</code>, <code>expect_required</code>, <code>foreign_directory</code>, <code>harness_config_invalid</code>, <code>hash_key_corrupt</code>, <code>invalid_name</code>, <code>login_callback_mismatch</code>, <code>login_entry_not_found</code>, <code>login_not_pending</code>, <code>login_target_invalid</code>, <code>login_unsupported</code>, <code>mcp_store_redirected</code>, <code>not_managed</code>, <code>not_selected</code>, <code>output_write_failed</code>, <code>priority_invalid</code>, <code>priority_taken</code>, <code>purge_blocked</code>, <code>reason_invalid</code>, <code>schema_unsupported</code>, <code>selection_source_invalid</code>, <code>server_not_offered</code>, <code>source_handoff_required</code>, <code>source_id_reserved</code>, <code>source_id_taken</code>, <code>source_not_found</code>, <code>source_path_in_store</code>, <code>source_path_not_directory</code>, <code>source_path_not_found</code>, <code>source_path_not_utf8</code>, <code>source_path_registered</code>, <code>source_selection_required</code>, <code>state_corrupt</code>, <code>store_not_initialized</code>, <code>store_path_invalid</code>, <code>sync_blocked</code>, <code>target_adoption_ambiguous</code>, <code>target_adoption_filter_required</code>, <code>target_destination_collision</code>, <code>target_filter_empty</code>, <code>target_filter_incompatible</code>, <code>target_filter_invalid</code>, <code>target_filtered_purge</code>, <code>target_harness_invalid</code>, <code>target_id_duplicate</code>, <code>target_id_invalid</code>, <code>target_not_empty</code>, <code>target_path_invalid</code>, <code>target_purge_blocked</code>, <code>target_reference_unknown</code>, <code>target_reserved</code>, <code>target_schema_unsupported</code>, <code>target_selection_duplicate</code>, <code>target_selection_invalid</code>, <code>target_store_corrupt</code>, <code>target_store_overlap</code>, <code>target_unknown</code>, <code>uninstall_incomplete</code>, <code>unknown_take_over</code></td>
 </tr>
 <tr>
 <td><code>3</code></td>
@@ -2510,7 +2763,7 @@ is preserved in output so drift remains visible.</p>
 <h2 id="store-layout"><a class="doc-anchor" href="#store-layout">Store Layout</a></h2>
 <p>Dalo 2.0 separates the core store into <strong>three declarative source-of-truth
 entries</strong> you back up (<code>config.toml</code>, <code>approvals.toml</code>, and <code>local/</code>) — plus
-<strong><code>mcp/</code></strong> (<code>mcp/config.toml</code>, <code>mcp/approvals.toml</code>, <code>mcp/local/</code>) if you use
+<strong><code>mcp/</code></strong> (<code>mcp/config.toml</code>, <code>mcp/approvals.toml</code>, <code>mcp/bindings.toml</code>, <code>mcp/local/</code>) if you use
 <code>dalo mcp</code> — and <strong>derived caches</strong> (<code>state.toml</code>, <code>lock.toml</code>,
 <code>source-lock.toml</code>, <code>sources/</code>, <code>audits/</code>, <code>generated/</code>, <code>tools/</code>, <code>hooks/</code>,
 <code>plugins/</code>) that <code>dalo sync</code> rebuilds from your config and approvals. Explicit
@@ -2577,6 +2830,10 @@ See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-
 <tr>
 <td><code>.lock</code></td>
 <td>Temporary coarse lock file while mutating commands run.</td>
+</tr>
+<tr>
+<td><code>mcp/bindings.toml</code></td>
+<td>Machine-local credential bindings of <code>dalo mcp bind</code> (<code>schema_version = 1</code>): the absolute path and arguments of a header helper per server and target, never a header value. Mode <code>0600</code>, written atomically under the MCP store lock, parsed strictly (<code>bindings_corrupt</code>). Never part of a source or a team repository. Plain <code>dalo mcp uninstall</code> keeps it; <code>--purge</code> removes it. See <a href="#dalo-mcp-bind-and-dalo-mcp-unbind"><code>dalo mcp bind</code></a>.</td>
 </tr>
 <tr>
 <td><code>mcp/logins/</code></td>

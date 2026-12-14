@@ -634,6 +634,56 @@ pub enum Error {
         /// The field path.
         field: String,
     },
+    /// `bindings.toml` breaks a rule. It is never rewritten.
+    #[error(
+        "{} is corrupt at line {line}, column {column}{}; fix it by hand, dalo mcp will not rewrite it",
+        path.display(),
+        if field.is_empty() { String::new() } else { format!(", field `{field}`") }
+    )]
+    BindingsCorrupt {
+        /// The file.
+        path: PathBuf,
+        /// 1-based line.
+        line: usize,
+        /// 1-based column.
+        column: usize,
+        /// The field path.
+        field: String,
+    },
+    /// The header helper of `bind` is not usable. The path and the
+    /// arguments are never echoed: they can hold secret-manager references.
+    #[error("the header helper is not accepted: {why}; nothing was written")]
+    BindingCommandInvalid {
+        /// Why, from a fixed vocabulary.
+        why: &'static str,
+    },
+    /// `bind` of a server or target that cannot carry a credential binding:
+    /// a stdio server, a held server, or a harness without a helper key.
+    #[error("`{server}` cannot get a credential binding: {why}; nothing was written")]
+    BindingUnsupported {
+        /// The server name.
+        server: String,
+        /// Why, built from names only.
+        why: String,
+    },
+    /// `bind` of a server that authenticates through OAuth.
+    #[error(
+        "`{server}` authenticates through OAuth, which a header helper cannot replace; nothing was written"
+    )]
+    BindingAuthConflict {
+        /// The server name.
+        server: String,
+    },
+    /// The harness entry of a target has no native header helper to capture.
+    #[error(
+        "the entry `{server}` of target `{target}` has no header helper to capture; bind it with `dalo mcp bind {server} --headers-helper <path> --target {target}`"
+    )]
+    BindingNoNativeHelper {
+        /// The server name.
+        server: String,
+        /// The target id.
+        target: String,
+    },
     /// `git` was not found on `PATH`.
     #[error("`git` was not found on PATH; inherited Dalo sources need it to read their checkouts")]
     GitNotFound,
@@ -779,6 +829,11 @@ impl Error {
             Error::ReasonInvalid { .. } => ("reason_invalid", EXIT_FAILURE),
             Error::ApprovalChanged { .. } => ("approval_changed", EXIT_UNSAFE),
             Error::ApprovalsCorrupt { .. } => ("approvals_corrupt", EXIT_FAILURE),
+            Error::BindingsCorrupt { .. } => ("bindings_corrupt", EXIT_FAILURE),
+            Error::BindingCommandInvalid { .. } => ("binding_command_invalid", EXIT_FAILURE),
+            Error::BindingUnsupported { .. } => ("binding_unsupported", EXIT_FAILURE),
+            Error::BindingAuthConflict { .. } => ("binding_auth_conflict", EXIT_FAILURE),
+            Error::BindingNoNativeHelper { .. } => ("binding_no_native_helper", EXIT_FAILURE),
             Error::GitNotFound => ("git_not_found", EXIT_ENVIRONMENT),
             Error::GitTimeout { .. } => ("git_timeout", EXIT_ENVIRONMENT),
             Error::GitFailed { .. } => ("git_failed", EXIT_ENVIRONMENT),

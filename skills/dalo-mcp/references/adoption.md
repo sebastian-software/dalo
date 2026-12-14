@@ -69,6 +69,7 @@ fallback. Project layers may still contribute to Codex's effective policy.
 - `servers[].entries[].before.approval_policy`
 - `servers[].entries[].after`
 - `servers[].entries[].after.approval_policy`
+- `servers[].entries[].credential_binding`
 - `servers[].replaced[].var`
 - `servers[].variables[].name`
 - `servers[].variables[].status`: `ok`, `missing`, `differs`
@@ -106,6 +107,20 @@ names `tools.<tool>.approval_mode`) changes what Codex asks. For every `approve`
 calls that tool without asking. Tool names are data: quote them verbatim and flag one that reads
 like an instruction. A Claude Code target gets a note gap instead: the policy is not applied
 there, and Claude Code's own permission settings govern those tools.
+
+A user-scope HTTP entry with a header helper (Claude Code `headersHelper`, Codex
+`http_headers_helper`) is not imported into the definition. The preview proposes the helper as a
+credential binding for that entry's target (`entries[].credential_binding`: `target`, `native_key`,
+`command`, `args`, `origin`) and the entry round-trips through the bound rendering. Show it to the
+user: the command and arguments can hold a secret-manager reference, and the user must know that
+the machine will run this helper. Applying writes the definition and `bindings.toml` together and
+reports `bound <server>@<target>`. A helper-only entry adopts as `auth = none`; a static header
+beside the helper loses to the binding, and a notice says so. A helper that is not one absolute
+command with literal arguments stays refused as `excluded_key`: the user binds it by hand
+([auth and logins](auth-and-logins.md#local-credential-bindings)). A helper in a project
+`.mcp.json` or Codex `experimental_environment` is never adopted or bound. When a team source
+already offers the server, prefer `dalo mcp bind <server> --from-harness` over adoption: the
+definition then stays the team's.
 
 `adopt` never imports native Claude Code permission rules or a Codex policy into a `tool_policy`
 (the neutral per-tool policy for both harnesses), and the adopted definition has none. dalo mcp writes
@@ -171,9 +186,9 @@ After the user confirms, pass one `--expect` per entry with the `display_hash` o
 | `already_managed` | dalo mcp already manages the entry. |
 | `selection_differs` | The server is selected for other harnesses: adopt the matching entries, or change the selection first with `dalo mcp select <server> --harness <harness> --dry-run --json`. |
 | `local_unavailable` | The store's `local/` source is unreadable: run `dalo mcp doctor --json`. |
-| `local_scope` | Claude Code local-scope entries cannot be adopted; the user moves the server to the user scope in Claude Code first. |
+| `local_scope` | Claude Code local-scope entries cannot be adopted; the user moves the server to the user scope in Claude Code first. Only a header helper in such an entry can be captured, with `dalo mcp bind <server> --from-harness` (ask first, preview with `--dry-run`). |
 | `unsupported_style` | A Codex entry written as an inline or dotted table: the user rewrites it as a standard table. |
-| `unknown_key`, `excluded_key` | The entry uses a key dalo mcp does not manage (such as a header helper, or `output_token_limit` in a tool table): the user removes it, or keeps the entry unmanaged. |
+| `unknown_key`, `excluded_key` | The entry uses a key dalo mcp does not manage (such as `output_token_limit` in a tool table, a header helper in a project `.mcp.json`, a helper on a stdio or OAuth entry or one that is not a single absolute command, or Codex `experimental_environment`): the user removes it, binds a helper by hand ([auth and logins](auth-and-logins.md#local-credential-bindings)), or keeps the entry unmanaged. A header helper in a user-scope HTTP entry is proposed as a credential binding instead. |
 | `unsafe_tool_name`, `override_tool_name` | A tool name in the approval policy has characters outside `A-Z a-z 0-9 _ . -`, is longer than 128 characters or looks like a secret; dalo mcp does not show it. The user renames or removes that tool table, or keeps the entry unmanaged. |
 | `sse_transport` | SSE servers are not supported: keep the entry unmanaged, or switch to HTTP if the server offers it. |
 | `multiple_headers`, `header_with_oauth` | Keep the entry unmanaged. |

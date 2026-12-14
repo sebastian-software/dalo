@@ -103,6 +103,7 @@ fn discovered(entry: document::ParsedEntry) -> DiscoveredEntry {
         raw: Some(entry.value),
         preserved: entry.preserved,
         approval: None,
+        local_helper: None,
     }
 }
 

@@ -34,6 +34,15 @@
 //! values, every other override value, `description`, the client id and
 //! scopes stay redacted.
 //!
+//! **The credential-binding previews** are the second documented exception
+//! (ADR 0015): `bind`, `unbind` and the adoption preview show a header
+//! helper's `command` and `args`, because a binding is accepted by that
+//! preview and is never blind. Nothing else does: `status`, `inventory` and
+//! `doctor` show a binding only as
+//! [`crate::mcp::binding::CredentialBindingView`] (kind, origin, targets,
+//! a helper problem by its code), and a native helper key in a harness entry
+//! is hidden here like any key not listed.
+//!
 //! The existing invariants are kept, not re-implemented here: child stdout
 //! is only parsed and child stderr is dropped ([`crate::process`]), sync
 //! reports carry no field values (except the validated approval modes and

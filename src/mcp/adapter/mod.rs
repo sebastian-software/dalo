@@ -27,8 +27,9 @@ mod discovery;
 
 pub use discovery::{
     Approval, DiscoveredEntry, DiscoveredScope, ImportGap, ImportGapReason, Imported, Literal,
-    MAX_REPOSITORY_FILE_BYTES, Normalization, NormalizationKind, RawEntry, Replacement,
-    ReplacementKind, ScopeRead, Trust, read_repository_file, repository_root,
+    MAX_REPOSITORY_FILE_BYTES, NativeHelper, Normalization, NormalizationKind, RawEntry,
+    Replacement, ReplacementKind, ScopeRead, Trust, native_helper, read_repository_file,
+    repository_root,
 };
 pub(crate) use discovery::{is_absent, path_exists};
 
@@ -52,6 +53,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::mcp::binding::HeaderHelper;
 use crate::mcp::config::Harness;
 use crate::mcp::definition::Definition;
 use crate::mcp::error::{Error, Result};
@@ -572,9 +574,24 @@ pub trait Adapter: Sync {
     ) -> Vec<(&'static str, &'static str)> {
         Vec::new()
     }
+    /// The native key of a header helper, or `None` when the harness has
+    /// none (see [`crate::mcp::binding`]).
+    fn headers_helper_key(&self) -> Option<&'static str> {
+        None
+    }
+    /// The native keys a header helper is read from in an existing entry:
+    /// [`Adapter::headers_helper_key`] and its aliases, in precedence order;
+    /// empty when the harness has none.
+    fn native_helper_keys(&self) -> &'static [&'static str] {
+        &[]
+    }
     /// Renders a resolved definition into a native entry. Gaps for foreign
-    /// security keys are added by the sync engine.
-    fn render(&self, definition: &Definition) -> Rendered;
+    /// security keys are added by the sync engine. `helper` is the header
+    /// helper of a machine-local credential binding: an adapter with a
+    /// [`Adapter::headers_helper_key`] renders it in place of the
+    /// definition's environment-based auth of an HTTP entry; without one,
+    /// the rendering is exactly that of an unbound definition.
+    fn render(&self, definition: &Definition, helper: Option<&HeaderHelper>) -> Rendered;
     /// Applies a plan: records intents in the journal, writes, verifies and
     /// returns one result per operation.
     fn apply(
