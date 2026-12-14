@@ -47,7 +47,9 @@ this skill and its references.
   step carries it: a step that writes or removes anything in the store, a harness or settings
   file or a client root, including every approval, revocation and accepted risk.
 - Commands that read harness, settings or store files or print the environment may be named only
-  between the denylist:start and denylist:end markers.
+  between the denylist:start and denylist:end markers. The one exception is the sample helper
+  scripts in references/auth-and-logins.md: they are text for the user to write, never run or read
+  by the agent.
 - A json-fields marker (with the command key) precedes a list of `path`: `value`, ... items; a
   json-values marker (with the command key and a path) precedes a table whose first column holds
   values. Each path must occur in the command's real output; each value must be documented in
@@ -98,7 +100,7 @@ Run it like any other preview, then follow
 - First setup, directory sources, the skill itself, a second machine: [setup](references/setup.md)
 - Taking over existing entries: [adoption](references/adoption.md)
 - Sources, inherited team sources, approval, audit findings: [sources and approval](references/sources-and-approval.md)
-- Logins and client secrets: [auth and logins](references/auth-and-logins.md)
+- Logins, client secrets and local credential bindings (a header helper per machine): [auth and logins](references/auth-and-logins.md)
 - Drift, collisions, vanished and held entries, Claude Code permission rules: [conflicts and drift](references/conflicts-and-drift.md)
 - Removing dalo mcp: [uninstall](references/uninstall.md)
 - Error reasons and doctor checks: [troubleshooting](references/troubleshooting.md)
@@ -176,6 +178,7 @@ names only. To check the Claude Code permission rules dalo mcp owns (from a `too
 | `init`, `source add`, `source remove`, `select`, `unselect`, `sync`, `unmanage`, `assistant install`, `assistant uninstall` | `--dry-run` | the same command without `--dry-run` |
 | `approve` | `--dry-run` | with `--expect <definition_hash>` from the preview |
 | `revoke` | `--dry-run` | without `--dry-run`, (ask first) |
+| `bind`, `unbind` | `--dry-run` | the same command without `--dry-run`, (ask first) |
 | `accept-risk` | `dalo mcp approve <server> --source <id> --dry-run --json` (view and findings), then the user's reason, then `accept-risk --dry-run` | with `--expect <definition_hash>` |
 | `adopt` | without `--apply` | `--apply` with one `--expect <harness>:<scope>:<name>=<display-hash>` per entry |
 | `uninstall` | without `--apply` | `--apply`, (ask first) |
@@ -235,6 +238,12 @@ the user saw that preview, and it covers that one apply; for `login` see the exc
   entries; no lower-priority definition takes its place. For a local-policy entry, revocation
   disables the complete native entry (`enabled = false`), preserves the entry and approvals, and
   blocks silent reactivation; it does not terminate running processes or sessions.
+- (ask first) `dalo mcp bind <server> --headers-helper <path> --json` or `dalo mcp bind <server> --from-harness --json`
+  makes the next sync write a header helper into the entry instead of the definition's environment
+  token, and `dalo mcp unbind <server> --json` undoes it. Both write only the machine-local
+  `bindings.toml`. The helper is a program the user owns and the client runs; its path and arguments
+  appear in the preview, so show them. Dalo never runs the helper
+  ([auth and logins](references/auth-and-logins.md#local-credential-bindings)).
 - (ask first) `dalo mcp unmanage <server> --json` stops managing the server's entries and drops those
   harnesses from its selection; the entries stay as they are. For Codex local policy, the complete
   entry and machine-local approvals remain unchanged and the server may remain callable.

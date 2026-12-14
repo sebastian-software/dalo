@@ -6,12 +6,13 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use super::origin::{self, OriginPlan, WriteMode};
+use super::origin::{self, OriginPlan, ProposedBinding, WriteMode};
 use super::{AdoptOptions, Context, EntryRef, Place, Refusal, ScopeKind};
 use crate::mcp::adapter::{
     self, DiscoveredScope, GapSeverity, Imported, Normalization, RawEntry, Replacement,
     ReplacementKind, ScopeRead, adapter_for,
 };
+use crate::mcp::binding::{self, BindingLookup, Bindings, origin_of};
 use crate::mcp::config::{Config, Harness, HarnessSet, LOCAL_SOURCE_ID, Selection};
 use crate::mcp::credential::secret_value_heuristic;
 use crate::mcp::definition::{
@@ -259,8 +260,108 @@ pub(super) fn finish(
     {
         server.refuse(None, "", "selection_differs");
     }
-    let desired = resolve_with(context, config, server, definition, sites);
+    let bindings = propose_bindings(context, server, definition);
+    let desired = resolve_with(context, config, server, definition, sites, &bindings);
     plan_targets(context, reads, server, definition, &desired);
+}
+
+/// Proposes a credential binding for every origin with a captured header
+/// helper, for the origin's target, and returns the store's bindings with
+/// them, which the rendering uses. A helper the definition cannot carry
+/// (a stdio or OAuth definition, a harness without a helper key) is an
+/// `excluded_key` refusal, as before, and so is a helper that cannot run
+/// here, with a notice why. A helper writable by others is proposed with
+/// a notice. A definition that keeps an
+/// environment-based header next to the binding gets a notice: on this
+/// machine the binding takes precedence.
+fn propose_bindings(
+    context: &Context<'_>,
+    server: &mut ServerPlan,
+    definition: &Definition,
+) -> Bindings {
+    let mut bindings = context.bindings.clone();
+    let (origin, header) = match &definition.transport {
+        Transport::Http { url, auth, .. } => (
+            origin_of(url).filter(|_| !matches!(auth, Auth::OAuth { .. })),
+            matches!(auth, Auth::BearerEnv { .. } | Auth::HeaderEnv { .. }),
+        ),
+        Transport::Stdio { .. } => (None, false),
+    };
+    let now = crate::mcp::state::now();
+    let mut refusals = Vec::new();
+    let mut notices = Vec::new();
+    for plan in &mut server.origins {
+        plan.binding = None;
+        let Some(helper) = plan
+            .imported
+            .as_ref()
+            .and_then(|imported| imported.helper.clone())
+        else {
+            continue;
+        };
+        let harness = plan.entry.place.harness;
+        let adapter = plan.adapter();
+        let (Some(origin), Some(key)) = (origin.as_ref(), adapter.headers_helper_key()) else {
+            let field = adapter
+                .native_helper_keys()
+                .first()
+                .copied()
+                .unwrap_or_default();
+            refusals.push(Refusal::new(Some(plan.label()), field, "excluded_key"));
+            continue;
+        };
+        // The helper is checked on disk like `bind` checks it. One that cannot
+        // run is not captured; the entry is refused rather than adopted
+        // without it, since the imported definition relies on the helper
+        // for its headers. Neither notice names the path.
+        match binding::check_command(&helper.command) {
+            Ok(warnings) => notices.extend(
+                warnings
+                    .into_iter()
+                    .map(|warning| format!("`{}`: {warning}", server.name)),
+            ),
+            Err(error) => {
+                let why = match error {
+                    Error::BindingCommandInvalid { why } => why,
+                    _ => "it cannot be checked",
+                };
+                notices.push(format!(
+                    "`{}`: the {} entry's header helper cannot run here ({why}), so it is not captured as a credential binding and the entry is not adopted; fix the helper, or remove it from the entry and bind one later with `dalo mcp bind`",
+                    server.name,
+                    harness.as_str(),
+                ));
+                let field = adapter
+                    .native_helper_keys()
+                    .first()
+                    .copied()
+                    .unwrap_or_default();
+                refusals.push(Refusal::new(Some(plan.label()), field, "excluded_key"));
+                continue;
+            }
+        }
+        let target = plan
+            .target
+            .clone()
+            .unwrap_or_else(|| crate::mcp::target::default_id(harness).to_owned());
+        bindings.bind(&server.name, &target, &helper, origin, now);
+        if header {
+            notices.push(format!(
+                "`{}`: the {} entry's header helper becomes the credential binding of `{target}`, which takes precedence on this machine: the bound entry drops the definition's `{}` header, which machines without a binding still send",
+                server.name,
+                harness.as_str(),
+                definition.auth_kind().unwrap_or_default()
+            ));
+        }
+        plan.binding = Some(ProposedBinding {
+            target,
+            key,
+            helper,
+            origin: origin.clone(),
+        });
+    }
+    server.refusals.extend(refusals);
+    server.notices.extend(notices);
+    bindings
 }
 
 pub(super) fn combine(
@@ -684,6 +785,7 @@ fn resolve_with(
     server: &mut ServerPlan,
     definition: &Definition,
     sites: crate::mcp::definition::OverrideSites,
+    bindings: &Bindings,
 ) -> BTreeMap<Harness, Desired> {
     let mut snapshots = load_snapshots(context.paths, config);
     let Some(local) = snapshots
@@ -733,7 +835,10 @@ fn resolve_with(
         .iter()
         .filter_map(|harness| {
             let adapter = adapter_for(*harness)?;
-            let desired = desired_for(adapter, &resolution).remove(&server.name)?;
+            // Rendered with the proposed bindings, as the scoped sync that
+            // applies the adoption renders them.
+            let lookup = BindingLookup::new(bindings, context.paths);
+            let desired = desired_for(adapter, &resolution, lookup).remove(&server.name)?;
             Some((*harness, desired))
         })
         .collect()
@@ -761,6 +866,7 @@ fn plan_targets(
         definition: definition.clone(),
         replacements: Vec::new(),
         normalizations: Vec::new(),
+        helper: None,
     };
     let mut refusals = Vec::new();
     let mut notices = Vec::new();

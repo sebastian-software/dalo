@@ -50,6 +50,7 @@ fn entry_json(entry: &EntryStatus) -> Value {
         "revocation_blocked": entry.revocation_blocked,
         "management_notices": entry.management_notices,
         "permission_rules": permission_rules_json(entry.permission_rules.as_ref()),
+        "credential_binding": entry.credential_binding,
     })
 }
 
@@ -138,6 +139,9 @@ fn entry_line(entry: &EntryStatus) -> String {
     if entry.revocation_blocked {
         line.push_str("\trevocation_blocked: sync cannot reactivate; see the planned operation and notices for configuration disablement; no process or session termination is claimed");
     }
+    if let Some(binding) = &entry.credential_binding {
+        line.push_str(&format!("\t{}", escape_field(&binding.text())));
+    }
     for notice in &entry.management_notices {
         line.push_str(&format!("\t{}", escape_field(notice)));
     }
@@ -223,6 +227,7 @@ mod tests {
 
     fn entry() -> EntryStatus {
         EntryStatus {
+            credential_binding: None,
             policy_ownership: None,
             local_policy: None,
             revocation_blocked: false,

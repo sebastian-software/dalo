@@ -319,6 +319,15 @@ impl Registry {
             .collect()
     }
 
+    /// The targets that select a server, sorted by id.
+    pub(crate) fn targets_selecting(&self, server: &str) -> Vec<&Target> {
+        self.selections
+            .keys()
+            .filter(|(_, name)| name == server)
+            .filter_map(|(id, _)| self.targets.get(id))
+            .collect()
+    }
+
     /// The source and remembered native fallback shared by every target.
     pub(crate) fn affiliation(&self, server: &str) -> Result<SourceAffiliation> {
         match self.source_choices().remove(server) {

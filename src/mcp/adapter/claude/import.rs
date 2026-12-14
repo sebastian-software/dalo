@@ -20,18 +20,26 @@
 //!
 //! A renamed forward, a non-empty default, variable syntax inside a longer
 //! value (also in `command`, `args` and `url`), `type = "sse"`, more than one
-//! header, a header next to `oauth`, `headersHelper` and any other key are
-//! [`ImportGap`]s.
+//! header, a header next to `oauth`, and any other key are [`ImportGap`]s.
+//!
+//! The header helper (`headersHelper`, alias `headers_helper`) of a
+//! user-scope HTTP entry without `oauth` is captured as
+//! [`Imported::helper`] when it is one absolute command with literal
+//! arguments: adoption proposes it as a credential binding (ADR 0015). The
+//! entry's header, if any, is imported as before; without one the auth is
+//! `none`, because the helper supplies the headers. Any other helper (in a
+//! project scope, next to `oauth`, or not splittable) stays an
+//! `excluded_key` gap.
 
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-use super::ClaudeAdapter;
+use super::{ClaudeAdapter, HEADERS_HELPER_KEY};
 use crate::mcp::adapter::discovery::{self, NameKind, carried_name, literal_header};
 use crate::mcp::adapter::{
-    ImportGap, ImportGapReason, Imported, Literal, Normalization, NormalizationKind, Replacement,
-    ReplacementKind, ScopeRead,
+    Adapter, DiscoveredScope, ImportGap, ImportGapReason, Imported, Literal, NativeHelper,
+    Normalization, NormalizationKind, Replacement, ReplacementKind, ScopeRead, native_helper,
 };
 use crate::mcp::config::Harness;
 use crate::mcp::credential::contains_variable_syntax;
@@ -122,7 +130,9 @@ impl Import<'_> {
                 matches!(key, "command" | "args" | "env")
             };
             if key == "headersHelper" || key == "headers_helper" {
-                self.gap(key, ImportGapReason::ExcludedKey);
+                if self.helper.is_none() {
+                    self.gap(key, ImportGapReason::ExcludedKey);
+                }
             } else if !MAPPED_KEYS.contains(&key) {
                 self.gap(safe_key(key), ImportGapReason::UnknownKey);
             } else if other_transport {
@@ -328,6 +338,8 @@ impl Import<'_> {
             }
             None => Some(match oauth {
                 Some(oauth) => self.oauth(oauth),
+                // The captured helper supplies the headers.
+                None if self.helper.is_some() => Auth::None,
                 None => Auth::OAuth {
                     client_id: None,
                     scopes: Vec::new(),
@@ -411,6 +423,18 @@ pub(super) fn normalized(raw: &Value, imported: &Imported) -> Value {
             NormalizationKind::EnvVarsSorted | NormalizationKind::ApprovalPolicyEmpty => {}
         }
     }
+    // A captured helper is rendered from its binding: the bound entry spells
+    // it `headersHelper` in canonical quoting and drops the header, which the
+    // binding takes precedence over.
+    if let Some(helper) = &imported.helper {
+        for key in ["headersHelper", "headers_helper", "headers"] {
+            object.remove(key);
+        }
+        object.insert(
+            HEADERS_HELPER_KEY.to_owned(),
+            Value::String(helper.shell_command()),
+        );
+    }
     value
 }
 
@@ -427,6 +451,15 @@ pub(super) fn import(read: &ScopeRead, name: &str) -> Result<Imported, Vec<Impor
         return Err(vec![ImportGap::new("", ImportGapReason::NotAnObject)]);
     };
     let mut import = Import::new(name, object);
+    let http = object.get("type").and_then(Value::as_str) == Some("http");
+    if read.scope == DiscoveredScope::User
+        && http
+        && !object.contains_key("oauth")
+        && let NativeHelper::Captured(helper) =
+            native_helper(ClaudeAdapter.native_helper_keys(), &read.entries[name])
+    {
+        import.helper = Some(helper);
+    }
     let transport = match object.get("type") {
         None if object.contains_key("command") => {
             import.check_keys(true);
@@ -480,6 +513,7 @@ mod tests {
                         raw: Some(RawEntry::new(value.clone())),
                         preserved: BTreeSet::new(),
                         approval: None,
+                        local_helper: None,
                     },
                 )
             })
@@ -533,7 +567,7 @@ mod tests {
             let imported = ClaudeAdapter.import(&read, name).unwrap();
             assert!(imported.replacements.is_empty(), "{name}");
             assert!(imported.normalizations.is_empty(), "{name}");
-            let rendered = ClaudeAdapter.render(&imported.definition);
+            let rendered = ClaudeAdapter.render(&imported.definition, None);
             assert_eq!(Some(rendered.sent_hash), read.entries[name].hash, "{name}");
         }
     }
@@ -595,7 +629,7 @@ mod tests {
             let raw = read.entries[name].raw.as_ref().unwrap();
             let normalized = ClaudeAdapter.normalized_entry(raw, &imported);
             ClaudeAdapter.entry_hash(&normalized)
-                == ClaudeAdapter.render(&imported.definition).sent_hash
+                == ClaudeAdapter.render(&imported.definition, None).sent_hash
         };
         for name in ["env", "bearer", "header", "default", "scopes"] {
             assert!(round_trips(name), "{name}");
@@ -608,13 +642,78 @@ mod tests {
     }
 
     #[test]
+    fn user_scope_helpers_should_be_captured_for_a_binding() {
+        use crate::mcp::binding::HeaderHelper;
+        let read = read_of(json!({
+            "alone": {"type": "http", "url": "https://x.test/mcp", "headersHelper": "'/opt/my helper' --alias \"a b\""},
+            "alias": {"type": "http", "url": "https://x.test/mcp", "headers_helper": "/opt/h"},
+            "header": {"type": "http", "url": "https://x.test/mcp", "headersHelper": "/opt/h",
+                       "headers": {"Authorization": "Bearer CANARY"}},
+            "oauth": {"type": "http", "url": "https://x.test/mcp", "headersHelper": "/opt/h", "oauth": {"clientId": "c"}},
+            "expansion": {"type": "http", "url": "https://x.test/mcp", "headersHelper": "$HOME/h"},
+            "both": {"type": "http", "url": "https://x.test/mcp", "headersHelper": "/opt/h", "headers_helper": "/opt/h"},
+        }));
+        let alone = ClaudeAdapter.import(&read, "alone").unwrap();
+        assert_eq!(alone.definition.auth_kind(), Some("none"));
+        let helper = HeaderHelper {
+            command: "/opt/my helper".to_owned(),
+            args: vec!["--alias".to_owned(), "a b".to_owned()],
+        };
+        assert_eq!(alone.helper.as_ref(), Some(&helper));
+        // The bound rendering round-trips, also from the alias key; the
+        // quoting is canonical, so the entry itself hashes differently.
+        for name in ["alone", "alias", "header"] {
+            let imported = ClaudeAdapter.import(&read, name).unwrap();
+            let raw = read.entries[name].raw.as_ref().unwrap();
+            let normalized = ClaudeAdapter.normalized_entry(raw, &imported);
+            let bound = ClaudeAdapter.render(&imported.definition, imported.helper.as_ref());
+            assert_eq!(
+                ClaudeAdapter.entry_hash(&normalized),
+                bound.sent_hash,
+                "{name}"
+            );
+        }
+        let header = ClaudeAdapter.import(&read, "header").unwrap();
+        assert_eq!(header.definition.auth_kind(), Some("bearer_env"));
+        assert_eq!(header.replacements.len(), 1);
+        assert!(header.helper.is_some());
+        assert_eq!(
+            reasons(&read, "oauth"),
+            [("headersHelper".to_owned(), ImportGapReason::ExcludedKey)]
+        );
+        assert_eq!(
+            reasons(&read, "expansion"),
+            [("headersHelper".to_owned(), ImportGapReason::ExcludedKey)]
+        );
+        assert_eq!(
+            reasons(&read, "both"),
+            [
+                ("headersHelper".to_owned(), ImportGapReason::ExcludedKey),
+                ("headers_helper".to_owned(), ImportGapReason::ExcludedKey),
+            ]
+        );
+        // A project-scope helper is never captured.
+        let mut project = read_of(json!({
+            "p": {"type": "http", "url": "https://x.test/mcp", "headersHelper": "/opt/h"},
+        }));
+        project.scope = DiscoveredScope::Project {
+            root: PathBuf::from("/r"),
+        };
+        assert_eq!(
+            reasons(&project, "p"),
+            [("headersHelper".to_owned(), ImportGapReason::ExcludedKey)]
+        );
+        assert!(!format!("{alone:?}").contains("/opt"));
+    }
+
+    #[test]
     fn inexpressible_entries_should_be_gaps() {
         let read = read_of(json!({
             "sse": {"type": "sse", "url": "https://x.test"},
             "renamed": {"command": "x", "env": {"A": "${B}", "C": "${C:-d}", "E": "x${E}", "F": 1}},
             "multi": {"type": "http", "url": "https://x.test", "headers": {"A": "${A}", "B": "${B}"}},
             "mixed": {"type": "http", "url": "https://x.test", "headers": {"A": "${A}"}, "oauth": {"clientId": "c"}},
-            "helper": {"type": "http", "url": "https://x.test", "headersHelper": "/bin/x"},
+            "helper": {"type": "http", "url": "https://x.test", "headersHelper": "bin/x"},
             "unknown": {"command": "x", "ghp_abcdefghijklmnopqrstuvwxyz0123456789": 1, "url": "u"},
             "vars": {"command": "${HOME}/x", "args": ["${A}", 1]},
             "url": {"type": "http", "url": "https://${HOST}/mcp", "oauth": {"other": 1, "scopes": 1}},

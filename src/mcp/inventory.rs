@@ -170,6 +170,9 @@ pub struct EntryInventory {
     pub view: Option<EntryView>,
     /// The import result; `None` for names-only and absent entries.
     pub import: Option<ImportSummary>,
+    /// The redacted credential binding of a user-scope entry's server for
+    /// this target (ADR 0015); never its `command` or `args`.
+    pub credential_binding: Option<crate::mcp::binding::CredentialBindingView>,
 }
 
 impl EntryInventory {
@@ -185,6 +188,7 @@ impl EntryInventory {
             approval: None,
             view: None,
             import: None,
+            credential_binding: None,
         }
     }
 }
@@ -303,6 +307,8 @@ pub(crate) struct StoreView {
     pub(crate) key: Option<HashKey>,
     /// `approvals.toml`, for the shared resolution.
     pub(crate) approvals: Approvals,
+    /// `bindings.toml`, so a bound entry classifies as `sync` renders it.
+    pub(crate) bindings: crate::mcp::binding::Bindings,
 }
 
 impl StoreView {
@@ -316,11 +322,13 @@ impl StoreView {
                 state: State::default(),
                 key: None,
                 approvals: Approvals::default(),
+                bindings: crate::mcp::binding::Bindings::default(),
             });
         }
         let config = paths.load_config()?;
         let state = state::load(paths)?;
         let approvals = approval::load(paths)?;
+        let bindings = crate::mcp::binding::load(paths)?;
         let key = match hashkey::load(paths) {
             Ok(key) => key,
             Err(error) => {
@@ -334,6 +342,7 @@ impl StoreView {
             state,
             key,
             approvals,
+            bindings,
         })
     }
 
@@ -664,7 +673,8 @@ pub fn build(
     let mut harnesses = Vec::new();
     for (adapter, scopes) in &reads {
         // Held servers are left out, so their records classify by content.
-        let desired: BTreeMap<String, Desired> = desired_for(*adapter, &resolution)
+        let lookup = crate::mcp::binding::BindingLookup::new(&store.bindings, paths);
+        let desired: BTreeMap<String, Desired> = desired_for(*adapter, &resolution, lookup)
             .into_iter()
             .filter(|(_, desired)| matches!(desired, Desired::Render { .. }))
             .collect();
@@ -682,6 +692,9 @@ pub fn build(
                     .iter()
                     .filter_map(|read| shadows(read, &entry.name))
                     .collect();
+                entry.credential_binding = lookup
+                    .get(&entry.name, adapter.harness())
+                    .map(crate::mcp::binding::Binding::view);
             }
         }
         harnesses.push(HarnessInventory {

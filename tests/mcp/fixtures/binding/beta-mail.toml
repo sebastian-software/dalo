@@ -1,0 +1,10 @@
+name = "beta-mail"
+description = "Beta mailbox"
+
+[transport]
+type = "http"
+url = "https://beta.example.test/mcp"
+
+[auth]
+type = "bearer_env"
+var = "BETA_TOKEN"

@@ -30,16 +30,18 @@ pub(crate) use crate::store_io::{CappedReadError, no_follow, read_regular_capped
 /// Store entries that may exist in a (possibly partial) store directory.
 /// `state.toml` is written by `sync`; `.hash-key` by `init` and by any
 /// mutating command that finds it missing (see [`crate::mcp::hashkey`]);
-/// `approvals.toml` is written by `approve`, `accept-risk` and `revoke`.
+/// `approvals.toml` is written by `approve`, `accept-risk` and `revoke`;
+/// `bindings.toml` by `bind` and `unbind`.
 /// `logins/` holds the state of `login`.
 /// `sources/` is recognized for cleanup of earlier beta stores.
-pub const KNOWN_ENTRIES: [&str; 8] = [
+pub const KNOWN_ENTRIES: [&str; 9] = [
     "config.toml",
     "local",
     ".lock",
     "state.toml",
     ".hash-key",
     "approvals.toml",
+    "bindings.toml",
     "logins",
     "sources",
 ];

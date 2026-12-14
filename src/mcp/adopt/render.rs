@@ -1,5 +1,7 @@
 //! The `adopt` document and its text form. Entry content appears only as
-//! redacted views; hashes only as display hashes.
+//! redacted views; hashes only as display hashes. A proposed credential
+//! binding shows its helper's `command` and `args`, the documented preview
+//! exception of the redaction contract (ADR 0015).
 
 use serde_json::{Value, json};
 
@@ -31,6 +33,14 @@ fn origin_json(origin: &OriginPlan) -> Value {
         })).collect::<Vec<_>>(),
         "outcome": origin.outcome,
         "error": origin.error,
+        "credential_binding": origin.binding.as_ref().map(|binding| json!({
+            "kind": "headers_helper",
+            "target": binding.target,
+            "native_key": binding.key,
+            "command": binding.helper.command,
+            "args": binding.helper.args,
+            "origin": binding.origin,
+        })),
     })
 }
 
@@ -67,6 +77,7 @@ pub(super) fn json(adoption: &Adoption) -> Value {
         "notices": adoption.notices,
         "written": adoption.written.as_ref().map(|written| json!({
             "definitions": written.definitions.iter().map(|file| path(file)).collect::<Vec<_>>(),
+            "bindings": written.bindings,
             "selections": written.selections,
         })),
         "sync": adoption.sync,
@@ -126,6 +137,15 @@ fn origin_text(origin: &OriginPlan, out: &mut Vec<String>) {
     }
     if !origin.changed.is_empty() {
         out.push(format!("    changed: {}", origin.changed.join(", ")));
+    }
+    if let Some(binding) = &origin.binding {
+        out.push(format!(
+            "    credential binding for {}: {} = {} (origin {})",
+            binding.target,
+            binding.key,
+            binding.helper.shell_command(),
+            binding.origin
+        ));
     }
     for gap in &origin.gaps {
         let severity = match gap.severity {
@@ -211,6 +231,9 @@ pub(super) fn text(adoption: &Adoption) -> String {
     if let Some(written) = &adoption.written {
         for file in &written.definitions {
             out.push(format!("wrote {}", path(file)));
+        }
+        for binding in &written.bindings {
+            out.push(format!("bound {binding}"));
         }
         for name in &written.selections {
             out.push(format!("selected `{name}`"));

@@ -31,7 +31,7 @@ fn codex_config() -> String {
          tools = {{ search_documentation_by_keyword_v2 = {{ approval_mode = \"writes\" }}, \
          {LONG_TOOL} = {{ approval_mode = \"approve\" }} }}\n\n\
          [mcp_servers.helper]\nurl = \"https://helper.example.test/mcp\"\n\
-         http_headers_helper = \"/usr/local/bin/CANARY_HELPER\"\n\
+         http_headers_helper = \"bin/CANARY_HELPER\"\n\
          default_tools_approval_mode = \"approve\"\n\n\
          [mcp_servers.environment]\ncommand = \"env-mcp\"\nexperimental_environment = \"remote\"\n\
          tools.web.approval_mode = \"prompt\"\n\n\

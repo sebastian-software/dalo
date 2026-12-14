@@ -1394,6 +1394,7 @@ mod tests {
 
     fn entry(name: &str, recorded: RecordedState, operation: Option<Operation>) -> EntryStatus {
         EntryStatus {
+            credential_binding: None,
             policy_ownership: None,
             local_policy: None,
             revocation_blocked: false,
@@ -1534,6 +1535,7 @@ mod tests {
             (
                 "missing permission rule",
                 read(vec![EntryStatus {
+                    credential_binding: None,
                     permission_rules: Some(PermissionRules::Missing(vec![MissingRule {
                         array: "deny",
                         rule: "mcp__r__delete".to_owned(),
@@ -1547,6 +1549,7 @@ mod tests {
             (
                 "present permission rules",
                 read(vec![EntryStatus {
+                    credential_binding: None,
                     permission_rules: Some(PermissionRules::Ok),
                     ..entry("r", RecordedState::Owned, Some(Operation::Unchanged))
                 }]),

@@ -27,10 +27,11 @@ url = "https://search.example.test/mcp/CANARY_PATH?token=CANARY_QUERY"
 [mcp_servers.search.http_headers]
 X-Api-Key = "CANARY_HEADER"
 
-# Excluded from the mapping: it runs a local command.
+# Excluded from the mapping: it runs a local command, and a relative one
+# cannot become a credential binding.
 [mcp_servers.helper]
 url = "https://helper.example.test/mcp"
-http_headers_helper = "/usr/local/bin/CANARY_COMMAND"
+http_headers_helper = "bin/CANARY_COMMAND"
 
 # Taken over by the tests: its definition renders identically.
 [mcp_servers.time]

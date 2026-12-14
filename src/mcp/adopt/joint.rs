@@ -77,6 +77,7 @@ pub(crate) fn adopt_targets(
     }
     let repository = repository_root(env.cwd.as_ref().ok_or(Error::CurrentDirUnavailable)?);
     let approvals = approval::load(paths)?;
+    let stored_bindings = crate::mcp::binding::load(paths)?;
     let scoped_paths: Vec<_> = bindings
         .iter()
         .map(|binding| {
@@ -109,6 +110,7 @@ pub(crate) fn adopt_targets(
                 repository: repository.clone(),
                 key: hashkey::load(paths)?,
                 approvals: approvals.clone(),
+                bindings: stored_bindings.clone(),
             })
         })
         .collect::<Result<_>>()?;
@@ -119,6 +121,7 @@ pub(crate) fn adopt_targets(
         repository,
         key: hashkey::load(paths)?,
         approvals,
+        bindings: stored_bindings,
     };
     let mut reads = Vec::new();
     let mut configs = Vec::new();
@@ -226,6 +229,17 @@ pub(crate) fn adopt_targets(
         paths.check_target_destinations()?;
         crate::mcp::target::validate(paths)?;
         error = apply::write_definitions(&mut combined, warnings);
+        let mut bound = Vec::new();
+        if error.is_none() {
+            let servers: Vec<&super::ServerPlan> = adoptions
+                .iter()
+                .flat_map(|adoption| &adoption.servers)
+                .collect();
+            match apply::write_bindings(paths, lock, &servers, warnings) {
+                Ok(written) => bound = written,
+                Err(failure) => error = Some(failure),
+            }
+        }
         for (index, adoption) in adoptions.iter_mut().enumerate() {
             if adoption.servers.is_empty() {
                 continue;
@@ -235,6 +249,19 @@ pub(crate) fn adopt_targets(
                     .definitions
                     .iter()
                     .filter(|file| adoption.servers.iter().any(|server| &server.file == *file))
+                    .cloned()
+                    .collect(),
+                bindings: bound
+                    .iter()
+                    .filter(|label| {
+                        adoption.servers.iter().any(|server| {
+                            server.origins.iter().any(|origin| {
+                                origin.binding.as_ref().is_some_and(|binding| {
+                                    **label == format!("{}@{}", server.name, binding.target)
+                                })
+                            })
+                        })
+                    })
                     .cloned()
                     .collect(),
                 selections: Vec::new(),

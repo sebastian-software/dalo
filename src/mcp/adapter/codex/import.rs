@@ -34,17 +34,25 @@
 //! Any other key, an excluded key, a value of the wrong shape, more than one
 //! header, a header next to OAuth settings, and an entry in an inline or
 //! dotted style are [`ImportGap`]s.
+//!
+//! The `http_headers_helper` string of a user-scope HTTP entry without OAuth
+//! settings is captured as [`Imported::helper`] when it is one absolute
+//! command with literal arguments: adoption proposes it as a credential
+//! binding (ADR 0015). A header next to it is imported as before; without
+//! one the auth is `none`, because the helper supplies the headers. Any
+//! other helper stays an `excluded_key` gap, like
+//! `experimental_environment`.
 
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
 use super::policy::{self, PolicyProblemKind};
-use super::{CodexAdapter, EXCLUDED_OVERRIDE_KEYS, OVERRIDE_KEYS};
+use super::{CodexAdapter, EXCLUDED_OVERRIDE_KEYS, HEADERS_HELPER_KEY, OVERRIDE_KEYS};
 use crate::mcp::adapter::discovery::{self, NameKind, carried_name, literal_header};
 use crate::mcp::adapter::{
-    ImportGap, ImportGapReason, Imported, Literal, Normalization, NormalizationKind, Replacement,
-    ReplacementKind, ScopeRead,
+    Adapter, DiscoveredScope, ImportGap, ImportGapReason, Imported, Literal, NativeHelper,
+    Normalization, NormalizationKind, Replacement, ReplacementKind, ScopeRead, native_helper,
 };
 use crate::mcp::config::Harness;
 use crate::mcp::definition::{Auth, EnvValue, Transport};
@@ -129,7 +137,9 @@ impl Import<'_> {
         ];
         for key in self.object.keys() {
             let key = key.as_str();
-            if EXCLUDED_OVERRIDE_KEYS.contains(&key) {
+            if key == HEADERS_HELPER_KEY && self.helper.is_some() {
+                // Captured for a credential binding.
+            } else if EXCLUDED_OVERRIDE_KEYS.contains(&key) {
                 self.gap(key, ImportGapReason::ExcludedKey);
             } else if !MAPPED_KEYS.contains(&key)
                 && !OVERRIDE_KEYS.iter().any(|known| known.key == key)
@@ -364,6 +374,8 @@ impl Import<'_> {
                 }
                 auth
             }
+            // The captured helper supplies the headers.
+            None if self.helper.is_some() => Auth::None,
             None => {
                 let mut sorted = scopes.clone();
                 sorted.sort();
@@ -486,6 +498,17 @@ pub(super) fn normalized(raw: &Value, imported: &Imported) -> Value {
             Value::Array(forwards.into_iter().map(Value::String).collect()),
         );
     }
+    // A captured helper is rendered from its binding: in canonical quoting,
+    // and without the header, which the binding takes precedence over.
+    if let Some(helper) = &imported.helper {
+        for key in ["bearer_token_env_var", "env_http_headers", "http_headers"] {
+            object.remove(key);
+        }
+        object.insert(
+            HEADERS_HELPER_KEY.to_owned(),
+            Value::String(helper.shell_command()),
+        );
+    }
     value
 }
 
@@ -499,6 +522,16 @@ pub(super) fn import(read: &ScopeRead, name: &str) -> Result<Imported, Vec<Impor
         return Err(vec![ImportGap::new("", ImportGapReason::NotAnObject)]);
     };
     let mut import = Import::new(name, object);
+    let oauth = object.contains_key("oauth") || object.contains_key("scopes");
+    if read.scope == DiscoveredScope::User
+        && object.contains_key("url")
+        && !object.contains_key("command")
+        && !oauth
+        && let NativeHelper::Captured(helper) =
+            native_helper(CodexAdapter.native_helper_keys(), entry)
+    {
+        import.helper = Some(helper);
+    }
     if !entry.supported_style {
         import.gap("", ImportGapReason::UnsupportedStyle);
     }
@@ -547,6 +580,7 @@ mod tests {
                         raw: Some(entry.value),
                         preserved: entry.preserved,
                         approval: None,
+                        local_helper: None,
                     },
                 )
             })
@@ -563,7 +597,7 @@ mod tests {
     }
 
     fn rendered_hash(imported: &Imported) -> String {
-        let Rendered { sent_hash, .. } = CodexAdapter.render(&imported.definition);
+        let Rendered { sent_hash, .. } = CodexAdapter.render(&imported.definition, None);
         sent_hash
     }
 
@@ -633,12 +667,61 @@ mod tests {
     }
 
     #[test]
+    fn user_scope_helpers_should_be_captured_for_a_binding() {
+        let read = read_of(
+            "[mcp_servers.alone]\nurl = \"https://x.test/mcp\"\nhttp_headers_helper = \"/opt/h --alias 'a b'\"\n\
+             startup_timeout_sec = 65\n\
+             [mcp_servers.bearer]\nurl = \"https://x.test/mcp\"\nhttp_headers_helper = \"/opt/h\"\n\
+             bearer_token_env_var = \"TOKEN\"\n\
+             [mcp_servers.literal]\nurl = \"https://x.test/mcp\"\nhttp_headers_helper = \"/opt/h\"\n\
+             [mcp_servers.literal.http_headers]\nAuthorization = \"Bearer CANARY\"\n\
+             [mcp_servers.oauth]\nurl = \"https://x.test/mcp\"\nhttp_headers_helper = \"/opt/h\"\nscopes = [\"r\"]\n\
+             [mcp_servers.array]\nurl = \"https://x.test/mcp\"\nhttp_headers_helper = [\"/opt/h\"]\n",
+        );
+        let alone = CodexAdapter.import(&read, "alone").unwrap();
+        assert_eq!(alone.definition.auth_kind(), Some("none"));
+        let helper = alone.helper.unwrap();
+        assert_eq!(helper.command, "/opt/h");
+        assert_eq!(helper.args, ["--alias", "a b"]);
+        for name in ["alone", "bearer", "literal"] {
+            let imported = CodexAdapter.import(&read, name).unwrap();
+            assert!(imported.helper.is_some(), "{name}");
+            let raw = read.entries[name].raw.as_ref().unwrap();
+            let normalized = CodexAdapter.normalized_entry(raw, &imported);
+            let bound = CodexAdapter.render(&imported.definition, imported.helper.as_ref());
+            assert_eq!(
+                CodexAdapter.entry_hash(&normalized),
+                bound.sent_hash,
+                "{name}"
+            );
+        }
+        assert_eq!(
+            CodexAdapter
+                .import(&read, "bearer")
+                .unwrap()
+                .definition
+                .auth_kind(),
+            Some("bearer_env")
+        );
+        for name in ["oauth", "array"] {
+            assert_eq!(
+                reasons(CodexAdapter.import(&read, name)),
+                [(
+                    "http_headers_helper".to_owned(),
+                    ImportGapReason::ExcludedKey
+                )],
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn inexpressible_entries_should_be_gaps() {
         let read = read_of(
             "[mcp_servers.multi]\nurl = \"https://x.test\"\nbearer_token_env_var = \"T\"\n\
              [mcp_servers.multi.env_http_headers]\nX-A = \"A\"\n\
              [mcp_servers.mixed]\nurl = \"https://x.test\"\nscopes = [\"r\"]\nbearer_token_env_var = \"T\"\n\
-             [mcp_servers.helper]\nurl = \"https://x.test\"\nhttp_headers_helper = \"/bin/x\"\n\
+             [mcp_servers.helper]\nurl = \"https://x.test\"\nhttp_headers_helper = \"bin/x\"\n\
              [mcp_servers.odd]\ncommand = \"x\"\nghp_abcdefghijklmnopqrstuvwxyz0123456789 = 1\n\
              [mcp_servers.both]\ncommand = \"x\"\nurl = \"https://x.test\"\n\
              [mcp_servers.none]\nenabled = true\n\

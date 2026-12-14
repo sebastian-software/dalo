@@ -575,6 +575,49 @@ fn override_should_allow_lists_hold_no_command_running_key() {
     }
 }
 
+/// Guard: a header helper key reaches a rendered entry only from a
+/// credential binding, never from a definition or an override, and every
+/// helper key stays excluded from the override allow-lists.
+#[test]
+fn helper_keys_should_come_only_from_a_binding() {
+    const HELPER_KEYS: &[&str] = &["headersHelper", "headers_helper", "http_headers_helper"];
+    let definition = crate::mcp::definition::parse_definition(
+        "name = \"a\"\n[transport]\ntype = \"http\"\nurl = \"https://x.test/mcp\"\n\
+         [auth]\ntype = \"bearer_env\"\nvar = \"TOKEN\"\n",
+        "a",
+    )
+    .unwrap();
+    let helper = crate::mcp::binding::HeaderHelper {
+        command: "/opt/helper".to_owned(),
+        args: Vec::new(),
+    };
+    for adapter in crate::mcp::adapter::registry() {
+        let has_helper = |rendered: &crate::mcp::adapter::Rendered| {
+            rendered
+                .entry
+                .iter()
+                .any(|(key, _)| HELPER_KEYS.contains(&key.as_str()))
+        };
+        let name = adapter.harness().as_str();
+        assert!(
+            !has_helper(&adapter.render(&definition, None)),
+            "{name} renders a helper without a binding"
+        );
+        let bound = adapter.render(&definition, Some(&helper));
+        assert_eq!(
+            has_helper(&bound),
+            adapter.headers_helper_key().is_some(),
+            "{name} bound rendering"
+        );
+        if let Some(key) = adapter.headers_helper_key() {
+            assert!(
+                adapter.excluded_override_keys().contains(&key),
+                "{name} must keep `{key}` out of its override allow-list"
+            );
+        }
+    }
+}
+
 const SHA256: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 #[rustfmt::skip]

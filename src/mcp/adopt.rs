@@ -19,8 +19,15 @@
 //! - **Apply** (`--apply`, with an `--expect` per entry): under the store
 //!   lock, everything is checked again against a fresh read (an entry that
 //!   changed is `adopt-entry-changed`, exit 3), then the definition is
-//!   written to `local/servers/<name>.toml`, then the selection, then the
-//!   entries are taken over by a scoped sync ([`crate::mcp::sync::sync_under_lock`]).
+//!   written to `local/servers/<name>.toml`, then the proposed credential
+//!   bindings to `bindings.toml`, then the selection, then the entries are
+//!   taken over by a scoped sync ([`crate::mcp::sync::sync_under_lock`]).
+//! - **Header helpers**: the native header helper of a user-scope HTTP
+//!   entry is not imported into the definition; the preview proposes it as
+//!   a credential binding for the origin's target (ADR 0015), shows its
+//!   `command` and `args` (the second documented exception to the redaction
+//!   contract, see [`crate::mcp::redact`]), and the entry round-trips
+//!   through the bound rendering.
 //!
 //! Entry content is rendered only through [`crate::mcp::redact`]; replaced
 //! literals stay in memory ([`crate::mcp::adapter::Literal`]) and are compared with
@@ -301,6 +308,8 @@ pub struct Retry {
 pub struct Written {
     /// The definition files.
     pub definitions: Vec<PathBuf>,
+    /// The credential bindings, as `<server>@<target>`.
+    pub bindings: Vec<String>,
     /// The selected servers.
     pub selections: Vec<String>,
 }
@@ -327,6 +336,9 @@ pub(crate) struct Context<'a> {
     pub(crate) key: Option<HashKey>,
     /// `approvals.toml`, for the shared resolution.
     pub(crate) approvals: Approvals,
+    /// `bindings.toml`, which the proposed credential bindings join for the
+    /// rendering.
+    pub(crate) bindings: crate::mcp::binding::Bindings,
 }
 
 impl Context<'_> {
@@ -387,6 +399,7 @@ pub fn adopt(
         },
     };
     let approvals = approval::load(paths)?;
+    let bindings = crate::mcp::binding::load(paths)?;
     let cwd = env.cwd.clone().ok_or(Error::CurrentDirUnavailable)?;
     let context = Context {
         paths,
@@ -395,6 +408,7 @@ pub fn adopt(
         repository: repository_root(&cwd),
         key,
         approvals,
+        bindings,
     };
     // Every harness is read once, fresh (under the lock for an apply).
     let reads: BTreeMap<Harness, Vec<crate::mcp::adapter::ScopeRead>> = options

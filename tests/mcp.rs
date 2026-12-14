@@ -2,6 +2,8 @@
 mod approval_audit;
 #[path = "mcp/approval_hardening.rs"]
 mod approval_hardening;
+#[path = "mcp/binding.rs"]
+mod binding;
 #[path = "mcp/codex_approval_policy.rs"]
 mod codex_approval_policy;
 #[path = "mcp/codex_approval_policy_edges.rs"]

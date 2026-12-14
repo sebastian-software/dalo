@@ -233,7 +233,7 @@ pub(super) fn entry_object(entry: &[(String, Value)]) -> Value {
 }
 
 /// Whether an entry can hold OAuth state in Claude Code: a remote entry with
-/// an `oauth` object, or without static headers.
+/// an `oauth` object, or without static headers and without a header helper.
 pub fn uses_oauth(entry: &Value) -> bool {
     let remote = matches!(
         entry.get("type").and_then(Value::as_str),
@@ -243,7 +243,10 @@ pub fn uses_oauth(entry: &Value) -> bool {
         .get("headers")
         .and_then(Value::as_object)
         .is_some_and(|headers| !headers.is_empty());
-    remote && (entry.get("oauth").is_some() || !headers)
+    let helper = ["headersHelper", "headers_helper"]
+        .iter()
+        .any(|key| entry.get(key).is_some());
+    remote && (entry.get("oauth").is_some() || (!headers && !helper))
 }
 
 /// Whether Claude Code can log in to an entry through OAuth: it does not for
@@ -728,6 +731,9 @@ mod tests {
             &json!({"type": "http", "url": "u", "headers": {"A": "b"}})
         ));
         assert!(!uses_oauth(&json!({"command": "x"})));
+        assert!(!uses_oauth(
+            &json!({"type": "http", "url": "u", "headersHelper": "/opt/h"})
+        ));
         assert_eq!(fields(Some(&json!({"b": 1, "a": 2}))), ["a", "b"]);
         assert!(fields(None).is_empty());
     }

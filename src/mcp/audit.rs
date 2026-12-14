@@ -4,8 +4,12 @@
 //!
 //! Only the neutral definition is audited (its `command`, `args` and the
 //! names of its literal `env` values); the adapters' override allow-lists
-//! hold no key that runs a command, which a guard test keeps true. Arbitrary
-//! binaries and scripts and remote URLs are not audited.
+//! hold no key that runs a command, which a guard test keeps true. The one
+//! other command-running key Dalo writes is a header helper
+//! (`headersHelper`, `http_headers_helper`), and only from a machine-local
+//! credential binding the user created ([`crate::mcp::binding`], ADR 0015),
+//! never from a definition or an override; the guard test keeps that true
+//! too. Arbitrary binaries and scripts and remote URLs are not audited.
 //!
 //! - **Command names** are matched on the command's basename, ASCII
 //!   case-insensitively and without a Windows `.exe`, `.cmd`, `.bat` or

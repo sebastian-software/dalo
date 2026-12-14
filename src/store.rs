@@ -172,6 +172,8 @@ pub struct McpStorePaths {
     pub hash_key: PathBuf,
     /// `approvals.toml`: approvals, revoked markers and accepted risks.
     pub approvals: PathBuf,
+    /// `bindings.toml`: machine-local credential bindings (header helpers).
+    pub bindings: PathBuf,
     /// `logins/`, the state of running and recent harness logins.
     pub logins: PathBuf,
 }
@@ -186,6 +188,7 @@ impl McpStorePaths {
             state: root.join("state.toml"),
             hash_key: root.join(".hash-key"),
             approvals: root.join("approvals.toml"),
+            bindings: root.join("bindings.toml"),
             logins: root.join("logins"),
             root,
         }

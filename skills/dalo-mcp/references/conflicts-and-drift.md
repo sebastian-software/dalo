@@ -27,6 +27,11 @@ the user which entry changed and offer:
 - Keep the hand edit and stop managing the entry: (ask first)
   `dalo mcp unmanage <server> --harness <harness> --dry-run --json`, then the same without
   `--dry-run` (ask first).
+- The hand edit is a header helper on an HTTP entry of a team definition: (ask first) bind it with
+  `dalo mcp bind <server> --from-harness --dry-run --json` and the same without `--dry-run`, so
+  the helper is part of this machine's render, then `dalo mcp sync --take-over <server>` as above
+  (ask first). The entry then matches and the drift ends
+  ([auth and logins](auth-and-logins.md#local-credential-bindings)).
 - Make the change permanent: change the definition at its source (the directory or the team
   repository), then sync.
 - Leave it: every sync keeps reporting it and changes nothing.
@@ -84,6 +89,11 @@ manage.
 - The existing entry should stay: limit the server to the other harness with
   `dalo mcp select <server> --harness <harness> --dry-run --json`, or unselect it.
 
+A collision whose existing entry carries a header helper the user wants to keep: (ask first) bind
+it first with `dalo mcp bind <server> --from-harness --dry-run --json` and the same without
+`--dry-run`, then take over as above; the sync renders the helper into the entry and drops the
+static header and any hand-set timeout. `bind` names the right sync command.
+
 `identical_collision`: the entry already equals the definition. (ask first) A take-over records it
 without a write: preview with `dalo mcp sync --take-over <server> --dry-run --json`, then
 `dalo mcp sync --take-over <server> --json` (ask first).
@@ -126,6 +136,9 @@ was: (ask first) `dalo mcp sync --relocate --dry-run --json`, then `dalo mcp syn
   server for the other harness only, or change the definition. A Claude Code entry `blocked` with
   the error `claude_settings_refused` is different: see
   [Claude Code permission rules](#claude-code-permission-rules).
+- `blocked` with a gap on `credential_binding` (`binding_origin_changed`, `binding_auth_conflict`
+  or `binding_unsupported`): this machine's header helper binding no longer fits the definition,
+  so nothing is written for the entry. See [troubleshooting](troubleshooting.md#error-reasons).
 - `unsupported`: a managed entry was rewritten in a style dalo mcp does not edit (a Codex inline or
   dotted table). The user rewrites it as a standard table, or (ask first) stops managing it:
   preview with `dalo mcp unmanage <server> --harness <harness> --dry-run --json`, then the same

@@ -24,6 +24,7 @@ fn entry_json(entry: &EntryInventory) -> Value {
         "policy_ownership": entry.policy_ownership,
         "hash_domain": entry.policy_ownership.map(|ownership| ownership.hash_domain()),
         "revocation_blocked": entry.revocation_blocked,
+        "credential_binding": entry.credential_binding,
     })
 }
 
@@ -111,6 +112,9 @@ fn entry_line(entry: &EntryInventory) -> String {
     }
     if let Some(view) = &entry.view {
         line.push_str(&format!("\t{}", escape_field(&view.text())));
+    }
+    if let Some(binding) = &entry.credential_binding {
+        line.push_str(&format!("\t{}", escape_field(&binding.text())));
     }
     if let Some(import) = &entry.import
         && !import.ok

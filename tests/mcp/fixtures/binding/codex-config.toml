@@ -1,0 +1,11 @@
+# A Codex user configuration like the reference setup: hand-written entries
+# with a native header helper. `@ALPHA_HELPER@` and `@BETA_HELPER@` are
+# replaced by the absolute helper paths of the test.
+[mcp_servers.alpha-knowledge]
+url = "https://alpha.example.test/mcp"
+http_headers_helper = "@ALPHA_HELPER@"
+startup_timeout_sec = 65
+
+[mcp_servers.beta-mail]
+url = "https://beta.example.test/mcp"
+http_headers_helper = "@BETA_HELPER@"

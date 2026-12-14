@@ -6,8 +6,10 @@
 //! writes it (writes go through the `claude` CLI) and keeps none of its
 //! bytes: it deserializes only the user-scope `mcpServers.<name>` values, and
 //! for every `projects.<path>` only the *names* of its local-scope
-//! `mcpServers`; every other key is skipped with [`IgnoredAny`]. Parse errors
-//! are reported by line and column only, never with serde's message.
+//! `mcpServers` and, of each, the header helper (`headersHelper`, alias
+//! `headers_helper`), which `bind --from-harness` can capture (ADR 0015);
+//! every other key is skipped with [`IgnoredAny`]. Parse errors are reported
+//! by line and column only, never with serde's message.
 //!
 //! For project-scope discovery it also reads two kinds of flags of a
 //! project, names and booleans only: the workspace trust
@@ -122,6 +124,9 @@ pub struct Parsed {
     pub entries: BTreeMap<String, Value>,
     /// The local-scope entry names, with the project paths that hold them.
     pub local: BTreeMap<String, BTreeSet<String>>,
+    /// The header helpers of local-scope entries, by entry name and project
+    /// path; a helper that is not a string is an empty one.
+    pub local_helpers: BTreeMap<String, BTreeMap<String, String>>,
     /// Every project path of the file.
     pub projects: BTreeSet<String>,
     /// The trust and legacy approval flags of every project, by path.
@@ -156,6 +161,14 @@ impl fmt::Debug for Parsed {
             .field("root_supported", &self.root_supported)
             .field("entries", &self.entries.keys().collect::<Vec<_>>())
             .field("local", &self.local)
+            .field(
+                "local_helpers",
+                &self
+                    .local_helpers
+                    .iter()
+                    .map(|(name, projects)| (name, projects.keys().collect::<Vec<_>>()))
+                    .collect::<Vec<_>>(),
+            )
             .field("projects", &self.projects)
             .field("flags", &self.flags)
             .finish()
@@ -198,32 +211,70 @@ macro_rules! non_maps_are_empty {
     };
 }
 
-/// The names of a JSON object's keys; any other JSON value has none.
+/// The local-scope servers of one project: their names, and of each its
+/// header helper (`headersHelper` before the alias `headers_helper`). A
+/// helper that is not a string reads as an empty one; every other key and
+/// value is skipped unread.
 #[derive(Default)]
-struct Names(BTreeSet<String>);
+struct LocalServers(BTreeMap<String, Option<String>>);
 
-impl<'de> Deserialize<'de> for Names {
+/// One local-scope entry: only its header helper is read.
+#[derive(Default)]
+struct LocalEntry(Option<String>);
+
+impl<'de> Deserialize<'de> for LocalEntry {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        struct NamesVisitor;
-        impl<'de> Visitor<'de> for NamesVisitor {
-            type Value = Names;
+        struct LocalEntryVisitor;
+        impl<'de> Visitor<'de> for LocalEntryVisitor {
+            type Value = LocalEntry;
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("any JSON value")
             }
             fn visit_map<A: MapAccess<'de>>(
                 self,
                 mut map: A,
-            ) -> std::result::Result<Names, A::Error> {
-                let mut names = BTreeSet::new();
+            ) -> std::result::Result<LocalEntry, A::Error> {
+                let (mut primary, mut alias) = (None, None);
                 while let Some(key) = map.next_key::<String>()? {
-                    map.next_value::<IgnoredAny>()?;
-                    names.insert(key);
+                    let slot = match key.as_str() {
+                        "headersHelper" => &mut primary,
+                        "headers_helper" => &mut alias,
+                        _ => {
+                            map.next_value::<IgnoredAny>()?;
+                            continue;
+                        }
+                    };
+                    *slot = Some(map.next_value::<MaybeName>()?.0.unwrap_or_default());
                 }
-                Ok(Names(names))
+                Ok(LocalEntry(primary.or(alias)))
             }
-            non_maps_are_empty!(Names);
+            non_maps_are_empty!(LocalEntry);
         }
-        deserializer.deserialize_any(NamesVisitor)
+        deserializer.deserialize_any(LocalEntryVisitor)
+    }
+}
+
+impl<'de> Deserialize<'de> for LocalServers {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct LocalServersVisitor;
+        impl<'de> Visitor<'de> for LocalServersVisitor {
+            type Value = LocalServers;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<LocalServers, A::Error> {
+                let mut servers = BTreeMap::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    servers.insert(key, map.next_value::<LocalEntry>()?.0);
+                }
+                Ok(LocalServers(servers))
+            }
+            non_maps_are_empty!(LocalServers);
+        }
+        deserializer.deserialize_any(LocalServersVisitor)
     }
 }
 
@@ -361,10 +412,10 @@ impl<'de> Deserialize<'de> for NameList {
     }
 }
 
-/// One project: the names of its local-scope servers and its flags.
+/// One project: its local-scope servers (names and helpers) and its flags.
 #[derive(Default)]
 struct Project {
-    servers: BTreeSet<String>,
+    servers: BTreeMap<String, Option<String>>,
     flags: ProjectFlags,
 }
 
@@ -383,7 +434,7 @@ impl<'de> Deserialize<'de> for Project {
                 let mut project = Project::default();
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
-                        "mcpServers" => project.servers = map.next_value::<Names>()?.0,
+                        "mcpServers" => project.servers = map.next_value::<LocalServers>()?.0,
                         "hasTrustDialogAccepted" => {
                             project.flags.trusted = map.next_value::<Flag>()?.0;
                         }
@@ -473,7 +524,14 @@ pub fn parse(bytes: &[u8]) -> std::result::Result<Parsed, (usize, usize)> {
         Some(_) => parsed.root_supported = false,
     }
     for (path, project) in root.projects.unwrap_or_default().0 {
-        for name in project.servers {
+        for (name, helper) in project.servers {
+            if let Some(helper) = helper {
+                parsed
+                    .local_helpers
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(path.clone(), helper);
+            }
             parsed.local.entry(name).or_default().insert(path.clone());
         }
         if project.flags != ProjectFlags::default() {

@@ -26,6 +26,12 @@ Relay `error.message` in plain words, then take the next step:
 | `approval_changed`, `adopt_entry_changed` | Something changed after the preview: stop, preview again, ask again. |
 | `approval_blocked` | Audit findings without an acceptance, or an invalid definition ([sources and approval](sources-and-approval.md)). |
 | `approval_not_needed` | The definition comes from a directory source, has no findings to accept, or no source offers the server: nothing to do. |
+| `bindings_corrupt` | `bindings.toml` breaks a rule (an unknown key, another schema version, a duplicate server and target pair). dalo mcp never rewrites it, and every command that reads it stops. The message names the line, column and field; the user fixes the file by hand or restores it from a backup. |
+| `binding_unsupported` | `bind` cannot bind this server or target: it is a stdio server, is held, revoked or not offered, or the target is Google Antigravity, which has no header helper setting. The message says which. In a `sync` report the same reason is an `important` gap on `credential_binding`: a bound definition stopped being an HTTP server, so the entry is blocked until the user runs `dalo mcp unbind <server>` (ask first). |
+| `binding_auth_conflict` | The definition authenticates through OAuth, which a header helper cannot replace. Use the guided login instead. In a `sync` report it blocks an entry whose definition switched to OAuth after a bind: (ask first) `dalo mcp unbind <server> --dry-run --json`, then without `--dry-run`. |
+| `binding_command_invalid` | The helper path is relative, does not exist, is not an executable regular file or has a control character; nothing was written. Ask the user for the absolute path of the helper ([auth and logins](auth-and-logins.md#local-credential-bindings)). |
+| `binding_no_native_helper` | `bind --from-harness` found no helper to capture in the target's existing entry (a static header only, an unusual command, or no entry). The message names the `dalo mcp bind <server> --headers-helper <path> --target <id>` command that binds it; ask the user for the helper path. |
+| `binding_origin_changed` | Not an error: an `important` gap on `credential_binding` in `sync` and `status`. A team update moved the definition's URL to another origin, so the bound entry is blocked and nothing is written. If the new origin is expected, (ask first) `dalo mcp bind <server> --headers-helper <path> --dry-run --json` again and apply it, then sync; otherwise leave it or unbind. A change of path on the same origin never causes it. |
 | `reason_invalid` | Ask the user for a shorter one-line reason without secrets. |
 | `sync_blocked` | Read each blocked entry ([conflicts and drift](conflicts-and-drift.md)). |
 | `adopt_refused` | See the refusal table in [adoption](adoption.md). |
@@ -100,6 +106,7 @@ is at `error`, still with the document):
 | `pending_approval` | A selected server from an inherited source waits for approval or risk acceptance. |
 | `name_length` | An entry name is longer than 32 characters; dalo mcp cannot manage it. |
 | `permission_rules` | An owned Claude Code `deny` or `ask` rule is missing from the user settings, or the file cannot be verified (`code`). The next sync re-adds a missing rule; a running Claude Code session may have dropped it, so suggest restarting running sessions. Never open the settings file to check; see [conflicts and drift](conflicts-and-drift.md#claude-code-permission-rules). The hint points the user to the `Invalid settings` section of `claude doctor`: Claude Code ignores the whole settings file when a key fails its schema. |
+| `credential_binding` | Only when `bindings.toml` has a binding. `code` is `helper_missing`, `helper_uninspectable`, `helper_not_regular` or `helper_not_executable` (error: the harness cannot run the helper), `helper_writable` or `helper_directory_writable` (warn: others can change what the helper prints), `binding_orphaned` (warn: the target no longer selects the server, or no source offers it; dalo mcp never removes a binding by itself, so offer `dalo mcp unbind <server> --target <id>` (ask first) or keep it), or `binding_origin_changed`, `binding_auth_conflict` or `binding_unsupported` (warn: sync blocks the entry, see above). Nothing runs the helper, so a slow or failing one is not found here ([below](#a-bound-server-has-no-credentials)). |
 | `credential_names`, `managed_policy` | Informational limits of what dalo mcp can see. |
 | `login` | Only with `--auth`: a managed entry needs a login, or its state is unknown. |
 
@@ -109,6 +116,20 @@ dalo mcp checks variables in the shell it runs in. A harness started from a desk
 launcher can see a different environment than a terminal, so a server can work in a
 terminal-started session and fail from the app. The user then sets the variable where that app
 gets its environment, or starts the harness from a terminal.
+
+## A bound server has no credentials
+
+A server bound to a header helper ([auth and logins](auth-and-logins.md#local-credential-bindings))
+connects without credentials, answers `401`, or is missing in Codex, although `dalo mcp status --json`
+and `dalo mcp doctor --json` show nothing wrong. Dalo never runs the helper, so it cannot see why. The
+usual cause is the clients' fixed 10 second limit: a helper that takes longer, such as a secret manager
+that waits for a fingerprint, fails quietly. Claude Code then connects without headers and shows no
+error; Codex skips the server. A helper that exits nonzero, prints anything but one JSON object of
+string headers, or cannot start has the same effect. Ask the user to run the helper in their own
+terminal and check its time, exit status and output themselves; never run it yourself or read its
+output. Fix it, or make it answer from a cache (see the caching service in
+[auth and logins](auth-and-logins.md#helper-examples)). The client reads the helper once per
+connection, so start a new session after the fix.
 
 ## Sandboxes
 

@@ -63,8 +63,8 @@ pub const PRESERVED_KEYS: &[&str] = &[
 ///
 /// - `oauth.client_secret` fits only next to a rendered `oauth.client_id`;
 /// - `oauth.callback_url` and `oauth.callback_port` fit only an http entry
-///   that authenticates through OAuth: neither `bearer_token_env_var` nor
-///   `env_http_headers` is rendered. Codex accepts them without a client ID
+///   that authenticates through OAuth: neither `bearer_token_env_var`,
+///   `env_http_headers` nor a bound `http_headers_helper` is rendered. Codex accepts them without a client ID
 ///   (dynamic client registration uses the callback too); on a bearer or
 ///   header entry it accepts but never uses them.
 pub fn preserved_key_fits(key: &str, entry: &[(String, Value)]) -> bool {
@@ -77,7 +77,10 @@ pub fn preserved_key_fits(key: &str, entry: &[(String, Value)]) -> bool {
                     .is_some_and(|oauth| oauth.contains_key("client_id"))
         })
     } else {
-        has("url") && !has("bearer_token_env_var") && !has("env_http_headers")
+        has("url")
+            && !has("bearer_token_env_var")
+            && !has("env_http_headers")
+            && !has(super::HEADERS_HELPER_KEY)
     }
 }
 
