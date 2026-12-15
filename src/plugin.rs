@@ -2878,6 +2878,7 @@ requirement = "optional"
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         }
     }
 

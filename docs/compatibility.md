@@ -81,15 +81,22 @@ version it does not support instead of guessing.
 
 | File | Location | Version field | Current |
 | --- | --- | --- | --- |
-| [`config.toml`](reference.md#configtoml) | store root | `version` | `3` (versions `1` and `2` are read and migrated forward; `dalo migrate-v2` performs a guided upgrade with backup) |
+| [`config.toml`](reference.md#configtoml) | store root | `version` | `4` (versions `1`, `2`, and `3` are read and migrated forward; `dalo migrate-v2` performs a guided upgrade with backup for `1.x` versions `1` and `2`, while version `3` upgrades on the next config write) |
 | [`state.toml`](reference.md#statetoml) | store root | `schema_version` | `2` (derived cache; version `1` is read and migrated forward; reconstructed from `config.toml` targets if cleared) |
-| [`lock.toml`](reference.md#locktoml) | store root | `schema_version` | `6` (derived cache; versions `1`–`5` are read and migrated forward; rebuilt by `dalo sync`) |
-| [`approvals.toml`](reference.md#approvalstoml) | store root | `schema_version` | `1` |
-| [`source-lock.toml`](reference.md#source-locktoml) | store root | `schema_version` | `3` (versions `1` and `2` are read and migrated forward) |
+| [`lock.toml`](reference.md#locktoml) | store root | `schema_version` | `7` (derived cache; versions `1`–`6` are read and migrated forward; rebuilt by `dalo sync`) |
+| [`approvals.toml`](reference.md#approvalstoml) | store root | `schema_version` | `2` (version `1` is read and migrated forward on the next approval write) |
+| [`source-lock.toml`](reference.md#source-locktoml) | store root | `schema_version` | `4` (versions `1`–`3` are read and migrated forward) |
 | [`.dalo-bundle.toml`](reference.md#bundled-assistant-receipt) | `local/skills/dalo/` | `schema_version` | `1` |
 | [`dalo.toml`](reference.md#team-repository-dalotoml) | team repository root | `schema_version` | `3` (versions `1` and `2` remain supported; `team init` writes version `1`) |
 | [`dalo-project.toml`](reference.md#dalo-projecttoml) | project root | `schema_version` | `3` (versions `1` and `2` remain supported; `init` writes version `1`) |
 | [`PLUGIN.toml`](reference.md#plugintoml-portable-plugins-tools-and-hooks) | `plugins/<name>/` in a source | `schema_version` | `1` (tool descriptor `1`, hook descriptor `1`) |
+
+The registry source fields added in `config.toml` v4, `source-lock.toml` v4,
+`lock.toml` v7, and `approvals.toml` v2 are foundational contracts recorded in
+[ADR 0016](adr/0016-registry-package-layout-and-contracts.md). Older schema
+versions reject registry fields rather than guessing, and registry acquisition
+and activation remain explicitly blocked until the full registry delivery gates
+ship.
 
 The optional `sources[].subpath` in `config.toml` and `sources[].subpath` in
 `lock.toml` are additive 1.x fields. Older files without them continue to use
@@ -288,8 +295,8 @@ Shapes](reference.md#accepted-0x-store-shapes). For example, `dalo doctor`
 can report both a pending config upgrade and a lock that will update on sync.
 
 ```text
-info    schema_migration_pending: `config.toml` is at schema version 1. Preview the upgrade to version 3 with `dalo --dry-run migrate-v2`
-info    schema_migration_pending: `lock.toml` is at schema version 1 and is read as 6; the next `dalo sync` persists the migration
+info    schema_migration_pending: `config.toml` is at schema version 1. Preview the upgrade to version 4 with `dalo --dry-run migrate-v2`
+info    schema_migration_pending: `lock.toml` is at schema version 1 and is read as 7; the next `dalo sync` persists the migration
 ```
 
 Where an old record cannot be migrated automatically because only a person can

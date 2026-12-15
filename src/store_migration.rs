@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::config::CONFIG_VERSION;
+use crate::config::{CONFIG_VERSION, DECLARATIVE_CONFIG_VERSION};
 use crate::error::{DaloError, DaloResult};
 use crate::instructions;
 use crate::store::{self, StorePaths};
@@ -113,12 +113,17 @@ fn build_plan(
 ) -> DaloResult<StoreV2MigrationPlan> {
     let backup_dir = default_backup_dir(paths);
     if crate::project::is_project_store(&paths.root)
-        || (!reconcile && store::read_raw_config_version(paths)? == CONFIG_VERSION)
+        || (!reconcile && store::read_raw_config_version(paths)? >= DECLARATIVE_CONFIG_VERSION)
     {
+        let current_version = if crate::project::is_project_store(&paths.root) {
+            CONFIG_VERSION
+        } else {
+            store::read_raw_config_version(paths)?
+        };
         return Ok(StoreV2MigrationPlan {
             needs_migration: false,
-            config_version_from: CONFIG_VERSION,
-            config_version_to: CONFIG_VERSION,
+            config_version_from: current_version,
+            config_version_to: current_version,
             targets_to_declare: Vec::new(),
             global_instructions_to_promote: Vec::new(),
             instruction_deliveries: Vec::new(),
@@ -131,7 +136,7 @@ fn build_plan(
     let config_version_from = store::read_raw_config_version(paths)?;
     let config = store::read_config(paths)?;
     let state = store::read_state(paths)?;
-    let legacy = config_version_from < CONFIG_VERSION;
+    let legacy = config_version_from < DECLARATIVE_CONFIG_VERSION;
     if reconcile && legacy {
         return Err(DaloError::StateError {
             reason: "preview this 1.x store with `dalo --dry-run migrate-v2` and migrate it before reconciling global instructions".into(),
@@ -246,7 +251,7 @@ fn build_plan(
 
     let global_instructions_to_promote = promote.into_iter().collect::<Vec<_>>();
     let preserved_project_instructions = preserved_projects.into_iter().collect::<Vec<_>>();
-    let needs_migration = config_version_from < CONFIG_VERSION
+    let needs_migration = config_version_from < DECLARATIVE_CONFIG_VERSION
         || !targets_to_declare.is_empty()
         || !global_instructions_to_promote.is_empty()
         || !instruction_deliveries.is_empty();

@@ -227,7 +227,7 @@ version it does not support instead of guessing.</p>
 <td><a href="/docs/reference.html#configtoml"><code>config.toml</code></a></td>
 <td>store root</td>
 <td><code>version</code></td>
-<td><code>3</code> (versions <code>1</code> and <code>2</code> are read and migrated forward; <code>dalo migrate-v2</code> performs a guided upgrade with backup)</td>
+<td><code>4</code> (versions <code>1</code>, <code>2</code>, and <code>3</code> are read and migrated forward; <code>dalo migrate-v2</code> performs a guided upgrade with backup for <code>1.x</code> versions <code>1</code> and <code>2</code>, while version <code>3</code> upgrades on the next config write)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#statetoml"><code>state.toml</code></a></td>
@@ -239,19 +239,19 @@ version it does not support instead of guessing.</p>
 <td><a href="/docs/reference.html#locktoml"><code>lock.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>6</code> (derived cache; versions <code>1</code>–<code>5</code> are read and migrated forward; rebuilt by <code>dalo sync</code>)</td>
+<td><code>7</code> (derived cache; versions <code>1</code>–<code>6</code> are read and migrated forward; rebuilt by <code>dalo sync</code>)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#approvalstoml"><code>approvals.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>1</code></td>
+<td><code>2</code> (version <code>1</code> is read and migrated forward on the next approval write)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#source-locktoml"><code>source-lock.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>3</code> (versions <code>1</code> and <code>2</code> are read and migrated forward)</td>
+<td><code>4</code> (versions <code>1</code>–<code>3</code> are read and migrated forward)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#bundled-assistant-receipt"><code>.dalo-bundle.toml</code></a></td>
@@ -278,6 +278,12 @@ version it does not support instead of guessing.</p>
 <td><code>1</code> (tool descriptor <code>1</code>, hook descriptor <code>1</code>)</td>
 </tr>
 </tbody></table></div>
+<p>The registry source fields added in <code>config.toml</code> v4, <code>source-lock.toml</code> v4,
+<code>lock.toml</code> v7, and <code>approvals.toml</code> v2 are foundational contracts recorded in
+<a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0016-registry-package-layout-and-contracts.md" rel="noopener">ADR 0016</a>. Older schema
+versions reject registry fields rather than guessing, and registry acquisition
+and activation remain explicitly blocked until the full registry delivery gates
+ship.</p>
 <p>The optional <code>sources[].subpath</code> in <code>config.toml</code> and <code>sources[].subpath</code> in
 <code>lock.toml</code> are additive 1.x fields. Older files without them continue to use
 the checkout root as the inventory root.</p>
@@ -596,8 +602,8 @@ you migrate.</p>
 <p>Other files upgrade on their next write. See <a href="/docs/reference.html#accepted-0x-store-shapes">Accepted 0.x Store
 Shapes</a>. For example, <code>dalo doctor</code>
 can report both a pending config upgrade and a lock that will update on sync.</p>
-<pre><code class="language-text">info    schema_migration_pending: `config.toml` is at schema version 1. Preview the upgrade to version 3 with `dalo --dry-run migrate-v2`
-info    schema_migration_pending: `lock.toml` is at schema version 1 and is read as 6; the next `dalo sync` persists the migration
+<pre><code class="language-text">info    schema_migration_pending: `config.toml` is at schema version 1. Preview the upgrade to version 4 with `dalo --dry-run migrate-v2`
+info    schema_migration_pending: `lock.toml` is at schema version 1 and is read as 7; the next `dalo sync` persists the migration
 </code></pre>
 <p>Where an old record cannot be migrated automatically because only a person can
 decide what it meant, doctor says so as a warning and names the exact command.

@@ -347,6 +347,8 @@ pub enum ResolutionDiagnosticCode {
     /// A project store held back a skill outside the selectors its
     /// `dalo-project.toml` declares and their required closure.
     UndeclaredProjectSkill,
+    /// Registry source acquisition and activation are explicitly blocked until delivery gates land.
+    RegistryActivationBlocked,
 }
 
 impl ResolutionDiagnosticCode {
@@ -361,6 +363,7 @@ impl ResolutionDiagnosticCode {
                 | Self::LegacyBareApproval
                 | Self::AuditFailed
                 | Self::UndeclaredProjectSkill
+                | Self::RegistryActivationBlocked
         )
     }
 }
@@ -789,6 +792,12 @@ fn restrict_to_declared_closure(
 fn scan_enabled_source(
     source: &SourceConfig,
 ) -> (PluginInventory, Result<SourceInventory, String>) {
+    if source.kind == SourceKind::Registry {
+        return (
+            PluginInventory::default(),
+            Err(crate::registry::REGISTRY_ACTIVATION_UNAVAILABLE_REASON.to_owned()),
+        );
+    }
     if !source.path.exists() {
         return (
             PluginInventory::default(),
@@ -842,10 +851,29 @@ pub fn resolve(input: &ResolutionInput) -> Resolution {
     let effective_selection = expand_catalog_selections(&source_by_id, &input.inventories);
 
     let mut candidates = Vec::new();
+    let mut blocked_registry_diagnostics = Vec::new();
+    for source in source_by_id.values() {
+        if source.kind == SourceKind::Registry {
+            blocked_registry_diagnostics.push(ResolutionDiagnostic {
+                code: ResolutionDiagnosticCode::RegistryActivationBlocked,
+                message: format!(
+                    "registry source `{}` is blocked: {}",
+                    source.id,
+                    crate::registry::REGISTRY_ACTIVATION_UNAVAILABLE_REASON
+                ),
+                source_ref: Some(source.id.clone()),
+            });
+        }
+    }
     for inventory in &input.inventories {
         let Some(source) = source_by_id.get(inventory.source_id.as_str()) else {
             continue;
         };
+        if source.kind == SourceKind::Registry {
+            // Registry skills cannot activate through the Git/catalog resolver
+            // path or trusted-source shortcuts until the full registry gates land.
+            continue;
+        }
         let selection = effective_selection
             .get(source.id.as_str())
             .map_or(source.selection.as_slice(), Vec::as_slice);
@@ -853,7 +881,8 @@ pub fn resolve(input: &ResolutionInput) -> Resolution {
             .skills
             .iter()
             .any(|skill| matches!(skill.delivery, SkillDelivery::Generated { .. }));
-        let source_commit = (source.kind != SourceKind::Local && has_generated_delivery)
+        let source_commit = (matches!(source.kind, SourceKind::Team | SourceKind::Catalog)
+            && has_generated_delivery)
             .then(|| crate::git::rev_parse_head(&source.path).ok())
             .flatten();
 
@@ -936,7 +965,7 @@ pub fn resolve(input: &ResolutionInput) -> Resolution {
     let mut active_skills = Vec::new();
     let mut pending_approval_skills = Vec::new();
     let mut unlinked_skills = Vec::new();
-    let mut diagnostics = Vec::new();
+    let mut diagnostics = blocked_registry_diagnostics;
     // Approved lower-precedence candidates per winning source_ref, in precedence
     // order, so a winner later removed by the closure preflight can point the
     // user at a real alternate for its now-empty slot (#391).
@@ -1238,6 +1267,11 @@ fn requirement_matches_resolved(
 }
 
 fn is_approved(candidate: &Candidate, approvals: &[ApprovalRecord]) -> bool {
+    // Registry sources never activate through trusted-source or broad approval
+    // shortcuts; they require exact artifact-bound approval and gated delivery.
+    if candidate.skill.source_kind == SourceKind::Registry {
+        return false;
+    }
     // Local skills and skills from a source the user marked trusted are always
     // approved; everything else needs an explicit approval record.
     if candidate.skill.source_kind == SourceKind::Local || candidate.trusted {
@@ -1334,6 +1368,7 @@ pub fn diagnostic_code_name(code: ResolutionDiagnosticCode) -> &'static str {
             "blocked_winner_alternate_available"
         }
         ResolutionDiagnosticCode::UndeclaredProjectSkill => "undeclared_project_skill",
+        ResolutionDiagnosticCode::RegistryActivationBlocked => "registry_activation_blocked",
     }
 }
 
@@ -2433,6 +2468,7 @@ mod tests {
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         }
     }
 

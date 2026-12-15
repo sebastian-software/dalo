@@ -2759,7 +2759,7 @@ frontmatter.</p>
 canonical <code>resolved_commit</code>, and the observed <code>checkout_commit</code>. For catalogs,
 the resolved commit comes from <code>source-lock.toml</code>; a differing checkout commit
 is preserved in output so drift remains visible.</p>
-<p>Resolution diagnostics use these codes when present in <code>status.resolution.diagnostics</code>: <code>pending_approval</code>, <code>local_override</code>, <code>shadowed</code>, <code>required_expanded</code>, <code>cross_source_require</code>, <code>required_blocked</code>, <code>legacy_bare_approval</code>, <code>audit_failed</code>, <code>blocked_winner_alternate_available</code>, and <code>undeclared_project_skill</code>. Each JSON entry has <code>code</code>, a human-readable <code>message</code>, and optional <code>source_ref</code>. <code>blocked_winner_alternate_available</code> is advisory: its <code>source_ref</code> identifies the approved alternate, while <code>required_blocked</code> identifies the blocked winner and remains the check-blocking diagnostic. <code>undeclared_project_skill</code> appears only for a project store: it names a skill outside the declaration&#39;s selectors and their required closure, which is held back and makes <code>--check</code> fail. For recovery steps, see <a href="/docs/troubleshooting.html">Troubleshooting and FAQ</a>.</p>
+<p>Resolution diagnostics use these codes when present in <code>status.resolution.diagnostics</code>: <code>pending_approval</code>, <code>local_override</code>, <code>shadowed</code>, <code>required_expanded</code>, <code>cross_source_require</code>, <code>required_blocked</code>, <code>legacy_bare_approval</code>, <code>audit_failed</code>, <code>blocked_winner_alternate_available</code>, <code>undeclared_project_skill</code>, and <code>registry_activation_blocked</code>. Each JSON entry has <code>code</code>, a human-readable <code>message</code>, and optional <code>source_ref</code>. <code>blocked_winner_alternate_available</code> is advisory: its <code>source_ref</code> identifies the approved alternate, while <code>required_blocked</code> identifies the blocked winner and remains the check-blocking diagnostic. <code>undeclared_project_skill</code> appears only for a project store: it names a skill outside the declaration&#39;s selectors and their required closure, which is held back and makes <code>--check</code> fail. For recovery steps, see <a href="/docs/troubleshooting.html">Troubleshooting and FAQ</a>.</p>
 <h2 id="store-layout"><a class="doc-anchor" href="#store-layout">Store Layout</a></h2>
 <p>Dalo 2.0 separates the core store into <strong>three declarative source-of-truth
 entries</strong> you back up (<code>config.toml</code>, <code>approvals.toml</code>, and <code>local/</code>) — plus
@@ -2781,7 +2781,7 @@ See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-
 </thead>
 <tbody><tr>
 <td><code>config.toml</code></td>
-<td>User-authored declarative config (<code>version = 3</code>): settings, sources, linked targets, and global instruction packs.</td>
+<td>User-authored declarative config (<code>version = 4</code>): settings, sources, linked targets, and global instruction packs.</td>
 </tr>
 <tr>
 <td><code>approvals.toml</code></td>
@@ -3010,11 +3010,13 @@ several of these shapes at once. <code>dalo doctor</code> prints one
 that needs a decision. See
 <a href="/docs/compatibility.html#upgrade-and-downgrade">Upgrade and downgrade</a>.</p>
 <h2 id="configtoml"><a class="doc-anchor" href="#configtoml"><code>config.toml</code></a></h2>
-<p>Schema version: <code>version = 3</code>. Older <code>version = 1</code> and <code>version = 2</code> files are
-read transparently; run <code>dalo migrate-v2</code> for a guided upgrade with automatic
-backup.</p>
+<p>Schema version: <code>version = 4</code>. Older <code>version = 1</code>, <code>version = 2</code>, and
+<code>version = 3</code> files are read transparently: run <code>dalo migrate-v2</code> for a guided
+upgrade with automatic backup from <code>1.x</code> stores (<code>version = 1</code> or <code>2</code>), while
+<code>version = 3</code> stores migrate forward on the next config write. Versions <code>1</code>–<code>3</code>
+reject <code>kind = &quot;registry&quot;</code> and <code>sources[].registry</code>.</p>
 <p>Example:</p>
-<pre><code class="language-toml">version = 3
+<pre><code class="language-toml">version = 4
 
 [settings]
 autosync = false
@@ -3143,7 +3145,7 @@ reason = &quot;Not ready for daily use&quot;
 </tr>
 <tr>
 <td><code>sources[].kind</code></td>
-<td><code>local</code>, <code>team</code>, or <code>catalog</code>.</td>
+<td><code>local</code>, <code>team</code>, <code>catalog</code>, or <code>registry</code> (config version <code>4</code>; registry acquisition and activation remain foundational/blocked until delivery gates land).</td>
 </tr>
 <tr>
 <td><code>sources[].path</code></td>
@@ -3167,7 +3169,7 @@ reason = &quot;Not ready for daily use&quot;
 </tr>
 <tr>
 <td><code>sources[].trusted</code></td>
-<td>Trusted sources are approved automatically. User-added catalog sources always start untrusted. In a project store, install sets it from the declaration&#39;s <code>approval</code> mode.</td>
+<td>Trusted sources are approved automatically for Git sources. User-added catalog sources always start untrusted. Registry sources cannot set <code>trusted = true</code>. In a project store, install sets it from the declaration&#39;s <code>approval</code> mode.</td>
 </tr>
 <tr>
 <td><code>sources[].url</code></td>
@@ -3192,6 +3194,10 @@ reason = &quot;Not ready for daily use&quot;
 <tr>
 <td><code>sources[].declared_ref</code></td>
 <td>Git version requested by the declaring team manifest. Generated by <code>sync</code>.</td>
+</tr>
+<tr>
+<td><code>sources[].registry</code></td>
+<td>Config version <code>4</code> only, required for <code>kind = &quot;registry&quot;</code> and rejected on other kinds. Contains normalized HTTPS <code>registry</code> base URL (default <code>https://registry.npmjs.org</code>), <code>scope</code> and/or explicit <code>packages[]</code>, optional <code>auth</code> credential reference (<code>env</code> var name or <code>.npmrc</code>, never persisted in lockfiles), optional <code>channel</code> dist-tag (default <code>latest</code>), optional <code>publisher_policy</code> (<code>require_provenance</code>, <code>allowed_issuers</code>, <code>allowed_repositories</code>, <code>allowed_workflows</code>, <code>allowed_publishers</code>), and optional <code>requests[]</code>.</td>
 </tr>
 </tbody></table></div>
 <p>Unknown fields are rejected.</p>
@@ -3363,9 +3369,11 @@ deliveries. See
 <a href="/docs/projects.html#approval-modes">Project installations</a> for the approval modes and
 the migration path.</p>
 <h2 id="approvalstoml"><a class="doc-anchor" href="#approvalstoml"><code>approvals.toml</code></a></h2>
-<p>Schema version: <code>schema_version = 1</code>.</p>
+<p>Schema version: <code>schema_version = 2</code>. Schema version <code>1</code> is read and migrated
+forward on the next approval write; version <code>1</code> files reject
+<code>registry_approvals</code>.</p>
 <p>Example:</p>
-<pre><code class="language-toml">schema_version = 1
+<pre><code class="language-toml">schema_version = 2
 
 [[approvals]]
 scope = &quot;source&quot;
@@ -3429,12 +3437,22 @@ value = &quot;team:platform-team&quot;
 <td>Same matching behavior as <code>author</code>; the scope is a policy label.</td>
 </tr>
 </tbody></table></div>
-<p>Local skills and skills from <code>trusted = true</code> sources are approved automatically. Non-interactive commands can use existing approvals but never create new approvals. In a project whose <code>dalo-project.toml</code> sets <code>approval = &quot;declaration&quot;</code>, install marks the declared sources trusted and leaves this file unchanged; its records apply again after a switch back to <code>approval = &quot;local&quot;</code>.</p>
+<p>Local skills and skills from <code>trusted = true</code> Git sources are approved automatically. Non-interactive commands can use existing approvals but never create new approvals. In a project whose <code>dalo-project.toml</code> sets <code>approval = &quot;declaration&quot;</code>, install marks the declared sources trusted and leaves this file unchanged; its records apply again after a switch back to <code>approval = &quot;local&quot;</code>.</p>
+<p>Schema version <code>2</code> adds optional <code>registry_approvals[]</code> for exact registry
+artifact approvals. Each record binds <code>source_id</code>, normalized <code>registry</code> URL,
+<code>package</code>, exact SemVer <code>version</code>, SRI <code>integrity</code>, <code>member_kind</code> (<code>skill</code> or
+<code>instruction_pack</code>), <code>member_id</code>, and <code>member_path</code>, plus optional
+<code>publisher_policy_digest</code>, <code>verification_receipt</code> (binding artifact bytes,
+bundle digest, selected member, publisher policy, TUF <code>trust_generation</code>, and
+<code>verifier_id</code>), and <code>granted_at_unix</code>. Content equality across versions does not
+transfer approval, and broad <code>source</code>, <code>author</code>, or <code>org</code> scopes never activate
+registry sources.</p>
 <p>Prefer <code>dalo approve</code> for all approval changes. The TOML format remains
 documented for auditability and recovery, but does not need to be edited for
 normal approval workflows.</p>
 <h2 id="locktoml"><a class="doc-anchor" href="#locktoml"><code>lock.toml</code></a></h2>
-<p>Schema version: <code>schema_version = 6</code>.</p>
+<p>Schema version: <code>schema_version = 7</code> (versions <code>1</code>–<code>6</code> are read and migrated
+forward on <code>dalo sync</code>; versions <code>1</code>–<code>6</code> reject registry entries).</p>
 <p>This file is Dalo&#39;s resolved user lock. <code>sync</code> rewrites source snapshots, active skills, pending approvals, unlinked skills, and target materialization summaries. Instruction commands preserve and update active instruction-pack entries.</p>
 <p>Top-level fields:</p>
 <div class="doc-table"><table>
@@ -3446,7 +3464,7 @@ normal approval workflows.</p>
 </thead>
 <tbody><tr>
 <td><code>sources[]</code></td>
-<td>Source ID, kind, path, optional subpath, and optional commit.</td>
+<td>Source ID, kind, path, optional subpath, optional commit (absent for catalog and registry sources), and optional <code>registry</code> summary.</td>
 </tr>
 <tr>
 <td><code>active_skills[]</code></td>
@@ -3483,11 +3501,11 @@ normal approval workflows.</p>
 </thead>
 <tbody><tr>
 <td><code>LockedSource</code></td>
-<td><code>id</code>, <code>kind</code>, <code>path</code>, optional <code>subpath</code>, optional <code>commit</code></td>
+<td><code>id</code>, <code>kind</code>, <code>path</code>, optional <code>subpath</code>, optional <code>commit</code>, optional <code>registry</code> (<code>registry</code>, <code>packages[]</code> with <code>package</code>, <code>version</code>, <code>integrity</code>)</td>
 </tr>
 <tr>
 <td><code>LockedSkill</code></td>
-<td><code>source_ref</code>, <code>slot_name</code>, optional <code>id</code>, <code>source_id</code>, <code>source_kind</code>, optional <code>delivery</code> provenance/recipe/derivation/output fingerprints, optional <code>reason</code></td>
+<td><code>source_ref</code>, <code>slot_name</code>, optional <code>id</code>, <code>source_id</code>, <code>source_kind</code>, optional <code>delivery</code> provenance/recipe/derivation/output fingerprints, optional <code>registry</code> (<code>registry</code>, <code>package</code>, <code>version</code>, <code>integrity</code>, <code>member_kind</code>, <code>member_id</code>, <code>member_path</code>), optional <code>reason</code></td>
 </tr>
 <tr>
 <td><code>LockedTargetMaterialization</code></td>
@@ -3495,20 +3513,18 @@ normal approval workflows.</p>
 </tr>
 <tr>
 <td><code>LockedInstructionPack</code></td>
-<td><code>pack_id</code>, <code>target</code>, optional <code>logical_targets[]</code>, <code>source_id</code>, optional <code>commit</code>, optional <code>version</code></td>
+<td><code>pack_id</code>, <code>target</code>, optional <code>logical_targets[]</code>, <code>source_id</code>, optional <code>commit</code>, optional <code>version</code>, optional <code>rendered_block_hash</code>, optional <code>registry</code></td>
 </tr>
 <tr>
 <td><code>LockedBinary</code></td>
 <td><code>source_ref</code>, <code>contract_hash</code>, <code>platform</code>, <code>digest</code>, <code>staged_path</code>, <code>exposed_path</code></td>
 </tr>
 </tbody></table></div>
-<p><code>binaries[]</code> is additive, so the schema version stays at <code>6</code>. Dalo builds that
-predate the field refuse a lock that contains it, as described in
-<a href="/docs/compatibility.html#downgrade">Downgrade</a>; the list is written only when a binary
-is <code>ready</code>, so a lock without staged release binaries is unchanged. Every real
-<code>sync</code> rewrites the list, and so does <code>source remove</code> in the same commit.
-<code>approve binary</code>, <code>approve revoke binary</code>, and <code>source unselect</code> change the
-staged files at once, and the list catches up at the next <code>sync</code>.</p>
+<p><code>binaries[]</code> was added in schema version <code>6</code> and remains omitted when empty.
+Every real <code>sync</code> rewrites <code>lock.toml</code> at schema version <code>7</code>, and so does
+<code>source remove</code> in the same commit. <code>approve binary</code>, <code>approve revoke binary</code>,
+and <code>source unselect</code> change the staged files at once, and the list catches up
+at the next <code>sync</code>.</p>
 <h2 id="statetoml"><a class="doc-anchor" href="#statetoml"><code>state.toml</code></a></h2>
 <p>Schema version: <code>schema_version = 2</code>. Dalo reads version 1 and migrates it
 on the next state write. Older builds that only support version 1 reject
@@ -3541,8 +3557,14 @@ version 2.</p>
 </tbody></table></div>
 <p>Unknown fields in this internal state model are retained across reads and writes for downgrade safety after additive changes. Breaking changes still require a schema-version bump. User-authored configuration remains strict.</p>
 <h2 id="source-locktoml"><a class="doc-anchor" href="#source-locktoml"><code>source-lock.toml</code></a></h2>
-<p>Schema version: <code>schema_version = 3</code>.</p>
-<p>This file stores catalog pins and inventory snapshots. It is written by catalog selection and read by drift checks. <code>sync</code> and <code>doctor</code> treat a directly-added catalog checkout whose HEAD differs from this pin as degraded: they preserve recorded owned links rather than resolving drifted content. Restore the checkout to its pinned commit, then use <code>dalo source refresh &lt;id&gt; --advance</code> only for a reviewed update.</p>
+<p>Schema version: <code>schema_version = 4</code> (versions <code>1</code>–<code>3</code> are read and migrated
+forward; versions <code>1</code>–<code>3</code> reject <code>registries</code>).</p>
+<p>This file stores catalog pins and inventory snapshots alongside optional locked
+registry source artifacts. It is written by catalog selection and read by drift
+checks. <code>sync</code> and <code>doctor</code> treat a directly-added catalog checkout whose HEAD
+differs from this pin as degraded: they preserve recorded owned links rather
+than resolving drifted content. Restore the checkout to its pinned commit, then
+use <code>dalo source refresh &lt;id&gt; --advance</code> only for a reviewed update.</p>
 <p>Top-level fields:</p>
 <div class="doc-table"><table>
 <thead>
@@ -3570,6 +3592,10 @@ version 2.</p>
 <tr>
 <td><code>catalogs[].inventory[]</code></td>
 <td>Pinned catalog entries.</td>
+</tr>
+<tr>
+<td><code>registries[]</code></td>
+<td>Schema version <code>4</code> only; one <code>RegistrySourceLock</code> per locked registry source (<code>source_id</code>, normalized <code>registry</code>, optional <code>channel</code>, <code>packages[]</code> with one active exact SemVer/tarball/SRI integrity/provenance record per package and no synthetic Git commit, and <code>selected[]</code> mapping each <code>&lt;source&gt;:&lt;member&gt;</code> to its owning package and relative path).</td>
 </tr>
 </tbody></table></div>
 <p>Inventory entry fields:</p>

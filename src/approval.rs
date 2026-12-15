@@ -44,13 +44,19 @@ pub struct AcceptedRiskSummary {
     pub candidate: Option<audit::CandidateProvenance>,
 }
 
+/// Current `ApprovalListReport` JSON report schema version (Tier 1 contract).
+pub const APPROVAL_LIST_REPORT_SCHEMA_VERSION: u32 = 1;
+
 /// Read model for the approval inspection command.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ApprovalListReport {
-    /// Persisted approval schema version.
+    /// JSON report schema version (`1`).
     pub schema_version: u32,
     /// Explicit approval records.
     pub approvals: Vec<ApprovalRecord>,
+    /// Exact artifact-bound approvals for registry skills and instruction packs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registry_approvals: Vec<crate::registry::RegistryApprovalRecord>,
     /// Persisted accepted-risk audits, including those not represented by an
     /// explicit per-skill approval record.
     pub accepted_risks: Vec<AcceptedRiskSummary>,
@@ -168,8 +174,9 @@ pub fn list(paths: &StorePaths) -> DaloResult<ApprovalListReport> {
         .collect();
 
     Ok(ApprovalListReport {
-        schema_version: approvals.schema_version,
+        schema_version: APPROVAL_LIST_REPORT_SCHEMA_VERSION,
         approvals: approvals.approvals,
+        registry_approvals: approvals.registry_approvals,
         accepted_risks,
     })
 }
@@ -195,18 +202,28 @@ fn audit_command(paths: &StorePaths, source_ref: &str, skill_path: &std::path::P
 fn canonical_value(paths: &StorePaths, scope: &str, value: &str) -> DaloResult<String> {
     match scope {
         "source" => {
-            source_exists(paths, value)?;
+            let source = find_configured_source(paths, value)?;
+            if source.kind == SourceKind::Registry {
+                return invalid(
+                    "registry sources cannot use broad `source` approvals; registry authorization is exact per artifact and member",
+                );
+            }
             Ok(value.to_owned())
         }
         "skill" => canonical_skill(paths, value),
         "agent" => canonical_agent(paths, value),
         "author" | "org" => {
-            let (source, owner) = source_qualified_owner(scope, value)?;
-            source_exists(paths, source)?;
+            let (source_id, owner) = source_qualified_owner(scope, value)?;
+            let source = find_configured_source(paths, source_id)?;
+            if source.kind == SourceKind::Registry {
+                return invalid(&format!(
+                    "registry sources cannot use broad `{scope}` approvals; registry authorization is exact per artifact and member"
+                ));
+            }
             if owner.trim().is_empty() {
                 return invalid("approval owner must not be empty");
             }
-            Ok(format!("{source}:{owner}"))
+            Ok(format!("{source_id}:{owner}"))
         }
         _ => invalid("approval scope must be one of skill, source, agent, author, or org"),
     }
@@ -244,6 +261,11 @@ pub fn canonical_skill_record(
                     .collect(),
             )
         })?;
+    if source.kind == SourceKind::Registry {
+        return Err(DaloError::StateError {
+            reason: crate::registry::REGISTRY_ACTIVATION_UNAVAILABLE_REASON.to_owned(),
+        });
+    }
     let inventory = inventory::scan_configured_source(source, &source.path)?;
     let skill = inventory
         .skills
@@ -293,27 +315,31 @@ fn canonical_agent(paths: &StorePaths, value: &str) -> DaloResult<String> {
                     .collect(),
             )
         })?;
+    if source.kind == SourceKind::Registry {
+        return Err(DaloError::StateError {
+            reason: crate::registry::REGISTRY_ACTIVATION_UNAVAILABLE_REASON.to_owned(),
+        });
+    }
     let inventory = inventory::scan_source(source_id, &source.path)?;
     Ok(agent::find_agent(&config.sources, &[inventory], value)?.source_ref)
 }
 
-fn source_exists(paths: &StorePaths, source_id: &str) -> DaloResult<()> {
-    if store::read_config(paths)?
+fn find_configured_source(
+    paths: &StorePaths,
+    source_id: &str,
+) -> DaloResult<crate::source::SourceConfig> {
+    let config = store::read_config(paths)?;
+    config
         .sources
         .iter()
-        .any(|source| source.id == source_id)
-    {
-        Ok(())
-    } else {
-        Err(DaloError::unknown_source(
-            source_id,
-            store::read_config(paths)?
-                .sources
-                .into_iter()
-                .map(|source| source.id)
-                .collect(),
-        ))
-    }
+        .find(|source| source.id == source_id)
+        .cloned()
+        .ok_or_else(|| {
+            DaloError::unknown_source(
+                source_id,
+                config.sources.into_iter().map(|source| source.id).collect(),
+            )
+        })
 }
 
 fn source_qualified_owner<'a>(scope: &str, value: &'a str) -> DaloResult<(&'a str, &'a str)> {

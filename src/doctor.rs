@@ -1387,17 +1387,25 @@ fn check_pending_migrations(
     lock: Option<&crate::lockfile::UserLock>,
     findings: &mut Vec<DoctorFinding>,
 ) {
-    if let Some(config) = config
-        && config.version < crate::config::CONFIG_VERSION
-    {
-        let preview = store::dalo_command(&paths.root, "--dry-run migrate-v2");
-        findings.push(info(
-            DoctorCode::SchemaMigrationPending,
-            format!(
-                "`config.toml` is at schema version {}. Preview the upgrade to version {} with `{preview}`",
-                config.version, crate::config::CONFIG_VERSION,
-            ),
-        ));
+    if let Some(config) = config {
+        if config.version < crate::config::DECLARATIVE_CONFIG_VERSION {
+            let preview = store::dalo_command(&paths.root, "--dry-run migrate-v2");
+            findings.push(info(
+                DoctorCode::SchemaMigrationPending,
+                format!(
+                    "`config.toml` is at schema version {}. Preview the upgrade to version {} with `{preview}`",
+                    config.version, crate::config::CONFIG_VERSION,
+                ),
+            ));
+        } else if config.version < crate::config::CONFIG_VERSION {
+            findings.push(info(
+                DoctorCode::SchemaMigrationPending,
+                format!(
+                    "`config.toml` is at schema version {} and is read as {}; the next config write persists the migration",
+                    config.version, crate::config::CONFIG_VERSION,
+                ),
+            ));
+        }
     }
     let files = [
         (
@@ -1521,6 +1529,18 @@ fn check_sources(
     findings: &mut Vec<DoctorFinding>,
 ) {
     for source in config.sources.iter().filter(|source| source.enabled) {
+        if source.kind == SourceKind::Registry {
+            findings.push(finding_error(
+                DoctorCode::SourceInventoryDegraded,
+                format!(
+                    "registry source `{}` is blocked: {}",
+                    source.id,
+                    crate::registry::REGISTRY_ACTIVATION_UNAVAILABLE_REASON
+                ),
+                None,
+            ));
+            continue;
+        }
         if let Some(url) = source
             .url
             .as_deref()
@@ -2494,6 +2514,7 @@ mod tests {
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         };
         let hint = source_inventory_fix_hint(
             &source,
@@ -2558,6 +2579,7 @@ mod tests {
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         };
 
         let hint = source_inventory_fix_hint(
@@ -2790,6 +2812,7 @@ mod tests {
                 selection: Vec::new(),
                 declared_by: Some("team".to_owned()),
                 declared_ref: Some("main".to_owned()),
+                registry: None,
             }],
             targets: Vec::new(),
             instructions: crate::config::InstructionConfig::default(),
@@ -3313,6 +3336,7 @@ mod tests {
                 selection: Vec::new(),
                 declared_by: None,
                 declared_ref: None,
+                registry: None,
             }],
             targets: Vec::new(),
             instructions: crate::config::InstructionConfig::default(),
@@ -3343,6 +3367,7 @@ mod tests {
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         }];
         if let Some(local_repo) = local_repo {
             sources.push(SourceConfig {
@@ -3360,6 +3385,7 @@ mod tests {
                 selection: Vec::new(),
                 declared_by: None,
                 declared_ref: None,
+                registry: None,
             });
         }
         let config = UserConfig {

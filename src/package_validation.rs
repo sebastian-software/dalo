@@ -108,6 +108,7 @@ pub fn validate_with_source_id(
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         }],
         targets: Vec::new(),
         instructions: crate::config::InstructionConfig::default(),

@@ -326,6 +326,7 @@ fn materialize_assistant_using(
                 source_id: "local".to_owned(),
                 source_kind: crate::source::SourceKind::Local,
                 delivery: None,
+                registry: None,
                 reason: None,
             });
             lock.active_skills
@@ -338,6 +339,7 @@ fn materialize_assistant_using(
                 path: paths.local_dir.clone(),
                 subpath: None,
                 commit: crate::git::rev_parse_head(&paths.local_dir).ok(),
+                registry: None,
             });
             lock.sources.sort_by(|left, right| left.id.cmp(&right.id));
         }

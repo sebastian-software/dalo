@@ -4145,6 +4145,7 @@ required = true
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         };
         let resolution = crate::resolver::resolve(&crate::resolver::ResolutionInput {
             sources: std::slice::from_ref(&source),

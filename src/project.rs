@@ -2006,6 +2006,7 @@ impl Project {
                     selection: vec![],
                     declared_by: None,
                     declared_ref: None,
+                    registry: None,
                 });
                 source_lock.catalogs.push(CatalogLock {
                     source_id: declared.id.clone(),

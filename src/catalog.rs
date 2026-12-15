@@ -30,8 +30,9 @@ use crate::source::{self, SourceConfig, SourceKind};
 use crate::store::{self, StorePaths};
 
 /// Current persisted source-lock schema version.
-pub const SOURCE_LOCK_SCHEMA_VERSION: u32 = 3;
+pub const SOURCE_LOCK_SCHEMA_VERSION: u32 = 4;
 const MIN_SUPPORTED_SOURCE_LOCK_SCHEMA_VERSION: u32 = 1;
+const MIN_HASH_CURRENT_SOURCE_LOCK_SCHEMA_VERSION: u32 = 3;
 const CATALOG_ADVANCE_SCHEMA_VERSION: u32 = 1;
 
 #[cfg(test)]
@@ -81,7 +82,7 @@ struct CatalogAdvanceJournal {
     completed: bool,
 }
 
-/// Source lock: pinned catalog commits, selections, and inventory snapshots.
+/// Source lock: pinned catalog commits, selections, inventory snapshots, and locked registry artifacts.
 ///
 /// Persisted as `source-lock.toml`. The inventory snapshot is what catalog drift
 /// detection compares a freshly fetched inventory against.
@@ -93,6 +94,9 @@ pub struct SourceLock {
     /// Pinned catalog sources.
     #[serde(default)]
     pub catalogs: Vec<CatalogLock>,
+    /// Locked registry sources (schema v4+).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registries: Vec<crate::registry::RegistrySourceLock>,
 }
 
 /// One pinned catalog source.
@@ -147,6 +151,7 @@ impl SourceLock {
         Self {
             schema_version: SOURCE_LOCK_SCHEMA_VERSION,
             catalogs: Vec::new(),
+            registries: Vec::new(),
         }
     }
 
@@ -154,6 +159,12 @@ impl SourceLock {
     #[must_use]
     pub fn catalog(&self, source_id: &str) -> Option<&CatalogLock> {
         self.catalogs.iter().find(|c| c.source_id == source_id)
+    }
+
+    /// The locked entry for a registry source, if present.
+    #[must_use]
+    pub fn registry(&self, source_id: &str) -> Option<&crate::registry::RegistrySourceLock> {
+        self.registries.iter().find(|r| r.source_id == source_id)
     }
 }
 
@@ -362,6 +373,7 @@ pub fn add_catalog_source(
         selection: Vec::new(),
         declared_by: None,
         declared_ref: None,
+        registry: None,
     };
 
     if dry_run {
@@ -748,6 +760,31 @@ pub fn read_source_lock(paths: &StorePaths) -> DaloResult<SourceLock> {
             version: lock.schema_version,
             supported: SOURCE_LOCK_SCHEMA_VERSION,
         });
+    }
+    if lock.schema_version < SOURCE_LOCK_SCHEMA_VERSION && !lock.registries.is_empty() {
+        return Err(DaloError::FileParse {
+            path: paths.source_lock_file.clone(),
+            reason: format!(
+                "source-lock.toml schema version {} cannot contain `registries`; schema version {SOURCE_LOCK_SCHEMA_VERSION} is required",
+                lock.schema_version
+            ),
+        });
+    }
+    let mut seen_registry_sources = std::collections::BTreeSet::new();
+    for entry in &lock.registries {
+        if !seen_registry_sources.insert(entry.source_id.as_str()) {
+            return Err(DaloError::FileParse {
+                path: paths.source_lock_file.clone(),
+                reason: format!("duplicate registry source-lock entry `{}`", entry.source_id),
+            });
+        }
+        entry.validate().map_err(|error| DaloError::FileParse {
+            path: paths.source_lock_file.clone(),
+            reason: format!(
+                "invalid registry source-lock entry `{}`: {error}",
+                entry.source_id
+            ),
+        })?;
     }
     Ok(lock)
 }
@@ -1944,7 +1981,8 @@ fn migrate_source_lock_inventories(
     sources: &[SourceConfig],
     required_source_id: Option<&str>,
 ) -> DaloResult<Vec<String>> {
-    if lock.schema_version == SOURCE_LOCK_SCHEMA_VERSION {
+    if lock.schema_version >= MIN_HASH_CURRENT_SOURCE_LOCK_SCHEMA_VERSION {
+        lock.schema_version = SOURCE_LOCK_SCHEMA_VERSION;
         return Ok(Vec::new());
     }
     let mut complete = true;

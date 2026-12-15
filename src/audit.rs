@@ -3725,6 +3725,7 @@ mod tests {
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         });
         let resolution = direct_resolution(&[("preview", "preview-source", &source_root)]);
 

@@ -34,9 +34,10 @@ fn store_written_by_0_6_0_upgrades_without_manual_steps() {
         "approve skill public:launch-copy",
     );
     upgraded.assert_migrations_reported(&[
-        "`config.toml` is at schema version 1. Preview the upgrade to version 3",
+        "`config.toml` is at schema version 1. Preview the upgrade to version 4",
         "--dry-run migrate-v2",
-        "`source-lock.toml` is at schema version 2 and is read as 3",
+        "`source-lock.toml` is at schema version 2 and is read as 4",
+        "`approvals.toml` is at schema version 1 and is read as 2",
     ]);
 }
 
@@ -44,14 +45,20 @@ fn store_written_by_0_6_0_upgrades_without_manual_steps() {
 fn store_written_by_0_9_2_upgrades_without_manual_steps() {
     let upgraded = upgrade("0.9.2");
     upgraded.assert_migrations_reported(&[
-        "`config.toml` is at schema version 1. Preview the upgrade to version 3",
+        "`config.toml` is at schema version 1. Preview the upgrade to version 4",
         "--dry-run migrate-v2",
+        "`source-lock.toml` is at schema version 3 and is read as 4",
+        "`approvals.toml` is at schema version 1 and is read as 2",
     ]);
 }
 
 #[test]
 fn store_written_by_0_12_0_upgrades_without_manual_steps() {
-    upgrade("0.12.0");
+    let upgraded = upgrade("0.12.0");
+    upgraded.assert_migrations_reported(&[
+        "`source-lock.toml` is at schema version 3 and is read as 4",
+        "`approvals.toml` is at schema version 1 and is read as 2",
+    ]);
 }
 
 #[test]
@@ -59,8 +66,10 @@ fn store_written_by_0_15_1_upgrades_without_manual_steps() {
     let upgraded = upgrade("0.15.1");
     // 0.15.1 wrote config.toml schema v2; only explicit migration should change it.
     upgraded.assert_migrations_reported(&[
-        "`config.toml` is at schema version 2. Preview the upgrade to version 3",
+        "`config.toml` is at schema version 2. Preview the upgrade to version 4",
         "--dry-run migrate-v2",
+        "`source-lock.toml` is at schema version 3 and is read as 4",
+        "`approvals.toml` is at schema version 1 and is read as 2",
     ]);
 }
 
@@ -155,8 +164,9 @@ fn upgrade(version: &str) -> Upgraded {
     );
 
     // Everything `sync` writes carries the current schema version afterwards.
-    // `config.toml` and `source-lock.toml` are written by other commands, so
-    // they migrate on their own next write; `doctor` reports that (see below).
+    // `config.toml`, `source-lock.toml`, and `approvals.toml` are written by
+    // other commands, so they migrate on their own next write; `doctor` reports
+    // that (see below).
     assert_eq!(
         restored.persisted_version("lock.toml", "schema_version"),
         Some(dalo::lockfile::USER_LOCK_SCHEMA_VERSION),
@@ -166,11 +176,6 @@ fn upgrade(version: &str) -> Upgraded {
         restored.persisted_version("state.toml", "schema_version"),
         Some(dalo::store::STATE_SCHEMA_VERSION),
         "{version}: sync left state.toml on an old schema"
-    );
-    assert_eq!(
-        restored.persisted_version("approvals.toml", "schema_version"),
-        Some(dalo::store::APPROVALS_SCHEMA_VERSION),
-        "{version}: approvals.toml is on an old schema"
     );
 
     // A path-only protection record is rewritten as a target slot, so a later

@@ -264,6 +264,7 @@ pub fn enable_pack_for_targets(
             commit: resolved.commit.clone(),
             version: resolved.pack.version.clone(),
             rendered_block_hash: rendered_block_hash.clone(),
+            registry: None,
         });
     }
     sort_instruction_lock_entries(&mut lock.active_instruction_packs);
@@ -910,6 +911,7 @@ fn sync_instruction_changes(
                 commit: resolved.commit.clone(),
                 version: resolved.pack.version.clone(),
                 rendered_block_hash,
+                registry: None,
             });
             operations.push(InstructionSyncOperation {
                 source_id: resolved.source_id,
@@ -1848,6 +1850,11 @@ fn ensure_instruction_source_approved(
     approvals: &[ApprovalRecord],
     pack_id: Option<&str>,
 ) -> DaloResult<()> {
+    if source.kind == SourceKind::Registry {
+        return Err(DaloError::StateError {
+            reason: crate::registry::REGISTRY_ACTIVATION_UNAVAILABLE_REASON.to_owned(),
+        });
+    }
     // A project declaration approves skills only. Source trust in a project
     // store never approves an instruction pack; it needs an explicit source
     // approval like any other untrusted source.
@@ -1877,6 +1884,11 @@ fn validate_source_pack(
     pack_id: &str,
     expected_commit: Option<&str>,
 ) -> DaloResult<String> {
+    if source.kind == SourceKind::Registry {
+        return Err(DaloError::StateError {
+            reason: crate::registry::REGISTRY_ACTIVATION_UNAVAILABLE_REASON.to_owned(),
+        });
+    }
     if git::is_dirty(&source.path)? {
         return Err(DaloError::DirtySource {
             source_id: source.id.clone(),
@@ -2089,6 +2101,7 @@ where
             commit: resolved.commit,
             version: pack.version,
             rendered_block_hash,
+            registry: None,
         });
         sort_instruction_lock_entries(&mut lock.active_instruction_packs);
         let written_identity = write_target_if_unchanged(&snapshot, &rendered)?;
@@ -2310,6 +2323,7 @@ where
         commit: None,
         version: Some("1".to_owned()),
         rendered_block_hash: Some(block_sha256(&local_block)),
+        registry: None,
     };
     sort_instruction_lock_entries(&mut lock.active_instruction_packs);
     let result = match sync_target_parent(&paths.local_instructions_dir)
@@ -4414,6 +4428,7 @@ mod tests {
             commit: None,
             version: None,
             rendered_block_hash: None,
+            registry: None,
         }];
 
         let packs = discover_packs(&paths, &[], &active);

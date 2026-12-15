@@ -2304,6 +2304,7 @@ fn reconcile_catalog(
             selection,
             declared_by: Some(team.id.clone()),
             declared_ref: Some(declaration.version.clone()),
+            registry: None,
         },
         previous_commit,
         replaced_checkout,
@@ -2832,6 +2833,7 @@ mod tests {
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         };
         let declaration = ManifestCatalog {
             id: "x.y".to_owned(),
@@ -2860,6 +2862,7 @@ mod tests {
             selection: Vec::new(),
             declared_by: Some(team.id.clone()),
             declared_ref: Some(declaration.version.clone()),
+            registry: None,
         };
         let config = UserConfig {
             version: crate::config::CONFIG_VERSION,
@@ -2968,6 +2971,7 @@ mod tests {
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         };
         let existing_team = team_source("company", existing_root.clone());
         let incoming_team = team_source("company.x", incoming_root.clone());
@@ -2986,6 +2990,7 @@ mod tests {
             selection: Vec::new(),
             declared_by: Some("company".to_owned()),
             declared_ref: Some("main".to_owned()),
+            registry: None,
         };
         let incoming_declaration = ManifestCatalog {
             id: "y".to_owned(),

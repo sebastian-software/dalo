@@ -1170,6 +1170,9 @@ pub fn resolve_agents(
 }
 
 fn agent_is_approved(candidate: &ResolvedAgent, approvals: &[ApprovalRecord]) -> bool {
+    if candidate.source_kind == SourceKind::Registry {
+        return false;
+    }
     // Source trust deliberately plays no part: a trusted source, including a
     // project source approved by its declaration, never activates an agent
     // without an explicit, source-qualified `agent` approval.
@@ -1994,6 +1997,7 @@ mod tests {
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         }
     }
 

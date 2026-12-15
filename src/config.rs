@@ -7,8 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::source::{SourceConfig, SourceKind};
 
-/// Current persisted config schema version (Dalo 2.0 declarative store model).
-pub const CONFIG_VERSION: u32 = 3;
+/// Minimum config schema version that uses the Dalo 2.0 declarative store model
+/// (`targets` and `instructions.global` owned by `config.toml`).
+pub const DECLARATIVE_CONFIG_VERSION: u32 = 3;
+
+/// Current persisted config schema version (declarative store model with registry source contracts).
+pub const CONFIG_VERSION: u32 = 4;
 
 /// User-authored dalo configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +178,7 @@ impl UserConfig {
                 selection: Vec::new(),
                 declared_by: None,
                 declared_ref: None,
+                registry: None,
             }],
             targets: Vec::new(),
             instructions: InstructionConfig::default(),

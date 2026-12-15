@@ -15,7 +15,7 @@ use crate::resolver::{Resolution, UnlinkedReason};
 use crate::source::{SourceConfig, SourceHeadCache, SourceKind};
 
 /// Current persisted user-lock schema version.
-pub const USER_LOCK_SCHEMA_VERSION: u32 = 6;
+pub const USER_LOCK_SCHEMA_VERSION: u32 = 7;
 
 /// Resolved user lock.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,9 +122,12 @@ pub struct LockedSource {
     /// Optional inventory root inside the checkout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subpath: Option<PathBuf>,
-    /// Optional commit ID.
+    /// Optional commit ID (always absent for catalog and registry sources).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// Locked registry source coordinates (schema v7+, registry sources only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<crate::registry::LockedRegistrySourceSummary>,
 }
 
 /// Skill identity captured in the user lock.
@@ -145,6 +148,9 @@ pub struct LockedSkill {
     /// Provider-aware delivery manifest and artifact fingerprints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<SkillDelivery>,
+    /// Exact registry package and member coordinates (schema v7+, registry skills only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<crate::registry::LockedRegistryMemberRef>,
     /// Optional reason when the skill is unlinked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -194,6 +200,9 @@ pub struct LockedInstructionPack {
     /// edits made directly to the target file outside Dalo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rendered_block_hash: Option<String>,
+    /// Exact registry package and member coordinates when rendered from a registry package (schema v7+).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<crate::registry::LockedRegistryMemberRef>,
 }
 
 /// Drift between the previous lock and the current live resolution.
@@ -241,6 +250,8 @@ pub enum LockDriftCode {
     PluginRemoved,
     /// Plugin package, closure, state, origins, or member outcomes changed.
     PluginChanged,
+    /// Registry source or member package coordinates changed since the last lock write.
+    RegistryArtifactChanged,
 }
 
 impl UserLock {
@@ -298,6 +309,7 @@ pub(crate) fn build_user_lock_with_head_cache(
                 source_id: skill.source_id.clone(),
                 source_kind: skill.source_kind,
                 delivery: locked_delivery(skill, sync_report),
+                registry: None,
                 reason: None,
             })
             .collect(),
@@ -311,6 +323,7 @@ pub(crate) fn build_user_lock_with_head_cache(
                 source_id: skill.source_id.clone(),
                 source_kind: skill.source_kind,
                 delivery: locked_delivery(skill, None),
+                registry: None,
                 reason: Some("pending_approval".to_owned()),
             })
             .collect(),
@@ -324,6 +337,7 @@ pub(crate) fn build_user_lock_with_head_cache(
                 source_id: unlinked.skill.source_id.clone(),
                 source_kind: unlinked.skill.source_kind,
                 delivery: locked_delivery(&unlinked.skill, None),
+                registry: None,
                 reason: Some(unlinked_reason_name(unlinked.reason).to_owned()),
             })
             .collect(),
@@ -488,14 +502,23 @@ fn locked_sources(
             kind: source.kind,
             path: source.path.clone(),
             subpath: source.subpath.clone(),
-            // Catalog pins and inventory fingerprints are tracked in source-lock.toml.
-            // Their checkout HEAD is intentionally not a user-lock drift signal.
-            commit: (source.kind != SourceKind::Catalog)
+            // Catalog pins live in source-lock.toml, and registry sources use exact
+            // tarball coordinates rather than a Git commit.
+            commit: matches!(source.kind, SourceKind::Local | SourceKind::Team)
                 .then(|| {
                     resolved_generated_commit(resolution, &source.id)
                         .or_else(|| head_cache.resolve(source))
                 })
                 .flatten(),
+            registry: (source.kind == SourceKind::Registry).then(|| {
+                crate::registry::LockedRegistrySourceSummary {
+                    registry: source
+                        .registry
+                        .as_ref()
+                        .map_or_else(String::new, |cfg| cfg.registry.clone()),
+                    packages: Vec::new(),
+                }
+            }),
         })
         .collect::<Vec<_>>();
     locked.sort_by(|left, right| left.id.cmp(&right.id));
@@ -623,9 +646,20 @@ fn compare_sources(previous: &UserLock, current: &UserLock, drift: &mut Vec<Lock
                 });
             }
             (Some(previous_source), Some(current_source))
+                if previous_source.registry != current_source.registry =>
+            {
+                drift.push(LockDrift {
+                    code: LockDriftCode::RegistryArtifactChanged,
+                    subject: source_id.to_owned(),
+                    message: format!(
+                        "registry source `{source_id}` locked artifacts differ from lock"
+                    ),
+                });
+            }
+            (Some(previous_source), Some(current_source))
                 if previous_source.kind != current_source.kind
-                    || (previous_source.kind != SourceKind::Catalog
-                        && current_source.kind != SourceKind::Catalog
+                    || (matches!(previous_source.kind, SourceKind::Local | SourceKind::Team)
+                        && matches!(current_source.kind, SourceKind::Local | SourceKind::Team)
                         && previous_source.commit != current_source.commit) =>
             {
                 drift.push(LockDrift {
@@ -709,6 +743,13 @@ fn compare_skill_refs(
                 ),
             });
         }
+        if previous_skill.registry != current_skill.registry {
+            drift.push(LockDrift {
+                code: LockDriftCode::RegistryArtifactChanged,
+                subject: (*source_ref).to_owned(),
+                message: format!("registry skill `{source_ref}` locked artifact binding changed"),
+            });
+        }
     }
 }
 
@@ -735,6 +776,7 @@ fn drift_code_name(code: LockDriftCode) -> &'static str {
         LockDriftCode::PluginAdded => "plugin_added",
         LockDriftCode::PluginRemoved => "plugin_removed",
         LockDriftCode::PluginChanged => "plugin_changed",
+        LockDriftCode::RegistryArtifactChanged => "registry_artifact_changed",
     }
 }
 
@@ -924,6 +966,7 @@ mod tests {
                 path: PathBuf::from("/catalog"),
                 subpath: None,
                 commit: Some("aaaa".to_owned()),
+                registry: None,
             }],
             ..UserLock::empty()
         };
@@ -934,6 +977,7 @@ mod tests {
                 path: PathBuf::from("/catalog"),
                 subpath: None,
                 commit: Some("bbbb".to_owned()),
+                registry: None,
             }],
             ..UserLock::empty()
         };
@@ -956,6 +1000,7 @@ mod tests {
                 path: PathBuf::from("/source"),
                 subpath: None,
                 commit: None,
+                registry: None,
             }],
             ..UserLock::empty()
         };
@@ -966,6 +1011,7 @@ mod tests {
                 path: PathBuf::from("/source"),
                 subpath: None,
                 commit: Some("bbbb".to_owned()),
+                registry: None,
             }],
             ..UserLock::empty()
         };
@@ -1145,6 +1191,7 @@ mod tests {
             source_id: "local".to_owned(),
             source_kind: SourceKind::Local,
             delivery: None,
+            registry: None,
             reason: None,
         }
     }
@@ -1173,6 +1220,7 @@ mod tests {
             path: PathBuf::from(format!("/store/sources/{id}")),
             subpath: None,
             commit: commit.map(str::to_owned),
+            registry: None,
         }
     }
 

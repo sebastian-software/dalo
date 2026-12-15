@@ -5238,6 +5238,7 @@ matcher = { tool_names = ["Write"] }
             path: PathBuf::from("/store/local"),
             subpath: None,
             commit: Some("a".repeat(40)),
+            registry: None,
         });
         let mut current_sources = moved_lock.sources.clone();
         current_sources[0].commit = Some("b".repeat(40));

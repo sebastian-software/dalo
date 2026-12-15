@@ -376,6 +376,11 @@ are the ones JSON reports and the detail sections name.</p>
 <td>Dalo could not complete the security audit for one active skill. The owning source is degraded and existing owned links are preserved until the audit succeeds.</td>
 <td>Inspect <code>status.audit_failures</code>, restore the reported path or permissions, then rerun <code>dalo status</code> or <code>dalo sync</code>.</td>
 </tr>
+<tr>
+<td><code>registry_activation_blocked</code></td>
+<td>A configured <code>kind = &quot;registry&quot;</code> source is held back because registry acquisition and activation remain gated until the full registry delivery gates ship.</td>
+<td>Remove or disable the registry source until registry delivery support lands.</td>
+</tr>
 </tbody></table></div>
 <h3 id="required-closure-block-reasons"><a class="doc-anchor" href="#required-closure-block-reasons">Required-Closure Block Reasons</a></h3>
 <p>These appear in <code>status</code> under <code>blocked skills</code>.</p>
@@ -546,6 +551,12 @@ plugin&#39;s state. When any item is of this kind, <code>status</code> keeps the
 <td>lock drift</td>
 <td>A plugin package, closure, state, origin, or member outcome changed.</td>
 <td>Review the plugin source and dependencies, then run <code>dalo sync</code> if the change is expected.</td>
+</tr>
+<tr>
+<td><code>registry_artifact_changed</code></td>
+<td>lock drift</td>
+<td>A registry source&#39;s locked package coordinates or a registry member&#39;s exact artifact binding changed since the lock was written.</td>
+<td>Review the package version, integrity, and provenance change before updating the lock.</td>
 </tr>
 </tbody></table></div>
 <h3 id="inventory-warnings"><a class="doc-anchor" href="#inventory-warnings">Inventory Warnings</a></h3>

@@ -62,6 +62,7 @@ pub mod plugin_review;
 mod process;
 pub mod project;
 pub mod promote;
+pub mod registry;
 pub mod resolver;
 pub mod source;
 pub mod status;

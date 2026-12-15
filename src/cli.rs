@@ -7131,6 +7131,7 @@ mod tests {
                 commit: None,
                 version: Some("1".to_owned()),
                 rendered_block_hash: None,
+                registry: None,
             }],
             ..lockfile::UserLock::default()
         };

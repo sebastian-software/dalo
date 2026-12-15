@@ -989,6 +989,7 @@ mod generated_tree_tests {
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         }
     }
 

@@ -2486,7 +2486,7 @@ canonical `resolved_commit`, and the observed `checkout_commit`. For catalogs,
 the resolved commit comes from `source-lock.toml`; a differing checkout commit
 is preserved in output so drift remains visible.
 
-Resolution diagnostics use these codes when present in `status.resolution.diagnostics`: `pending_approval`, `local_override`, `shadowed`, `required_expanded`, `cross_source_require`, `required_blocked`, `legacy_bare_approval`, `audit_failed`, `blocked_winner_alternate_available`, and `undeclared_project_skill`. Each JSON entry has `code`, a human-readable `message`, and optional `source_ref`. `blocked_winner_alternate_available` is advisory: its `source_ref` identifies the approved alternate, while `required_blocked` identifies the blocked winner and remains the check-blocking diagnostic. `undeclared_project_skill` appears only for a project store: it names a skill outside the declaration's selectors and their required closure, which is held back and makes `--check` fail. For recovery steps, see [Troubleshooting and FAQ](troubleshooting.md).
+Resolution diagnostics use these codes when present in `status.resolution.diagnostics`: `pending_approval`, `local_override`, `shadowed`, `required_expanded`, `cross_source_require`, `required_blocked`, `legacy_bare_approval`, `audit_failed`, `blocked_winner_alternate_available`, `undeclared_project_skill`, and `registry_activation_blocked`. Each JSON entry has `code`, a human-readable `message`, and optional `source_ref`. `blocked_winner_alternate_available` is advisory: its `source_ref` identifies the approved alternate, while `required_blocked` identifies the blocked winner and remains the check-blocking diagnostic. `undeclared_project_skill` appears only for a project store: it names a skill outside the declaration's selectors and their required closure, which is held back and makes `--check` fail. For recovery steps, see [Troubleshooting and FAQ](troubleshooting.md).
 
 ## Store Layout
 
@@ -2505,7 +2505,7 @@ After `dalo init`, the store contains:
 
 | Path | Purpose |
 | --- | --- |
-| `config.toml` | User-authored declarative config (`version = 3`): settings, sources, linked targets, and global instruction packs. |
+| `config.toml` | User-authored declarative config (`version = 4`): settings, sources, linked targets, and global instruction packs. |
 | `approvals.toml` | Machine-local trust decisions and risk acceptances. |
 | `local/` | Local private Git source (`skills/`, `agents/`, `instructions/`, `plugins/`). |
 | `lock.toml` | Keep this file for file-specific and target-specific instruction bindings. Sync rebuilds global bindings from config. |
@@ -2626,14 +2626,16 @@ that needs a decision. See
 
 ## `config.toml`
 
-Schema version: `version = 3`. Older `version = 1` and `version = 2` files are
-read transparently; run `dalo migrate-v2` for a guided upgrade with automatic
-backup.
+Schema version: `version = 4`. Older `version = 1`, `version = 2`, and
+`version = 3` files are read transparently: run `dalo migrate-v2` for a guided
+upgrade with automatic backup from `1.x` stores (`version = 1` or `2`), while
+`version = 3` stores migrate forward on the next config write. Versions `1`–`3`
+reject `kind = "registry"` and `sources[].registry`.
 
 Example:
 
 ```toml
-version = 3
+version = 4
 
 [settings]
 autosync = false
@@ -2712,19 +2714,20 @@ Fields:
 | `plugin_policy[].decision` | Policy decision (for example `deny`, written by `dalo plugin decline`). |
 | `plugin_policy[].reason` | Non-empty human-readable reason recorded for the policy decision. |
 | `sources[].id` | Stable source ID. |
-| `sources[].kind` | `local`, `team`, or `catalog`. |
+| `sources[].kind` | `local`, `team`, `catalog`, or `registry` (config version `4`; registry acquisition and activation remain foundational/blocked until delivery gates land). |
 | `sources[].path` | Local filesystem path for the source root or checkout. |
 | `sources[].subpath` | Optional directory inside a team checkout used as the inventory root. Must remain inside the checkout. |
 | `sources[].priority` | Lower numbers win. |
 | `sources[].namespace` | Optional prefix applied to every materialized skill from the source. A skill named `review` becomes `prefix__review`; the source content and source-qualified approval identity stay unchanged. |
 | `sources[].enabled` | Disabled sources are skipped by resolution. |
-| `sources[].trusted` | Trusted sources are approved automatically. User-added catalog sources always start untrusted. In a project store, install sets it from the declaration's `approval` mode. |
+| `sources[].trusted` | Trusted sources are approved automatically for Git sources. User-added catalog sources always start untrusted. Registry sources cannot set `trusted = true`. In a project store, install sets it from the declaration's `approval` mode. |
 | `sources[].url` | Git URL for team/catalog sources. URLs with embedded credentials are rejected; use SSH or a credential helper. |
 | `sources[].branch` | Optional requested Git ref for team/direct pinned sources or the branch of a generated tracking catalog. |
 | `sources[].update_policy` | Usually `track` for team sources and `pin` for direct catalogs. Generated manifest catalogs use `manifest` for pins or `manifest-track` for explicit branch tracking. |
 | `sources[].selection` | Persisted catalog selections by stable ID, slot name, or catalog-relative path. Source-qualified command input is normalized before storage. Empty for local/team sources. |
 | `sources[].declared_by` | Team source whose `dalo.toml` owns this derived catalog. Generated by `sync`; do not edit directly. |
 | `sources[].declared_ref` | Git version requested by the declaring team manifest. Generated by `sync`. |
+| `sources[].registry` | Config version `4` only, required for `kind = "registry"` and rejected on other kinds. Contains normalized HTTPS `registry` base URL (default `https://registry.npmjs.org`), `scope` and/or explicit `packages[]`, optional `auth` credential reference (`env` var name or `.npmrc`, never persisted in lockfiles), optional `channel` dist-tag (default `latest`), optional `publisher_policy` (`require_provenance`, `allowed_issuers`, `allowed_repositories`, `allowed_workflows`, `allowed_publishers`), and optional `requests[]`. |
 
 Unknown fields are rejected.
 
@@ -2855,12 +2858,14 @@ the migration path.
 
 ## `approvals.toml`
 
-Schema version: `schema_version = 1`.
+Schema version: `schema_version = 2`. Schema version `1` is read and migrated
+forward on the next approval write; version `1` files reject
+`registry_approvals`.
 
 Example:
 
 ```toml
-schema_version = 1
+schema_version = 2
 
 [[approvals]]
 scope = "source"
@@ -2888,7 +2893,17 @@ Approval scopes:
 | `author` | `<source-id>:<owner>` | Skills from that source whose `owners` frontmatter contains that owner. |
 | `org` | `<source-id>:<owner>` | Same matching behavior as `author`; the scope is a policy label. |
 
-Local skills and skills from `trusted = true` sources are approved automatically. Non-interactive commands can use existing approvals but never create new approvals. In a project whose `dalo-project.toml` sets `approval = "declaration"`, install marks the declared sources trusted and leaves this file unchanged; its records apply again after a switch back to `approval = "local"`.
+Local skills and skills from `trusted = true` Git sources are approved automatically. Non-interactive commands can use existing approvals but never create new approvals. In a project whose `dalo-project.toml` sets `approval = "declaration"`, install marks the declared sources trusted and leaves this file unchanged; its records apply again after a switch back to `approval = "local"`.
+
+Schema version `2` adds optional `registry_approvals[]` for exact registry
+artifact approvals. Each record binds `source_id`, normalized `registry` URL,
+`package`, exact SemVer `version`, SRI `integrity`, `member_kind` (`skill` or
+`instruction_pack`), `member_id`, and `member_path`, plus optional
+`publisher_policy_digest`, `verification_receipt` (binding artifact bytes,
+bundle digest, selected member, publisher policy, TUF `trust_generation`, and
+`verifier_id`), and `granted_at_unix`. Content equality across versions does not
+transfer approval, and broad `source`, `author`, or `org` scopes never activate
+registry sources.
 
 Prefer `dalo approve` for all approval changes. The TOML format remains
 documented for auditability and recovery, but does not need to be edited for
@@ -2896,7 +2911,8 @@ normal approval workflows.
 
 ## `lock.toml`
 
-Schema version: `schema_version = 6`.
+Schema version: `schema_version = 7` (versions `1`–`6` are read and migrated
+forward on `dalo sync`; versions `1`–`6` reject registry entries).
 
 This file is Dalo's resolved user lock. `sync` rewrites source snapshots, active skills, pending approvals, unlinked skills, and target materialization summaries. Instruction commands preserve and update active instruction-pack entries.
 
@@ -2904,7 +2920,7 @@ Top-level fields:
 
 | Field | Meaning |
 | --- | --- |
-| `sources[]` | Source ID, kind, path, optional subpath, and optional commit. |
+| `sources[]` | Source ID, kind, path, optional subpath, optional commit (absent for catalog and registry sources), and optional `registry` summary. |
 | `active_skills[]` | Skills that should be linked into targets. |
 | `pending_approval_skills[]` | Skills blocked by approval. |
 | `unlinked_skills[]` | Managed skills not linked, with a reason such as shadowing. |
@@ -2916,19 +2932,17 @@ Important record fields:
 
 | Record | Fields |
 | --- | --- |
-| `LockedSource` | `id`, `kind`, `path`, optional `subpath`, optional `commit` |
-| `LockedSkill` | `source_ref`, `slot_name`, optional `id`, `source_id`, `source_kind`, optional `delivery` provenance/recipe/derivation/output fingerprints, optional `reason` |
+| `LockedSource` | `id`, `kind`, `path`, optional `subpath`, optional `commit`, optional `registry` (`registry`, `packages[]` with `package`, `version`, `integrity`) |
+| `LockedSkill` | `source_ref`, `slot_name`, optional `id`, `source_id`, `source_kind`, optional `delivery` provenance/recipe/derivation/output fingerprints, optional `registry` (`registry`, `package`, `version`, `integrity`, `member_kind`, `member_id`, `member_path`), optional `reason` |
 | `LockedTargetMaterialization` | `link_path`, optional `desired_path`, `kind`, `status`, optional `reason` |
-| `LockedInstructionPack` | `pack_id`, `target`, optional `logical_targets[]`, `source_id`, optional `commit`, optional `version` |
+| `LockedInstructionPack` | `pack_id`, `target`, optional `logical_targets[]`, `source_id`, optional `commit`, optional `version`, optional `rendered_block_hash`, optional `registry` |
 | `LockedBinary` | `source_ref`, `contract_hash`, `platform`, `digest`, `staged_path`, `exposed_path` |
 
-`binaries[]` is additive, so the schema version stays at `6`. Dalo builds that
-predate the field refuse a lock that contains it, as described in
-[Downgrade](compatibility.md#downgrade); the list is written only when a binary
-is `ready`, so a lock without staged release binaries is unchanged. Every real
-`sync` rewrites the list, and so does `source remove` in the same commit.
-`approve binary`, `approve revoke binary`, and `source unselect` change the
-staged files at once, and the list catches up at the next `sync`.
+`binaries[]` was added in schema version `6` and remains omitted when empty.
+Every real `sync` rewrites `lock.toml` at schema version `7`, and so does
+`source remove` in the same commit. `approve binary`, `approve revoke binary`,
+and `source unselect` change the staged files at once, and the list catches up
+at the next `sync`.
 
 ## `state.toml`
 
@@ -2951,9 +2965,15 @@ Unknown fields in this internal state model are retained across reads and writes
 
 ## `source-lock.toml`
 
-Schema version: `schema_version = 3`.
+Schema version: `schema_version = 4` (versions `1`–`3` are read and migrated
+forward; versions `1`–`3` reject `registries`).
 
-This file stores catalog pins and inventory snapshots. It is written by catalog selection and read by drift checks. `sync` and `doctor` treat a directly-added catalog checkout whose HEAD differs from this pin as degraded: they preserve recorded owned links rather than resolving drifted content. Restore the checkout to its pinned commit, then use `dalo source refresh <id> --advance` only for a reviewed update.
+This file stores catalog pins and inventory snapshots alongside optional locked
+registry source artifacts. It is written by catalog selection and read by drift
+checks. `sync` and `doctor` treat a directly-added catalog checkout whose HEAD
+differs from this pin as degraded: they preserve recorded owned links rather
+than resolving drifted content. Restore the checkout to its pinned commit, then
+use `dalo source refresh <id> --advance` only for a reviewed update.
 
 Top-level fields:
 
@@ -2964,6 +2984,7 @@ Top-level fields:
 | `catalogs[].commit` | Pinned commit used for the inventory snapshot. |
 | `catalogs[].selected[]` | Selected skill references. |
 | `catalogs[].inventory[]` | Pinned catalog entries. |
+| `registries[]` | Schema version `4` only; one `RegistrySourceLock` per locked registry source (`source_id`, normalized `registry`, optional `channel`, `packages[]` with one active exact SemVer/tarball/SRI integrity/provenance record per package and no synthetic Git commit, and `selected[]` mapping each `<source>:<member>` to its owning package and relative path). |
 
 Inventory entry fields:
 

@@ -22,7 +22,7 @@ pub const SOURCE_ID_REQUIREMENTS: &str = "source ids must be at most 128 charact
 /// Error detail for an invalid source namespace.
 pub const SOURCE_NAMESPACE_REQUIREMENTS: &str = "source namespaces must be portable skill names: lowercase ASCII letters, digits, `-`, `_`, or `.`, without leading or trailing dots";
 
-/// Source kind supported by the V1 config schema.
+/// Source kind supported by the persisted config schema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceKind {
@@ -33,6 +33,8 @@ pub enum SourceKind {
     /// Git-backed catalog source: a multi-skill repository whose skills are
     /// individually selected rather than taken wholesale.
     Catalog,
+    /// Package-registry source delivering versioned skill/instruction tarballs.
+    Registry,
 }
 
 impl SourceKind {
@@ -43,6 +45,7 @@ impl SourceKind {
             Self::Local => "local",
             Self::Team => "team",
             Self::Catalog => "catalog",
+            Self::Registry => "registry",
         }
     }
 }
@@ -103,6 +106,9 @@ pub struct SourceConfig {
     /// Revision requested by the declaring team manifest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared_ref: Option<String>,
+    /// Typed registry configuration for `kind = "registry"` sources (config schema v4+).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registry: Option<crate::registry::RegistrySourceConfig>,
 }
 
 /// Source add report.
@@ -351,6 +357,9 @@ pub fn plan_remove_source_with_force(
     removed_sources.sort_by(|left, right| left.id.cmp(&right.id));
     if !keep_checkout && !force {
         for candidate in &removed_sources {
+            if candidate.kind == SourceKind::Registry {
+                continue;
+            }
             if let Some(detail) = git::checkout_has_unsaved_work(&candidate.path)? {
                 return Err(DaloError::StateError {
                     reason: format!(
@@ -373,19 +382,28 @@ pub fn plan_remove_source_with_force(
     sort_sources(&mut config.sources);
     let mut source_lock = original_source_lock.clone();
     let before_catalogs = source_lock.catalogs.len();
+    let before_registries = source_lock.registries.len();
     source_lock
         .catalogs
         .retain(|entry| !removed_source_ids.contains(&entry.source_id));
-    let removed_catalog_lock = source_lock.catalogs.len() != before_catalogs;
+    source_lock
+        .registries
+        .retain(|entry| !removed_source_ids.contains(&entry.source_id));
+    let removed_catalog_lock = source_lock.catalogs.len() != before_catalogs
+        || source_lock.registries.len() != before_registries;
     let mut approvals = original_approvals.clone();
-    let before_approvals = approvals.approvals.len();
+    let before_approvals = approvals.approvals.len() + approvals.registry_approvals.len();
     approvals.approvals.retain(|approval| {
         !removed_source_ids.iter().any(|source_id| {
             approval.value.starts_with(&format!("{source_id}:"))
                 || approval.scope == "source" && approval.value == *source_id
         })
     });
-    let removed_approvals = before_approvals - approvals.approvals.len();
+    approvals
+        .registry_approvals
+        .retain(|approval| !removed_source_ids.contains(&approval.binding.source_id));
+    let removed_approvals =
+        before_approvals - (approvals.approvals.len() + approvals.registry_approvals.len());
 
     let mut affected_paths = vec![
         paths.config_file.clone(),
@@ -620,6 +638,7 @@ where
         selection: Vec::new(),
         declared_by: None,
         declared_ref: None,
+        registry: None,
     };
 
     if dry_run {
@@ -914,7 +933,7 @@ pub(crate) fn source_provenance_with_head_cache(
     source_lock: Option<&SourceLock>,
     head_cache: &mut SourceHeadCache,
 ) -> SourceProvenance {
-    let checkout_commit = (source.kind != SourceKind::Local)
+    let checkout_commit = matches!(source.kind, SourceKind::Team | SourceKind::Catalog)
         .then(|| head_cache.resolve(source))
         .flatten();
     let resolved_commit = match source.kind {
@@ -922,7 +941,12 @@ pub(crate) fn source_provenance_with_head_cache(
             .and_then(|lock| lock.catalog(&source.id))
             .map(|lock| lock.commit.clone()),
         SourceKind::Team => checkout_commit.clone(),
-        SourceKind::Local => None,
+        SourceKind::Local | SourceKind::Registry => None,
+    };
+    let origin_url = if source.kind == SourceKind::Registry {
+        source.registry.as_ref().map(|reg| reg.registry.clone())
+    } else {
+        source.url.as_deref().map(git::display_remote_url)
     };
     SourceProvenance {
         management: if source.declared_by.is_some() {
@@ -931,7 +955,7 @@ pub(crate) fn source_provenance_with_head_cache(
             SourceManagement::Direct
         },
         declared_by: source.declared_by.clone(),
-        origin_url: source.url.as_deref().map(git::display_remote_url),
+        origin_url,
         requested_ref: source
             .declared_ref
             .clone()
@@ -1671,6 +1695,7 @@ mod tests {
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         };
         let config = UserConfig {
             version: 1,
@@ -1749,6 +1774,7 @@ mod tests {
                 selection: Vec::new(),
                 declared_by: None,
                 declared_ref: None,
+                registry: None,
             }],
             targets: Vec::new(),
             instructions: crate::config::InstructionConfig::default(),
@@ -1793,6 +1819,7 @@ mod tests {
                 selection: Vec::new(),
                 declared_by: None,
                 declared_ref: None,
+                registry: None,
             }],
             targets: Vec::new(),
             instructions: crate::config::InstructionConfig::default(),
@@ -1824,6 +1851,7 @@ mod tests {
             selection: vec!["copy".to_owned()],
             declared_by: Some("company".to_owned()),
             declared_ref: Some("main".to_owned()),
+            registry: None,
         };
         let lock = SourceLock {
             schema_version: catalog::SOURCE_LOCK_SCHEMA_VERSION,
@@ -1833,6 +1861,7 @@ mod tests {
                 selected: Vec::new(),
                 inventory: Vec::new(),
             }],
+            registries: Vec::new(),
         };
 
         let provenance = source_provenance(&source, Some(&lock));

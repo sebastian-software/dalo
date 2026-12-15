@@ -16576,7 +16576,10 @@ fn status_json_should_expose_lock_schema_version_field() {
     let report: StatusReportSchema =
         serde_json::from_slice(&output).expect("status JSON should match the status schema");
 
-    assert_eq!(report.lock.schema_version, 6);
+    assert_eq!(
+        report.lock.schema_version,
+        dalo::lockfile::USER_LOCK_SCHEMA_VERSION
+    );
 }
 
 #[test]
@@ -21720,6 +21723,7 @@ fn instructions_disable_should_match_legacy_relative_lock_target() {
         commit: None,
         version: Some("1.0".to_owned()),
         rendered_block_hash: None,
+        registry: None,
     });
     store::write_user_lock(&paths, &lock).expect("lock should be writable");
 
@@ -21771,6 +21775,7 @@ fn status_should_report_legacy_relative_instruction_target_independent_of_cwd() 
         commit: None,
         version: Some("1.0".to_owned()),
         rendered_block_hash: None,
+        registry: None,
     });
     store::write_user_lock(&paths, &lock).expect("lock should be writable");
 
@@ -22208,7 +22213,7 @@ requirement = "required"
         .stdout(predicate::str::contains("unchanged"));
     let config =
         std::fs::read_to_string(store.join("config.toml")).expect("config should be readable");
-    assert!(config.contains("version = 3"));
+    assert!(config.contains(&format!("version = {}", dalo::config::CONFIG_VERSION)));
     assert!(!config.contains("direct = [\"local:demo\"]"));
     assert!(config.contains("rule_id = \"skip-demo\""));
 }

@@ -203,6 +203,7 @@ These appear in `status.resolution.diagnostics` and in related text output.
 | `blocked_winner_alternate_available` | A higher-precedence winner was blocked by its required closure while an approved lower-precedence alternate for the same slot remains shadowed. This advisory does not auto-promote the alternate or itself make `--check` fail; the related `required_blocked` diagnostic does. | Resolve the winner's blocked requirement(s), or give the approved alternate higher precedence with a lower `dalo source priority` value. |
 | `legacy_bare_approval` | An older skill approval names only the skill and is no longer accepted because it is ambiguous across sources. | Re-grant it with `dalo approve skill <source-id>:<skill>` as suggested by the diagnostic. |
 | `audit_failed` | Dalo could not complete the security audit for one active skill. The owning source is degraded and existing owned links are preserved until the audit succeeds. | Inspect `status.audit_failures`, restore the reported path or permissions, then rerun `dalo status` or `dalo sync`. |
+| `registry_activation_blocked` | A configured `kind = "registry"` source is held back because registry acquisition and activation remain gated until the full registry delivery gates ship. | Remove or disable the registry source until registry delivery support lands. |
 
 ### Required-Closure Block Reasons
 
@@ -260,6 +261,7 @@ them. Human output separates two kinds:
 | `plugin_added` | waiting for sync | A selected plugin appeared in the live canonical graph. | Review the plugin and its source, then run `dalo sync` if it is expected. |
 | `plugin_removed` | waiting for sync | A previously selected plugin left the live canonical graph. | Review the plugin selection and source configuration, then run `dalo sync` if the removal is expected. |
 | `plugin_changed` | lock drift | A plugin package, closure, state, origin, or member outcome changed. | Review the plugin source and dependencies, then run `dalo sync` if the change is expected. |
+| `registry_artifact_changed` | lock drift | A registry source's locked package coordinates or a registry member's exact artifact binding changed since the lock was written. | Review the package version, integrity, and provenance change before updating the lock. |
 
 ### Inventory Warnings
 

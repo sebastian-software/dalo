@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{CONFIG_VERSION, UserConfig};
+use crate::config::{CONFIG_VERSION, DECLARATIVE_CONFIG_VERSION, UserConfig};
 use crate::error::{DaloError, DaloResult, IoResultExt, shell_quote_path};
 use crate::git;
 use crate::lockfile::{USER_LOCK_SCHEMA_VERSION, UserLock};
@@ -51,7 +51,7 @@ pub(crate) fn path_io_invocations() -> (usize, usize) {
 pub const STATE_SCHEMA_VERSION: u32 = 2;
 
 /// Current approval schema version.
-pub const APPROVALS_SCHEMA_VERSION: u32 = 1;
+pub const APPROVALS_SCHEMA_VERSION: u32 = 2;
 
 /// Fully resolved store path layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -396,7 +396,11 @@ pub struct ApprovalsFile {
     /// Persisted schema version.
     pub schema_version: u32,
     /// Approval records.
+    #[serde(default)]
     pub approvals: Vec<ApprovalRecord>,
+    /// Exact artifact-bound approval records for registry skills and instruction packs (schema v2+).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registry_approvals: Vec<crate::registry::RegistryApprovalRecord>,
 }
 
 /// One local approval record.
@@ -445,6 +449,7 @@ impl ApprovalsFile {
         Self {
             schema_version: APPROVALS_SCHEMA_VERSION,
             approvals: Vec::new(),
+            registry_approvals: Vec::new(),
         }
     }
 }
@@ -776,7 +781,9 @@ fn read_state_inner(paths: &StorePaths, validate_targets: bool) -> DaloResult<St
     if !paths.state_file.exists() {
         if paths.config_file.exists()
             && paths.approvals_file.exists()
-            && read_raw_config_version(paths).ok() == Some(CONFIG_VERSION)
+            && read_raw_config_version(paths)
+                .ok()
+                .is_some_and(|version| version >= DECLARATIVE_CONFIG_VERSION)
         {
             let config = read_config(paths)?;
             let state = state_from_configured_targets(&config.targets)?;
@@ -820,10 +827,12 @@ fn read_state_inner(paths: &StorePaths, validate_targets: bool) -> DaloResult<St
     {
         return Err(DaloError::CorruptState { path: paths.state_file.clone(), reason: "schema 1 contains a reserved named-target field; remove or rename it before migration".to_owned() });
     }
-    // In a declarative v3 store, `config.toml`'s `[[targets]]` are authoritative
+    // In a declarative v3+ store, `config.toml`'s `[[targets]]` are authoritative
     // even when empty, while `state.toml` retains ownership/materialization caches.
     if paths.config_file.exists()
-        && read_raw_config_version(paths).ok() == Some(CONFIG_VERSION)
+        && read_raw_config_version(paths)
+            .ok()
+            .is_some_and(|version| version >= DECLARATIVE_CONFIG_VERSION)
         && let Ok(config) = read_config(paths)
         && !crate::project::is_project_store(&paths.root)
     {
@@ -1048,6 +1057,62 @@ pub fn read_config(paths: &StorePaths) -> DaloResult<UserConfig> {
                 ),
             });
         }
+        if config.version < CONFIG_VERSION
+            && (source.kind == crate::source::SourceKind::Registry || source.registry.is_some())
+        {
+            return Err(DaloError::FileParse {
+                path: paths.config_file.clone(),
+                reason: format!(
+                    "source `{}` uses registry configuration which requires `config.toml` version {CONFIG_VERSION}",
+                    source.id
+                ),
+            });
+        }
+        if source.kind == crate::source::SourceKind::Registry {
+            if source.trusted {
+                return Err(DaloError::FileParse {
+                    path: paths.config_file.clone(),
+                    reason: format!(
+                        "registry source `{}` cannot set `trusted = true`; registry authorization is exact per artifact and member",
+                        source.id
+                    ),
+                });
+            }
+            if source.url.is_some()
+                || source.branch.is_some()
+                || source.update_policy.is_some()
+                || source.subpath.is_some()
+            {
+                return Err(DaloError::FileParse {
+                    path: paths.config_file.clone(),
+                    reason: format!(
+                        "registry source `{}` must not declare Git fields (`url`, `branch`, `update_policy`, `subpath`)",
+                        source.id
+                    ),
+                });
+            }
+            let Some(registry) = source.registry.as_ref() else {
+                return Err(DaloError::FileParse {
+                    path: paths.config_file.clone(),
+                    reason: format!(
+                        "registry source `{}` must include a `[sources.registry]` configuration block",
+                        source.id
+                    ),
+                });
+            };
+            registry.validate().map_err(|error| DaloError::FileParse {
+                path: paths.config_file.clone(),
+                reason: format!("registry source `{}` is invalid: {error}", source.id),
+            })?;
+        } else if source.registry.is_some() {
+            return Err(DaloError::FileParse {
+                path: paths.config_file.clone(),
+                reason: format!(
+                    "source `{}` has `kind = \"{}\"`, which cannot declare a `registry` configuration block",
+                    source.id, source.kind
+                ),
+            });
+        }
     }
     validate_plugin_config(&paths.config_file, &config)?;
     // Derived from the store, not from config.toml, so an edited or copied
@@ -1170,7 +1235,9 @@ fn validate_source_paths_within_store(paths: &StorePaths, config: &UserConfig) -
         let source_path = comparable_path_uncounted(&source.path);
         let contained = match source.kind {
             crate::source::SourceKind::Local => source_path.starts_with(&store_root),
-            crate::source::SourceKind::Team | crate::source::SourceKind::Catalog => {
+            crate::source::SourceKind::Team
+            | crate::source::SourceKind::Catalog
+            | crate::source::SourceKind::Registry => {
                 let root = sources_root
                     .get_or_insert_with(|| comparable_path_uncounted(&paths.sources_dir));
                 source_path.starts_with(&*root)
@@ -1201,12 +1268,37 @@ pub fn read_user_lock(paths: &StorePaths) -> DaloResult<UserLock> {
 
     let content = fs::read_to_string(&paths.lock_file).io_context("read", &paths.lock_file)?;
     let mut lock: UserLock = parse_store_toml(&paths.lock_file, &content)?;
-    if !matches!(lock.schema_version, 1..=5) && lock.schema_version != USER_LOCK_SCHEMA_VERSION {
+    if !(1..=USER_LOCK_SCHEMA_VERSION).contains(&lock.schema_version) {
         return Err(DaloError::UnsupportedSchema {
             path: paths.lock_file.clone(),
             version: lock.schema_version,
             supported: USER_LOCK_SCHEMA_VERSION,
         });
+    }
+    if lock.schema_version < USER_LOCK_SCHEMA_VERSION {
+        let has_registry_fields = lock.sources.iter().any(|source| {
+            source.kind == crate::source::SourceKind::Registry || source.registry.is_some()
+        }) || lock
+            .active_skills
+            .iter()
+            .chain(&lock.pending_approval_skills)
+            .chain(&lock.unlinked_skills)
+            .any(|skill| {
+                skill.source_kind == crate::source::SourceKind::Registry || skill.registry.is_some()
+            })
+            || lock
+                .active_instruction_packs
+                .iter()
+                .any(|pack| pack.registry.is_some());
+        if has_registry_fields {
+            return Err(DaloError::FileParse {
+                path: paths.lock_file.clone(),
+                reason: format!(
+                    "lock.toml schema version {} cannot contain registry entries; schema version {USER_LOCK_SCHEMA_VERSION} is required",
+                    lock.schema_version
+                ),
+            });
+        }
     }
 
     lock.schema_version = USER_LOCK_SCHEMA_VERSION;
@@ -1246,14 +1338,32 @@ pub fn read_approvals(paths: &StorePaths) -> DaloResult<ApprovalsFile> {
 
     let content =
         fs::read_to_string(&paths.approvals_file).io_context("read", &paths.approvals_file)?;
-    let approvals: ApprovalsFile = parse_store_toml(&paths.approvals_file, &content)?;
-    if approvals.schema_version != APPROVALS_SCHEMA_VERSION {
+    let mut approvals: ApprovalsFile = parse_store_toml(&paths.approvals_file, &content)?;
+    if !(1..=APPROVALS_SCHEMA_VERSION).contains(&approvals.schema_version) {
         return Err(DaloError::UnsupportedSchema {
             path: paths.approvals_file.clone(),
             version: approvals.schema_version,
             supported: APPROVALS_SCHEMA_VERSION,
         });
     }
+    if approvals.schema_version < APPROVALS_SCHEMA_VERSION
+        && !approvals.registry_approvals.is_empty()
+    {
+        return Err(DaloError::FileParse {
+            path: paths.approvals_file.clone(),
+            reason: format!(
+                "approvals.toml schema version {} cannot contain `registry_approvals`; schema version {APPROVALS_SCHEMA_VERSION} is required",
+                approvals.schema_version
+            ),
+        });
+    }
+    for record in &approvals.registry_approvals {
+        record.validate().map_err(|error| DaloError::FileParse {
+            path: paths.approvals_file.clone(),
+            reason: format!("invalid registry approval record: {error}"),
+        })?;
+    }
+    approvals.schema_version = APPROVALS_SCHEMA_VERSION;
 
     Ok(approvals)
 }
@@ -2447,6 +2557,7 @@ mod tests {
             selection: Vec::new(),
             declared_by: None,
             declared_ref: None,
+            registry: None,
         });
         write_config(&copy_paths, &config).unwrap();
         let foreign_err = read_config(&copy_paths).unwrap_err();
@@ -2473,6 +2584,7 @@ mod tests {
                 selection: Vec::new(),
                 declared_by: None,
                 declared_ref: None,
+                registry: None,
             });
         }
         write_config(&copy_paths, &config).unwrap();
