@@ -1,6 +1,5 @@
 //! Read-only, schema-versioned multi-target installation planning.
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -245,7 +244,7 @@ pub fn build_installation_plan(
     let paths = StorePaths::new(store_root.to_path_buf());
     let config = store::read_config(&paths)?;
     let approvals = store::read_approvals(&paths)?;
-    let lock = store::read_user_lock(&paths)?;
+    let _lock = store::read_user_lock(&paths)?;
     let state = store::read_state(&paths)?;
     if let Some(target) = target_filter
         && !state
@@ -264,11 +263,7 @@ pub fn build_installation_plan(
     let plugin_inventories = crate::resolver::plugin_inventories(&resolved);
     let reconciliation_inventories = crate::resolver::inventories_with_plugins(&resolved);
     let mut live = resolved.live;
-    let active_instructions = lock
-        .active_instruction_packs
-        .iter()
-        .map(|pack| format!("{}:{}", pack.source_id, pack.pack_id))
-        .collect::<BTreeSet<_>>();
+    let active_instructions = crate::instructions::globally_enabled_pack_refs(&config);
     crate::plugin::apply_component_resolution(
         &mut live.plugins,
         &live.resolution,

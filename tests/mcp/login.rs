@@ -978,9 +978,21 @@ fn proxy_variables_should_not_divert_the_callback() {
     }
 }
 
+fn init_core_store(setup: &Setup) {
+    let output = setup
+        .env
+        .dalo()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .arg("init")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
 #[test]
 fn a_core_store_write_should_succeed_while_a_login_is_pending() {
     let setup = Setup::new(&[]);
+    init_core_store(&setup);
     let url = callback(&setup.start("codex"));
     let started = Instant::now();
     common::targets::add(&setup.env, "other", "claude");
@@ -1025,6 +1037,7 @@ fn write_core_store(setup: &Setup) {
 fn a_core_store_write_should_not_wait_for_a_login_command() {
     // While a start waits for the URL.
     let setup = Setup::new(&["no-url"]);
+    init_core_store(&setup);
     let start = ["linear", "--harness", "codex"];
     let running = setup.command(&start).spawn().unwrap();
     wait_until("the harness runs", || !setup.log("start").is_empty());
@@ -1037,6 +1050,7 @@ fn a_core_store_write_should_not_wait_for_a_login_command() {
 
     // While a completion waits for stdin.
     let setup = Setup::new(&[]);
+    init_core_store(&setup);
     let url = callback(&setup.start("codex"));
     let args = ["linear", "--harness", "codex", "--callback-stdin"];
     let mut waiting = setup.command(&args).stdin(Stdio::piped()).spawn().unwrap();

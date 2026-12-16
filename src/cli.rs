@@ -1277,7 +1277,7 @@ pub struct AgentCommand {
 pub enum AgentSubcommand {
     /// List source-provided agent packages and approval status.
     List(CheckArgs),
-    /// Preview one agent for Claude or Codex without writing files.
+    /// Preview one agent for Claude, Codex, or Antigravity without writing files.
     Show(AgentShowArgs),
 }
 
@@ -1299,6 +1299,8 @@ pub enum AgentProviderArg {
     Claude,
     /// OpenAI Codex agent format.
     Codex,
+    /// Google Antigravity agent format.
+    Antigravity,
 }
 
 impl From<AgentProviderArg> for agent::AgentProvider {
@@ -1306,6 +1308,7 @@ impl From<AgentProviderArg> for agent::AgentProvider {
         match value {
             AgentProviderArg::Claude => Self::Claude,
             AgentProviderArg::Codex => Self::Codex,
+            AgentProviderArg::Antigravity => Self::Antigravity,
         }
     }
 }
@@ -1854,7 +1857,10 @@ fn run_cli_inner(cli: Cli) -> DaloResult<()> {
             });
         }
         let options = GlobalOptions::resolve(store.as_deref(), false, dry_run)?;
-        assistant_on_use(&options, discover_assistant_targets);
+        let bare_effect = bare_command_effect(io::stdout().is_terminal(), dry_run);
+        if bare_effect == CommandEffect::InteractiveHome {
+            assistant_on_use(&options, discover_assistant_targets);
+        }
         if io::stdout().is_terminal() {
             run_next(&options)?;
             return Ok(());
@@ -1891,30 +1897,10 @@ fn run_cli_inner(cli: Cli) -> DaloResult<()> {
     } else {
         GlobalOptions::resolve(store.as_deref(), json, dry_run)?
     };
-    let ignores_dry_run = command_ignores_dry_run(&command);
+    let effect = command_effect(&command);
+    let ignores_dry_run = effect == CommandEffect::Inspect;
     if ignores_dry_run && !options.json {
         warn_noop_dry_run(options.dry_run);
-    }
-
-    if !matches!(
-        &command,
-        Command::Init
-            | Command::Install
-            | Command::Project(_)
-            | Command::Promote(_)
-            | Command::Assistant(_)
-            | Command::Team(_)
-            | Command::Plan(_)
-            | Command::Tool(_)
-            | Command::Hook(_)
-            | Command::Binary(_)
-            | Command::Autosync(_)
-            | Command::Target(TargetCommand {
-                command: TargetSubcommand::Unlink(_)
-            })
-    ) && !package_validation
-    {
-        assistant_on_use(&options, discover_assistant_targets);
     }
 
     let result = match command {
@@ -1923,7 +1909,7 @@ fn run_cli_inner(cli: Cli) -> DaloResult<()> {
             reason: "`dalo project` requires a discovered or explicit project; initialize it with `dalo --project . init` first".into(),
         }),
         Command::Promote(command) => run_promote(&options, command),
-        Command::Init => run_init(&options),
+        Command::Init => run_init(&options, discover_assistant_targets),
         Command::Install => Err(DaloError::InvalidArgument {
             reason:
                 "install needs dalo-project.toml; initialize a project with dalo --project . init"
@@ -1941,7 +1927,7 @@ fn run_cli_inner(cli: Cli) -> DaloResult<()> {
         Command::Team(command) => run_team(&options, command),
         Command::Status(args) => run_status(&options, args),
         Command::Next => run_next(&options),
-        Command::Sync(args) => run_sync(&options, args),
+        Command::Sync(args) => run_sync(&options, args, discover_assistant_targets),
         Command::Autosync(command) => run_autosync(&options, command),
         Command::Adopt(command) => run_adopt(&options, command),
         Command::Resolve(command) => run_resolve(&options, command),
@@ -2016,7 +2002,7 @@ fn run_project(
         None => {
             return Err(DaloError::InvalidArgument {
                 reason:
-                    "choose a project command: init, install, status, doctor, audit, or approve"
+                    "choose a project command: init, install, status, next, doctor, audit, or approve"
                         .into(),
             });
         }
@@ -2057,13 +2043,32 @@ fn run_project(
         &command,
         Command::Install
             | Command::Status(_)
+            | Command::Next
             | Command::Doctor(_)
             | Command::Audit(_)
             | Command::Approve(_)
     ) {
+        let reason = match &command {
+            Command::Sync(_) => {
+                "sync is for the global store; use `dalo install` in project scope, or pass `--global` (`dalo --global sync`)"
+            }
+            Command::Source(_) => {
+                "source commands are for the global store; use `dalo project add|update|remove` for pinned project sources, or pass `--global`"
+            }
+            Command::Target(_) => {
+                "target commands are for the global store; edit `targets` in `dalo-project.toml` and run `dalo install`, or pass `--global`"
+            }
+            _ => {
+                "this command is not supported in project scope; use init, install, status, next, doctor, audit, or approve — or pass `--global` to target the user store"
+            }
+        };
         return Err(DaloError::InvalidArgument {
-            reason: "this command is not supported in project scope; use init, install, status, doctor, audit, or approve".into(),
+            reason: reason.into(),
         });
+    }
+    let ignores_dry_run = command_effect(&command) == CommandEffect::Inspect;
+    if ignores_dry_run && !options.json {
+        warn_noop_dry_run(options.dry_run);
     }
     let manifest = project.manifest()?;
     if matches!(command, Command::Install) {
@@ -2072,9 +2077,6 @@ fn run_project(
         }
     } else {
         project.validate_store(&manifest)?;
-    }
-    if !matches!(command, Command::Install) && project.store.exists() {
-        assistant_on_use(&options, false);
     }
     if !json {
         eprintln!("scope: project ({})", project.root.display());
@@ -2132,13 +2134,27 @@ fn run_project(
         project.prepare(&manifest)?;
         return run_sync_locked(&options, CheckArgs { check: true });
     }
-    match command {
+    let result = match command {
         Command::Status(args) => run_status(&options, args),
+        Command::Next => {
+            let report =
+                status::build_project_next_action_report(&project.root, &project.store, &manifest)?;
+            if options.json {
+                print_json(&report)?;
+            } else {
+                status::print_next_action_report(&report);
+            }
+            Ok(())
+        }
         Command::Doctor(args) => run_doctor(&options, args),
         Command::Audit(args) => run_audit(&options, args),
         Command::Approve(args) => run_approve(&options, args),
         _ => unreachable!("project command validated above"),
+    };
+    if result.is_ok() && options.json && ignores_dry_run {
+        warn_noop_dry_run(options.dry_run);
     }
+    result
 }
 
 fn run_project_add(
@@ -2193,53 +2209,151 @@ fn warn_noop_dry_run(dry_run: bool) {
     }
 }
 
-fn command_ignores_dry_run(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Assistant(AssistantCommand {
-            command: AssistantSubcommand::Status
-        }) | Command::Target(TargetCommand {
-            command: TargetSubcommand::Detect
-        }) | Command::Source(SourceCommand {
-            command: SourceSubcommand::List | SourceSubcommand::Inspect(_)
-        }) | Command::Agent(AgentCommand {
-            command: AgentSubcommand::List(_) | AgentSubcommand::Show(_)
-        }) | Command::Status(_)
-            | Command::Plugin(PluginCommand {
-                command: PluginSubcommand::List
-                    | PluginSubcommand::Show(_)
-                    | PluginSubcommand::Validate(_)
-            })
-            | Command::Tool(_)
-            | Command::Binary(_)
-            | Command::Hook(HookCommand {
-                command: HookSubcommand::List(_) | HookSubcommand::Show(_)
-            })
-            | Command::Plan(_)
-            | Command::Next
-            | Command::Doctor(_)
-            | Command::Approve(ApproveCommand {
-                command: ApproveSubcommand::List
-            })
-            | Command::Instructions(InstructionsCommand {
-                command: InstructionsSubcommand::List
-            })
-            | Command::Autosync(AutosyncCommand {
-                command: AutosyncSubcommand::Status
-            })
-            | Command::Team(TeamCommand {
-                command: TeamSubcommand::Show,
-                ..
-            })
-            | Command::Resolve(ResolveCommand {
-                command: ResolveSubcommand::List
-            })
-    ) || matches!(
-        command,
-        Command::Source(SourceCommand {
-            command: SourceSubcommand::Refresh(SourceRefreshArgs { advance: false, .. })
-        })
-    )
+/// Side-effect classification for every CLI command.
+///
+/// Exhaustive matching ensures that new inspection or preview commands can
+/// never silently initialize a store, update bundled assistant files, or create
+/// symlinks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommandEffect {
+    /// Pure read-only inspection; never mutates the store or filesystem and
+    /// ignores `--dry-run`.
+    Inspect,
+    /// Preview or conditionally read-only command (for example `plugin review`,
+    /// or `project add`/`update`/`remove` and `migrate` without `--apply`);
+    /// never triggers automatic assistant setup.
+    Preview,
+    /// Mutates store or target state. Only explicit setup/delivery commands
+    /// (`init`, `sync`, `install`, `target link`, `assistant install`) touch
+    /// the bundled assistant, and only under their own dry-run and lock gates.
+    Mutate,
+    /// Bare interactive `dalo` (TTY stdout, neither `--dry-run` nor `--json`):
+    /// the sole non-explicit entry point permitted to bootstrap first-use
+    /// assistant setup with stderr disclosure.
+    InteractiveHome,
+}
+
+const fn bare_command_effect(stdout_is_terminal: bool, dry_run: bool) -> CommandEffect {
+    if stdout_is_terminal && !dry_run {
+        CommandEffect::InteractiveHome
+    } else {
+        CommandEffect::Inspect
+    }
+}
+
+fn command_effect(command: &Command) -> CommandEffect {
+    match command {
+        Command::Init
+        | Command::Install
+        | Command::Promote(_)
+        | Command::Sync(_)
+        | Command::Adopt(_)
+        | Command::Audit(_)
+        | Command::MigrateV2(_) => CommandEffect::Mutate,
+        Command::Status(_)
+        | Command::Next
+        | Command::Doctor(_)
+        | Command::Plan(_)
+        | Command::Tool(_)
+        | Command::Binary(_)
+        | Command::Completions(_)
+        | Command::Manpage => CommandEffect::Inspect,
+        Command::Migrate(args) => {
+            if args.apply {
+                CommandEffect::Mutate
+            } else {
+                CommandEffect::Preview
+            }
+        }
+        Command::Project(command) => match &command.command {
+            ProjectSubcommand::Add(args) if !args.apply => CommandEffect::Preview,
+            ProjectSubcommand::Update(args) if !args.apply => CommandEffect::Preview,
+            ProjectSubcommand::Remove(args) if !args.apply => CommandEffect::Preview,
+            ProjectSubcommand::Add(_)
+            | ProjectSubcommand::Update(_)
+            | ProjectSubcommand::Remove(_) => CommandEffect::Mutate,
+        },
+        Command::Assistant(command) => match command.command {
+            AssistantSubcommand::Status => CommandEffect::Inspect,
+            AssistantSubcommand::Install => CommandEffect::Mutate,
+        },
+        Command::Target(command) => match command.command {
+            TargetSubcommand::Detect => CommandEffect::Inspect,
+            TargetSubcommand::Link(_) | TargetSubcommand::Unlink(_) => CommandEffect::Mutate,
+        },
+        Command::Source(command) => match &command.command {
+            SourceSubcommand::List
+            | SourceSubcommand::Inspect(_)
+            | SourceSubcommand::Refresh(SourceRefreshArgs { advance: false, .. }) => {
+                CommandEffect::Inspect
+            }
+            SourceSubcommand::Add(_)
+            | SourceSubcommand::AddCatalog(_)
+            | SourceSubcommand::Priority(_)
+            | SourceSubcommand::Namespace(_)
+            | SourceSubcommand::Select(_)
+            | SourceSubcommand::Unselect(_)
+            | SourceSubcommand::Refresh(SourceRefreshArgs { advance: true, .. })
+            | SourceSubcommand::Remove(_) => CommandEffect::Mutate,
+        },
+        Command::Agent(command) => match command.command {
+            AgentSubcommand::List(_) | AgentSubcommand::Show(_) => CommandEffect::Inspect,
+        },
+        Command::Plugin(command) => match command.command {
+            PluginSubcommand::List | PluginSubcommand::Show(_) | PluginSubcommand::Validate(_) => {
+                CommandEffect::Inspect
+            }
+            PluginSubcommand::Review(_) => CommandEffect::Preview,
+            PluginSubcommand::Select(_)
+            | PluginSubcommand::Unselect(_)
+            | PluginSubcommand::Decline(_) => CommandEffect::Mutate,
+        },
+        Command::Hook(command) => match command.command {
+            HookSubcommand::List(_) | HookSubcommand::Show(_) => CommandEffect::Inspect,
+            HookSubcommand::Dispatch(_) => CommandEffect::Mutate,
+        },
+        Command::Approve(command) => match command.command {
+            ApproveSubcommand::List => CommandEffect::Inspect,
+            ApproveSubcommand::Skill(_)
+            | ApproveSubcommand::Agent(_)
+            | ApproveSubcommand::Tool(_)
+            | ApproveSubcommand::Binary(_)
+            | ApproveSubcommand::Delivery(_)
+            | ApproveSubcommand::Hook(_)
+            | ApproveSubcommand::Source(_)
+            | ApproveSubcommand::Author(_)
+            | ApproveSubcommand::Org(_)
+            | ApproveSubcommand::Revoke(_) => CommandEffect::Mutate,
+        },
+        Command::Instructions(command) => match command.command {
+            InstructionsSubcommand::List => CommandEffect::Inspect,
+            InstructionsSubcommand::Enable(_)
+            | InstructionsSubcommand::Disable(_)
+            | InstructionsSubcommand::Reconcile(_)
+            | InstructionsSubcommand::Adopt(_) => CommandEffect::Mutate,
+        },
+        Command::Autosync(command) => match command.command {
+            AutosyncSubcommand::Status => CommandEffect::Inspect,
+            AutosyncSubcommand::Install(_)
+            | AutosyncSubcommand::Uninstall
+            | AutosyncSubcommand::Run => CommandEffect::Mutate,
+        },
+        Command::Team(command) => match &command.command {
+            TeamSubcommand::Show => CommandEffect::Inspect,
+            TeamSubcommand::Init(_) | TeamSubcommand::Catalog(_) => CommandEffect::Mutate,
+        },
+        Command::Resolve(command) => match command.command {
+            ResolveSubcommand::List => CommandEffect::Inspect,
+            ResolveSubcommand::Adopt(_)
+            | ResolveSubcommand::Keep(_)
+            | ResolveSubcommand::Unkeep(_)
+            | ResolveSubcommand::RemoveOwned(_) => CommandEffect::Mutate,
+        },
+        Command::Telemetry(command) => match command.action {
+            None | Some(app_tracking::cli::TelemetrySubcommand::Status) => CommandEffect::Inspect,
+            Some(_) => CommandEffect::Mutate,
+        },
+    }
 }
 
 fn run_completions(command: CompletionsCommand) -> DaloResult<()> {
@@ -2809,9 +2923,24 @@ fn run_plugin_review(
         println!("review completed without grants");
         return Ok(());
     }
-    if read_review_answer("Commit this exact set with one atomic approval write? [y/N] ")?
-        != ReviewAnswer::Yes
-    {
+    let has_approvals = approvable.iter().any(|decision| {
+        selected.contains(&decision.id)
+            && decision.kind != plugin_review::ReviewDecisionKind::InstructionRecommendation
+    });
+    let has_instructions = approvable.iter().any(|decision| {
+        selected.contains(&decision.id)
+            && decision.kind == plugin_review::ReviewDecisionKind::InstructionRecommendation
+    });
+    let commit_prompt = match (has_approvals, has_instructions) {
+        (true, true) => {
+            "Commit this exact set of approvals and global instruction activations atomically? [y/N] "
+        }
+        (false, true) => {
+            "Commit this exact set of global instruction activations atomically? [y/N] "
+        }
+        _ => "Commit this exact set with one atomic approval write? [y/N] ",
+    };
+    if read_review_answer(commit_prompt)? != ReviewAnswer::Yes {
         println!("review cancelled; no approvals were granted");
         return Ok(());
     }
@@ -3990,13 +4119,21 @@ fn automatic_assistant_report(
     options: &GlobalOptions,
     target: Option<&str>,
 ) -> Option<assistant::AssistantStatusReport> {
+    automatic_assistant_report_with_companions(options, target, false)
+}
+
+fn automatic_assistant_report_with_companions(
+    options: &GlobalOptions,
+    target: Option<&str>,
+    discover_companions: bool,
+) -> Option<assistant::AssistantStatusReport> {
     if options.dry_run || !assistant::automatic_setup_enabled() {
         return None;
     }
     let paths = store::StorePaths::new(options.store.clone());
     let report = match target {
         Some(target) => assistant::setup_target(&paths, target),
-        None => assistant::prepare_automatic(&paths),
+        None => assistant::prepare_automatic_with_companions(&paths, discover_companions),
     };
     Some(report)
 }
@@ -4137,7 +4274,7 @@ fn print_json_with_assistant<T: serde::Serialize>(
     print_json(&value)
 }
 
-fn run_init(options: &GlobalOptions) -> DaloResult<()> {
+fn run_init(options: &GlobalOptions, discover_companions: bool) -> DaloResult<()> {
     let paths = store::StorePaths::new(options.store.clone());
     // Observe before the lock file exists, so a new store reads as missing
     // rather than as a directory with unexpected content.
@@ -4152,7 +4289,7 @@ fn run_init(options: &GlobalOptions) -> DaloResult<()> {
     };
     let report = store::init_store(options.store.clone(), options.dry_run)?;
     let assistant = if report.validation_warnings.is_empty() {
-        automatic_assistant_report(options, None)
+        automatic_assistant_report_with_companions(options, None, discover_companions)
     } else {
         None
     };
@@ -4526,19 +4663,22 @@ fn status_review_reason(report: &status::StatusReport) -> Option<String> {
     (!reasons.is_empty()).then(|| reasons.join(", "))
 }
 
-fn run_sync(options: &GlobalOptions, args: CheckArgs) -> DaloResult<()> {
+fn run_sync(options: &GlobalOptions, args: CheckArgs, discover_companions: bool) -> DaloResult<()> {
     let paths = store::StorePaths::new(options.store.clone());
     ensure_initialized(&paths)?;
+    if !options.json && !options.dry_run && assistant::automatic_setup_enabled() {
+        observe_assistant(&assistant::status(&paths));
+    }
     let _lock = if options.dry_run {
         None
     } else {
         Some(store::StoreLock::acquire(&paths)?)
     };
-    run_sync_locked(options, args)
+    run_sync_locked_with_options(options, args, discover_companions, |_| Ok(()))
 }
 
 fn run_sync_locked(options: &GlobalOptions, args: CheckArgs) -> DaloResult<()> {
-    run_sync_locked_with_post_lock_hook(options, args, |_| Ok(()))
+    run_sync_locked_with_options(options, args, false, |_| Ok(()))
 }
 
 /// A durable-sync phase that runs only after the user lock has been committed.
@@ -4551,9 +4691,22 @@ enum PostLockSyncPhase {
     HookProjection,
 }
 
+#[cfg(test)]
 fn run_sync_locked_with_post_lock_hook<F>(
     options: &GlobalOptions,
     args: CheckArgs,
+    after_lock: F,
+) -> DaloResult<()>
+where
+    F: FnMut(PostLockSyncPhase) -> DaloResult<()>,
+{
+    run_sync_locked_with_options(options, args, false, after_lock)
+}
+
+fn run_sync_locked_with_options<F>(
+    options: &GlobalOptions,
+    args: CheckArgs,
+    discover_companions: bool,
     mut after_lock: F,
 ) -> DaloResult<()>
 where
@@ -4590,7 +4743,8 @@ where
     } else {
         Some(store::read_user_lock(&paths)?)
     };
-    let assistant_setup = automatic_assistant_report(options, None);
+    let assistant_setup =
+        automatic_assistant_report_with_companions(options, None, discover_companions);
     let config_before_manifests = store::read_config(&paths)?;
     let unrefreshed_tracking_sources = if options.dry_run {
         tracking_team_source_ids(&config_before_manifests)
@@ -4672,11 +4826,7 @@ where
             planning_lock = store::read_user_lock(&paths)?;
             &planning_lock
         };
-        let active_instruction_refs = lock_for_instructions
-            .active_instruction_packs
-            .iter()
-            .map(|pack| format!("{}:{}", pack.source_id, pack.pack_id))
-            .collect::<std::collections::BTreeSet<_>>();
+        let active_instruction_refs = instructions::globally_enabled_pack_refs(&config);
         plugin::apply_component_resolution(
             &mut live.plugins,
             &live.resolution,

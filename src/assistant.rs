@@ -421,6 +421,39 @@ fn on_use_from(
     if report.state != AssistantState::Current {
         return Ok(report);
     }
+    deliver_companion_links_locked(paths, discover, before.state, &mut report)?;
+    Ok(report)
+}
+
+/// Prepare the bundled assistant during an explicit setup or delivery command
+/// (`init` or `sync`) while the caller already holds the store lock.
+///
+/// When `discover` is true (the default global store), also delivers companion
+/// symlinks into existing agent skill directories without linking those targets
+/// for any other managed skills.
+pub(crate) fn prepare_automatic_with_companions(
+    paths: &StorePaths,
+    discover: bool,
+) -> AssistantStatusReport {
+    let before = status(paths);
+    let mut report = prepare_automatic(paths);
+    if !discover || report.state != AssistantState::Current {
+        return report;
+    }
+    if let Err(error) = deliver_companion_links_locked(paths, discover, before.state, &mut report) {
+        report.state = AssistantState::Blocked;
+        report.next_command = None;
+        report.reason = Some(error.to_string());
+    }
+    report
+}
+
+fn deliver_companion_links_locked(
+    paths: &StorePaths,
+    discover: bool,
+    before_state: AssistantState,
+    report: &mut AssistantStatusReport,
+) -> DaloResult<()> {
     // Validate persisted state before creating links. No source or approval
     // snapshot is rebuilt or acknowledged by companion-only setup.
     store::read_user_lock(paths)?;
@@ -464,8 +497,8 @@ fn on_use_from(
         report.delivered_paths.push(link);
         linked_any = true;
     }
-    if linked_any || !conflicts.is_empty() || before.state != AssistantState::Current {
-        report = AssistantStatusReport {
+    if linked_any || !conflicts.is_empty() || before_state != AssistantState::Current {
+        *report = AssistantStatusReport {
             warning: report.warning.take(),
             ..status(paths)
         };
@@ -482,7 +515,7 @@ fn on_use_from(
                 .join(", ")
         ));
     }
-    Ok(report)
+    Ok(())
 }
 
 /// The files of a bundled skill: each path relative to `skills/<slot>/`,
@@ -905,6 +938,7 @@ fn prepare_bundle(paths: &StorePaths) -> AssistantStatusReport {
 /// Complete only assistant delivery to a newly linked target. The caller holds
 /// the store lock; no source refresh, general sync, or approval changes occur.
 pub(crate) fn setup_target(paths: &StorePaths, target: &str) -> AssistantStatusReport {
+    let before_state = status(paths).state;
     let mut report = prepare_automatic(paths);
     if report.state != AssistantState::Current {
         return report;
@@ -947,6 +981,12 @@ pub(crate) fn setup_target(paths: &StorePaths, target: &str) -> AssistantStatusR
                 report.state = AssistantState::Blocked;
                 report.next_command = None;
                 report.reason = blocked.reason.clone();
+            } else if let Err(error) =
+                deliver_companion_links_locked(paths, false, before_state, &mut report)
+            {
+                report.state = AssistantState::Blocked;
+                report.next_command = None;
+                report.reason = Some(error.to_string());
             }
         }
         Err(error) => {

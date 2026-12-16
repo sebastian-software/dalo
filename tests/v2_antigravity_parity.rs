@@ -226,6 +226,26 @@ blocking_scope = "matched_event"
             .contains("Audit every change carefully.")
     );
 
+    // Verify `agent show --provider antigravity` restricts previews to Antigravity only.
+    let agent_show_json = run()
+        .args([
+            "--json",
+            "agent",
+            "show",
+            "local:auditor",
+            "--provider",
+            "antigravity",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let agent_show: Value = serde_json::from_slice(&agent_show_json).unwrap();
+    let compilations = agent_show["compilations"].as_array().unwrap();
+    assert_eq!(compilations.len(), 1, "{agent_show}");
+    assert_eq!(compilations[0]["provider"], "antigravity");
+
     // Native hook written under "dalo" key in ~/.gemini/config/hooks.json while preserving foreign key
     let hooks_json: Value = serde_json::from_slice(&fs::read(&hooks_file).unwrap()).unwrap();
     assert_eq!(

@@ -313,14 +313,9 @@ pub fn run_doctor(store_root: &Path) -> DoctorReport {
         reconciliation_inventories = Some(resolver::inventories_with_plugins(&resolved));
         resolved.live
     });
-    let active_instruction_refs = lock
+    let active_instruction_refs = config
         .as_ref()
-        .map(|lock| {
-            lock.active_instruction_packs
-                .iter()
-                .map(|pack| format!("{}:{}", pack.source_id, pack.pack_id))
-                .collect::<BTreeSet<_>>()
-        })
+        .map(crate::instructions::globally_enabled_pack_refs)
         .unwrap_or_default();
     let mut source_head_cache = source::SourceHeadCache::default();
 
