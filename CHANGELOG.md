@@ -1,5 +1,44 @@
 # Changelog
 
+## [2.0.0](https://github.com/sebastian-software/dalo/compare/dalo-v1.13.0...dalo-v2.0.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** Unify 2.0 CLI flags without legacy aliases:
+    - promote --target <team> -> promote --to <source>
+    - source add --subpath <dir> -> source add --path <dir>
+    - team catalog add --version <rev> -> team catalog add --ref <rev>
+    Document --namespace on team catalog add and record all removed 1.x flags
+    in docs/upgrading.md.
+* config.toml moves to schema version 3 (targets and global instructions are persisted declaratively), dalo instructions enable/disable default to all linked native targets when no file or --target is given, and dalo target unlink removes Dalo-owned managed global instruction blocks. Existing 1.x stores remain readable and can migrate with dalo migrate-v2.
+
+### Features
+
+* **antigravity:** add full Google Antigravity parity across agents, plugins, hooks, and MCP ([bc357d7](https://github.com/sebastian-software/dalo/commit/bc357d740c6589a28090dde3650ee75334f906af))
+* **cli:** consolidate agent-stack CLI, graduate mcp, and activate instruction packs in plugin review ([81766fc](https://github.com/sebastian-software/dalo/commit/81766fc4b1a00c3483bfa8e8575fa38d13d0ce08))
+* **cli:** unify 2.0 flags and fix instruction refresh, help, and manpage ([53b11f1](https://github.com/sebastian-software/dalo/commit/53b11f196184fe18d180f5943f0961deb58711bb))
+* **mcp:** align provider flags and add a compact status summary ([0f3316b](https://github.com/sebastian-software/dalo/commit/0f3316bf66cf06a93e3f82adb601f33d3ec9f3e3))
+* **mcp:** bind machine-local header helpers to team MCP servers ([b6bc458](https://github.com/sebastian-software/dalo/commit/b6bc4589e16063a79d7b9590a1a1997c2dc9266d)), closes [#1117](https://github.com/sebastian-software/dalo/issues/1117)
+* **mcp:** complete OAuth logins from an agent conversation ([0ea07ad](https://github.com/sebastian-software/dalo/commit/0ea07adc351f9c06885d520a86fefef54c531a8f))
+* streamline v2 CLI UX, instructions, plugins, and core MCP status ([e0070d3](https://github.com/sebastian-software/dalo/commit/e0070d3efa1336f803b7de9b1a879d997fcf9688))
+* unify declarative store v3, target-driven global instructions, and guided 1.x migration ([ae54a14](https://github.com/sebastian-software/dalo/commit/ae54a143ed19e16e26bf9a11076046d39243425a))
+
+
+### Bug Fixes
+
+* **ci:** run Corepack inside the site package and lock its pnpm version ([7501e81](https://github.com/sebastian-software/dalo/commit/7501e812aa3aa675e4fcb10509f1eed2a42764c8))
+* enforce read-only inspection, transactional plugin review, and project-scope guidance ([ecab7ce](https://github.com/sebastian-software/dalo/commit/ecab7ced351b5b12d32b820e417facb616ea578b))
+* harden performance, error context, failpoints, and packaging hygiene ([fe3ed7c](https://github.com/sebastian-software/dalo/commit/fe3ed7c02d020b76ee4f75fe10a5629c8dcd8b51))
+* **hooks:** harden dispatch, sidecar splicing, baselines, and doctor checks ([601c5df](https://github.com/sebastian-software/dalo/commit/601c5df637d30135f54467cee9a1806c8ed4236f))
+* **hooks:** translate Antigravity hook dispatch output and input contract ([9c58ca9](https://github.com/sebastian-software/dalo/commit/9c58ca97c4feacb5129dc61b81a02f1d0a3340ba)), closes [#1061](https://github.com/sebastian-software/dalo/issues/1061)
+* **mcp:** harden approval views, uninstall UX, status/doctor alignment, and docs ([685f3d8](https://github.com/sebastian-software/dalo/commit/685f3d88c6486cb7d1e88ba25b55918748ced6ca))
+* polish clippy lints, rustdoc links, and audit-aligned integration assertions ([7113510](https://github.com/sebastian-software/dalo/commit/71135102d5b1be979e5c667088fe0e4c2c146897))
+* protect instruction edits and separate recovery from store migration ([8972f95](https://github.com/sebastian-software/dalo/commit/8972f95f1e36b619f35d8cada09dc31894e4f758))
+* **status:** distinguish promoted packs from missing target deliveries in v2 migration hint ([d3aa4a8](https://github.com/sebastian-software/dalo/commit/d3aa4a8050615b660235e9c3f1183f1260a9aa76)), closes [#1059](https://github.com/sebastian-software/dalo/issues/1059)
+* **store:** guard checkouts, path containment, state compatibility, and locks ([19f0841](https://github.com/sebastian-software/dalo/commit/19f084124db73dc7b69cd83bc7d407ccd437d0e5))
+* **v2:** prevent sync deadlock, preserve edited migration blocks, and harden declarative store ([815c808](https://github.com/sebastian-software/dalo/commit/815c8085dfc5b01fc62f3b556be3bb0dea63eea4))
+
 ## [1.13.0](https://github.com/sebastian-software/dalo/compare/dalo-v1.12.0...dalo-v1.13.0) (2026-12-09)
 
 
