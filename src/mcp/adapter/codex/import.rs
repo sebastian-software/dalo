@@ -1,5 +1,5 @@
 //! Importing a Codex entry as a neutral candidate definition: the inverse of
-//! the rendering in `docs/reference.md`, "Codex mapping".
+//! the rendering in `docs/reference.md`, "MCP adapters, named targets, and sync flags".
 //!
 //! - `command`, `args` and `cwd` (into `harness.codex`) make a stdio server;
 //!   `env_vars` are forwards, and every `env` literal becomes a forward of

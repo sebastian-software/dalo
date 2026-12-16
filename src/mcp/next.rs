@@ -1,6 +1,6 @@
 //! `dalo mcp next`: one recommendation for what to do next, from the state
-//! `status` sees. Read-only: no lock, no writes, no `.hash-key`, no harness
-//! CLI and no `git`; it works on an uninitialized store.
+//! `status` sees. Reads store and provider files without writing them or
+//! running a provider CLI. Inherited sources are inspected through Git.
 //!
 //! The store view and the source snapshots are loaded once; the status
 //! facts ([`crate::mcp::status::build_from`]), the resolution and the names each
@@ -270,30 +270,69 @@ impl Advice {
     }
 }
 
-/// Builds commands: `dalo-mcp`, the user's `--store`, then the words; `None`
-/// when a value does not pass the name rule, or when there is no
-/// invocation (a `--store` path that is not valid UTF-8).
-struct Commands<'a> {
-    invocation: Option<&'a str>,
+/// A subcommand and its arguments, with target support defined here so a
+/// value such as the store path cannot change the scope of a recommendation.
+pub(super) enum SuggestedCommand<'a> {
+    Init,
+    Sync,
+    Doctor,
+    Resolve,
+    Unselect(&'a str),
+    Approve {
+        server: &'a str,
+        source: Option<&'a str>,
+    },
+    AcceptRisk(&'a str),
+    SourceList,
+    SelectAll(&'a str),
+    Adopt {
+        harness: Harness,
+        server: &'a str,
+    },
+    Inventory,
 }
 
-impl Commands<'_> {
-    fn fixed(&self, words: &str) -> Option<String> {
-        self.invocation
-            .map(|invocation| format!("{invocation} {words}"))
-    }
+fn name(value: &str) -> Option<&str> {
+    is_valid_name(value).then_some(value)
+}
 
-    /// The command with `{}` in `words` replaced by `values`, each of which
-    /// must pass the name rule.
-    fn named(&self, words: &str, values: &[&str]) -> Option<String> {
-        if !values.iter().all(|value| is_valid_name(value)) {
-            return None;
+impl SuggestedCommand<'_> {
+    pub(super) fn render(self, invocation: Option<&str>, target: Option<&str>) -> Option<String> {
+        let invocation = invocation?;
+        let (words, target) = match self {
+            Self::Init => ("init --dry-run".to_owned(), None),
+            Self::Sync => ("sync --dry-run".to_owned(), target),
+            Self::Doctor => ("doctor".to_owned(), target),
+            Self::Resolve => ("resolve".to_owned(), target),
+            Self::Unselect(server) => (format!("unselect {} --dry-run", name(server)?), target),
+            Self::Approve { server, source } => {
+                let mut words = format!("approve {}", name(server)?);
+                if let Some(source) = source {
+                    words.push_str(&format!(" --source {}", name(source)?));
+                }
+                words.push_str(" --dry-run");
+                (words, None)
+            }
+            Self::AcceptRisk(server) => (
+                format!("accept-risk {} --reason \"<why>\" --dry-run", name(server)?),
+                None,
+            ),
+            Self::SourceList => ("source list".to_owned(), None),
+            Self::SelectAll(source) => (
+                format!("select --all-from {} --dry-run", name(source)?),
+                target,
+            ),
+            Self::Adopt { harness, server } => (
+                format!("adopt {}:user:{}", harness.as_str(), name(server)?),
+                target,
+            ),
+            Self::Inventory => ("inventory".to_owned(), target),
+        };
+        let mut command = format!("{invocation} {words}");
+        if let Some(target) = target {
+            command.push_str(&format!(" --target {}", name(target)?));
         }
-        let mut text = words.to_owned();
-        for value in values {
-            text = text.replacen("{}", value, 1);
-        }
-        self.fixed(&text)
+        Some(command)
     }
 }
 
@@ -326,22 +365,23 @@ fn unoffered_key(item: &Unoffered) -> (&str, usize) {
 }
 
 /// Evaluates the rules in order and returns the first match. `invocation`
-/// is `dalo-mcp`, with the user's `--store` when the call used it, or `None`
+/// is `dalo mcp`, with the user's `--store` when the call used it, or `None`
 /// when that path cannot be printed (then no command, template or command
 /// pointer is given); `inventory` is called only when rule 13 is reached
 /// and returns `None` when the inventory cannot be built.
-pub fn decide(
+fn decide(
     summary: &Summary,
     invocation: Option<&str>,
+    target: Option<&str>,
     inventory: impl FnOnce() -> Option<InventoryFacts>,
 ) -> Advice {
-    let commands = Commands { invocation };
-    let sync = commands.fixed("sync --dry-run");
+    let render = |command: SuggestedCommand<'_>| command.render(invocation, target);
+    let sync = render(SuggestedCommand::Sync);
     // 1.
     if !summary.initialized {
         return Advice::new(
             Action::Init,
-            commands.fixed("init --dry-run"),
+            render(SuggestedCommand::Init),
             "the store is not initialized; preview creating it".to_owned(),
         );
     }
@@ -380,14 +420,14 @@ pub fn decide(
         };
         return Advice::new(
             Action::Doctor,
-            commands.fixed("doctor"),
+            render(SuggestedCommand::Doctor),
             format!("{what}; doctor shows the details"),
         );
     }
     if let Some(item) = first_by(&summary.drift, located_key) {
         return Advice::new(
             Action::Doctor,
-            commands.fixed("doctor"),
+            render(SuggestedCommand::Doctor),
             format!(
                 "`{}` was changed in {} outside dalo mcp (drift); doctor shows the details",
                 item.server,
@@ -423,7 +463,7 @@ pub fn decide(
         };
         return Advice::new(
             Action::Resolve,
-            commands.fixed("resolve"),
+            render(SuggestedCommand::Resolve),
             format!(
                 "`{}` is held: {why}; resolve names the file and the problem",
                 item.server
@@ -443,7 +483,7 @@ pub fn decide(
     if let Some(item) = first_by(&unoffered(true), unoffered_key) {
         return Advice::new(
             Action::CheckName,
-            commands.named("unselect {} --dry-run", &[&item.server]),
+            render(SuggestedCommand::Unselect(&item.server)),
             format!(
                 "no source offers the selected `{}`{}; preview removing the selection, then select the intended name",
                 item.server,
@@ -454,12 +494,10 @@ pub fn decide(
     }
     // 7.
     if let Some(item) = first_by(&summary.pending_approval, held_key) {
-        let command = match &item.source {
-            Some(source) => {
-                commands.named("approve {} --source {} --dry-run", &[&item.server, source])
-            }
-            None => commands.named("approve {} --dry-run", &[&item.server]),
-        };
+        let command = render(SuggestedCommand::Approve {
+            server: &item.server,
+            source: item.source.as_deref(),
+        });
         return Advice::new(
             Action::Approve,
             command,
@@ -477,15 +515,10 @@ pub fn decide(
     }
     // 8.
     if let Some(item) = first_by(&summary.risk_not_accepted, held_key) {
-        let template = commands
-            .named(
-                "accept-risk {} --reason \"<why>\" --dry-run",
-                &[&item.server],
-            )
-            .map_or_else(
-                || ", then accept them with your own reason".to_owned(),
-                |template| format!(", then preview `{template}` with your own reason"),
-            );
+        let template = render(SuggestedCommand::AcceptRisk(&item.server)).map_or_else(
+            || ", then accept them with your own reason".to_owned(),
+            |template| format!(", then preview `{template}` with your own reason"),
+        );
         return Advice::new(
             Action::AcceptRisk,
             None,
@@ -547,7 +580,7 @@ pub fn decide(
     if let Some(item) = first_by(&unoffered(false), unoffered_key) {
         return Advice::new(
             Action::NotOffered,
-            commands.fixed("source list"),
+            render(SuggestedCommand::SourceList),
             format!(
                 "no source offers the selected `{}` yet; add or refresh the source that offers it, or unselect it",
                 item.server
@@ -567,7 +600,7 @@ pub fn decide(
                 .collect();
             return Advice::new(
                 Action::Doctor,
-                commands.fixed("doctor"),
+                render(SuggestedCommand::Doctor),
                 format!(
                     "no harness the selected servers target is present ({}); check that it is installed and on PATH",
                     names.join(", ")
@@ -581,11 +614,11 @@ pub fn decide(
     if !summary.offering.is_empty() {
         let (command, reason) = match summary.offering.as_slice() {
             [only] => (
-                commands.named("select --all-from {} --dry-run", &[only]),
+                render(SuggestedCommand::SelectAll(only)),
                 format!("nothing is selected yet, and source `{only}` offers servers"),
             ),
             several => (
-                commands.fixed("source list"),
+                render(SuggestedCommand::SourceList),
                 format!(
                     "nothing is selected yet, and {} sources offer servers; pick one",
                     several.len()
@@ -600,8 +633,10 @@ pub fn decide(
         let harness = item.harness.as_str();
         return Advice::new(
             Action::Adopt,
-            commands
-                .named(&format!("adopt {harness}:user:{{}}"), &[&item.server]),
+            render(SuggestedCommand::Adopt {
+                harness: item.harness,
+                server: &item.server,
+            }),
             format!(
                 "nothing is selected or offered yet, and the {harness} entry `{}` can be taken over; preview the adoption",
                 item.server
@@ -610,11 +645,11 @@ pub fn decide(
         .about(&item.server);
     }
     // 14.
-    let mut reason = "nothing is selected, offered or adoptable yet; add a source (see \"Start fresh\" and \"Subscribe to a team repository\" in docs/getting-started.md)".to_owned();
+    let mut reason = "nothing is selected, offered or adoptable yet. See docs/reference.md#dalo-mcp to add a source.".to_owned();
     if facts.project_entries {
-        reason.push_str(&match commands.fixed("inventory") {
-            Some(command) => format!("; this project's entries are listed by `{command}`"),
-            None => "; this project's entries are listed by the inventory command".to_owned(),
+        reason.push_str(&match render(SuggestedCommand::Inventory) {
+            Some(command) => format!(" This project's entries are listed by `{command}`"),
+            None => " This project's entries are listed by the inventory command".to_owned(),
         });
     }
     Advice::new(Action::AddSource, None, reason)
@@ -787,12 +822,12 @@ fn inventory_facts(paths: &StorePaths, env: &Environment) -> Option<InventoryFac
 
 /// `dalo mcp`, with the user's own `--store` shell-quoted; `None` when that
 /// path is not valid UTF-8, so no command can carry it.
-fn invocation(store_flag: Option<&Path>) -> Option<String> {
+pub(super) fn invocation(store_flag: Option<&Path>) -> Option<String> {
     match store_flag {
         None => Some("dalo mcp".to_owned()),
         Some(path) => path
             .to_str()
-            .map(|path| format!("dalo mcp --store {}", shell_quote_argument(path))),
+            .map(|path| format!("dalo --store {} mcp", shell_quote_argument(path))),
     }
 }
 
@@ -836,7 +871,10 @@ pub fn next(
         !store.config.selections.is_empty(),
     );
     let prefix = invocation(store_flag);
-    let advice = decide(&summary, prefix.as_deref(), || inventory_facts(paths, env));
+    let target = paths.target.as_ref().map(|target| target.id.as_str());
+    let advice = decide(&summary, prefix.as_deref(), target, || {
+        inventory_facts(paths, env)
+    });
     Ok(render(&advice))
 }
 
@@ -946,7 +984,7 @@ mod tests {
     }
 
     fn run(summary: &Summary) -> Advice {
-        decide(summary, Some("dalo mcp"), no_inventory)
+        decide(summary, Some("dalo mcp"), None, no_inventory)
     }
 
     #[test]
@@ -1233,7 +1271,7 @@ mod tests {
         assert_eq!(advice.action, Action::Select);
         assert_eq!(advice.command.as_deref(), Some("dalo mcp source list"));
         // 13: the first adoptable entry by name.
-        let advice = decide(&empty, Some("dalo mcp"), || {
+        let advice = decide(&empty, Some("dalo mcp"), None, || {
             Some(InventoryFacts {
                 adoptable: vec![
                     located("tasks", Harness::Codex),
@@ -1250,7 +1288,7 @@ mod tests {
         );
         // 14: nothing adoptable, with and without project entries, and an
         // inventory that cannot be built.
-        let advice = decide(&empty, Some("dalo mcp"), || {
+        let advice = decide(&empty, Some("dalo mcp"), None, || {
             Some(InventoryFacts {
                 adoptable: Vec::new(),
                 project_entries: true,
@@ -1258,9 +1296,9 @@ mod tests {
         });
         assert_eq!(advice.action, Action::AddSource);
         assert_eq!(advice.command, None);
-        assert!(advice.reason.contains("\"Start fresh\""));
+        assert!(advice.reason.contains("docs/reference.md#dalo-mcp"));
         assert!(advice.reason.contains("`dalo mcp inventory`"));
-        let advice = decide(&empty, Some("dalo mcp"), || None);
+        let advice = decide(&empty, Some("dalo mcp"), None, || None);
         assert_eq!(advice.action, Action::AddSource);
         assert!(!advice.reason.contains("inventory"));
         // 16.
@@ -1299,10 +1337,10 @@ mod tests {
             ..base()
         };
         assert_eq!(
-            decide(&summary, quoted.as_deref(), no_inventory)
+            decide(&summary, quoted.as_deref(), None, no_inventory)
                 .command
                 .as_deref(),
-            Some(r#"dalo mcp --store 'my team'"'"'s $(store)' sync --dry-run"#)
+            Some(r#"dalo --store 'my team'"'"'s $(store)' mcp sync --dry-run"#)
         );
         let summary = Summary {
             not_offered: vec![unoffered("Bad;name", &["bad-name"])],
@@ -1330,7 +1368,7 @@ mod tests {
         assert_eq!(invocation(None).as_deref(), Some("dalo mcp"));
         assert_eq!(
             invocation(Some(Path::new("/my store/it's"))).as_deref(),
-            Some(r#"dalo mcp --store '/my store/it'"'"'s'"#)
+            Some(r#"dalo --store '/my store/it'"'"'s' mcp"#)
         );
     }
 
@@ -1347,7 +1385,7 @@ mod tests {
             risk_not_accepted: vec![held("risky", HoldReason::RiskNotAccepted, Some("personal"))],
             ..base()
         };
-        let advice = decide(&summary, invocation, no_inventory);
+        let advice = decide(&summary, invocation, None, no_inventory);
         assert_eq!(advice.action, Action::AcceptRisk);
         assert_eq!(advice.command, None);
         assert!(!advice.reason.contains("dalo mcp"), "{}", advice.reason);
@@ -1362,13 +1400,13 @@ mod tests {
             sync: vec![operated("s", Harness::Codex, Operation::Add)],
             ..base()
         };
-        let advice = decide(&summary, invocation, no_inventory);
+        let advice = decide(&summary, invocation, None, no_inventory);
         assert_eq!((advice.action, advice.command), (Action::Sync, None));
         let empty = Summary {
             initialized: true,
             ..Summary::default()
         };
-        let advice = decide(&empty, invocation, || {
+        let advice = decide(&empty, invocation, None, || {
             Some(InventoryFacts {
                 adoptable: Vec::new(),
                 project_entries: true,
@@ -1379,11 +1417,11 @@ mod tests {
         assert!(
             advice
                 .reason
-                .ends_with("this project's entries are listed by the inventory command"),
+                .ends_with("This project's entries are listed by the inventory command"),
             "{}",
             advice.reason
         );
-        let advice = decide(&empty, invocation, || {
+        let advice = decide(&empty, invocation, None, || {
             Some(InventoryFacts {
                 adoptable: vec![located("github", Harness::Codex)],
                 project_entries: false,
@@ -1580,7 +1618,7 @@ mod tests {
             advice.reason,
             "no harness the selected servers target is present (claude, codex); check that it is installed and on PATH"
         );
-        assert_eq!(decide(&summary, None, no_inventory).command, None);
+        assert_eq!(decide(&summary, None, None, no_inventory).command, None);
         // Nothing selected: the onboarding rules apply instead.
         let unselected = Summary {
             selected: false,
@@ -1679,7 +1717,7 @@ mod tests {
         let summary = summarize(&status_with(&both), &empty, &BTreeMap::new(), false);
         assert!(summary.absent.is_empty());
         assert_eq!(
-            decide(&summary, Some("dalo mcp"), || None).action,
+            decide(&summary, Some("dalo mcp"), None, || None).action,
             Action::AddSource
         );
     }

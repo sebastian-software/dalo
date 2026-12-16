@@ -29,7 +29,14 @@
 //!   Not a blocking gap: the next operation does not change.
 //! - **Errors** of a harness location are data; the command exits 0.
 
+#[allow(
+    dead_code,
+    reason = "The compact API is consumed by core status integration"
+)]
+mod compact;
 mod render;
+
+pub use compact::{CompactMcpSummary, compact_summary};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

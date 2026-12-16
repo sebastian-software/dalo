@@ -2,7 +2,7 @@
 //! CLI, read from Claude Code's configuration file (`~/.claude.json`), which
 //! dalo mcp never writes.
 //!
-//! Rendering (see `docs/reference.md`, "Claude Code mapping"):
+//! Rendering (see `docs/reference.md`, "MCP adapters, named targets, and sync flags"):
 //!
 //! - stdio: `command`, `args` (omitted when empty); a forward becomes an
 //!   `env` value `${VAR:-}` (an unset variable reads as empty; a bare

@@ -10,7 +10,7 @@
 //! conflict. Every other element of a settings file appears only as a count
 //! ([`RuleChanges::other_rules`]). A refusal is shown by its stable code.
 //!
-//! The JSON shape (see `docs/reference.md`, "Permission rule changes"):
+//! The JSON shape (see `docs/reference.md`, "MCP adapters, named targets, and sync flags"):
 //!
 //! ```json
 //! { "settings": "/home/me/.claude/settings.json",

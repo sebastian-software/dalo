@@ -7,8 +7,8 @@ exactly the harnesses whose entries are adopted.
 
 ## 1. Inventory
 
-`dalo mcp inventory --json` lists every entry of every scope dalo mcp can read (`--harness claude` or
-`--harness codex` narrows it). Content is redacted; values never appear.
+`dalo mcp inventory --json` lists every entry of every scope dalo mcp can read (`--provider claude` or
+`--provider codex` narrows it). Content is redacted; values never appear.
 
 <!-- json-fields: inventory -->
 - `harnesses[].harness`
@@ -184,7 +184,7 @@ After the user confirms, pass one `--expect` per entry with the `display_hash` o
 | `not_winning` | Another source wins the name (or holds it): change the definition there. |
 | `local_exists` | A `local` definition of that name exists: select it and sync instead. |
 | `already_managed` | dalo mcp already manages the entry. |
-| `selection_differs` | The server is selected for other harnesses: adopt the matching entries, or change the selection first with `dalo mcp select <server> --harness <harness> --dry-run --json`. |
+| `selection_differs` | The server is selected for other harnesses: adopt the matching entries, or change the selection first with `dalo mcp select <server> --provider <provider> --dry-run --json`. |
 | `local_unavailable` | The store's `local/` source is unreadable: run `dalo mcp doctor --json`. |
 | `local_scope` | Claude Code local-scope entries cannot be adopted; the user moves the server to the user scope in Claude Code first. Only a header helper in such an entry can be captured, with `dalo mcp bind <server> --from-harness` (ask first, preview with `--dry-run`). |
 | `unsupported_style` | A Codex entry written as an inline or dotted table: the user rewrites it as a standard table. |

@@ -31,6 +31,152 @@ fn state(env: &TestEnv, id: &str) -> Vec<toml::Value> {
         .collect()
 }
 
+#[test]
+fn mcp_provider_should_be_canonical_and_keep_the_harness_alias() {
+    let env = setup();
+    fs::write(
+        env.codex_config(),
+        "[mcp_servers.oauth]\nurl = \"https://mcp.example.test\"\n",
+    )
+    .unwrap();
+    json_ok(&env, &["select", "one", "--harness", "codex"]);
+    json_ok(&env, &["sync", "--harness", "codex"]);
+    for (command, args) in [
+        ("select", &["one", "--dry-run"][..]),
+        ("inventory", &[][..]),
+        ("status", &[][..]),
+        ("sync", &["--dry-run"][..]),
+        ("unmanage", &["one", "--dry-run"][..]),
+        ("login", &["oauth", "--check"][..]),
+    ] {
+        let (code, help, err) = env.text(&[command, "--help"]);
+        assert_eq!(code, 0, "{err}");
+        assert!(help.contains("--provider <PROVIDER>"), "{help}");
+        assert!(!help.contains("--harness"), "{help}");
+        let run = |flag| {
+            let mut invocation = vec![command, flag, "codex"];
+            invocation.extend_from_slice(args);
+            env.json(&invocation)
+        };
+        let canonical = run("--provider");
+        assert_eq!(canonical.0, 0, "{command}: {canonical:?}");
+        assert_eq!(canonical, run("--harness"), "{command}");
+    }
+
+    let (_, help, _) = env.text(&["select", "--help"]);
+    assert!(help.contains("default roots"), "{help}");
+    assert!(help.contains("registered target IDs"), "{help}");
+    assert!(!help.contains("future adapters"), "{help}");
+}
+
+#[test]
+fn mcp_login_should_infer_the_provider_from_one_target() {
+    let env = setup();
+    let root = add(&env, "work", "codex");
+    fs::write(
+        root.join("config.toml"),
+        "[mcp_servers.one]\nurl = \"https://mcp.example.test\"\n",
+    )
+    .unwrap();
+    let report = json_ok(&env, &["login", "one", "--target", "work", "--check"]);
+    assert_eq!(report["target"], "work");
+    assert_eq!(report["harness"], "codex");
+    for args in [
+        vec!["login", "one", "--check"],
+        vec![
+            "login",
+            "one",
+            "--target",
+            "work",
+            "--target",
+            "default-codex",
+            "--check",
+        ],
+        vec!["login", "one", "--all-targets", "--check"],
+    ] {
+        let (code, report, _) = env.json(&args);
+        assert_ne!(code, 0);
+        assert_eq!(report["error"]["reason"], "login_target_invalid");
+        let message = report["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("--provider") && message.contains("--target"),
+            "{message}"
+        );
+    }
+    let (code, report, _) = env.json(&[
+        "login",
+        "one",
+        "--target",
+        "work",
+        "--provider",
+        "claude",
+        "--check",
+    ]);
+    assert_ne!(code, 0);
+    assert_eq!(report["error"]["reason"], "target_filter_incompatible");
+}
+
+#[test]
+fn mcp_next_should_render_runnable_commands_with_the_right_scope() {
+    let env = setup();
+    let root = env.root().join("store containing sync");
+    fs::rename(env.default_store().parent().unwrap(), &root).unwrap();
+    let store = root.to_str().unwrap();
+    let run = |args: &[&str]| {
+        env.dalo()
+            .args(["--store", store, "mcp"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let report = || {
+        let output = run(&["next", "--target", "default-codex", "--json"]);
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["targets"][0]["data"].clone()
+    };
+
+    let output = run(&["select", "missing", "--target", "default-codex"]);
+    assert!(output.status.success(), "{output:?}");
+    let advice = report();
+    assert_eq!(advice["action"], "not_offered");
+    let prefix = format!("dalo --store '{store}' mcp");
+    assert_eq!(advice["command"], format!("{prefix} source list"));
+
+    let output = run(&["unselect", "missing", "--target", "default-codex"]);
+    assert!(output.status.success(), "{output:?}");
+    let advice = report();
+    assert_eq!(advice["action"], "select");
+    assert_eq!(
+        advice["command"],
+        format!("{prefix} select --all-from local --dry-run --target default-codex")
+    );
+    let output = run(&["next", "--target", "default-codex"]);
+    assert!(String::from_utf8_lossy(&output.stdout).contains(advice["command"].as_str().unwrap()));
+}
+
+#[test]
+fn mcp_source_priority_should_explain_which_number_wins() {
+    let env = setup();
+    let team = env.source_dir("team");
+    let (code, added, err) = env.text(&[
+        "source",
+        "add",
+        team.to_str().unwrap(),
+        "--id",
+        "team",
+        "--priority",
+        "5",
+    ]);
+    assert_eq!(code, 0, "{err}");
+    assert!(added.contains("higher numbers win"), "{added}");
+    let (code, listed, err) = env.text(&["source", "list"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(listed.contains("higher numbers win"), "{listed}");
+    assert!(listed.contains("local\t0"), "{listed}");
+    assert!(listed.find("team\t5") < listed.find("local\t0"), "{listed}");
+}
+
 fn selections(env: &TestEnv, id: &str) -> Vec<String> {
     document(env, "config.toml")
         .get("selections")

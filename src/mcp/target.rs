@@ -350,9 +350,18 @@ impl Registry {
     /// Projects target membership with the store-wide source choices.
     pub fn view(&self, id: Option<&str>) -> Result<Config> {
         let selected = self.selected(id);
+        self.view_matching(|id| selected.contains(id))
+    }
+
+    /// Projects selections across all registered targets.
+    pub(crate) fn view_all(&self) -> Result<Config> {
+        self.view_matching(|_| true)
+    }
+
+    fn view_matching(&self, includes: impl Fn(&str) -> bool) -> Result<Config> {
         let mut by_name: BTreeMap<String, BTreeSet<Harness>> = BTreeMap::new();
         for (target, name) in self.selections.keys() {
-            if selected.contains(target) {
+            if includes(target) {
                 let target = self
                     .targets
                     .get(target)
