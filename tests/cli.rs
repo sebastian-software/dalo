@@ -22214,6 +22214,231 @@ requirement = "required"
 }
 
 #[test]
+fn plugin_lifecycle_dry_run_next_team_manifest_default_rule_id_and_undecline() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let team_repo = temp_dir.path().join("team-repo");
+
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("init")
+        .assert()
+        .success();
+
+    // Create a team source with a plugin selected via dalo.toml (`stack.plugins`).
+    std::fs::create_dir_all(team_repo.join("skills/core")).unwrap();
+    std::fs::write(team_repo.join("skills/core/SKILL.md"), "# Core\n").unwrap();
+    std::fs::create_dir_all(team_repo.join("plugins/team-demo")).unwrap();
+    std::fs::write(
+        team_repo.join("plugins/team-demo/PLUGIN.toml"),
+        r#"schema_version = 1
+[plugin]
+name = "team-demo"
+description = "Team demo plugin"
+
+[[plugin.members]]
+ref = "skill:core"
+requirement = "required"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        team_repo.join("dalo.toml"),
+        r#"schema_version = 1
+
+[source]
+id = "acme"
+
+[[selection.plugins]]
+ref = "acme:team-demo"
+requirement = "required"
+"#,
+    )
+    .unwrap();
+    run_git(&team_repo, &["init", "-q", "-b", "main"]);
+    run_git(&team_repo, &["add", "."]);
+    run_git(
+        &team_repo,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test User",
+            "commit",
+            "-m",
+            "init team repo",
+            "-q",
+        ],
+    );
+
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add", "acme"])
+        .arg(&team_repo)
+        .assert()
+        .success();
+
+    // Dry-run select uses `would select`, not past tense `selected`, and does not mutate config.
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--dry-run", "plugin", "select", "acme:team-demo"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("would select acme:team-demo"))
+        .stdout(predicate::str::contains("selected acme:team-demo").not());
+
+    // Real select prints the exact `next:` command pointing to `plugin review`.
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["plugin", "select", "acme:team-demo"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("selected acme:team-demo"))
+        .stdout(predicate::str::contains("next:"))
+        .stdout(predicate::str::contains("plugin review acme:team-demo"));
+
+    // Dry-run unselect uses `would unselect` and notes team manifest retention.
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--dry-run", "plugin", "unselect", "acme:team-demo"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("would unselect acme:team-demo"))
+        .stdout(predicate::str::contains("dalo.toml"));
+
+    // Real unselect explicitly notes team manifest (`dalo.toml`) still selects it.
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["plugin", "unselect", "acme:team-demo"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("unselected acme:team-demo"))
+        .stdout(predicate::str::contains(
+            "remains selected via team manifest (`dalo.toml`)",
+        ));
+
+    // Dry-run decline without --rule-id uses `would decline` and defaults rule ID to `decline-acme-team-demo`.
+    let before_decline = std::fs::read(store.join("config.toml")).unwrap();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args([
+            "--dry-run",
+            "plugin",
+            "decline",
+            "acme:team-demo",
+            "--reason",
+            "not needed on this laptop",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("would decline acme:team-demo"))
+        .stdout(predicate::str::contains("decline-acme-team-demo"))
+        .stdout(predicate::str::contains("declined acme:team-demo").not());
+    assert_eq!(
+        std::fs::read(store.join("config.toml")).unwrap(),
+        before_decline
+    );
+
+    // Real decline without --rule-id persists deterministic lower-kebab rule ID.
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args([
+            "plugin",
+            "decline",
+            "acme:team-demo",
+            "--reason",
+            "not needed on this laptop",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("declined acme:team-demo"))
+        .stdout(predicate::str::contains("decline-acme-team-demo"));
+
+    // Second decline without --rule-id avoids collision by generating `decline-acme-team-demo-2`.
+    let second_decline = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args([
+            "--json",
+            "plugin",
+            "decline",
+            "acme:team-demo",
+            "--reason",
+            "second local policy",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let second_json: serde_json::Value = serde_json::from_slice(&second_decline).unwrap();
+    assert_eq!(second_json["rule_id"], "decline-acme-team-demo-2");
+
+    // Dry-run undecline previews removal without touching config.toml.
+    let before_undecline = std::fs::read(store.join("config.toml")).unwrap();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--dry-run", "plugin", "undecline", "acme:team-demo"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("would undecline acme:team-demo"))
+        .stdout(predicate::str::contains("decline-acme-team-demo"));
+    assert_eq!(
+        std::fs::read(store.join("config.toml")).unwrap(),
+        before_undecline
+    );
+
+    // Real undecline removes both local decline rules cleanly and restores selected state.
+    let undecline_json = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "plugin", "undecline", "acme:team-demo"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let undecline_report: serde_json::Value = serde_json::from_slice(&undecline_json).unwrap();
+    assert_eq!(undecline_report["action"], "undeclined");
+    assert_eq!(undecline_report["changed"], true);
+    assert_eq!(
+        undecline_report["removed_rule_ids"],
+        serde_json::json!(["decline-acme-team-demo", "decline-acme-team-demo-2"])
+    );
+
+    // Plugin list confirms it is no longer declined.
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "plugin", "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"declined\"").not());
+
+    // Repeating undecline is idempotent (`unchanged`).
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["plugin", "undecline", "acme:team-demo"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "undeclined acme:team-demo (unchanged)",
+        ));
+}
+
+#[test]
 fn plugin_plan_should_be_read_only_deterministic_and_explain_shared_codex_claude_target() {
     let temp_dir = tempfile::tempdir().expect("tempdir should be created");
     let store = temp_dir.path().join("store");
@@ -23193,5 +23418,363 @@ fn sync_and_status_should_ask_to_move_an_occupant_that_is_not_a_skill() {
     assert_eq!(
         std::fs::read_to_string(target.join("review")).expect("file should remain"),
         "not a skill\n"
+    );
+}
+
+#[test]
+fn next_should_not_treat_bundled_local_dalo_skill_as_user_added_skills() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+
+    dalo_command()
+        .env("DALO_ASSISTANT_CHECK", "auto")
+        .args(["--store"])
+        .arg(&store)
+        .arg("init")
+        .assert()
+        .success();
+    dalo_command()
+        .env("DALO_ASSISTANT_CHECK", "auto")
+        .args(["--store"])
+        .arg(&store)
+        .args(["target", "link", "generic"])
+        .arg(&target)
+        .assert()
+        .success();
+    assert!(target.join("dalo").is_symlink());
+
+    // Only the bundled `local:dalo` skill exists -> `next` should still guide user to add skills.
+    let next_json = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "next"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let next: serde_json::Value = serde_json::from_slice(&next_json).unwrap();
+    assert_eq!(
+        next["state"], "no_skills",
+        "bundled local:dalo must not make `next` claim user skills are synced: {next}"
+    );
+
+    // Adding a real user skill + syncing makes `next` report `synced`.
+    let user_skill = store.join("local/skills/custom");
+    std::fs::create_dir_all(&user_skill).unwrap();
+    std::fs::write(user_skill.join("SKILL.md"), "# Custom\n").unwrap();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success();
+    let synced_json = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "next"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let synced: serde_json::Value = serde_json::from_slice(&synced_json).unwrap();
+    assert_eq!(synced["state"], "synced", "{synced}");
+}
+
+#[test]
+fn dirty_tracking_source_should_surface_in_status_json_and_next() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    let repo = temp_dir.path().join("company-repo");
+    create_git_skill_repo_with_skill(&repo, "review", "# Review\n");
+
+    setup_store_with_target(&store, &target);
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add", "company"])
+        .arg(&repo)
+        .assert()
+        .success();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success();
+
+    // Dirty the tracking checkout.
+    std::fs::write(
+        store.join("sources/company/checkout/skills/review/SKILL.md"),
+        "# Locally modified\n",
+    )
+    .unwrap();
+
+    // `status --json` exposes dirty_sources additively.
+    let status_json = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "status"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let status: serde_json::Value = serde_json::from_slice(&status_json).unwrap();
+    assert_eq!(status["dirty_sources"], serde_json::json!(["company"]));
+
+    // `next` surfaces NeedsAttention instead of claiming everything is synced.
+    let next_json = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "next"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let next: serde_json::Value = serde_json::from_slice(&next_json).unwrap();
+    assert_eq!(next["state"], "needs_attention", "{next}");
+    assert!(
+        next["message"].as_str().unwrap().contains("company"),
+        "{next}"
+    );
+}
+
+#[test]
+fn source_add_non_skill_stack_assets_should_not_warn_zero_skills_or_suggest_sync() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    let mcp_repo = temp_dir.path().join("mcp-team-repo");
+    let instr_repo = temp_dir.path().join("instr-team-repo");
+
+    // Team repo with only MCP servers (`servers/*.toml`).
+    std::fs::create_dir_all(mcp_repo.join("servers")).unwrap();
+    std::fs::write(
+        mcp_repo.join("servers/github.toml"),
+        "transport = \"http\"\nurl = \"https://api.example.com/mcp\"\n",
+    )
+    .unwrap();
+    run_git(&mcp_repo, &["init", "-q", "-b", "main"]);
+    run_git(&mcp_repo, &["add", "."]);
+    run_git(
+        &mcp_repo,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test User",
+            "commit",
+            "-m",
+            "add mcp server",
+            "-q",
+        ],
+    );
+
+    // Team repo with only instruction packs (`instructions/*.md`).
+    std::fs::create_dir_all(instr_repo.join("instructions")).unwrap();
+    std::fs::write(
+        instr_repo.join("instructions/house.md"),
+        "Follow house style.\n",
+    )
+    .unwrap();
+    run_git(&instr_repo, &["init", "-q", "-b", "main"]);
+    run_git(&instr_repo, &["add", "."]);
+    run_git(
+        &instr_repo,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test User",
+            "commit",
+            "-m",
+            "add instruction pack",
+            "-q",
+        ],
+    );
+
+    setup_store_with_target(&store, &target);
+
+    let mcp_out = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add", "mcp-team"])
+        .arg(&mcp_repo)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let mcp_text = String::from_utf8(mcp_out).unwrap();
+    assert!(
+        !mcp_text.contains("warning: no usable skills found"),
+        "MCP-only team source must not warn about 0 skills:\n{mcp_text}"
+    );
+    assert!(mcp_text.contains("1 MCP server"), "{mcp_text}");
+    assert!(
+        mcp_text.contains("mcp status") && !mcp_text.contains("next: dalo sync"),
+        "MCP-only team source should point to mcp status rather than sync:\n{mcp_text}"
+    );
+
+    // `dalo next` must recognize the MCP-only team source as intentional stack assets (not NoSkills).
+    let next_json = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "next"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let next: serde_json::Value = serde_json::from_slice(&next_json).unwrap();
+    assert_ne!(
+        next["state"], "no_skills",
+        "MCP-only team source should not trigger NoSkills: {next}"
+    );
+
+    let instr_out = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add", "instr-team"])
+        .arg(&instr_repo)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let instr_text = String::from_utf8(instr_out).unwrap();
+    assert!(
+        !instr_text.contains("warning: no usable skills found"),
+        "instruction-only team source must not warn about 0 skills:\n{instr_text}"
+    );
+    assert!(instr_text.contains("1 instruction pack"), "{instr_text}");
+    assert!(instr_text.contains("instructions list"), "{instr_text}");
+}
+
+#[test]
+fn core_status_should_integrate_compact_mcp_summary_only_when_initialized_and_not_in_project_scope()
+{
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("init")
+        .assert()
+        .success();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["target", "link", "generic"])
+        .arg(&target)
+        .assert()
+        .success();
+
+    // 1. Before MCP is initialized: omit `mcp:` completely in human & JSON, and create no `mcp/` dir.
+    let before_human = status_text(&store, &[]);
+    assert!(
+        !before_human.contains("\nmcp:\n"),
+        "uninitialized MCP must be omitted from human status:\n{before_human}"
+    );
+    let before_json_bytes = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "status"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let before_json: serde_json::Value = serde_json::from_slice(&before_json_bytes).unwrap();
+    assert!(
+        before_json.get("mcp").is_none(),
+        "uninitialized MCP must be omitted from JSON status: {before_json}"
+    );
+    assert!(
+        !store.join("mcp").exists(),
+        "core status must not create mcp/ directory when uninitialized"
+    );
+
+    // 2. Initialize MCP store and add a local server selection.
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["mcp", "init"])
+        .assert()
+        .success();
+    std::fs::create_dir_all(store.join("mcp/local/servers")).unwrap();
+    std::fs::write(
+        store.join("mcp/local/servers/demo.toml"),
+        "transport = \"http\"\nurl = \"https://mcp.example.com\"\n",
+    )
+    .unwrap();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["mcp", "select", "demo", "--source", "local"])
+        .assert()
+        .success();
+
+    let after_human = status_text(&store, &[]);
+    assert!(
+        after_human.contains("\nmcp:\n"),
+        "initialized MCP should show compact `mcp:` section:\n{after_human}"
+    );
+    assert!(
+        after_human.contains("1 selected server"),
+        "compact MCP section should include server count:\n{after_human}"
+    );
+
+    let after_json_bytes = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "status"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let after_json: serde_json::Value = serde_json::from_slice(&after_json_bytes).unwrap();
+    assert_eq!(after_json["mcp"]["configured_sources"], 1);
+    assert_eq!(after_json["mcp"]["selected_servers"], 1);
+
+    // 3. Project scope never includes `mcp` even if a global MCP store is initialized.
+    let project_dir = temp_dir.path().join("project");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    dalo_command()
+        .args(["--project"])
+        .arg(&project_dir)
+        .arg("init")
+        .assert()
+        .success();
+    dalo_command()
+        .args(["--project"])
+        .arg(&project_dir)
+        .arg("install")
+        .assert()
+        .success();
+    let project_json_bytes = dalo_command()
+        .args(["--project"])
+        .arg(&project_dir)
+        .args(["--json", "status"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let project_json: serde_json::Value = serde_json::from_slice(&project_json_bytes).unwrap();
+    assert!(
+        project_json.get("mcp").is_none(),
+        "project-scope status must never include user-level MCP summary: {project_json}"
     );
 }

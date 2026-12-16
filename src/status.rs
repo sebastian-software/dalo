@@ -28,6 +28,7 @@ use crate::materialize::{
     self, MaterializeOperation, MaterializeOperationStatus, MissingSkillCommand,
     SkillDeliveryReport, SyncReport,
 };
+pub use crate::mcp::CompactMcpSummary;
 use crate::plan::InstallationPlan;
 use crate::plugin::{PluginInventoryWarning, PluginResolution};
 use crate::resolver::{self, Resolution};
@@ -111,12 +112,14 @@ pub struct StatusReport {
     pub autosync: AutosyncStatusReport,
     /// Enabled tracking team sources whose checkout has local changes, which
     /// makes the next `sync` refuse to refresh them.
-    ///
-    /// Only the human report lists them, so [`build_status_report`] leaves this
-    /// empty and the caller that prints fills it from
-    /// [`dirty_tracking_sources`]; `doctor` reports `dirty_source`.
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dirty_sources: Vec<String>,
+    /// Compact read-only MCP summary when the sibling MCP store is initialized.
+    ///
+    /// Populated only for global/explicit-store `dalo status` invocations;
+    /// omitted in project scope and whenever the MCP store is uninitialized.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<CompactMcpSummary>,
 }
 
 /// Compact state-aware guidance for an entry point or repeated initialization.
@@ -496,6 +499,7 @@ pub fn build_status_report(store_root: &Path) -> DaloResult<StatusReport> {
     let v2_migration = crate::store_migration::plan_v2_migration(&paths, None)
         .ok()
         .filter(|plan| plan.needs_migration);
+    let dirty_sources = dirty_tracking_sources_from_config(&config);
 
     Ok(StatusReport {
         store: store_root.to_path_buf(),
@@ -526,18 +530,22 @@ pub fn build_status_report(store_root: &Path) -> DaloResult<StatusReport> {
         instruction_block_drifts,
         v2_migration,
         autosync,
-        dirty_sources: Vec::new(),
+        dirty_sources,
+        mcp: None,
     })
 }
 
 /// Enabled tracking team sources whose checkout has local changes.
 ///
-/// The next `sync` stops on such a source before it refreshes anything, so the
-/// human status report names it. This costs one Git call per tracking source,
-/// which JSON and `next` callers do not need to pay.
+/// The next `sync` stops on such a source before it refreshes anything, so
+/// `status`, `status --json`, `status --check`, and `next` all surface them.
 pub fn dirty_tracking_sources(store_root: &Path) -> DaloResult<Vec<String>> {
     let config = store::read_config(&StorePaths::new(store_root.to_path_buf()))?;
-    Ok(config
+    Ok(dirty_tracking_sources_from_config(&config))
+}
+
+fn dirty_tracking_sources_from_config(config: &crate::config::UserConfig) -> Vec<String> {
+    config
         .sources
         .iter()
         .filter(|source| {
@@ -548,7 +556,7 @@ pub fn dirty_tracking_sources(store_root: &Path) -> DaloResult<Vec<String>> {
                 && crate::git::is_dirty(&source.path).unwrap_or(false)
         })
         .map(|source| source.id.clone())
-        .collect())
+        .collect()
 }
 
 /// Build compact onboarding guidance from the current store state.
@@ -569,9 +577,10 @@ pub fn build_next_action_report(store_root: &Path) -> DaloResult<NextActionRepor
         });
     }
 
+    let config = store::read_config(&paths)?;
     let report = build_status_report(store_root)?;
     let linked_targets = report.targets.iter().filter(|target| target.linked).count();
-    let sources_with_skills = report.sources.iter().any(|source| source.skill_count > 0);
+    let has_user_assets = store_has_user_assets(&report, &config);
     let pending_approvals = report.resolution.pending_approval_skills.len();
     let (state, message, command) = if let Some(message) = next_health_attention_message(&report) {
         (
@@ -589,7 +598,7 @@ pub fn build_next_action_report(store_root: &Path) -> DaloResult<NextActionRepor
             },
             Some(store::dalo_command(store_root, "target detect")),
         )
-    } else if !sources_with_skills {
+    } else if !has_user_assets {
         let local_skills_dir = StorePaths::new(store_root.to_path_buf()).local_skills_dir;
         (
             NextActionState::NoSkills,
@@ -760,7 +769,59 @@ pub fn build_project_next_action_report(
     })
 }
 
+fn store_has_user_assets(report: &StatusReport, config: &crate::config::UserConfig) -> bool {
+    let bundled_local_dalo = matches!(
+        report.assistant.state,
+        crate::assistant::AssistantState::Current
+            | crate::assistant::AssistantState::UpdateAvailable
+    );
+    let has_user_skills = report.sources.iter().any(|source| {
+        if source.kind == SourceKind::Local && bundled_local_dalo {
+            source.skill_count > 1
+        } else {
+            source.skill_count > 0
+        }
+    });
+    if has_user_skills {
+        return true;
+    }
+    if report
+        .sources
+        .iter()
+        .any(|source| source.agent_count > 0 || source.plugin_count > 0)
+    {
+        return true;
+    }
+    if !report.instruction_packs.is_empty() || !config.instructions.global.is_empty() {
+        return true;
+    }
+    config.sources.iter().any(|source| {
+        source.enabled
+            && crate::source::scoped_source_root(&source.path, source.subpath.as_deref()).is_ok_and(
+                |root| !crate::source::scan_non_skill_stack_assets(&root, 0, 0).is_empty(),
+            )
+    })
+}
+
 fn next_health_attention_message(report: &StatusReport) -> Option<String> {
+    if !report.dirty_sources.is_empty() {
+        return Some(if report.dirty_sources.len() == 1 {
+            format!(
+                "Source `{}` has local changes that will block the next sync; review its detailed status.",
+                report.dirty_sources[0]
+            )
+        } else {
+            format!(
+                "Sources {} have local changes that will block the next sync; review their detailed status.",
+                report
+                    .dirty_sources
+                    .iter()
+                    .map(|source| format!("`{source}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        });
+    }
     let source_errors = report
         .sources
         .iter()
@@ -2572,6 +2633,69 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
             );
         }
     }
+
+    if let Some(mcp) = &report.mcp {
+        print_compact_mcp_summary(mcp);
+    }
+}
+
+fn print_compact_mcp_summary(mcp: &CompactMcpSummary) {
+    let source_word = if mcp.configured_sources == 1 {
+        "source"
+    } else {
+        "sources"
+    };
+    let server_word = if mcp.selected_servers == 1 {
+        "selected server"
+    } else {
+        "selected servers"
+    };
+    println!("mcp:");
+    let mut details = Vec::new();
+    if mcp.pending_approvals > 0 {
+        details.push(format!(
+            "{} pending approval{}",
+            mcp.pending_approvals,
+            if mcp.pending_approvals == 1 { "" } else { "s" }
+        ));
+    }
+    if mcp.drift_or_sync_needed > 0 {
+        details.push(format!("{} pending sync/drift", mcp.drift_or_sync_needed));
+    }
+    if mcp.warnings_or_errors > 0 {
+        details.push(format!(
+            "{} warning{}",
+            mcp.warnings_or_errors,
+            if mcp.warnings_or_errors == 1 { "" } else { "s" }
+        ));
+    }
+    if mcp.inherited_sources_unchecked > 0 {
+        details.push(format!(
+            "{} inherited source{} unchecked",
+            mcp.inherited_sources_unchecked,
+            if mcp.inherited_sources_unchecked == 1 {
+                ""
+            } else {
+                "s"
+            }
+        ));
+    }
+    if details.is_empty() {
+        println!(
+            "  {} {source_word} · {} {server_word} (in sync)",
+            mcp.configured_sources, mcp.selected_servers
+        );
+    } else {
+        println!(
+            "  {} {source_word} · {} {server_word} ({})",
+            mcp.configured_sources,
+            mcp.selected_servers,
+            details.join(", ")
+        );
+    }
+    if let Some(next_command) = &mcp.next_command {
+        println!("  next: {}", terminal_safe_text(next_command));
+    }
 }
 
 fn print_delivery_reports(
@@ -3386,6 +3510,11 @@ fn print_source_add_report_inner(report: &SourceAddReport, store_root: Option<&P
         Path::to_path_buf,
     );
     let verb = if report.dry_run { "would add" } else { "added" };
+    let policy = if report.source.update_policy.as_deref() == Some("pin") {
+        "policy: team (pinned revision; first-party skills trusted, executables still require approval)"
+    } else {
+        "policy: team (tracks default branch; first-party skills trusted, executables still require approval)"
+    };
     if !report.dry_run
         && !report.audits.is_empty()
         && report.inventory_warnings.is_empty()
@@ -3396,6 +3525,7 @@ fn print_source_add_report_inner(report: &SourceAddReport, store_root: Option<&P
             report.source.id,
             skill_count_phrase(report.audits.len())
         );
+        println!("{policy}");
         print_spec_notes(&report.audits.iter().collect::<Vec<_>>(), &command_root);
     } else {
         println!(
@@ -3403,8 +3533,15 @@ fn print_source_add_report_inner(report: &SourceAddReport, store_root: Option<&P
             report.source.id,
             report.source.path.display()
         );
+        println!("{policy}");
         if !report.dry_run {
             match report.audits.len() {
+                0 if !report.stack_assets.is_empty() => {
+                    println!(
+                        "found stack assets: {}",
+                        format_stack_assets_summary(&report.stack_assets)
+                    );
+                }
                 0 => println!(
                     "warning: no usable skills found; expected each skill at <dir>/SKILL.md"
                 ),
@@ -3418,12 +3555,62 @@ fn print_source_add_report_inner(report: &SourceAddReport, store_root: Option<&P
         print_preflight_results(&report.audits, &command_root);
     }
     if !report.dry_run {
+        let next_subcommand = if report.audits.is_empty() && !report.stack_assets.is_empty() {
+            if report.stack_assets.plugins > 0 {
+                "plugin list"
+            } else if report.stack_assets.instruction_packs > 0 {
+                "instructions list"
+            } else if report.stack_assets.agents > 0 {
+                "agent list"
+            } else {
+                "mcp status"
+            }
+        } else {
+            "sync"
+        };
         let command = store_root.map_or_else(
-            || "dalo sync".to_owned(),
-            |store_root| store::dalo_command(store_root, "sync"),
+            || format!("dalo {next_subcommand}"),
+            |store_root| store::dalo_command(store_root, next_subcommand),
         );
         println!("next: {command}");
     }
+}
+
+fn format_stack_assets_summary(assets: &crate::source::SourceStackAssets) -> String {
+    let mut parts = Vec::new();
+    if assets.mcp_servers > 0 {
+        parts.push(format!(
+            "{} MCP server{}",
+            assets.mcp_servers,
+            if assets.mcp_servers == 1 { "" } else { "s" }
+        ));
+    }
+    if assets.instruction_packs > 0 {
+        parts.push(format!(
+            "{} instruction pack{}",
+            assets.instruction_packs,
+            if assets.instruction_packs == 1 {
+                ""
+            } else {
+                "s"
+            }
+        ));
+    }
+    if assets.agents > 0 {
+        parts.push(format!(
+            "{} agent{}",
+            assets.agents,
+            if assets.agents == 1 { "" } else { "s" }
+        ));
+    }
+    if assets.plugins > 0 {
+        parts.push(format!(
+            "{} plugin{}",
+            assets.plugins,
+            if assets.plugins == 1 { "" } else { "s" }
+        ));
+    }
+    parts.join(", ")
 }
 
 /// Print inventory warnings without allowing untrusted paths or metadata to
@@ -3686,6 +3873,7 @@ pub fn print_catalog_add_report(
         source.id,
         source.path.display()
     );
+    println!("policy: catalog (pinned commit; requires selection and per-skill approval)");
     if let Some(available_skills) = available_skills {
         println!(
             "{} {} available; next: {}, then {}",

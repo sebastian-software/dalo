@@ -641,13 +641,189 @@ fn scoped_packs_stay_scoped_and_reconcile_repairs_missing_global_blocks() {
         .args(["instructions", "reconcile", "style", "--yes"])
         .assert()
         .success();
-    let content = fs::read_to_string(file).unwrap();
+    let content = fs::read_to_string(&file).unwrap();
     assert!(content.contains("Personal notes") && content.contains("Original rule."));
+    let lock_before = fs::read(store.join("lock.toml")).unwrap();
     dalo_in(&home, &store)
         .args(["instructions", "disable", "style", "--target", "codex"])
         .assert()
+        .failure()
+        .stderr(predicates::str::contains("enabled globally"))
+        .stderr(predicates::str::contains("without `--target`"));
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        content,
+        "refused --target disable must not mutate the target file"
+    );
+    assert_eq!(
+        fs::read(store.join("lock.toml")).unwrap(),
+        lock_before,
+        "refused --target disable must not mutate lock.toml"
+    );
+}
+
+#[test]
+fn instructions_list_reports_global_scoped_and_available_packs_even_without_compatible_targets() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let store = temp.path().join("store");
+    let project_file = temp.path().join("project/AGENTS.md");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(project_file.parent().unwrap()).unwrap();
+
+    dalo_in(&home, &store).arg("init").assert().success();
+    fs::create_dir_all(store.join("local/instructions")).unwrap();
+    fs::write(
+        store.join("local/instructions/global-pack.md"),
+        "Global rule.\n",
+    )
+    .unwrap();
+    fs::write(
+        store.join("local/instructions/scoped-pack.md"),
+        "Scoped rule.\n",
+    )
+    .unwrap();
+    fs::write(
+        store.join("local/instructions/unused-pack.md"),
+        "Unused rule.\n",
+    )
+    .unwrap();
+
+    // Enable global-pack with 0 compatible linked targets (only cursor linked).
+    dalo_in(&home, &store)
+        .args(["target", "link", "cursor"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "global-pack"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "scoped-pack"])
+        .arg(&project_file)
+        .assert()
+        .success();
+
+    let output = dalo_in(&home, &store)
+        .args(["instructions", "list"])
+        .assert()
         .success()
-        .stdout(predicates::str::contains("next `dalo sync`"));
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8(output).unwrap();
+    assert!(
+        text.contains("local:global-pack")
+            && text.contains("global (0 compatible targets linked · 1 unsupported)"),
+        "list should show global pack even with 0 compatible linked targets:\n{text}"
+    );
+    assert!(
+        text.contains("scoped-pack -> ") && text.contains("AGENTS.md"),
+        "list should show explicit file binding:\n{text}"
+    );
+    assert!(
+        text.contains("local:unused-pack"),
+        "list should show available disabled pack:\n{text}"
+    );
+
+    // Now link codex + claude too and verify `global (2 linked · 1 unsupported)`.
+    for agent in ["codex", "claude"] {
+        dalo_in(&home, &store)
+            .args(["target", "link", agent])
+            .assert()
+            .success();
+    }
+    let output_linked = dalo_in(&home, &store)
+        .args(["instructions", "list"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text_linked = String::from_utf8(output_linked).unwrap();
+    assert!(
+        text_linked.contains("global (2 linked · 1 unsupported)"),
+        "list should show 2 linked + 1 unsupported:\n{text_linked}"
+    );
+
+    // JSON preserves active_instruction_packs and adds additive global_packs, scoped_bindings, available_packs.
+    let json_bytes = dalo_in(&home, &store)
+        .args(["--json", "instructions", "list"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let json: serde_json::Value = serde_json::from_slice(&json_bytes).unwrap();
+    assert!(json["active_instruction_packs"].is_array());
+    assert_eq!(json["global_packs"][0]["pack_ref"], "local:global-pack");
+    assert_eq!(
+        json["global_packs"][0]["linked_targets"],
+        serde_json::json!(["claude", "codex"])
+    );
+    assert_eq!(
+        json["global_packs"][0]["unsupported_targets"],
+        serde_json::json!(["cursor"])
+    );
+    assert_eq!(json["scoped_bindings"][0]["pack_id"], "scoped-pack");
+    assert_eq!(json["available_packs"][0]["id"], "unused-pack");
+}
+
+#[test]
+fn instructions_show_is_read_only_and_reports_destinations_and_preview() {
+    let (_temp, home, store) = instruction_store();
+    let project_file = _temp.path().join("project/AGENTS.md");
+    fs::create_dir_all(project_file.parent().unwrap()).unwrap();
+    dalo_in(&home, &store)
+        .args(["target", "link", "cursor"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .arg(&project_file)
+        .assert()
+        .success();
+
+    let before_config = fs::read(store.join("config.toml")).unwrap();
+    let before_lock = fs::read(store.join("lock.toml")).unwrap();
+    let output = dalo_in(&home, &store)
+        .args(["--dry-run", "instructions", "show", "style"])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("--dry-run has no effect"))
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8(output).unwrap();
+    assert!(text.contains("pack: local:style"), "{text}");
+    assert!(text.contains("source: local"), "{text}");
+    assert!(text.contains("global: yes"), "{text}");
+    assert!(text.contains("AGENTS.md"), "{text}");
+    assert!(text.contains("CLAUDE.md"), "{text}");
+    assert!(text.contains("cursor:"), "{text}");
+    assert!(text.contains("Original rule."), "{text}");
+    assert_eq!(fs::read(store.join("config.toml")).unwrap(), before_config);
+    assert_eq!(fs::read(store.join("lock.toml")).unwrap(), before_lock);
+
+    let json_bytes = dalo_in(&home, &store)
+        .args(["--json", "instructions", "show", "local:style"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let json: serde_json::Value = serde_json::from_slice(&json_bytes).unwrap();
+    assert_eq!(json["pack_ref"], "local:style");
+    assert_eq!(json["source_id"], "local");
+    assert_eq!(json["global"], true);
+    assert!(json["body"].as_str().unwrap().contains("Original rule."));
+    assert_eq!(json["linked_targets"].as_array().unwrap().len(), 2);
+    assert_eq!(json["skipped_targets"][0]["target_id"], "cursor");
+    assert_eq!(json["explicit_files"].as_array().unwrap().len(), 1);
 }
 
 #[test]

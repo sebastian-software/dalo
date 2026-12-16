@@ -164,14 +164,25 @@ v3 stay scoped to those targets.</p>
 <li><code>dalo instructions enable &lt;pack&gt;</code> and <code>dalo instructions disable &lt;pack&gt;</code> now
 default to <strong>all linked targets</strong> with a native user instruction file (you no
 longer need to repeat <code>--target</code> or raw file paths for global packs; explicit
-<code>&lt;file&gt;</code> and <code>--target</code> flags remain supported).</li>
+<code>&lt;file&gt;</code> and <code>--target</code> flags remain supported). Running
+<code>dalo instructions disable &lt;pack&gt; --target &lt;agent&gt;</code> on a globally enabled
+pack now refuses before mutating any file and directs you to disable it
+globally without <code>--target</code>.</li>
+<li><code>dalo instructions list</code> now reports globally enabled packs with linked
+target coverage (even when no compatible targets are linked yet), explicit
+scoped bindings, and available disabled packs; <code>dalo instructions show &lt;pack&gt;</code>
+inspects a pack&#39;s destinations and rendered body read-only.</li>
 <li><code>dalo target unlink &lt;target&gt;</code> now also removes Dalo-owned managed global
 instruction blocks from that target&#39;s native instruction file while keeping
 all user-authored prose intact.</li>
 <li><code>dalo plugin review</code> now offers global activation for a plugin&#39;s recommended
-instruction packs alongside the review of tools and hooks.</li>
+instruction packs alongside the review of tools and hooks. <code>dalo plugin decline</code> makes <code>--rule-id</code> optional (defaulting to <code>decline-&lt;slug&gt;</code>), and
+<code>dalo plugin undecline &lt;ref&gt;</code> removes local decline policy rules.</li>
 <li><code>dalo mcp</code> graduated in 2.0 and supports Claude Code, Codex, and Google
-Antigravity. See the <a href="/docs/mcp.html">MCP guide</a>.</li>
+Antigravity. See the <a href="/docs/mcp.html">MCP guide</a>. When the sibling MCP store is
+initialized, global <code>dalo status</code> includes a compact <code>mcp:</code> summary section
+(and an optional <code>mcp</code> field in <code>status --json</code>), omitted in project scope
+and whenever MCP is uninitialized.</li>
 <li><strong>Unified CLI flags (breaking 1.x flag names removed without aliases):</strong><ul>
 <li><code>dalo promote &lt;skill&gt; --target &lt;team&gt;</code> → <strong><code>dalo promote &lt;skill&gt; --to &lt;team&gt;</code></strong> (<code>--target</code> now exclusively refers to agent targets across the CLI)</li>
 <li><code>dalo source add ... --subpath &lt;dir&gt;</code> → <strong><code>dalo source add ... --path &lt;dir&gt;</code></strong> (matching <code>project add --path</code> and <code>team catalog add --path</code>)</li>

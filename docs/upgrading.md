@@ -72,14 +72,26 @@ What changed in Dalo 2.0 CLI behavior:
 - `dalo instructions enable <pack>` and `dalo instructions disable <pack>` now
   default to **all linked targets** with a native user instruction file (you no
   longer need to repeat `--target` or raw file paths for global packs; explicit
-  `<file>` and `--target` flags remain supported).
+  `<file>` and `--target` flags remain supported). Running
+  `dalo instructions disable <pack> --target <agent>` on a globally enabled
+  pack now refuses before mutating any file and directs you to disable it
+  globally without `--target`.
+- `dalo instructions list` now reports globally enabled packs with linked
+  target coverage (even when no compatible targets are linked yet), explicit
+  scoped bindings, and available disabled packs; `dalo instructions show <pack>`
+  inspects a pack's destinations and rendered body read-only.
 - `dalo target unlink <target>` now also removes Dalo-owned managed global
   instruction blocks from that target's native instruction file while keeping
   all user-authored prose intact.
 - `dalo plugin review` now offers global activation for a plugin's recommended
-  instruction packs alongside the review of tools and hooks.
+  instruction packs alongside the review of tools and hooks. `dalo plugin
+  decline` makes `--rule-id` optional (defaulting to `decline-<slug>`), and
+  `dalo plugin undecline <ref>` removes local decline policy rules.
 - `dalo mcp` graduated in 2.0 and supports Claude Code, Codex, and Google
-  Antigravity. See the [MCP guide](mcp.md).
+  Antigravity. See the [MCP guide](mcp.md). When the sibling MCP store is
+  initialized, global `dalo status` includes a compact `mcp:` summary section
+  (and an optional `mcp` field in `status --json`), omitted in project scope
+  and whenever MCP is uninitialized.
 - **Unified CLI flags (breaking 1.x flag names removed without aliases):**
   - `dalo promote <skill> --target <team>` → **`dalo promote <skill> --to <team>`** (`--target` now exclusively refers to agent targets across the CLI)
   - `dalo source add ... --subpath <dir>` → **`dalo source add ... --path <dir>`** (matching `project add --path` and `team catalog add --path`)

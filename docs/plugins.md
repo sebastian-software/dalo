@@ -89,9 +89,12 @@ the resulting status for pending approvals or blocked provider writes.
 
 To remove your local selection later, run
 `dalo plugin unselect company:review-workflow`. A selection from the team
-source stays in effect. To block a selected plugin in your store, use
-`dalo plugin decline` with a unique lower-kebab `--rule-id` and a non-empty
-`--reason`.
+source (`dalo.toml`) stays in effect, and `unselect` prints a note when a team
+manifest still selects the plugin. To block a selected plugin in your store,
+use `dalo plugin decline company:review-workflow --reason "..."` (passing an
+optional lower-kebab `--rule-id`, or letting Dalo generate a deterministic
+`decline-<slug>` ID). To reverse a local decline later, run
+`dalo plugin undecline company:review-workflow`.
 
 ## The package
 

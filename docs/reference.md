@@ -884,8 +884,18 @@ is listed once under `needs you` with its approve command and under
 `plugins=` only when they are not zero and mark only disabled sources.
 `--all` adds each source's provenance line, the zero counts, the `enabled`
 state, and the scheduler line while autosync is neither configured nor
-installed. A dirty tracking source is listed under `needs you` because the next
-`sync` stops on it, but it does not change the `--check` result.
+installed. A dirty tracking source is listed under `needs you`, exposed in
+`status --json` as `dirty_sources[]`, and surfaced by `dalo next` because the
+next `sync` stops on it, without changing the `status --check` exit code.
+
+In global or explicit-store scope (`--store` / `DALO_STORE`), `dalo status`
+also reads the sibling MCP store when it is initialized and renders a compact
+`mcp:` summary section (configured sources, selected servers, pending
+approvals, drift or sync needed, warnings, and a next command when actionable)
+plus an additive optional `mcp` field in `status --json`. When MCP is
+uninitialized—or whenever `dalo status` runs in project scope—the `mcp`
+section and JSON field are omitted completely without creating files or
+spawning subprocesses.
 
 `--check` exits with code 1 for unresolved source scans, skill or agent inventory warnings,
 pending approvals, blocked required closure, blocking or failed security audits,
@@ -1405,10 +1415,10 @@ envelope appears on stderr. Global `--store` and `--dry-run` have no effect on
 this read-only command. See the [package specification](spec/README.md) and
 [compatibility matrix](spec/compatibility.md) for the bounded contract.
 
-### `dalo plugin list|show|select|unselect|decline`
+### `dalo plugin list|show|select|unselect|decline|undecline`
 
-Inspect and manage direct local plugin selection. Plugin references use
-`<source-id>:<slot-or-stable-id>`.
+Inspect and manage direct local plugin selection and decline policy. Plugin
+references use `<source-id>:<slot-or-stable-id>`.
 
 ```sh
 dalo plugin list
@@ -1416,22 +1426,33 @@ dalo plugin show company:review-workflow
 dalo plugin select company:review-workflow
 dalo plugin unselect company:review-workflow
 dalo plugin decline company:review-workflow \
+  --reason "shell hooks are outside local policy"
+dalo plugin decline company:review-workflow \
   --rule-id no-shell-hooks \
   --reason "shell hooks are outside local policy"
+dalo plugin undecline company:review-workflow
 ```
 
 `list` returns every valid candidate plus the canonical selected graph; `show`
 returns one candidate and its selected state, when reachable. Both commands are
 read-only. `select` adds a direct user selection without replacing
-source-authored selections, while `unselect` removes only that direct user
-selection. `decline` retains selected intent but blocks the plugin with a local
-policy record. It requires the plugin to be selected, a unique lower-kebab
-`--rule-id`, and a non-empty `--reason` for audit context.
+source-authored selections and prints `next: dalo plugin review <ref>`.
+`unselect` removes only that direct user selection and explicitly notes when
+the plugin remains selected via a team manifest (`dalo.toml`). `decline`
+retains selected intent but blocks the plugin with a local policy record; it
+requires the plugin to be selected and a non-empty `--reason` for audit
+context, while `--rule-id` is optional and defaults to a deterministic
+lower-kebab ID derived from the plugin reference (such as
+`decline-<slug>`). `undecline` removes local decline policy rule(s) targeting
+the plugin so local declines are cleanly reversible.
 
-The three mutations support `--dry-run` and report whether configuration would
-change. JSON shapes: `PluginListReport` (`candidates[]`, `resolution`),
-`PluginShowReport` (`candidate`, optional `selected`), and
-`PluginMutationReport` (`plugin`, `action`, `changed`, `dry_run`).
+The four mutations support `--dry-run` (printing `would select`,
+`would unselect`, `would decline`, or `would undecline`) and report whether
+configuration would change. JSON shapes: `PluginListReport` (`candidates[]`,
+`resolution`), `PluginShowReport` (`candidate`, optional `selected`), and
+`PluginMutationReport` (`plugin`, `action`, `changed`, `dry_run`, optional
+`rule_id`, optional `removed_rule_ids[]`, optional
+`retained_by_team_manifests[]`, optional `next_command`).
 
 ### `dalo plugin review <source:plugin>`
 
@@ -1703,9 +1724,11 @@ dalo instructions disable company:engineering-defaults --target codex --target c
 dalo --json instructions disable team-style ./AGENTS.md
 ```
 
-For a global pack, `disable --target` removes the block only until the next
-`dalo sync`. Dalo warns about this in the CLI and in `operations[].warning`.
-To stop delivery everywhere, omit `--target`.
+If `<pack-ref>` is globally enabled in `[instructions].global`, `disable --target`
+refuses the operation before mutating any file or lock entry, because the next
+`dalo sync` would restore the block. Run `dalo instructions disable <pack-ref>`
+without `--target` to disable it globally (or disable globally first before
+enabling only specific destinations).
 
 JSON output shape: `InstructionPackReport` (for an explicit file) or
 `InstructionPackBatchReport` (global or `--target`), with `source_id`,
@@ -1792,7 +1815,10 @@ dirty-source checks on a later sync do not isolate edits from agents.
 
 ### `dalo instructions list`
 
-List active instruction packs recorded in `lock.toml`.
+List globally enabled instruction packs from `[instructions].global` (with
+their linked/unsupported target coverage, even when 0 compatible targets are
+linked), explicit file-scoped or target-scoped bindings from `lock.toml`, and
+available (currently disabled) packs discovered across configured sources.
 
 Examples:
 
@@ -1801,8 +1827,27 @@ dalo instructions list
 dalo --json instructions list
 ```
 
-JSON output shape: `InstructionPackListReport` with
-`active_instruction_packs[]` entries.
+JSON output shape: `InstructionPackListReport`, preserving
+`active_instruction_packs[]` and adding `global_packs[]`, `scoped_bindings[]`,
+and `available_packs[]`.
+
+### `dalo instructions show <pack-ref>`
+
+Inspect one instruction pack without modifying files or acquiring locks. Shows
+the pack's canonical reference, owning source, global status, linked native
+targets (active or pending sync), unsupported linked targets, explicit file
+bindings, and a preview of the rendered body.
+
+Examples:
+
+```sh
+dalo instructions show team-style
+dalo --json instructions show company:engineering-defaults
+```
+
+JSON output shape: `InstructionPackShowReport` with `pack_ref`, `source_id`,
+`pack_id`, optional `version`, `global`, `body`, `linked_targets[]`, optional
+`skipped_targets[]`, and optional `explicit_files[]`.
 
 ### `dalo completions <shell>`
 
@@ -2399,7 +2444,7 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `plugin list` | `PluginListReport` | `candidates[]`, canonical `resolution` |
 | `plugin show` | `PluginShowReport` | `candidate`, optional `selected` state |
 | `plugin validate` | `PackageValidationReport` | `schema_version`, `profile`, package contract checks, reference resolution, provider hook capabilities, execution authorization, `diagnostics[]` |
-| `plugin select` / `unselect` / `decline` | `PluginMutationReport` | `plugin`, `action`, `changed`, `dry_run` |
+| `plugin select` / `unselect` / `decline` / `undecline` | `PluginMutationReport` | `plugin`, `action`, `changed`, `dry_run`, optional `rule_id`, optional `removed_rule_ids[]`, optional `retained_by_team_manifests[]`, optional `next_command` |
 | `plugin review` | `PluginReviewReport` | `schema_version`, `root_plugin`, `plugin_closure[]`, `installation_plan`, separately scoped `decisions[]`, `review_token`, `interactive_approvals`, `read_only` |
 | `tool list` | `ToolListReport` | `tools[]` with exact trust/runtime/staging state, `warnings[]` |
 | `tool show` | `ToolStatusReport` | tool descriptor, package and source provenance, `approval_value`, `state`, optional `staged_path`, `diagnostic` |
@@ -2411,7 +2456,7 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `autosync install` / `uninstall` | `AutosyncMutationReport` | `action`, `dry_run`, resulting `status` |
 | `autosync status` | `AutosyncStatusReport` | `configured`, `installed`, `enabled`, backend, schedule, executable, store, artifacts, optional `scheduler_error`, optional `disabled_reason`, and optional `last_run` |
 | `autosync run` | `SyncReport` or `AutosyncRunState` | `SyncReport` when synchronization starts; `AutosyncRunState` with `outcome: "skipped"` and `reason` when another process holds the store lock. Catalog-drift and blocked failures keep the JSON sync report on stdout and emit the standard JSON error on stderr. |
-| `status` | `StatusReport` | `store`, `assistant`, `sources[]` with `skill_count`, `agent_count`, and `provenance`, `targets[]`, `inventory_warnings[]`, `agent_inventory_warnings[]`, `plugin_inventory_warnings[]`, `resolution`, dry-run `materialization[]`, `deliveries[]`, `plugins`, `plugin_targets[]`, `tools[]`, `hooks[]`, `hook_targets[]`, `blocking_audits[]`, `audit_failures[]`, `lock`, `unmanaged_skills[]`, `target_warnings[]`, `instruction_packs[]`, `instruction_pack_overlaps[]`, `instruction_block_drifts[]`, `autosync`, optional `v2_migration` |
+| `status` | `StatusReport` | `store`, `assistant`, `sources[]` with `skill_count`, `agent_count`, and `provenance`, `targets[]`, `inventory_warnings[]`, `agent_inventory_warnings[]`, `plugin_inventory_warnings[]`, `resolution`, dry-run `materialization[]`, `deliveries[]`, `plugins`, `plugin_targets[]`, `tools[]`, `hooks[]`, `hook_targets[]`, `blocking_audits[]`, `audit_failures[]`, `lock`, `unmanaged_skills[]`, `target_warnings[]`, `instruction_packs[]`, `instruction_pack_overlaps[]`, `instruction_block_drifts[]`, `autosync`, optional `dirty_sources[]`, optional `mcp`, optional `v2_migration` |
 | `sync` | `SyncReport` | `store`, optional `assistant`, `dry_run`, `linked_targets`, skill `operations[]`, optional `instruction_operations[]` (`source_id`, `pack_id`, `target`, `action`, `previous_commit`, `commit`), optional `hook_targets[]`, `resolution`, `degraded_sources[]` (`id`, `path`, `reason`), optional `inventory_warnings[]` (`code`, `path`, `message`), optional `missing_commands[]` (`source_ref`, `command`, optional `compatibility`), optional `unrefreshed_tracking_sources[]`, `unselected_catalogs[]` (`source_id`, `available_skills`) |
 | `audit` | `AuditReport` | `schema_version`, `source_ref`, `skill_path`, `content_hash`, `static_engine_version`, `scanned_at_unix`, `coverage`, `status`, optional `max_severity`, `static_findings[]`, optional `spec_findings[]`, `static_scan_excludes_root_source_metadata`, optional `binaries[]` (`identity`, `repo`, `tag`, `platforms[]`, `contract_hash`), optional `agent_review`, optional `risk_acceptance`; `--candidate` adds `candidate` provenance |
 | `approve list` | `ApprovalListReport` | `schema_version`, `approvals[]` (optional `granted_at_unix`), `accepted_risks[]` (`source_ref`, `content_hash`, `reason`, `accepted_at_unix`, `scope_hash`, `active`, `audit_command`, optional `candidate` provenance) |
@@ -2431,7 +2476,8 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `instructions enable` / `disable` with explicit file | `InstructionPackReport` | `source_id`, `pack_id`, `target`, `action`, `dry_run`, optional `warning` |
 | `instructions enable` / `disable` with logical targets | `InstructionPackBatchReport` | `source_id`, `pack_id`, `dry_run`, de-duplicated `operations[]` with `logical_targets[]`, effective `target`, `action`, optional `warning` |
 | `instructions adopt` | `InstructionAdoptReport` | `source_ref`, `pack_id`, `target`, `local_path`, `source_commit`, adopted `body`, `dry_run` |
-| `instructions list` | `InstructionPackListReport` | `active_instruction_packs[]` with `pack_id`, `target`, optional `logical_targets[]`, `source_id`, optional `commit`, optional `version` |
+| `instructions list` | `InstructionPackListReport` | `active_instruction_packs[]` with `pack_id`, `target`, optional `logical_targets[]`, `source_id`, optional `commit`, optional `version`, plus `global_packs[]`, `scoped_bindings[]`, and `available_packs[]` |
+| `instructions show` | `InstructionPackShowReport` | `pack_ref`, `source_id`, `pack_id`, optional `version`, `global`, `body`, `linked_targets[]`, optional `skipped_targets[]`, optional `explicit_files[]` |
 
 Each `AuditReport.static_findings[]` entry contains `id`, `severity`,
 `category`, `path`, optional `line`, `message`, and optional bounded `evidence`.
