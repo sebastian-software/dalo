@@ -85,24 +85,31 @@ curl -fsSL https://dalo.sh/install.sh | sh
 npx getdalo --version
 ```
 
-Then link the agents you use and add your team's repository:
+Then detect and link the agents you use:
 
 ```sh
 # dalo creates ~/.dalo on first use (unless an external dalo skill already exists;
 # run `dalo init` explicitly in that case, or for a sandbox or project)
 dalo target detect
 dalo target link codex
+```
+
+If you're setting up Dalo for yourself, you can [adopt a skill you already use](docs/getting-started.md#adopt-a-skill-an-agent-wrote)
+or [pick skills from a public catalog](docs/getting-started.md#start-with-a-public-catalog).
+Then run `dalo sync` and `dalo status`.
+
+If your team has a repository, use its URL in the following commands:
+
+```sh
 dalo source add company git@github.com:acme/agent-skills.git
 dalo sync
 dalo status
 ```
 
 Link additional agents the same way (for example `dalo target link claude` or
-`dalo target link cursor`). Use your real repository URL in place of the
-example. No team repository yet? Start from a public catalog under
-[When something is off](#when-something-is-off). The
-[command-line guide](docs/getting-started.md) explains each step; additional
-install methods and verification are in [Installation](#installation).
+`dalo target link cursor`). The [command-line guide](docs/getting-started.md)
+explains each step. See [Installation](#installation) for more install methods
+and verification.
 
 One sync resolves the approved set and links it into every configured target:
 
@@ -371,6 +378,7 @@ For manual archives, upgrades, shell completions, and removal, see the
 - [Dalo assistant](docs/assistant.md)
 - [Project installations](docs/projects.md)
 - [Team repository guide](docs/team.md)
+- [MCP servers](docs/mcp.md)
 - [Command reference](docs/reference.md)
 - [Compatibility and stability](docs/compatibility.md)
 - [Upgrading (1.x to 2.0 & 0.x to 1.0)](docs/upgrading.md)

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Compatibility and Stability · Dalo documentation</title>
-  <meta name="description" content="What is stable in 1.x, what is experimental, and how breaking changes are announced." />
+  <meta name="description" content="What is stable in 2.x, what is experimental, and how breaking changes are announced." />
   <link rel="canonical" href="https://dalo.sh/docs/compatibility.html" />
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0a1330" media="(prefers-color-scheme: dark)" />
@@ -12,7 +12,7 @@
   <meta property="og:site_name" content="Dalo" />
   <meta property="og:url" content="https://dalo.sh/docs/compatibility.html" />
   <meta property="og:title" content="Compatibility and Stability · Dalo documentation" />
-  <meta property="og:description" content="What is stable in 1.x, what is experimental, and how breaking changes are announced." />
+  <meta property="og:description" content="What is stable in 2.x, what is experimental, and how breaking changes are announced." />
   <meta property="og:image" content="https://dalo.sh/assets/img/og.png" />
   <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/assets/img/favicon.ico" sizes="any" />
@@ -65,6 +65,7 @@
     <a href="/docs/assistant.html">Dalo assistant</a>
     <a href="/docs/getting-started.html">Getting started</a>
     <a href="/docs/projects.html">Project installations</a>
+    <a href="/docs/mcp.html">MCP servers</a>
     <a href="/docs/team.html">Team repository</a>
     <a href="/docs/reference.html">Command reference</a>
     <a href="/docs/agents.html">Agent integration</a>
@@ -85,6 +86,7 @@
       <a href="/docs/assistant.html">Dalo assistant</a>
       <a href="/docs/getting-started.html">Getting started</a>
       <a href="/docs/projects.html">Project installations</a>
+      <a href="/docs/mcp.html">MCP servers</a>
       <a href="/docs/team.html">Team repository</a>
       <a href="/docs/reference.html">Command reference</a>
       <a href="/docs/agents.html">Agent integration</a>
@@ -100,26 +102,22 @@
   </details>
   <article class="doc-body">
 <h1 id="compatibility-and-stability">Compatibility and Stability</h1>
-<p>This page answers one question: <strong>if I upgrade Dalo within the same major
-version, what can break?</strong></p>
-<p>It applies to the 1.x line, starting with 1.0.0. Everything below is a
-commitment, not a description: a change that would break one of these surfaces
-waits for a major release. The <a href="https://github.com/sebastian-software/dalo/blob/main/CHANGELOG.md" rel="noopener">changelog</a> is the record of
-what did change in each release, and <a href="/docs/upgrading.html">Upgrading to 1.0</a> covers
-the step from a 0.x store.</p>
-<p>Everything is sorted into three tiers. If a command, flag, file, field, or
-variable is not named in tier 1, it is not a 1.x promise.</p>
-<h2 id="tier-1-stable-in-1x"><a class="doc-anchor" href="#tier-1-stable-in-1x">Tier 1: Stable in 1.x</a></h2>
+<p>This is the compatibility contract for Dalo 2.x, beginning with 2.0.0.
+Tier 1 covers the interfaces you can rely on when upgrading within the major
+release line. The <a href="https://github.com/sebastian-software/dalo/blob/main/CHANGELOG.md" rel="noopener">changelog</a> records what changed in each
+release, and the <a href="/docs/upgrading.html">upgrade guide</a> explains how to migrate a 1.x store.</p>
+<h2 id="tier-1-stable-in-2x"><a class="doc-anchor" href="#tier-1-stable-in-2x">Tier 1: Stable in 2.x</a></h2>
 <p>These surfaces change only in a major release, and only after a deprecation
 period (see <a href="#change-policy">Change policy</a>).</p>
 <h3 id="commands-and-flags"><a class="doc-anchor" href="#commands-and-flags">Commands and flags</a></h3>
-<p>Every command and flag documented in the <a href="/docs/reference.html">command reference</a>
-under &quot;Command Reference&quot; and &quot;Global Flags&quot;, with the meaning documented
-there. Commands and flags explicitly labeled beta or experimental belong to
+<p>The <a href="/docs/reference.html">command reference</a> defines the stable commands and flags.
+That includes &quot;Command Reference&quot;, &quot;Global Flags&quot;, and the
+<a href="/docs/reference.html#dalo-mcp"><code>dalo mcp</code> commands</a>, which graduated in 2.0.
+Commands and flags explicitly labeled experimental belong to
 <a href="#tier-2-experimental">Tier 2</a>. New commands, new subcommands, and new optional
 flags are additive and may arrive in any minor release.</p>
-<p>The global flags are <code>--store &lt;PATH&gt;</code>, <code>--json</code>, <code>--dry-run</code>, <code>--color &lt;WHEN&gt;</code>,
-<code>-h</code>/<code>--help</code>, and <code>-V</code>/<code>--version</code>.</p>
+<p>The global flags are <code>--store &lt;PATH&gt;</code>, <code>--project &lt;DIR&gt;</code>, <code>-g</code>/<code>--global</code>,
+<code>--json</code>, <code>--dry-run</code>, <code>--color &lt;WHEN&gt;</code>, <code>-h</code>/<code>--help</code>, and <code>-V</code>/<code>--version</code>.</p>
 <h3 id="exit-codes"><a class="doc-anchor" href="#exit-codes">Exit codes</a></h3>
 <div class="doc-table"><table>
 <thead>
@@ -156,7 +154,7 @@ flags are additive and may arrive in any minor release.</p>
 </tr>
 </tbody></table></div>
 <p>A command that exits <code>0</code> today does not start exiting non-zero for the same
-input within 1.x, and no existing code is reassigned to a different meaning.
+input within 2.x, and no existing code is reassigned to a different meaning.
 New codes above <code>4</code> would be a breaking change and are reserved for a major.</p>
 <h3 id="--json-output"><a class="doc-anchor" href="#--json-output"><code>--json</code> output</a></h3>
 <p>The top-level shape of every report listed in
@@ -164,17 +162,13 @@ New codes above <code>4</code> would be a breaking change and are reserved for a
 documented field names, their types, and the <code>snake_case</code> enum spellings in the
 &quot;Common status values&quot; table. Errors keep the documented
 <code>{&quot;error&quot;:{&quot;code&quot;:&quot;...&quot;,&quot;message&quot;:&quot;...&quot;}}</code> envelope on stderr.</p>
-<p>The error object may carry an optional <code>reason</code> field. Today only
-<code>dalo mcp</code> errors set it, with a snake_case reason listed under
-<a href="/docs/reference.html#mcp-errors-and-json-output">MCP errors and JSON output</a>. The
-presence of <code>reason</code> and its values are
-<a href="#tier-2-experimental">Tier 2</a>, like the rest of the MCP interface: script
-against <code>code</code> and the exit code, and treat <code>reason</code> as a refinement that may
-be missing or new.</p>
-<p>Within 1.x, fields are added but never removed or retyped, and no existing enum
-value is renamed. <strong>Consumers must ignore unknown fields and tolerate unknown
-enum values</strong>; that is the price of additive evolution. New enum values may be
-introduced in a minor release, so parse defensively rather than exhaustively.</p>
+<p>The documented <a href="/docs/reference.html#mcp-errors-and-json-output">MCP reports</a> follow
+the same contract. The optional error <code>reason</code> and its values are
+<a href="#tier-2-experimental">Tier 2</a>. Script against the error <code>code</code> and exit code
+and treat <code>reason</code> as additional detail that may change.</p>
+<p>Within 2.x, existing stable fields keep their names and types, and existing
+enum values keep their names. Minor releases can add fields or enum values.
+<strong>Consumers must ignore unknown fields and tolerate unknown enum values.</strong></p>
 <p>Reports that carry their own <code>schema_version</code> follow the same rule as persisted
 files below:</p>
 <div class="doc-table"><table>
@@ -278,9 +272,8 @@ version it does not support instead of guessing.</p>
 <td><code>1</code> (tool descriptor <code>1</code>, hook descriptor <code>1</code>)</td>
 </tr>
 </tbody></table></div>
-<p>The optional <code>sources[].subpath</code> in <code>config.toml</code> and <code>sources[].subpath</code> in
-<code>lock.toml</code> are additive 1.x fields. Older files without them continue to use
-the checkout root as the inventory root.</p>
+<p>Older <code>config.toml</code> and <code>lock.toml</code> files without <code>sources[].subpath</code> continue
+to use the checkout root as the inventory root.</p>
 <p>Consumer-local audits of pending team catalog pins use an additive candidate
 envelope with <code>schema_version = 1</code> under the isolated <code>audits/candidates/v1/</code>
 namespace. Its identity binds the source reference, content hash, team and
@@ -303,7 +296,7 @@ rule: <a href="/docs/reference.html#deliverytoml-provider-builds"><code>DELIVERY
 builds (<code>schema_version = 1</code>) and
 <a href="/docs/reference.html#agentmd-canonical-packages"><code>AGENT.md</code></a> canonical agent packages
 (<code>schema_version: 1</code> in frontmatter).</p>
-<p>The promise is: a file written by a 1.x Dalo is readable by every later 1.x
+<p>The promise is: a file written by a 2.x Dalo is readable by every later 2.x
 Dalo, and a file you hand-authored against the documented schema keeps working.
 The internal layout <em>around</em> those files is not covered — see
 <a href="#tier-3-not-covered">Tier 3</a>.</p>
@@ -479,7 +472,7 @@ release line, none of these is removed and none changes meaning.</p>
 <td>GitHub Releases, tag <code>dalo-v&lt;version&gt;</code></td>
 </tr>
 </tbody></table></div>
-<p>Each channel remains available for every 1.x release. Retiring a channel is a
+<p>Each channel remains available for every 2.x release. Retiring a channel is a
 breaking change for the people who use it and happens only in a major, with the
 usual one-minor deprecation notice.</p>
 <h3 id="agent-targets"><a class="doc-anchor" href="#agent-targets">Agent targets</a></h3>
@@ -500,6 +493,10 @@ appear.</p>
 </tr>
 </thead>
 <tbody><tr>
+<td>The optional MCP error <code>reason</code> and its values</td>
+<td><a href="/docs/reference.html#mcp-errors-and-json-output">MCP errors and JSON output</a></td>
+</tr>
+<tr>
 <td>The Portable Agent Packages specification, draft 0.1</td>
 <td><a href="/spec/0.1/"><code>docs/spec/README.md</code></a> — &quot;experimental author-facing profile&quot;, a proposal for interoperability, not an adopted standard</td>
 </tr>
@@ -516,10 +513,6 @@ appear.</p>
 <td>Delegated to the shared <code>app-tracking</code> SDK; subcommand flags and JSON output follow the <code>app-tracking</code> crate contract, while the privacy opt-out environment variables (<code>DO_NOT_TRACK</code>, <code>DALO_TELEMETRY</code>, <code>DALO_SERVICE_METRICS</code>, <code>DALO_OFFLINE</code>) remain Tier 1</td>
 </tr>
 </tbody></table></div>
-<p>In Dalo 2.0, <a href="/docs/reference.html#dalo-mcp"><code>dalo mcp</code></a> graduated out of beta as part
-of the unified agent stack (Claude Code, Codex, and Google Antigravity). Its
-error <code>reason</code> field remains additive and open-ended so new refusal reasons can
-arrive in minor releases.</p>
 <p>Two distinctions are worth stating plainly:</p>
 <ul>
 <li>The <code>PLUGIN.toml</code> <strong>file format</strong> that Dalo reads is tier 1. The
@@ -561,22 +554,19 @@ removal in the next major is marked deprecated at least one minor release
 earlier, documented as deprecated in the reference, and emits a runtime
 warning on stderr when used. The warning never changes the exit status and
 is suppressed in <code>--json</code> mode so machine consumers stay clean.
-No deprecated spelling enters 1.x: the pre-1.0 shims that predated this
-policy were removed before the line froze, so the first deprecation Dalo
-announces will be the first one to carry the warning. A store written by an
-older release still reads; the shapes Dalo accepts on read are listed under
+For 1.x spellings removed in 2.0, see the <a href="/docs/upgrading.html">upgrade guide</a>.
+Older store formats that Dalo still reads are listed under
 <a href="/docs/reference.html#accepted-0x-store-shapes">Accepted 0.x Store Shapes</a>, and
 removed CLI spellings are mapped to their replacements in
 <a href="/docs/troubleshooting.html#my-script-uses-a-flag-dalo-no-longer-accepts">Troubleshooting and FAQ</a>.</li>
-<li><strong>JSON fields are never removed within 1.x.</strong> A field that becomes
+<li><strong>Stable JSON fields are never removed within 2.x.</strong> A field that becomes
 meaningless keeps being emitted with a documented inert value until the next
 major. New fields are additive; consumers ignore what they do not know.</li>
 <li><strong>Schema bumps migrate forward and fail closed on downgrade.</strong> When a
-persisted schema version increases, a newer Dalo reads and rewrites the older
-file automatically. An older Dalo that meets a newer schema version refuses
-to operate with an actionable error rather than truncating, ignoring unknown
-fields, or rewriting the file at the version it understands. Downgrade is not
-supported; restore a backup or the previous store instead. See
+persisted schema version increases, a newer Dalo reads supported older
+formats and migrates them on write or through a guided upgrade. An older Dalo
+that meets a newer schema version refuses to operate and reports how to
+recover. To return to an earlier Dalo version, restore a backup. See
 <a href="#upgrade-and-downgrade">Upgrade and downgrade</a> for what each direction
 actually does.</li>
 <li><strong>Security fixes may break compatibility.</strong> If the only safe fix for a
@@ -584,9 +574,8 @@ vulnerability is a breaking change, it ships as soon as it is ready, is
 called out in the release notes, and the reasoning is recorded.</li>
 </ol>
 <h2 id="upgrade-and-downgrade"><a class="doc-anchor" href="#upgrade-and-downgrade">Upgrade and downgrade</a></h2>
-<p>If you are moving an existing 0.x setup to 1.0, <a href="/docs/upgrading.html">Upgrading to
-1.0</a> walks through the same rules with the real first-run output,
-the removed CLI spellings, and how to recover from a downgrade.</p>
+<p>The <a href="/docs/upgrading.html">upgrade guide</a> covers the 1.x to 2.0 migration, removed CLI
+flags, and the backup files to keep. It also records the 0.x to 1.0 transition.</p>
 <h3 id="upgrade"><a class="doc-anchor" href="#upgrade">Upgrade</a></h3>
 <p>Dalo can read older stores. To move linked targets and global instructions
 into <code>config.toml</code> v3, preview <code>dalo --dry-run migrate-v2</code>, then confirm with
@@ -760,21 +749,16 @@ because it compiles from source. Dalo 0.16.0 remains the last release with a
 published Intel macOS archive.</p>
 <p><strong>Windows is supported through WSL only.</strong> Run Dalo inside a WSL Linux
 distribution and point targets at paths inside that distribution. There is no
-native Windows build, and native Windows is not planned for 1.x; it is tracked
-as <a href="https://github.com/sebastian-software/dalo/issues/830" rel="noopener">issue #830</a>,
+native Windows build. Follow native support in <a href="https://github.com/sebastian-software/dalo/issues/830" rel="noopener">issue #830</a>,
 where you can subscribe or add your case.</p>
 <p>The minimum supported Rust version for building from source is the
 <code>rust-version</code> field in <code>Cargo.toml</code>; every other mention of an MSRV is a
 derived copy. Raising the MSRV is a minor-release change, not a major one, and
 it never affects users who install a released binary.</p>
 <h2 id="support-window"><a class="doc-anchor" href="#support-window">Support window</a></h2>
-<p>Security fixes land in the latest 1.x release. Older 1.x releases are not
-patched separately, and there is no long-term-support branch: to receive a fix,
-upgrade to the latest 1.x. Because the contract above forbids breaking changes
-inside 1.x, that upgrade is meant to be uneventful.</p>
-<p>When 2.0 ships, the 1.x line receives security fixes for six months from the
-2.0 release date, so teams have a bounded window to migrate. See
-<a href="https://github.com/sebastian-software/dalo/blob/main/SECURITY.md" rel="noopener"><code>SECURITY.md</code></a> for how to report a vulnerability.</p>
+<p>Security fixes for the 2.x line land in the latest 2.x release. The 1.x line
+receives security fixes for six months from the 2.0 release date.
+See <a href="https://github.com/sebastian-software/dalo/blob/main/SECURITY.md" rel="noopener">the security policy</a> for how to report a vulnerability.</p>
 <h2 id="the-rust-library-api"><a class="doc-anchor" href="#the-rust-library-api">The Rust library API</a></h2>
 <p><code>cargo add dalo</code> works and docs.rs renders the crate, but the library is not a
 product. The Rust library API is not a semver contract; the CLI, its exit codes,
@@ -814,14 +798,14 @@ version 1 keeps its exact meaning, and <code>init</code> still writes it.</p>
 <p>Dalo versions without support for a declaration&#39;s schema reject it instead of
 guessing, so a team moves a declaration to schema version 2 or 3 only after
 every teammate, CI job, and automation runs a version that supports it. Later
-1.x versions keep reading supported older schema versions. The
+2.x versions keep reading supported older schema versions. The
 <a href="/docs/reference.html#dalo-projecttoml"><code>dalo-project.toml</code> reference</a> lists the fields.</p>
 <p class="doc-source">Source: <a href="https://github.com/sebastian-software/dalo/blob/main/docs/compatibility.md" rel="noopener">docs/compatibility.md</a></p>
   </article>
   <nav class="doc-toc" aria-label="On this page">
     <p class="doc-toc-h">On this page</p>
     <ul>
-      <li><a href="#tier-1-stable-in-1x">Tier 1: Stable in 1.x</a></li>
+      <li><a href="#tier-1-stable-in-2x">Tier 1: Stable in 2.x</a></li>
       <li><a href="#tier-2-experimental">Tier 2: Experimental</a></li>
       <li><a href="#tier-3-not-covered">Tier 3: Not covered</a></li>
       <li><a href="#change-policy">Change policy</a></li>

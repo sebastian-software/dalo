@@ -1,32 +1,26 @@
 # Compatibility and Stability
 
-This page answers one question: **if I upgrade Dalo within the same major
-version, what can break?**
+This is the compatibility contract for Dalo 2.x, beginning with 2.0.0.
+Tier 1 covers the interfaces you can rely on when upgrading within the major
+release line. The [changelog](../CHANGELOG.md) records what changed in each
+release, and the [upgrade guide](upgrading.md) explains how to migrate a 1.x store.
 
-It applies to the 1.x line, starting with 1.0.0. Everything below is a
-commitment, not a description: a change that would break one of these surfaces
-waits for a major release. The [changelog](../CHANGELOG.md) is the record of
-what did change in each release, and [Upgrading to 1.0](upgrading.md) covers
-the step from a 0.x store.
-
-Everything is sorted into three tiers. If a command, flag, file, field, or
-variable is not named in tier 1, it is not a 1.x promise.
-
-## Tier 1: Stable in 1.x
+## Tier 1: Stable in 2.x
 
 These surfaces change only in a major release, and only after a deprecation
 period (see [Change policy](#change-policy)).
 
 ### Commands and flags
 
-Every command and flag documented in the [command reference](reference.md)
-under "Command Reference" and "Global Flags", with the meaning documented
-there. Commands and flags explicitly labeled beta or experimental belong to
+The [command reference](reference.md) defines the stable commands and flags.
+That includes "Command Reference", "Global Flags", and the
+[`dalo mcp` commands](reference.md#dalo-mcp), which graduated in 2.0.
+Commands and flags explicitly labeled experimental belong to
 [Tier 2](#tier-2-experimental). New commands, new subcommands, and new optional
 flags are additive and may arrive in any minor release.
 
-The global flags are `--store <PATH>`, `--json`, `--dry-run`, `--color <WHEN>`,
-`-h`/`--help`, and `-V`/`--version`.
+The global flags are `--store <PATH>`, `--project <DIR>`, `-g`/`--global`,
+`--json`, `--dry-run`, `--color <WHEN>`, `-h`/`--help`, and `-V`/`--version`.
 
 ### Exit codes
 
@@ -39,7 +33,7 @@ The global flags are `--store <PATH>`, `--json`, `--dry-run`, `--color <WHEN>`,
 | `4` | environment problem | Dependency, path, Git, filesystem, or external command problem. |
 
 A command that exits `0` today does not start exiting non-zero for the same
-input within 1.x, and no existing code is reassigned to a different meaning.
+input within 2.x, and no existing code is reassigned to a different meaning.
 New codes above `4` would be a breaking change and are reserved for a major.
 
 ### `--json` output
@@ -50,18 +44,14 @@ documented field names, their types, and the `snake_case` enum spellings in the
 "Common status values" table. Errors keep the documented
 `{"error":{"code":"...","message":"..."}}` envelope on stderr.
 
-The error object may carry an optional `reason` field. Today only
-`dalo mcp` errors set it, with a snake_case reason listed under
-[MCP errors and JSON output](reference.md#mcp-errors-and-json-output). The
-presence of `reason` and its values are
-[Tier 2](#tier-2-experimental), like the rest of the MCP interface: script
-against `code` and the exit code, and treat `reason` as a refinement that may
-be missing or new.
+The documented [MCP reports](reference.md#mcp-errors-and-json-output) follow
+the same contract. The optional error `reason` and its values are
+[Tier 2](#tier-2-experimental). Script against the error `code` and exit code
+and treat `reason` as additional detail that may change.
 
-Within 1.x, fields are added but never removed or retyped, and no existing enum
-value is renamed. **Consumers must ignore unknown fields and tolerate unknown
-enum values**; that is the price of additive evolution. New enum values may be
-introduced in a minor release, so parse defensively rather than exhaustively.
+Within 2.x, existing stable fields keep their names and types, and existing
+enum values keep their names. Minor releases can add fields or enum values.
+**Consumers must ignore unknown fields and tolerate unknown enum values.**
 
 Reports that carry their own `schema_version` follow the same rule as persisted
 files below:
@@ -91,9 +81,8 @@ version it does not support instead of guessing.
 | [`dalo-project.toml`](reference.md#dalo-projecttoml) | project root | `schema_version` | `3` (versions `1` and `2` remain supported; `init` writes version `1`) |
 | [`PLUGIN.toml`](reference.md#plugintoml-portable-plugins-tools-and-hooks) | `plugins/<name>/` in a source | `schema_version` | `1` (tool descriptor `1`, hook descriptor `1`) |
 
-The optional `sources[].subpath` in `config.toml` and `sources[].subpath` in
-`lock.toml` are additive 1.x fields. Older files without them continue to use
-the checkout root as the inventory root.
+Older `config.toml` and `lock.toml` files without `sources[].subpath` continue
+to use the checkout root as the inventory root.
 
 Consumer-local audits of pending team catalog pins use an additive candidate
 envelope with `schema_version = 1` under the isolated `audits/candidates/v1/`
@@ -121,7 +110,7 @@ builds (`schema_version = 1`) and
 [`AGENT.md`](reference.md#agentmd-canonical-packages) canonical agent packages
 (`schema_version: 1` in frontmatter).
 
-The promise is: a file written by a 1.x Dalo is readable by every later 1.x
+The promise is: a file written by a 2.x Dalo is readable by every later 2.x
 Dalo, and a file you hand-authored against the documented schema keeps working.
 The internal layout *around* those files is not covered — see
 [Tier 3](#tier-3-not-covered).
@@ -175,7 +164,7 @@ release line, none of these is removed and none changes meaning.
 | Cargo | `cargo install dalo` |
 | Release archives | GitHub Releases, tag `dalo-v<version>` |
 
-Each channel remains available for every 1.x release. Retiring a channel is a
+Each channel remains available for every 2.x release. Retiring a channel is a
 breaking change for the people who use it and happens only in a major, with the
 usual one-minor deprecation notice.
 
@@ -195,15 +184,11 @@ appear.
 
 | Surface | Where it is labeled |
 | --- | --- |
+| The optional MCP error `reason` and its values | [MCP errors and JSON output](reference.md#mcp-errors-and-json-output) |
 | The Portable Agent Packages specification, draft 0.1 | [`docs/spec/README.md`](spec/README.md) — "experimental author-facing profile", a proposal for interoperability, not an adopted standard |
 | Provider plugin and hook projections (the native files under `plugins/` and `hooks/` in the store, and the provider mappings behind them) | [`docs/spec/compatibility.md`](spec/compatibility.md) — evidence at pinned provider baselines, not a promise of equivalent semantics |
 | Targets whose `support` is `experimental` — no built-in target carries that level | [`dalo target detect`](reference.md#dalo-target-detect) and its `TargetSupport` field |
 | The `dalo telemetry` subcommand tree | Delegated to the shared `app-tracking` SDK; subcommand flags and JSON output follow the `app-tracking` crate contract, while the privacy opt-out environment variables (`DO_NOT_TRACK`, `DALO_TELEMETRY`, `DALO_SERVICE_METRICS`, `DALO_OFFLINE`) remain Tier 1 |
-
-In Dalo 2.0, [`dalo mcp`](reference.md#dalo-mcp) graduated out of beta as part
-of the unified agent stack (Claude Code, Codex, and Google Antigravity). Its
-error `reason` field remains additive and open-ended so new refusal reasons can
-arrive in minor releases.
 
 Two distinctions are worth stating plainly:
 
@@ -247,22 +232,19 @@ These may change in any release without notice.
    earlier, documented as deprecated in the reference, and emits a runtime
    warning on stderr when used. The warning never changes the exit status and
    is suppressed in `--json` mode so machine consumers stay clean.
-   No deprecated spelling enters 1.x: the pre-1.0 shims that predated this
-   policy were removed before the line froze, so the first deprecation Dalo
-   announces will be the first one to carry the warning. A store written by an
-   older release still reads; the shapes Dalo accepts on read are listed under
+   For 1.x spellings removed in 2.0, see the [upgrade guide](upgrading.md).
+   Older store formats that Dalo still reads are listed under
    [Accepted 0.x Store Shapes](reference.md#accepted-0x-store-shapes), and
    removed CLI spellings are mapped to their replacements in
    [Troubleshooting and FAQ](troubleshooting.md#my-script-uses-a-flag-dalo-no-longer-accepts).
-3. **JSON fields are never removed within 1.x.** A field that becomes
+3. **Stable JSON fields are never removed within 2.x.** A field that becomes
    meaningless keeps being emitted with a documented inert value until the next
    major. New fields are additive; consumers ignore what they do not know.
 4. **Schema bumps migrate forward and fail closed on downgrade.** When a
-   persisted schema version increases, a newer Dalo reads and rewrites the older
-   file automatically. An older Dalo that meets a newer schema version refuses
-   to operate with an actionable error rather than truncating, ignoring unknown
-   fields, or rewriting the file at the version it understands. Downgrade is not
-   supported; restore a backup or the previous store instead. See
+   persisted schema version increases, a newer Dalo reads supported older
+   formats and migrates them on write or through a guided upgrade. An older Dalo
+   that meets a newer schema version refuses to operate and reports how to
+   recover. To return to an earlier Dalo version, restore a backup. See
    [Upgrade and downgrade](#upgrade-and-downgrade) for what each direction
    actually does.
 5. **Security fixes may break compatibility.** If the only safe fix for a
@@ -271,9 +253,8 @@ These may change in any release without notice.
 
 ## Upgrade and downgrade
 
-If you are moving an existing 0.x setup to 1.0, [Upgrading to
-1.0](upgrading.md) walks through the same rules with the real first-run output,
-the removed CLI spellings, and how to recover from a downgrade.
+The [upgrade guide](upgrading.md) covers the 1.x to 2.0 migration, removed CLI
+flags, and the backup files to keep. It also records the 0.x to 1.0 transition.
 
 ### Upgrade
 
@@ -423,8 +404,7 @@ published Intel macOS archive.
 
 **Windows is supported through WSL only.** Run Dalo inside a WSL Linux
 distribution and point targets at paths inside that distribution. There is no
-native Windows build, and native Windows is not planned for 1.x; it is tracked
-as [issue #830](https://github.com/sebastian-software/dalo/issues/830),
+native Windows build. Follow native support in [issue #830](https://github.com/sebastian-software/dalo/issues/830),
 where you can subscribe or add your case.
 
 The minimum supported Rust version for building from source is the
@@ -434,14 +414,9 @@ it never affects users who install a released binary.
 
 ## Support window
 
-Security fixes land in the latest 1.x release. Older 1.x releases are not
-patched separately, and there is no long-term-support branch: to receive a fix,
-upgrade to the latest 1.x. Because the contract above forbids breaking changes
-inside 1.x, that upgrade is meant to be uneventful.
-
-When 2.0 ships, the 1.x line receives security fixes for six months from the
-2.0 release date, so teams have a bounded window to migrate. See
-[`SECURITY.md`](../SECURITY.md) for how to report a vulnerability.
+Security fixes for the 2.x line land in the latest 2.x release. The 1.x line
+receives security fixes for six months from the 2.0 release date.
+See [the security policy](../SECURITY.md) for how to report a vulnerability.
 
 ## The Rust library API
 
@@ -489,5 +464,5 @@ version 1 keeps its exact meaning, and `init` still writes it.
 Dalo versions without support for a declaration's schema reject it instead of
 guessing, so a team moves a declaration to schema version 2 or 3 only after
 every teammate, CI job, and automation runs a version that supports it. Later
-1.x versions keep reading supported older schema versions. The
+2.x versions keep reading supported older schema versions. The
 [`dalo-project.toml` reference](reference.md#dalo-projecttoml) lists the fields.

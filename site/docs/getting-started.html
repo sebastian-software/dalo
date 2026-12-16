@@ -65,6 +65,7 @@
     <a href="/docs/assistant.html">Dalo assistant</a>
     <a href="/docs/getting-started.html" aria-current="page">Getting started</a>
     <a href="/docs/projects.html">Project installations</a>
+    <a href="/docs/mcp.html">MCP servers</a>
     <a href="/docs/team.html">Team repository</a>
     <a href="/docs/reference.html">Command reference</a>
     <a href="/docs/agents.html">Agent integration</a>
@@ -85,6 +86,7 @@
       <a href="/docs/assistant.html">Dalo assistant</a>
       <a href="/docs/getting-started.html" aria-current="page">Getting started</a>
       <a href="/docs/projects.html">Project installations</a>
+      <a href="/docs/mcp.html">MCP servers</a>
       <a href="/docs/team.html">Team repository</a>
       <a href="/docs/reference.html">Command reference</a>
       <a href="/docs/agents.html">Agent integration</a>
@@ -113,15 +115,106 @@ and checks the result. Then keep talking to it: “Add my team&#39;s skill repos
 You do not need to learn Dalo&#39;s commands. Its approval, audit, and ownership
 checks apply when your agent uses Dalo. See <a href="/docs/assistant.html">Use Dalo through your agent</a>
 for everyday requests, existing setups, and how those protections work.</p>
-<p>The rest of this guide is the command-line walkthrough from a fresh install to
-agents that read your team&#39;s skills. If you own the repository those skills
-come from, read the <a href="/docs/team.html">team repository guide</a> as well.</p>
+<p>The rest of this guide walks through the command-line setup for your own skills,
+a team repository, or a public catalog. If you maintain a shared repository,
+see the <a href="/docs/team.html">team repository guide</a>.</p>
 <p>Before you start:</p>
 <ul>
 <li>install Dalo (see the <a href="https://github.com/sebastian-software/dalo/blob/main/README.md#installation" rel="noopener">README installation instructions</a>)</li>
 <li>have <code>git</code> on <code>PATH</code></li>
 <li>use Linux or macOS</li>
 </ul>
+<h2 id="from-repository-to-agent"><a class="doc-anchor" href="#from-repository-to-agent">From repository to agent</a></h2>
+<p><strong>Sources</strong> provide content · <strong>Selections</strong> describe what you want ·
+<strong>Approvals</strong> describe what you trust · <strong>Targets</strong> describe where it goes.</p>
+<figure class="doc-diagram" tabindex="0" aria-label="From repository to agent">
+<svg id="doc-diagram-1" role="img" aria-labelledby="doc-diagram-1-title" aria-describedby="doc-diagram-1-desc" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 822.954 191.375" width="822.954" height="191.375" style="--bg:var(--diagram-bg);--fg:var(--ink);--line:var(--diagram-line);--accent:var(--rust);--surface:var(--diagram-surface);--border:var(--diagram-border)">
+<title id="doc-diagram-1-title">From repository to agent</title>
+<desc id="doc-diagram-1-desc">The default Dalo store tracks local, team, and catalog sources. Config and approvals guide core sync for skills, instructions, agents, and hooks. MCP reads team server definitions from the checkout and applies them separately to supported clients with dalo mcp sync.</desc>
+<style>
+
+#doc-diagram-1 text { font-family: 'system-ui', system-ui, sans-serif; }
+#doc-diagram-1 {
+    /* Derived from --bg and --fg (overridable via --line, --accent, etc.) */
+    --_text:          var(--fg);
+    --_text-sec:      var(--muted, color-mix(in srgb, var(--fg) 60%, var(--bg)));
+    --_text-muted:    var(--muted, color-mix(in srgb, var(--fg) 40%, var(--bg)));
+    --_text-faint:    color-mix(in srgb, var(--fg) 25%, var(--bg));
+    --_line:          var(--line, color-mix(in srgb, var(--fg) 50%, var(--bg)));
+    --_arrow:         var(--accent, color-mix(in srgb, var(--fg) 85%, var(--bg)));
+    --_node-fill:     var(--surface, color-mix(in srgb, var(--fg) 3%, var(--bg)));
+    --_node-stroke:   var(--border, color-mix(in srgb, var(--fg) 20%, var(--bg)));
+    --_group-fill:    var(--bg);
+    --_group-hdr:     color-mix(in srgb, var(--fg) 5%, var(--bg));
+    --_inner-stroke:  color-mix(in srgb, var(--fg) 12%, var(--bg));
+    --_key-badge:     color-mix(in srgb, var(--fg) 10%, var(--bg));
+  }
+</style>
+<defs>
+  <marker id="doc-diagram-1-arrowhead" markerWidth="8" markerHeight="5" refX="7" refY="2.5" orient="auto">
+    <polygon points="0 0, 8 2.5, 0 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+  <marker id="doc-diagram-1-arrowhead-start" markerWidth="8" markerHeight="5" refX="1" refY="2.5" orient="auto-start-reverse">
+    <polygon points="8 0, 0 2.5, 8 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+</defs>
+<polyline class="edge" data-from="Local" data-to="Store" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="94.25900000000001,37.575 118.0035,37.575 118.0035,90.475 126.928,90.475" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Team" data-to="Store" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="92.77699999999999,90.47500000000001 118.0035,90.47500000000001 118.0035,90.475 126.928,90.475" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Catalog" data-to="Store" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="109.07900000000001,143.375 118.0035,143.375 118.0035,90.475 126.928,90.475" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Store" data-to="Core" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="254.834,90.475 267.834,90.475 267.834,51.35 281.57500000000005,51.35" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Core" data-to="Stack" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="380.58200000000005,51.35 419.17900000000003,51.35" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Stack" data-to="Targets" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="607.847,51.35 621.25,51.35" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Store" data-to="MCP" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="254.834,90.475 267.834,90.475 267.834,129.6 280.834,129.6" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="MCP" data-to="Clients" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="405.776,129.60000000000002 419.17900000000003,129.6" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<g class="node" data-id="Local" data-label="local" data-shape="rectangle">
+  <rect x="24.151000000000003" y="19.125" width="70.108" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="59.205000000000005" y="37.575" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">local</text>
+</g>
+<g class="node" data-id="Store" data-label="~/.dalo
+config.toml
+approvals.toml" data-shape="rectangle">
+  <rect x="126.928" y="55.125" width="127.90599999999999" height="70.7" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="190.881" y="90.475" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="190.881" dy="-12.350000000000001">~/.dalo</tspan><tspan x="190.881" dy="16.900000000000002">config.toml</tspan><tspan x="190.881" dy="16.900000000000002">approvals.toml</tspan></text>
+</g>
+<g class="node" data-id="Team" data-label="team" data-shape="rectangle">
+  <rect x="24.151000000000003" y="72.025" width="68.62599999999999" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="58.464" y="90.47500000000001" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">team</text>
+</g>
+<g class="node" data-id="Catalog" data-label="catalog" data-shape="rectangle">
+  <rect x="24.151000000000003" y="124.92500000000001" width="84.928" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="66.61500000000001" y="143.375" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">catalog</text>
+</g>
+<g class="node" data-id="Core" data-label="dalo sync" data-shape="rectangle">
+  <rect x="281.57500000000005" y="32.9" width="99.007" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="331.0785000000001" y="51.35" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">dalo sync</text>
+</g>
+<g class="node" data-id="Stack" data-label="Skills · Instructions
+Agents · Hooks and tools" data-shape="rectangle">
+  <rect x="419.17900000000003" y="24.450000000000003" width="188.66799999999995" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="513.513" y="51.35000000000001" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="513.513" dy="-3.9000000000000012">Skills · Instructions</tspan><tspan x="513.513" dy="16.900000000000002">Agents · Hooks and tools</tspan></text>
+</g>
+<g class="node" data-id="Targets" data-label="Linked agents
+Claude Code, Codex,
+Antigravity, OpenCode, …" data-shape="rectangle">
+  <rect x="621.25" y="16" width="185.70399999999998" height="70.7" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="714.102" y="51.35" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="714.102" dy="-12.350000000000001">Linked agents</tspan><tspan x="714.102" dy="16.900000000000002">Claude Code, Codex,</tspan><tspan x="714.102" dy="16.900000000000002">Antigravity, OpenCode, …</tspan></text>
+</g>
+<g class="node" data-id="MCP" data-label="MCP servers
+dalo mcp sync" data-shape="rectangle">
+  <rect x="280.834" y="102.7" width="124.942" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="343.305" y="129.6" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="343.305" dy="-3.9000000000000012">MCP servers</tspan><tspan x="343.305" dy="16.900000000000002">dalo mcp sync</tspan></text>
+</g>
+<g class="node" data-id="Clients" data-label="MCP clients
+Claude Code, Codex,
+Antigravity" data-shape="rectangle">
+  <rect x="419.17900000000003" y="94.25" width="163.474" height="70.7" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="500.91600000000005" y="129.6" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="500.91600000000005" dy="-12.350000000000001">MCP clients</tspan><tspan x="500.91600000000005" dy="16.900000000000002">Claude Code, Codex,</tspan><tspan x="500.91600000000005" dy="16.900000000000002">Antigravity</tspan></text>
+</g>
+</svg>
+</figure>
+<p>Core <code>dalo sync</code> refreshes tracking team repositories and delivers eligible
+components to your linked targets. To apply a team repository&#39;s MCP server
+definitions to a supported client, follow the <a href="/docs/mcp.html">MCP guide</a>.</p>
 <h2 id="pick-your-starting-point"><a class="doc-anchor" href="#pick-your-starting-point">Pick your starting point</a></h2>
 <p>You do not need a team repository or a clean machine to begin. Find the row
 that matches your situation:</p>
@@ -142,7 +235,7 @@ that matches your situation:</p>
 </tr>
 <tr>
 <td>It is just you, with no team repository yet</td>
-<td>Steps 1 and 2, then the catalog path in <a href="#3-add-your-teams-skill-repository">step 3</a></td>
+<td>Steps 1 and 2, then <a href="#which-source-should-i-add">choose a source</a></td>
 </tr>
 <tr>
 <td>Skills already live in your agent folder</td>
@@ -157,6 +250,78 @@ that matches your situation:</p>
 <td><a href="/docs/projects.html">Project installations</a></td>
 </tr>
 </tbody></table></div>
+<h3 id="which-source-should-i-add"><a class="doc-anchor" href="#which-source-should-i-add">Which source should I add?</a></h3>
+<figure class="doc-diagram" tabindex="0" aria-label="Which source should I add?">
+<svg id="doc-diagram-2" role="img" aria-labelledby="doc-diagram-2-title" aria-describedby="doc-diagram-2-desc" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 519.1165000000001 363.438" width="519.1165000000001" height="363.438" style="--bg:var(--diagram-bg);--fg:var(--ink);--line:var(--diagram-line);--accent:var(--rust);--surface:var(--diagram-surface);--border:var(--diagram-border)">
+<title id="doc-diagram-2-title">Which source should I add?</title>
+<desc id="doc-diagram-2-desc">Keep your own content in the built-in local source. Add a trusted team repository as a team source, which tracks by default. To choose individual skills from a public repository, add it as a pinned, untrusted catalog.</desc>
+<style>
+
+#doc-diagram-2 text { font-family: 'system-ui', system-ui, sans-serif; }
+#doc-diagram-2 {
+    /* Derived from --bg and --fg (overridable via --line, --accent, etc.) */
+    --_text:          var(--fg);
+    --_text-sec:      var(--muted, color-mix(in srgb, var(--fg) 60%, var(--bg)));
+    --_text-muted:    var(--muted, color-mix(in srgb, var(--fg) 40%, var(--bg)));
+    --_text-faint:    color-mix(in srgb, var(--fg) 25%, var(--bg));
+    --_line:          var(--line, color-mix(in srgb, var(--fg) 50%, var(--bg)));
+    --_arrow:         var(--accent, color-mix(in srgb, var(--fg) 85%, var(--bg)));
+    --_node-fill:     var(--surface, color-mix(in srgb, var(--fg) 3%, var(--bg)));
+    --_node-stroke:   var(--border, color-mix(in srgb, var(--fg) 20%, var(--bg)));
+    --_group-fill:    var(--bg);
+    --_group-hdr:     color-mix(in srgb, var(--fg) 5%, var(--bg));
+    --_inner-stroke:  color-mix(in srgb, var(--fg) 12%, var(--bg));
+    --_key-badge:     color-mix(in srgb, var(--fg) 10%, var(--bg));
+  }
+</style>
+<defs>
+  <marker id="doc-diagram-2-arrowhead" markerWidth="8" markerHeight="5" refX="7" refY="2.5" orient="auto">
+    <polygon points="0 0, 8 2.5, 0 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+  <marker id="doc-diagram-2-arrowhead-start" markerWidth="8" markerHeight="5" refX="1" refY="2.5" orient="auto-start-reverse">
+    <polygon points="8 0, 0 2.5, 8 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+</defs>
+<polyline class="edge" data-from="Start" data-to="Local" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="My own skills" points="199.9615,158.82849999999996 199.9615,218.438 87.73349999999999,218.438 87.73349999999999,277.738" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-2-arrowhead)" />
+<polyline class="edge" data-from="Start" data-to="Team" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Trusted team repo" points="247.57100000000003,206.438 247.57100000000003,277.738" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-2-arrowhead)" />
+<polyline class="edge" data-from="Start" data-to="Catalog" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Public repo" points="295.1805,158.82850000000002 295.1805,218.438 419.26450000000006,218.438 419.26450000000006,277.738" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-2-arrowhead)" />
+<g class="edge-label" data-from="Start" data-to="Local" data-label="My own skills">
+  <rect x="47.23349999999999" y="225.438" width="80.02000000000001" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="87.2435" y="240.588" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">My own skills</text>
+</g>
+<g class="edge-label" data-from="Start" data-to="Team" data-label="Trusted team repo">
+  <rect x="195.57100000000003" y="227.438" width="103.18600000000004" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="247.16400000000004" y="242.588" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Trusted team repo</text>
+</g>
+<g class="edge-label" data-from="Start" data-to="Catalog" data-label="Public repo">
+  <rect x="383.2645" y="225.438" width="71.70400000000001" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="419.11650000000003" y="240.588" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Public repo</text>
+</g>
+<g class="node" data-id="Start" data-label="Where is the content?" data-shape="diamond">
+  <polygon points="247.57100000000003,16 342.79,111.219 247.57100000000003,206.438 152.35200000000003,111.219" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="247.57100000000003" y="111.219" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Where is the content?</text>
+</g>
+<g class="node" data-id="Local" data-label="local
+Built into the store" data-shape="rectangle">
+  <rect x="16" y="277.738" width="143.467" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="87.7335" y="304.638" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="87.7335" dy="-3.9000000000000012">local</tspan><tspan x="87.7335" dy="16.900000000000002">Built into the store</tspan></text>
+</g>
+<g class="node" data-id="Team" data-label="team
+Tracks by default" data-shape="rectangle">
+  <rect x="175.46699999999998" y="277.738" width="144.20800000000003" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="247.571" y="304.638" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="247.571" dy="-3.9000000000000012">team</tspan><tspan x="247.571" dy="16.900000000000002">Tracks by default</tspan></text>
+</g>
+<g class="node" data-id="Catalog" data-label="catalog
+Pick skills to approve
+Pinned and untrusted" data-shape="rectangle">
+  <rect x="335.67500000000007" y="277.738" width="167.17900000000003" height="70.7" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="419.2645000000001" y="313.088" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="419.2645000000001" dy="-12.350000000000001">catalog</tspan><tspan x="419.2645000000001" dy="16.900000000000002">Pick skills to approve</tspan><tspan x="419.2645000000001" dy="16.900000000000002">Pinned and untrusted</tspan></text>
+</g>
+</svg>
+</figure>
+<p>Dalo creates the <code>local</code> source at <code>~/.dalo/local/</code> for your own skills. You can
+<a href="#adopt-a-skill-an-agent-wrote">adopt a skill an agent wrote</a> into that source.
+For a Git repository, follow <a href="#3-add-your-teams-skill-repository">step 3</a>.</p>
 <h2 id="1-let-dalo-create-the-store"><a class="doc-anchor" href="#1-let-dalo-create-the-store">1. Let Dalo create the store</a></h2>
 <pre><code class="language-sh">dalo
 </code></pre>
@@ -201,8 +366,9 @@ exists, and whether it is already linked. Then link the agents you use:</p>
 </code></pre>
 <p>Linking records a directory. It does not move or delete anything yet.</p>
 <h2 id="3-add-your-teams-skill-repository"><a class="doc-anchor" href="#3-add-your-teams-skill-repository">3. Add your team&#39;s skill repository</a></h2>
-<p>A source is a Git-backed collection of skills. A team source is trusted by
-default, so its skills do not need per-skill approval:</p>
+<p>A team source is a Git-backed collection of skills and other shared content.
+Dalo trusts a team source&#39;s skills by default, so they do not need per-skill
+approval:</p>
 <pre><code class="language-sh">dalo source add company git@github.com:acme/agent-skills.git
 </code></pre>
 <p>Dalo clones it, discovers the skills under <code>skills/</code>, and runs a deterministic
@@ -217,8 +383,9 @@ for that skill instead.</p>
 those arrive automatically as <code>company.&lt;catalog-id&gt;</code> sources. They are
 untrusted, so their skills wait for your approval — see
 <a href="/docs/troubleshooting.html#pending-approval">pending approval</a>.</p>
-<p>No team repository yet? Skip <code>source add</code>. A public catalog gives you real
-skills to start from, and you pick only the ones you want:</p>
+<h3 id="start-with-a-public-catalog"><a class="doc-anchor" href="#start-with-a-public-catalog">Start with a public catalog</a></h3>
+<p>If you don&#39;t have a team repository, you can add a public catalog and pick the
+skills you want:</p>
 <pre><code class="language-sh">dalo source add-catalog sebastian https://github.com/sebastian-software/skills.sebastian-software.com.git
 dalo source inspect sebastian
 dalo source select sebastian effective-web
@@ -287,7 +454,7 @@ the sync; it returns a failure when the result needs review. Pending approvals,
 security findings, local edits, and conflicts require attention. See
 <a href="/docs/assistant.html#automate-updates">Automate updates</a> for the scope and update-policy
 choices. Existing <a href="/docs/reference.html#dalo-autosync-installstatusuninstall">autosync installations</a>
-remain supported in Dalo 1.x.</p>
+remain supported in Dalo 2.x.</p>
 <p>For a focused health check:</p>
 <pre><code class="language-sh">dalo doctor
 </code></pre>
@@ -434,6 +601,7 @@ the cases it blocks.</p>
 <li><a href="/docs/team.html">Team repository guide</a> — publish the source your teammates add</li>
 <li><a href="/docs/projects.html">Project installations</a> — pin skills per repository and restore
 them with <code>dalo install</code></li>
+<li><a href="/docs/mcp.html">MCP servers</a> — select, approve, and sync a server to your client</li>
 <li><a href="/docs/assistant.html">Dalo assistant</a> — do all of this by talking to your agent</li>
 <li><a href="/docs/reference.html">Command reference</a> — every command, flag, and file format</li>
 <li><a href="/docs/agents.html">Agent integration</a> — supported agents and their directories</li>
@@ -448,6 +616,7 @@ do not protect against</li>
   <nav class="doc-toc" aria-label="On this page">
     <p class="doc-toc-h">On this page</p>
     <ul>
+      <li><a href="#from-repository-to-agent">From repository to agent</a></li>
       <li><a href="#pick-your-starting-point">Pick your starting point</a></li>
       <li><a href="#1-let-dalo-create-the-store">1. Let Dalo create the store</a></li>
       <li><a href="#2-connect-an-agent">2. Connect an agent</a></li>

@@ -291,6 +291,13 @@ grep -Fq '(projects.md#migrate-a-skillssh-project)' "$root/docs/getting-started.
 grep -Fq '[Project installations](docs/projects.md)' "$root/README.md"
 grep -Fq 'href="/docs/projects.html"' "$root/site/index.html"
 grep -Fq 'https://dalo.sh/docs/projects.html' "$root/site/llms.txt"
+test -f "$root/docs/mcp.md"
+grep -Fq '(docs/mcp.md)' "$root/README.md"
+grep -Fq '(mcp.md)' "$root/docs/getting-started.md"
+grep -Fq 'https://dalo.sh/docs/mcp.html' "$root/site/llms.txt"
+grep -Fq 'href="/docs/mcp.html"' "$root/site/docs/index.html"
+grep -Fq '<figure class="doc-diagram"' "$root/site/docs/mcp.html"
+grep -Fq '<title id="doc-diagram-1-title">From team update to working MCP server</title>' "$root/site/docs/mcp.html"
 grep -Fq '## `dalo install`' "$root/docs/reference.md"
 grep -Fq '## `dalo migrate skills-sh`' "$root/docs/reference.md"
 grep -q 'dalo target link generic "\$RUNNER_TEMP/dalo-skills"' "$root/docs/ci.md"
@@ -342,7 +349,7 @@ for persisted_file in config.toml state.toml lock.toml approvals.toml source-loc
     || { echo "docs/compatibility.md does not name the persisted file $persisted_file" >&2; exit 1; }
 done
 for compatibility_section in \
-  '## Tier 1: Stable in 1.x' \
+  '## Tier 1: Stable in 2.x' \
   '## Tier 2: Experimental' \
   '## Tier 3: Not covered' \
   '## Change policy' \

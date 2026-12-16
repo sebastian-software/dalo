@@ -65,6 +65,7 @@
     <a href="/docs/assistant.html">Dalo assistant</a>
     <a href="/docs/getting-started.html">Getting started</a>
     <a href="/docs/projects.html" aria-current="page">Project installations</a>
+    <a href="/docs/mcp.html">MCP servers</a>
     <a href="/docs/team.html">Team repository</a>
     <a href="/docs/reference.html">Command reference</a>
     <a href="/docs/agents.html">Agent integration</a>
@@ -85,6 +86,7 @@
       <a href="/docs/assistant.html">Dalo assistant</a>
       <a href="/docs/getting-started.html">Getting started</a>
       <a href="/docs/projects.html" aria-current="page">Project installations</a>
+      <a href="/docs/mcp.html">MCP servers</a>
       <a href="/docs/team.html">Team repository</a>
       <a href="/docs/reference.html">Command reference</a>
       <a href="/docs/agents.html">Agent integration</a>
@@ -100,16 +102,148 @@
   </details>
   <article class="doc-body">
 <h1 id="project-installations">Project installations</h1>
-<p>Dalo restores a project&#39;s skills from a checked-in definition into an independent
-store. Inside a configured project, including its subdirectories, use:</p>
-<pre><code class="language-sh">dalo install
-dalo status
-dalo doctor --check
-</code></pre>
+<p>Dalo restores a project&#39;s skills from a checked-in <code>dalo-project.toml</code> into an
+independent store. Each clone or worktree gets its own <code>.dalo/</code> store and links
+skills into its project-level agent folders.</p>
+<h2 id="which-setup-am-i-changing"><a class="doc-anchor" href="#which-setup-am-i-changing">Which setup am I changing?</a></h2>
+<figure class="doc-diagram" tabindex="0" aria-label="Which setup am I changing?">
+<svg id="doc-diagram-1" role="img" aria-labelledby="doc-diagram-1-title" aria-describedby="doc-diagram-1-desc" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530.23325 544.3340000000001" width="530.23325" height="544.3340000000001" style="--bg:var(--diagram-bg);--fg:var(--ink);--line:var(--diagram-line);--accent:var(--rust);--surface:var(--diagram-surface);--border:var(--diagram-border)">
+<title id="doc-diagram-1-title">Which setup am I changing?</title>
+<desc id="doc-diagram-1-desc">MCP commands always manage user-level client configuration. For core commands, an explicit project selects project install. Global selects the home store, and store or DALO_STORE select an alternate store. With no override, Dalo searches upward for dalo-project.toml and uses global scope when it finds none.</desc>
+<style>
+
+#doc-diagram-1 text { font-family: 'system-ui', system-ui, sans-serif; }
+#doc-diagram-1 {
+    /* Derived from --bg and --fg (overridable via --line, --accent, etc.) */
+    --_text:          var(--fg);
+    --_text-sec:      var(--muted, color-mix(in srgb, var(--fg) 60%, var(--bg)));
+    --_text-muted:    var(--muted, color-mix(in srgb, var(--fg) 40%, var(--bg)));
+    --_text-faint:    color-mix(in srgb, var(--fg) 25%, var(--bg));
+    --_line:          var(--line, color-mix(in srgb, var(--fg) 50%, var(--bg)));
+    --_arrow:         var(--accent, color-mix(in srgb, var(--fg) 85%, var(--bg)));
+    --_node-fill:     var(--surface, color-mix(in srgb, var(--fg) 3%, var(--bg)));
+    --_node-stroke:   var(--border, color-mix(in srgb, var(--fg) 20%, var(--bg)));
+    --_group-fill:    var(--bg);
+    --_group-hdr:     color-mix(in srgb, var(--fg) 5%, var(--bg));
+    --_inner-stroke:  color-mix(in srgb, var(--fg) 12%, var(--bg));
+    --_key-badge:     color-mix(in srgb, var(--fg) 10%, var(--bg));
+  }
+</style>
+<defs>
+  <marker id="doc-diagram-1-arrowhead" markerWidth="8" markerHeight="5" refX="7" refY="2.5" orient="auto">
+    <polygon points="0 0, 8 2.5, 0 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+  <marker id="doc-diagram-1-arrowhead-start" markerWidth="8" markerHeight="5" refX="1" refY="2.5" orient="auto-start-reverse">
+    <polygon points="8 0, 0 2.5, 8 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+</defs>
+<polyline class="edge" data-from="Command" data-to="MCP" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="dalo mcp" points="132.81133333333332,52.900000000000006 132.81133333333332,198.334 83.2875,198.334 83.2875,250.51700000000002" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Command" data-to="Scope" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Core Dalo" points="184.33866666666665,52.900000000000006 184.33866666666665,66.9 233.86249999999998,66.9 233.8625,125.2" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Scope" data-to="Project" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="--project" points="274.235,162.10000000000002 274.235,174.10000000000002 430.30625,174.10000000000002 430.30625,462.53400000000005 403.46275,462.53400000000005 403.46275,473.53400000000005" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Scope" data-to="Global" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="--global" points="193.49,162.10000000000002 193.49,322.434 60.097249999999974,322.434 60.097249999999974,460.53400000000005 189.76299999999998,460.53400000000005 189.76299999999998,473.53400000000005" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Scope" data-to="Custom" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="--store or DALO_STORE" points="220.405,162.10000000000002 220.405,334.434 156.83575,334.434 156.83574999999996,392.73400000000004" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Scope" data-to="Discovery" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="None" points="247.32,162.10000000000002 247.32,186.10000000000002 310.88925,186.10000000000002 310.88925,250.51700000000008" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Discovery" data-to="Project" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Yes" points="337.19491666666664,382.0453333333333 337.1949166666667,462.53400000000005 364.03841666666665,462.53400000000005 364.03841666666665,473.53400000000005" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Discovery" data-to="Global" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="No" points="284.5835833333333,382.04533333333336 284.5835833333333,460.53400000000005 224.7413333333333,460.53400000000005 224.7413333333333,473.53400000000005" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<g class="edge-label" data-from="Command" data-to="MCP" data-label="dalo mcp">
+  <rect x="53.787499999999994" y="205.334" width="58.635999999999996" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="83.10549999999999" y="220.484" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">dalo mcp</text>
+</g>
+<g class="edge-label" data-from="Command" data-to="Scope" data-label="Core Dalo">
+  <rect x="201.36249999999998" y="73.9" width="64.57600000000001" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="233.6505" y="89.05000000000001" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Core Dalo</text>
+</g>
+<g class="edge-label" data-from="Scope" data-to="Project" data-label="--project">
+  <rect x="401.80625" y="423.23400000000004" width="56.854000000000006" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="430.23325" y="438.384" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">--project</text>
+</g>
+<g class="edge-label" data-from="Scope" data-to="Global" data-label="--global">
+  <rect x="33.597249999999974" y="423.23400000000004" width="52.102000000000004" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="59.648249999999976" y="438.384" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">--global</text>
+</g>
+<g class="edge-label" data-from="Scope" data-to="Custom" data-label="--store or DALO_STORE">
+  <rect x="90.33574999999999" y="341.434" width="132.88599999999997" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="156.77874999999997" y="356.584" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">--store or DALO_STORE</text>
+</g>
+<g class="edge-label" data-from="Scope" data-to="Discovery" data-label="None">
+  <rect x="289.38925" y="193.10000000000002" width="42.598" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="310.68825" y="208.25000000000003" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">None</text>
+</g>
+<g class="edge-label" data-from="Discovery" data-to="Project" data-label="Yes">
+  <rect x="318.6949166666667" y="423.23400000000004" width="36.658" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="337.0239166666667" y="438.384" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Yes</text>
+</g>
+<g class="edge-label" data-from="Discovery" data-to="Global" data-label="No">
+  <rect x="269.0835833333333" y="423.23400000000004" width="30.718000000000004" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="284.4425833333333" y="438.384" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">No</text>
+</g>
+<g class="node" data-id="Command" data-label="Choose a command" data-shape="rectangle">
+  <rect x="81.28399999999999" y="16" width="154.582" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="158.575" y="34.45" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Choose a command</text>
+</g>
+<g class="node" data-id="MCP" data-label="User-level MCP
+dalo mcp sync" data-shape="rectangle">
+  <rect x="16" y="250.51700000000002" width="134.575" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="83.2875" y="277.41700000000003" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="83.2875" dy="-3.9000000000000012">User-level MCP</tspan><tspan x="83.2875" dy="16.900000000000002">dalo mcp sync</tspan></text>
+</g>
+<g class="node" data-id="Scope" data-label="Scope override" data-shape="rectangle">
+  <rect x="166.575" y="125.2" width="134.57500000000002" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="233.8625" y="143.65" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Scope override</text>
+</g>
+<g class="node" data-id="Project" data-label="Project skills
+dalo install" data-shape="rectangle">
+  <rect x="324.6140833333333" y="473.53400000000005" width="118.27300000000001" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="383.75058333333334" y="500.434" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="383.75058333333334" dy="-3.9000000000000012">Project skills</tspan><tspan x="383.75058333333334" dy="16.900000000000002">dalo install</tspan></text>
+</g>
+<g class="node" data-id="Global" data-label="User store
+dalo sync" data-shape="rectangle">
+  <rect x="154.78466666666665" y="473.53400000000005" width="104.93499999999999" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="207.25216666666665" y="500.434" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="207.25216666666665" dy="-3.9000000000000012">User store</tspan><tspan x="207.25216666666665" dy="16.900000000000002">dalo sync</tspan></text>
+</g>
+<g class="node" data-id="Custom" data-label="Explicit store
+dalo sync" data-shape="rectangle">
+  <rect x="97.69924999999998" y="392.73400000000004" width="118.273" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="156.83574999999996" y="419.634" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="156.83574999999996" dy="-3.9000000000000012">Explicit store</tspan><tspan x="156.83574999999996" dy="16.900000000000002">dalo sync</tspan></text>
+</g>
+<g class="node" data-id="Discovery" data-label="Found a project
+definition?" data-shape="diamond">
+  <polygon points="310.88924999999995,250.51700000000002 389.80625,329.434 310.88924999999995,408.351 231.97224999999995,329.434" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="310.88924999999995" y="329.434" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="310.88924999999995" dy="-3.9000000000000012">Found a project</tspan><tspan x="310.88924999999995" dy="16.900000000000002">definition?</tspan></text>
+</g>
+</svg>
+</figure>
 <p>Dalo searches upward for the nearest <code>dalo-project.toml</code>, stopping at the nearest
 Git repository boundary (including worktrees and submodules). Without a Git
 boundary it searches up to the filesystem root. A malformed or redirected
 definition fails instead of silently selecting the global store.</p>
+<p><a href="/docs/mcp.html"><code>dalo mcp</code></a> bypasses project discovery and rejects <code>--project</code>. It uses
+the home store or the store selected with <code>--store</code> or <code>DALO_STORE</code>. Use
+<code>--global</code> to choose the home store explicitly.</p>
+<h2 id="review-and-installation"><a class="doc-anchor" href="#review-and-installation">Review and installation</a></h2>
+<p>Run <code>dalo install</code> from a fresh clone or one of its subdirectories. Under
+the default local approval mode, the first run prepares the pinned sources
+and exits nonzero if any skills are pending. Review and approve each skill
+you intend to use, then rerun installation. For example, with <code>team:review</code>:</p>
+<pre><code class="language-sh">dalo install
+dalo status
+dalo audit team:review
+dalo approve skill team:review
+dalo install
+dalo doctor --check
+</code></pre>
+<p>Each clone and worktree has its own store, so each one repeats these local
+approvals. A project that reviews its declaration in pull requests can instead
+make the declaration the approval authority; see <a href="#approval-modes">Approval modes</a>.</p>
+<p>Security findings still require the existing explicit, content-bound review
+flow in both modes. Installation never creates approval records or executes
+skill contents. Repeated installation preserves the pins even if upstream has
+advanced. Dirty checkouts, changed pins, redirected output directories, and
+unmanaged same-name entries are not overwritten. After a failed initial
+preparation, registered sources remain available for inspection and a retry; an
+unregistered leftover checkout is reported for manual preservation/recovery.</p>
+<p><code>--dry-run install</code> validates and previews the declaration without fetching,
+creating a store, auditing remote content, or delivering links. It is not a
+promise that the remote sources or approvals are ready.</p>
 <h2 id="choosing-scope"><a class="doc-anchor" href="#choosing-scope">Choosing scope</a></h2>
 <div class="doc-table"><table>
 <thead>
@@ -157,96 +291,6 @@ dalo init --global    # Initialize the home store.
 </code></pre>
 <p>Human project output identifies the scope. Existing JSON status and sync reports
 retain their schemas and identify the project store through their store path.</p>
-<h2 id="definition-and-local-state"><a class="doc-anchor" href="#definition-and-local-state">Definition and local state</a></h2>
-<p>Commit <code>dalo-project.toml</code>. It is a separate, versioned format from the
-existing team-source <code>dalo.toml</code>; both can coexist in a repository.</p>
-<pre><code class="language-toml">schema_version = 1
-targets = [&quot;claude&quot;, &quot;codex&quot;]
-
-[[source]]
-id = &quot;team&quot;
-url = &quot;https://github.com/example/team-skills.git&quot;
-# Replace with the complete lowercase commit ID from this repository.
-commit = &quot;0123456789abcdef0123456789abcdef01234567&quot;
-skills = [&quot;review&quot;, &quot;documentation&quot;]
-</code></pre>
-<p>Sources use explicit catalog skill selectors (name, stable ID, or relative
-skill path). Dependencies use the existing resolver. Sources earlier in the
-list take precedence over later sources. Supported targets are <code>claude</code>,
-<code>codex</code>, <code>opencode</code>, <code>hermes</code>, and <code>openclaw</code>; Codex and OpenClaw share
-<code>.agents/skills</code>, so choose only one of those target IDs.</p>
-<p>Schema version 2 adds an optional top-level <code>approval</code> field that chooses who
-approves the selected skills: <code>&quot;local&quot;</code> (the default, as in schema version 1)
-or <code>&quot;declaration&quot;</code>. See <a href="#approval-modes">Approval modes</a>.</p>
-<p>Schema version 3 adds an optional <code>path</code> to each source. It names the
-repository-relative directory that contains the source&#39;s skills. <code>&quot;.&quot;</code> or
-<code>&quot;/&quot;</code> explicitly selects the repository root. When <code>path</code> is omitted, Dalo
-finds the shared parent of tracked <code>SKILL.md</code> files outside dot-folders. With
-an explicit <code>path</code>, skill paths in <code>skills</code> are relative to that directory:
-<code>path = &quot;skills&quot;</code> and <code>skills = [&quot;react-best-practices&quot;]</code> select
-<code>skills/react-best-practices</code>. Names and stable IDs also work. Existing
-repository-relative paths such as <code>skills/react-best-practices</code> remain valid.
-<code>project add --path</code> records an explicit scope and upgrades the declaration to
-schema version 3; omitting the option keeps automatic detection.</p>
-<p><code>init</code> creates the definition only and never replaces an existing one; it
-writes schema version 1. <code>install</code> creates <code>.dalo/</code> inside the project, clones
-the declared sources at their exact commits, and links approved skills into the
-selected agents&#39; project folders. Each fresh clone or worktree gets its own
-store. The global store and global agent folders are not part of this
-installation.</p>
-<p><code>install</code> also prepares Dalo&#39;s embedded assistant in <code>.dalo/local/skills/dalo</code>
-and delivers it to these same project targets. This companion skill follows the
-installed CLI version, while declared source skills retain their exact commit
-pins and approval policy. Customized or externally supplied assistants are
-preserved. <code>DALO_ASSISTANT_CHECK=never</code> disables automatic assistant setup;
-see <a href="/docs/assistant.html#bundled-installation">bundled installation</a>. It never installs
-a global companion as a side effect of project use.</p>
-<p>New project source checkouts fetch the declared commit with depth 1 and no
-tags. Older pins are fetched directly, even when the upstream default branch
-has advanced. Dalo keeps the commit and tree metadata, then uses sparse checkout
-to materialize only the selected source directory; file contents outside that
-directory remain un-fetched. Git servers must support blob filtering. If a
-server ignores the filter, installation fails without retaining a full copy or
-falling back to an unfiltered clone. An explicit repository-root path requests
-a full working tree. Once installed, an unchanged pin reuses its local checkout
-without fetching, so repeated installation works offline. A clean existing
-checkout is narrowed when its declared scope changes; dirty checkouts still
-fail closed. Project add/update previews and editable team sources keep their
-existing acquisition behavior.</p>
-<p>Add the following entries to your project&#39;s <code>.gitignore</code>, selecting only the
-agent folders managed by this definition:</p>
-<pre><code class="language-gitignore">/.dalo/
-/.claude/skills/
-/.agents/skills/
-</code></pre>
-<p>Dalo does not edit <code>.gitignore</code> or take over existing skill directories. Keep
-project-authored skills that are already versioned; a same-name unmanaged entry
-blocks delivery instead of being replaced. Generated links are absolute paths
-into the local store and must not be committed. The store&#39;s machine-specific
-locks and approvals must not be committed either.</p>
-<h2 id="review-and-installation"><a class="doc-anchor" href="#review-and-installation">Review and installation</a></h2>
-<p>By default the definition declares desired content, not approval. Initial
-installation prepares the pinned sources but exits nonzero when approval is
-pending. Review and approve skills locally, then rerun installation:</p>
-<pre><code class="language-sh">dalo status
-dalo audit team:review
-dalo approve skill team:review
-dalo install
-dalo doctor --check
-</code></pre>
-<p>Each clone and worktree has its own store, so each one repeats these local
-approvals. A project that reviews its declaration in pull requests can instead
-make the declaration the approval authority; see <a href="#approval-modes">Approval modes</a>.</p>
-<p>Security findings still require the existing explicit, content-bound review
-flow in both modes. Installation never creates approval records or executes
-skill contents. Repeated installation preserves the pins even if upstream has
-advanced. Dirty checkouts, changed pins, redirected output directories, and
-unmanaged same-name entries are not overwritten. After a failed initial
-preparation, registered sources remain available for inspection and a retry; an
-unregistered leftover checkout is reported for manual preservation/recovery.</p>
-<p><code>--dry-run install</code> validates and previews the declaration without fetching,
-creating a store, auditing remote content, or delivering links. It is not a
-promise that the remote sources or approvals are ready.</p>
 <h2 id="approval-modes"><a class="doc-anchor" href="#approval-modes">Approval modes</a></h2>
 <p>Human <code>install</code> and <code>status</code> output names the active mode on stderr, for example
 <code>approvals: declaration (dalo-project.toml)</code>. The <code>--dry-run --json install</code>
@@ -344,6 +388,73 @@ approve stale content.</p>
 <p>To return to local approval, set <code>approval = &quot;local&quot;</code> (or remove the field) and
 run <code>dalo install</code>. Skills without a matching local approval return to pending
 and their links are removed; preserved local approvals apply again.</p>
+<h2 id="definition-and-local-state"><a class="doc-anchor" href="#definition-and-local-state">Definition and local state</a></h2>
+<p>Commit <code>dalo-project.toml</code>. It is a separate, versioned format from the
+existing team-source <code>dalo.toml</code>; both can coexist in a repository.</p>
+<pre><code class="language-toml">schema_version = 1
+targets = [&quot;claude&quot;, &quot;codex&quot;]
+
+[[source]]
+id = &quot;team&quot;
+url = &quot;https://github.com/example/team-skills.git&quot;
+# Replace with the complete lowercase commit ID from this repository.
+commit = &quot;0123456789abcdef0123456789abcdef01234567&quot;
+skills = [&quot;review&quot;, &quot;documentation&quot;]
+</code></pre>
+<p>Sources use explicit catalog skill selectors (name, stable ID, or relative
+skill path). Dependencies use the existing resolver. Sources earlier in the
+list take precedence over later sources. Supported targets are <code>claude</code>,
+<code>codex</code>, <code>opencode</code>, <code>hermes</code>, and <code>openclaw</code>; Codex and OpenClaw share
+<code>.agents/skills</code>, so choose only one of those target IDs.</p>
+<p>Schema version 2 adds an optional top-level <code>approval</code> field that chooses who
+approves the selected skills: <code>&quot;local&quot;</code> (the default, as in schema version 1)
+or <code>&quot;declaration&quot;</code>. See <a href="#approval-modes">Approval modes</a>.</p>
+<p>Schema version 3 adds an optional <code>path</code> to each source. It names the
+repository-relative directory that contains the source&#39;s skills. <code>&quot;.&quot;</code> or
+<code>&quot;/&quot;</code> explicitly selects the repository root. When <code>path</code> is omitted, Dalo
+finds the shared parent of tracked <code>SKILL.md</code> files outside dot-folders. With
+an explicit <code>path</code>, skill paths in <code>skills</code> are relative to that directory:
+<code>path = &quot;skills&quot;</code> and <code>skills = [&quot;react-best-practices&quot;]</code> select
+<code>skills/react-best-practices</code>. Names and stable IDs also work. Existing
+repository-relative paths such as <code>skills/react-best-practices</code> remain valid.
+<code>project add --path</code> records an explicit scope and upgrades the declaration to
+schema version 3; omitting the option keeps automatic detection.</p>
+<p><code>init</code> creates the definition only and never replaces an existing one; it
+writes schema version 1. <code>install</code> creates <code>.dalo/</code> inside the project, clones
+the declared sources at their exact commits, and links approved skills into the
+selected agents&#39; project folders. Each fresh clone or worktree gets its own
+store. The global store and global agent folders are not part of this
+installation.</p>
+<p><code>install</code> also prepares Dalo&#39;s embedded assistant in <code>.dalo/local/skills/dalo</code>
+and delivers it to these same project targets. This companion skill follows the
+installed CLI version, while declared source skills retain their exact commit
+pins and approval policy. Customized or externally supplied assistants are
+preserved. <code>DALO_ASSISTANT_CHECK=never</code> disables automatic assistant setup;
+see <a href="/docs/assistant.html#bundled-installation">bundled installation</a>. It never installs
+a global companion as a side effect of project use.</p>
+<p>New project source checkouts fetch the declared commit with depth 1 and no
+tags. Older pins are fetched directly, even when the upstream default branch
+has advanced. Dalo keeps the commit and tree metadata, then uses sparse checkout
+to materialize only the selected source directory; file contents outside that
+directory remain un-fetched. Git servers must support blob filtering. If a
+server ignores the filter, installation fails without retaining a full copy or
+falling back to an unfiltered clone. An explicit repository-root path requests
+a full working tree. Once installed, an unchanged pin reuses its local checkout
+without fetching, so repeated installation works offline. A clean existing
+checkout is narrowed when its declared scope changes; dirty checkouts still
+fail closed. Project add/update previews and editable team sources keep their
+existing acquisition behavior.</p>
+<p>Add the following entries to your project&#39;s <code>.gitignore</code>, selecting only the
+agent folders managed by this definition:</p>
+<pre><code class="language-gitignore">/.dalo/
+/.claude/skills/
+/.agents/skills/
+</code></pre>
+<p>Dalo does not edit <code>.gitignore</code> or take over existing skill directories. Keep
+project-authored skills that are already versioned; a same-name unmanaged entry
+blocks delivery instead of being replaced. Generated links are absolute paths
+into the local store and must not be committed. The store&#39;s machine-specific
+locks and approvals must not be committed either.</p>
 <h2 id="add-a-source-from-the-project"><a class="doc-anchor" href="#add-a-source-from-the-project">Add a source from the project</a></h2>
 <p>Use <code>dalo project add</code> from inside the project (or pass <code>--project &lt;directory&gt;</code>)
 to resolve a repository and explicitly selected skills into the portable
@@ -515,10 +626,11 @@ restore moved entries, while retaining the backup directory for inspection.</p>
   <nav class="doc-toc" aria-label="On this page">
     <p class="doc-toc-h">On this page</p>
     <ul>
-      <li><a href="#choosing-scope">Choosing scope</a></li>
-      <li><a href="#definition-and-local-state">Definition and local state</a></li>
+      <li><a href="#which-setup-am-i-changing">Which setup am I changing?</a></li>
       <li><a href="#review-and-installation">Review and installation</a></li>
+      <li><a href="#choosing-scope">Choosing scope</a></li>
       <li><a href="#approval-modes">Approval modes</a></li>
+      <li><a href="#definition-and-local-state">Definition and local state</a></li>
       <li><a href="#add-a-source-from-the-project">Add a source from the project</a></li>
       <li><a href="#update-a-project-source">Update a project source</a></li>
       <li><a href="#remove-project-sources-or-skills">Remove project sources or skills</a></li>

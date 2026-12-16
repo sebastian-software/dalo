@@ -1,18 +1,66 @@
 # Project installations
 
-Dalo restores a project's skills from a checked-in definition into an independent
-store. Inside a configured project, including its subdirectories, use:
+Dalo restores a project's skills from a checked-in `dalo-project.toml` into an
+independent store. Each clone or worktree gets its own `.dalo/` store and links
+skills into its project-level agent folders.
 
-```sh
-dalo install
-dalo status
-dalo doctor --check
+## Which setup am I changing?
+
+```mermaid
+flowchart TD
+    accTitle: Which setup am I changing?
+    accDescr: MCP commands always manage user-level client configuration. For core commands, an explicit project selects project install. Global selects the home store, and store or DALO_STORE select an alternate store. With no override, Dalo searches upward for dalo-project.toml and uses global scope when it finds none.
+    Command[Choose a command]
+    Command -->|dalo mcp| MCP["User-level MCP<br/>dalo mcp sync"]
+    Command -->|Core Dalo| Scope[Scope override]
+    Scope -->|--project| Project["Project skills<br/>dalo install"]
+    Scope -->|--global| Global["User store<br/>dalo sync"]
+    Scope -->|--store or DALO_STORE| Custom["Explicit store<br/>dalo sync"]
+    Scope -->|None| Discovery{"Found a project<br/>definition?"}
+    Discovery -->|Yes| Project
+    Discovery -->|No| Global
 ```
 
 Dalo searches upward for the nearest `dalo-project.toml`, stopping at the nearest
 Git repository boundary (including worktrees and submodules). Without a Git
 boundary it searches up to the filesystem root. A malformed or redirected
 definition fails instead of silently selecting the global store.
+
+[`dalo mcp`](mcp.md) bypasses project discovery and rejects `--project`. It uses
+the home store or the store selected with `--store` or `DALO_STORE`. Use
+`--global` to choose the home store explicitly.
+
+## Review and installation
+
+Run `dalo install` from a fresh clone or one of its subdirectories. Under
+the default local approval mode, the first run prepares the pinned sources
+and exits nonzero if any skills are pending. Review and approve each skill
+you intend to use, then rerun installation. For example, with `team:review`:
+
+```sh
+dalo install
+dalo status
+dalo audit team:review
+dalo approve skill team:review
+dalo install
+dalo doctor --check
+```
+
+Each clone and worktree has its own store, so each one repeats these local
+approvals. A project that reviews its declaration in pull requests can instead
+make the declaration the approval authority; see [Approval modes](#approval-modes).
+
+Security findings still require the existing explicit, content-bound review
+flow in both modes. Installation never creates approval records or executes
+skill contents. Repeated installation preserves the pins even if upstream has
+advanced. Dirty checkouts, changed pins, redirected output directories, and
+unmanaged same-name entries are not overwritten. After a failed initial
+preparation, registered sources remain available for inspection and a retry; an
+unregistered leftover checkout is reported for manual preservation/recovery.
+
+`--dry-run install` validates and previews the declaration without fetching,
+creating a store, auditing remote content, or delivering links. It is not a
+promise that the remote sources or approvals are ready.
 
 ## Choosing scope
 
@@ -43,117 +91,6 @@ dalo init --global    # Initialize the home store.
 
 Human project output identifies the scope. Existing JSON status and sync reports
 retain their schemas and identify the project store through their store path.
-
-## Definition and local state
-
-Commit `dalo-project.toml`. It is a separate, versioned format from the
-existing team-source `dalo.toml`; both can coexist in a repository.
-
-```toml
-schema_version = 1
-targets = ["claude", "codex"]
-
-[[source]]
-id = "team"
-url = "https://github.com/example/team-skills.git"
-# Replace with the complete lowercase commit ID from this repository.
-commit = "0123456789abcdef0123456789abcdef01234567"
-skills = ["review", "documentation"]
-```
-
-Sources use explicit catalog skill selectors (name, stable ID, or relative
-skill path). Dependencies use the existing resolver. Sources earlier in the
-list take precedence over later sources. Supported targets are `claude`,
-`codex`, `opencode`, `hermes`, and `openclaw`; Codex and OpenClaw share
-`.agents/skills`, so choose only one of those target IDs.
-
-Schema version 2 adds an optional top-level `approval` field that chooses who
-approves the selected skills: `"local"` (the default, as in schema version 1)
-or `"declaration"`. See [Approval modes](#approval-modes).
-
-Schema version 3 adds an optional `path` to each source. It names the
-repository-relative directory that contains the source's skills. `"."` or
-`"/"` explicitly selects the repository root. When `path` is omitted, Dalo
-finds the shared parent of tracked `SKILL.md` files outside dot-folders. With
-an explicit `path`, skill paths in `skills` are relative to that directory:
-`path = "skills"` and `skills = ["react-best-practices"]` select
-`skills/react-best-practices`. Names and stable IDs also work. Existing
-repository-relative paths such as `skills/react-best-practices` remain valid.
-`project add --path` records an explicit scope and upgrades the declaration to
-schema version 3; omitting the option keeps automatic detection.
-
-`init` creates the definition only and never replaces an existing one; it
-writes schema version 1. `install` creates `.dalo/` inside the project, clones
-the declared sources at their exact commits, and links approved skills into the
-selected agents' project folders. Each fresh clone or worktree gets its own
-store. The global store and global agent folders are not part of this
-installation.
-
-`install` also prepares Dalo's embedded assistant in `.dalo/local/skills/dalo`
-and delivers it to these same project targets. This companion skill follows the
-installed CLI version, while declared source skills retain their exact commit
-pins and approval policy. Customized or externally supplied assistants are
-preserved. `DALO_ASSISTANT_CHECK=never` disables automatic assistant setup;
-see [bundled installation](assistant.md#bundled-installation). It never installs
-a global companion as a side effect of project use.
-
-New project source checkouts fetch the declared commit with depth 1 and no
-tags. Older pins are fetched directly, even when the upstream default branch
-has advanced. Dalo keeps the commit and tree metadata, then uses sparse checkout
-to materialize only the selected source directory; file contents outside that
-directory remain un-fetched. Git servers must support blob filtering. If a
-server ignores the filter, installation fails without retaining a full copy or
-falling back to an unfiltered clone. An explicit repository-root path requests
-a full working tree. Once installed, an unchanged pin reuses its local checkout
-without fetching, so repeated installation works offline. A clean existing
-checkout is narrowed when its declared scope changes; dirty checkouts still
-fail closed. Project add/update previews and editable team sources keep their
-existing acquisition behavior.
-
-Add the following entries to your project's `.gitignore`, selecting only the
-agent folders managed by this definition:
-
-```gitignore
-/.dalo/
-/.claude/skills/
-/.agents/skills/
-```
-
-Dalo does not edit `.gitignore` or take over existing skill directories. Keep
-project-authored skills that are already versioned; a same-name unmanaged entry
-blocks delivery instead of being replaced. Generated links are absolute paths
-into the local store and must not be committed. The store's machine-specific
-locks and approvals must not be committed either.
-
-## Review and installation
-
-By default the definition declares desired content, not approval. Initial
-installation prepares the pinned sources but exits nonzero when approval is
-pending. Review and approve skills locally, then rerun installation:
-
-```sh
-dalo status
-dalo audit team:review
-dalo approve skill team:review
-dalo install
-dalo doctor --check
-```
-
-Each clone and worktree has its own store, so each one repeats these local
-approvals. A project that reviews its declaration in pull requests can instead
-make the declaration the approval authority; see [Approval modes](#approval-modes).
-
-Security findings still require the existing explicit, content-bound review
-flow in both modes. Installation never creates approval records or executes
-skill contents. Repeated installation preserves the pins even if upstream has
-advanced. Dirty checkouts, changed pins, redirected output directories, and
-unmanaged same-name entries are not overwritten. After a failed initial
-preparation, registered sources remain available for inspection and a retry; an
-unregistered leftover checkout is reported for manual preservation/recovery.
-
-`--dry-run install` validates and previews the declaration without fetching,
-creating a store, auditing remote content, or delivering links. It is not a
-promise that the remote sources or approvals are ready.
 
 ## Approval modes
 
@@ -242,6 +179,87 @@ approve stale content.
 To return to local approval, set `approval = "local"` (or remove the field) and
 run `dalo install`. Skills without a matching local approval return to pending
 and their links are removed; preserved local approvals apply again.
+
+## Definition and local state
+
+Commit `dalo-project.toml`. It is a separate, versioned format from the
+existing team-source `dalo.toml`; both can coexist in a repository.
+
+```toml
+schema_version = 1
+targets = ["claude", "codex"]
+
+[[source]]
+id = "team"
+url = "https://github.com/example/team-skills.git"
+# Replace with the complete lowercase commit ID from this repository.
+commit = "0123456789abcdef0123456789abcdef01234567"
+skills = ["review", "documentation"]
+```
+
+Sources use explicit catalog skill selectors (name, stable ID, or relative
+skill path). Dependencies use the existing resolver. Sources earlier in the
+list take precedence over later sources. Supported targets are `claude`,
+`codex`, `opencode`, `hermes`, and `openclaw`; Codex and OpenClaw share
+`.agents/skills`, so choose only one of those target IDs.
+
+Schema version 2 adds an optional top-level `approval` field that chooses who
+approves the selected skills: `"local"` (the default, as in schema version 1)
+or `"declaration"`. See [Approval modes](#approval-modes).
+
+Schema version 3 adds an optional `path` to each source. It names the
+repository-relative directory that contains the source's skills. `"."` or
+`"/"` explicitly selects the repository root. When `path` is omitted, Dalo
+finds the shared parent of tracked `SKILL.md` files outside dot-folders. With
+an explicit `path`, skill paths in `skills` are relative to that directory:
+`path = "skills"` and `skills = ["react-best-practices"]` select
+`skills/react-best-practices`. Names and stable IDs also work. Existing
+repository-relative paths such as `skills/react-best-practices` remain valid.
+`project add --path` records an explicit scope and upgrades the declaration to
+schema version 3; omitting the option keeps automatic detection.
+
+`init` creates the definition only and never replaces an existing one; it
+writes schema version 1. `install` creates `.dalo/` inside the project, clones
+the declared sources at their exact commits, and links approved skills into the
+selected agents' project folders. Each fresh clone or worktree gets its own
+store. The global store and global agent folders are not part of this
+installation.
+
+`install` also prepares Dalo's embedded assistant in `.dalo/local/skills/dalo`
+and delivers it to these same project targets. This companion skill follows the
+installed CLI version, while declared source skills retain their exact commit
+pins and approval policy. Customized or externally supplied assistants are
+preserved. `DALO_ASSISTANT_CHECK=never` disables automatic assistant setup;
+see [bundled installation](assistant.md#bundled-installation). It never installs
+a global companion as a side effect of project use.
+
+New project source checkouts fetch the declared commit with depth 1 and no
+tags. Older pins are fetched directly, even when the upstream default branch
+has advanced. Dalo keeps the commit and tree metadata, then uses sparse checkout
+to materialize only the selected source directory; file contents outside that
+directory remain un-fetched. Git servers must support blob filtering. If a
+server ignores the filter, installation fails without retaining a full copy or
+falling back to an unfiltered clone. An explicit repository-root path requests
+a full working tree. Once installed, an unchanged pin reuses its local checkout
+without fetching, so repeated installation works offline. A clean existing
+checkout is narrowed when its declared scope changes; dirty checkouts still
+fail closed. Project add/update previews and editable team sources keep their
+existing acquisition behavior.
+
+Add the following entries to your project's `.gitignore`, selecting only the
+agent folders managed by this definition:
+
+```gitignore
+/.dalo/
+/.claude/skills/
+/.agents/skills/
+```
+
+Dalo does not edit `.gitignore` or take over existing skill directories. Keep
+project-authored skills that are already versioned; a same-name unmanaged entry
+blocks delivery instead of being replaced. Generated links are absolute paths
+into the local store and must not be committed. The store's machine-specific
+locks and approvals must not be committed either.
 
 ## Add a source from the project
 
