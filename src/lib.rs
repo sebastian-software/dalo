@@ -37,6 +37,7 @@ pub mod catalog;
 mod catalog_pr;
 #[doc(hidden)]
 pub mod cli;
+mod cli_help;
 pub mod config;
 pub mod delivery;
 mod digest;

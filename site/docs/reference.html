@@ -954,8 +954,17 @@ is listed once under <code>needs you</code> with its approve command and under
 <code>plugins=</code> only when they are not zero and mark only disabled sources.
 <code>--all</code> adds each source&#39;s provenance line, the zero counts, the <code>enabled</code>
 state, and the scheduler line while autosync is neither configured nor
-installed. A dirty tracking source is listed under <code>needs you</code> because the next
-<code>sync</code> stops on it, but it does not change the <code>--check</code> result.</p>
+installed. A dirty tracking source is listed under <code>needs you</code>, exposed in
+<code>status --json</code> as <code>dirty_sources[]</code>, and surfaced by <code>dalo next</code> because the
+next <code>sync</code> stops on it, without changing the <code>status --check</code> exit code.</p>
+<p>In global or explicit-store scope (<code>--store</code> / <code>DALO_STORE</code>), <code>dalo status</code>
+also reads the sibling MCP store when it is initialized and renders a compact
+<code>mcp:</code> summary section (configured sources, selected servers, pending
+approvals, drift or sync needed, warnings, and a next command when actionable)
+plus an additive optional <code>mcp</code> field in <code>status --json</code>. When MCP is
+uninitialized—or whenever <code>dalo status</code> runs in project scope—the <code>mcp</code>
+section and JSON field are omitted completely without creating files or
+spawning subprocesses.</p>
 <p><code>--check</code> exits with code 1 for unresolved source scans, skill or agent inventory warnings,
 pending approvals, blocked required closure, blocking or failed security audits,
 blocked materialization operations, missing targets for active skills, actionable
@@ -1357,28 +1366,39 @@ inventory or unresolved required references. Invalid usage or source paths exit
 envelope appears on stderr. Global <code>--store</code> and <code>--dry-run</code> have no effect on
 this read-only command. See the <a href="/spec/0.1/">package specification</a> and
 <a href="/spec/0.1/compatibility.html">compatibility matrix</a> for the bounded contract.</p>
-<h3 id="dalo-plugin-listshowselectunselectdecline"><a class="doc-anchor" href="#dalo-plugin-listshowselectunselectdecline"><code>dalo plugin list|show|select|unselect|decline</code></a></h3>
-<p>Inspect and manage direct local plugin selection. Plugin references use
-<code>&lt;source-id&gt;:&lt;slot-or-stable-id&gt;</code>.</p>
+<h3 id="dalo-plugin-listshowselectunselectdeclineundecline"><a class="doc-anchor" href="#dalo-plugin-listshowselectunselectdeclineundecline"><code>dalo plugin list|show|select|unselect|decline|undecline</code></a></h3>
+<p>Inspect and manage direct local plugin selection and decline policy. Plugin
+references use <code>&lt;source-id&gt;:&lt;slot-or-stable-id&gt;</code>.</p>
 <pre><code class="language-sh">dalo plugin list
 dalo plugin show company:review-workflow
 dalo plugin select company:review-workflow
 dalo plugin unselect company:review-workflow
 dalo plugin decline company:review-workflow \
+  --reason &quot;shell hooks are outside local policy&quot;
+dalo plugin decline company:review-workflow \
   --rule-id no-shell-hooks \
   --reason &quot;shell hooks are outside local policy&quot;
+dalo plugin undecline company:review-workflow
 </code></pre>
 <p><code>list</code> returns every valid candidate plus the canonical selected graph; <code>show</code>
 returns one candidate and its selected state, when reachable. Both commands are
 read-only. <code>select</code> adds a direct user selection without replacing
-source-authored selections, while <code>unselect</code> removes only that direct user
-selection. <code>decline</code> retains selected intent but blocks the plugin with a local
-policy record. It requires the plugin to be selected, a unique lower-kebab
-<code>--rule-id</code>, and a non-empty <code>--reason</code> for audit context.</p>
-<p>The three mutations support <code>--dry-run</code> and report whether configuration would
-change. JSON shapes: <code>PluginListReport</code> (<code>candidates[]</code>, <code>resolution</code>),
-<code>PluginShowReport</code> (<code>candidate</code>, optional <code>selected</code>), and
-<code>PluginMutationReport</code> (<code>plugin</code>, <code>action</code>, <code>changed</code>, <code>dry_run</code>).</p>
+source-authored selections and prints <code>next: dalo plugin review &lt;ref&gt;</code>.
+<code>unselect</code> removes only that direct user selection and explicitly notes when
+the plugin remains selected via a team manifest (<code>dalo.toml</code>). <code>decline</code>
+retains selected intent but blocks the plugin with a local policy record; it
+requires the plugin to be selected and a non-empty <code>--reason</code> for audit
+context, while <code>--rule-id</code> is optional and defaults to a deterministic
+lower-kebab ID derived from the plugin reference (such as
+<code>decline-&lt;slug&gt;</code>). <code>undecline</code> removes local decline policy rule(s) targeting
+the plugin so local declines are cleanly reversible.</p>
+<p>The four mutations support <code>--dry-run</code> (printing <code>would select</code>,
+<code>would unselect</code>, <code>would decline</code>, or <code>would undecline</code>) and report whether
+configuration would change. JSON shapes: <code>PluginListReport</code> (<code>candidates[]</code>,
+<code>resolution</code>), <code>PluginShowReport</code> (<code>candidate</code>, optional <code>selected</code>), and
+<code>PluginMutationReport</code> (<code>plugin</code>, <code>action</code>, <code>changed</code>, <code>dry_run</code>, optional
+<code>rule_id</code>, optional <code>removed_rule_ids[]</code>, optional
+<code>retained_by_team_manifests[]</code>, optional <code>next_command</code>).</p>
 <h3 id="dalo-plugin-review-sourceplugin"><a class="doc-anchor" href="#dalo-plugin-review-sourceplugin"><code>dalo plugin review &lt;source:plugin&gt;</code></a></h3>
 <p>Review every component decision for one selected portable plugin and its
 selected dependency closure in deterministic plugin/component/target order:</p>
@@ -1601,9 +1621,11 @@ outside the block).</p>
 dalo instructions disable company:engineering-defaults --target codex --target claude
 dalo --json instructions disable team-style ./AGENTS.md
 </code></pre>
-<p>For a global pack, <code>disable --target</code> removes the block only until the next
-<code>dalo sync</code>. Dalo warns about this in the CLI and in <code>operations[].warning</code>.
-To stop delivery everywhere, omit <code>--target</code>.</p>
+<p>If <code>&lt;pack-ref&gt;</code> is globally enabled in <code>[instructions].global</code>, <code>disable --target</code>
+refuses the operation before mutating any file or lock entry, because the next
+<code>dalo sync</code> would restore the block. Run <code>dalo instructions disable &lt;pack-ref&gt;</code>
+without <code>--target</code> to disable it globally (or disable globally first before
+enabling only specific destinations).</p>
 <p>JSON output shape: <code>InstructionPackReport</code> (for an explicit file) or
 <code>InstructionPackBatchReport</code> (global or <code>--target</code>), with <code>source_id</code>,
 <code>pack_id</code>, <code>target</code>/<code>operations[]</code>, <code>action</code>, <code>dry_run</code>, and an optional
@@ -1671,13 +1693,29 @@ linked skill edits the underlying source, and agents can read those changes
 immediately. Use the existing local skill/adopt workflow for skill variants;
 dirty-source checks on a later sync do not isolate edits from agents.</p>
 <h3 id="dalo-instructions-list"><a class="doc-anchor" href="#dalo-instructions-list"><code>dalo instructions list</code></a></h3>
-<p>List active instruction packs recorded in <code>lock.toml</code>.</p>
+<p>List globally enabled instruction packs from <code>[instructions].global</code> (with
+their linked/unsupported target coverage, even when 0 compatible targets are
+linked), explicit file-scoped or target-scoped bindings from <code>lock.toml</code>, and
+available (currently disabled) packs discovered across configured sources.</p>
 <p>Examples:</p>
 <pre><code class="language-sh">dalo instructions list
 dalo --json instructions list
 </code></pre>
-<p>JSON output shape: <code>InstructionPackListReport</code> with
-<code>active_instruction_packs[]</code> entries.</p>
+<p>JSON output shape: <code>InstructionPackListReport</code>, preserving
+<code>active_instruction_packs[]</code> and adding <code>global_packs[]</code>, <code>scoped_bindings[]</code>,
+and <code>available_packs[]</code>.</p>
+<h3 id="dalo-instructions-show-pack-ref"><a class="doc-anchor" href="#dalo-instructions-show-pack-ref"><code>dalo instructions show &lt;pack-ref&gt;</code></a></h3>
+<p>Inspect one instruction pack without modifying files or acquiring locks. Shows
+the pack&#39;s canonical reference, owning source, global status, linked native
+targets (active or pending sync), unsupported linked targets, explicit file
+bindings, and a preview of the rendered body.</p>
+<p>Examples:</p>
+<pre><code class="language-sh">dalo instructions show team-style
+dalo --json instructions show company:engineering-defaults
+</code></pre>
+<p>JSON output shape: <code>InstructionPackShowReport</code> with <code>pack_ref</code>, <code>source_id</code>,
+<code>pack_id</code>, optional <code>version</code>, <code>global</code>, <code>body</code>, <code>linked_targets[]</code>, optional
+<code>skipped_targets[]</code>, and optional <code>explicit_files[]</code>.</p>
 <h3 id="dalo-completions-shell"><a class="doc-anchor" href="#dalo-completions-shell"><code>dalo completions &lt;shell&gt;</code></a></h3>
 <p>Generate shell completions to stdout. Supported shell names are provided by <code>clap_complete</code>, including <code>bash</code>, <code>zsh</code>, and <code>fish</code>. This command generates plain text only; <code>dalo --json completions &lt;shell&gt;</code> exits with a plain-text usage error.</p>
 <p>Examples:</p>
@@ -2510,9 +2548,9 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <td><code>schema_version</code>, <code>profile</code>, package contract checks, reference resolution, provider hook capabilities, execution authorization, <code>diagnostics[]</code></td>
 </tr>
 <tr>
-<td><code>plugin select</code> / <code>unselect</code> / <code>decline</code></td>
+<td><code>plugin select</code> / <code>unselect</code> / <code>decline</code> / <code>undecline</code></td>
 <td><code>PluginMutationReport</code></td>
-<td><code>plugin</code>, <code>action</code>, <code>changed</code>, <code>dry_run</code></td>
+<td><code>plugin</code>, <code>action</code>, <code>changed</code>, <code>dry_run</code>, optional <code>rule_id</code>, optional <code>removed_rule_ids[]</code>, optional <code>retained_by_team_manifests[]</code>, optional <code>next_command</code></td>
 </tr>
 <tr>
 <td><code>plugin review</code></td>
@@ -2572,7 +2610,7 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>status</code></td>
 <td><code>StatusReport</code></td>
-<td><code>store</code>, <code>assistant</code>, <code>sources[]</code> with <code>skill_count</code>, <code>agent_count</code>, and <code>provenance</code>, <code>targets[]</code>, <code>inventory_warnings[]</code>, <code>agent_inventory_warnings[]</code>, <code>plugin_inventory_warnings[]</code>, <code>resolution</code>, dry-run <code>materialization[]</code>, <code>deliveries[]</code>, <code>plugins</code>, <code>plugin_targets[]</code>, <code>tools[]</code>, <code>hooks[]</code>, <code>hook_targets[]</code>, <code>blocking_audits[]</code>, <code>audit_failures[]</code>, <code>lock</code>, <code>unmanaged_skills[]</code>, <code>target_warnings[]</code>, <code>instruction_packs[]</code>, <code>instruction_pack_overlaps[]</code>, <code>instruction_block_drifts[]</code>, <code>autosync</code>, optional <code>v2_migration</code></td>
+<td><code>store</code>, <code>assistant</code>, <code>sources[]</code> with <code>skill_count</code>, <code>agent_count</code>, and <code>provenance</code>, <code>targets[]</code>, <code>inventory_warnings[]</code>, <code>agent_inventory_warnings[]</code>, <code>plugin_inventory_warnings[]</code>, <code>resolution</code>, dry-run <code>materialization[]</code>, <code>deliveries[]</code>, <code>plugins</code>, <code>plugin_targets[]</code>, <code>tools[]</code>, <code>hooks[]</code>, <code>hook_targets[]</code>, <code>blocking_audits[]</code>, <code>audit_failures[]</code>, <code>lock</code>, <code>unmanaged_skills[]</code>, <code>target_warnings[]</code>, <code>instruction_packs[]</code>, <code>instruction_pack_overlaps[]</code>, <code>instruction_block_drifts[]</code>, <code>autosync</code>, optional <code>dirty_sources[]</code>, optional <code>mcp</code>, optional <code>v2_migration</code></td>
 </tr>
 <tr>
 <td><code>sync</code></td>
@@ -2672,7 +2710,12 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>instructions list</code></td>
 <td><code>InstructionPackListReport</code></td>
-<td><code>active_instruction_packs[]</code> with <code>pack_id</code>, <code>target</code>, optional <code>logical_targets[]</code>, <code>source_id</code>, optional <code>commit</code>, optional <code>version</code></td>
+<td><code>active_instruction_packs[]</code> with <code>pack_id</code>, <code>target</code>, optional <code>logical_targets[]</code>, <code>source_id</code>, optional <code>commit</code>, optional <code>version</code>, plus <code>global_packs[]</code>, <code>scoped_bindings[]</code>, and <code>available_packs[]</code></td>
+</tr>
+<tr>
+<td><code>instructions show</code></td>
+<td><code>InstructionPackShowReport</code></td>
+<td><code>pack_ref</code>, <code>source_id</code>, <code>pack_id</code>, optional <code>version</code>, <code>global</code>, <code>body</code>, <code>linked_targets[]</code>, optional <code>skipped_targets[]</code>, optional <code>explicit_files[]</code></td>
 </tr>
 </tbody></table></div>
 <p>Each <code>AuditReport.static_findings[]</code> entry contains <code>id</code>, <code>severity</code>,

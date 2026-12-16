@@ -228,6 +228,13 @@ pub(crate) struct GlobalInstructionReviewPreview {
     pub file_scoped_targets: Vec<PathBuf>,
 }
 
+/// Normalize a user pack selector (`<pack>` or `<source>:<pack>`) to its
+/// canonical `<source>:<pack>` reference without mutating or touching disk.
+pub fn canonical_pack_ref(selector: &str) -> DaloResult<String> {
+    let (source_id, pack_id) = parse_pack_selector(selector)?;
+    Ok(format!("{source_id}:{pack_id}"))
+}
+
 /// Canonical `<source>:<pack>` references for instruction packs declared
 /// globally in `config.instructions.global`.
 ///
@@ -1329,11 +1336,234 @@ fn rollback_prepared_target_writes(
     error
 }
 
-/// Active instruction packs returned by `instructions list`.
+/// Active, global, and available instruction packs returned by `instructions list`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct InstructionPackListReport {
-    /// Packs currently rendered into instruction files.
+    /// Packs currently rendered into instruction files (preserved from 1.x for JSON compatibility).
     pub active_instruction_packs: Vec<LockedInstructionPack>,
+    /// Globally enabled instruction packs from `config.instructions.global` with linked target coverage.
+    pub global_packs: Vec<GlobalInstructionPackSummary>,
+    /// Explicit file-scoped or target-scoped lock entries not covered by a global pack's native destination.
+    pub scoped_bindings: Vec<LockedInstructionPack>,
+    /// Available (currently disabled) instruction packs discovered in configured sources.
+    pub available_packs: Vec<DiscoveredPack>,
+}
+
+/// Delivery summary for one globally enabled instruction pack in `config.instructions.global`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GlobalInstructionPackSummary {
+    /// Canonical `<source>:<pack>` reference.
+    pub pack_ref: String,
+    /// Source ID.
+    pub source_id: String,
+    /// Pack ID.
+    pub pack_id: String,
+    /// Linked targets with a verified native global instruction file.
+    pub linked_targets: Vec<String>,
+    /// Linked targets without a verified native global instruction file.
+    pub unsupported_targets: Vec<String>,
+    /// De-duplicated physical destinations for linked native targets.
+    pub destinations: Vec<PathBuf>,
+    /// Count of linked native destinations currently recorded active in `lock.toml`.
+    pub delivered_destinations: usize,
+}
+
+/// Delivery status of one linked native instruction file for `instructions show`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InstructionPackDestinationStatus {
+    /// Logical target IDs mapped to this physical destination.
+    pub logical_targets: Vec<String>,
+    /// Effective physical instruction-file path.
+    pub target: PathBuf,
+    /// Whether `lock.toml` currently records this pack as active at this path.
+    pub active: bool,
+}
+
+/// Read-only inspection report for `dalo instructions show <pack>`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InstructionPackShowReport {
+    /// Canonical `<source>:<pack>` reference.
+    pub pack_ref: String,
+    /// Source that owns the pack.
+    pub source_id: String,
+    /// Pack ID.
+    pub pack_id: String,
+    /// Declared version, when present in frontmatter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Whether the pack is declared globally in `config.instructions.global`.
+    pub global: bool,
+    /// Rendered Markdown body preview (the content placed inside the managed block).
+    pub body: String,
+    /// Linked native target destinations that currently hold or would receive this pack.
+    pub linked_targets: Vec<InstructionPackDestinationStatus>,
+    /// Linked targets without a verified single native global instruction file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_targets: Vec<crate::target::SkippedInstructionTarget>,
+    /// Explicit file-scoped or non-linked bindings currently recorded active in `lock.toml`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub explicit_files: Vec<PathBuf>,
+}
+
+/// Build the complete read-only `instructions list` report combining global
+/// intent (`config.toml`), active lock bindings (`lock.toml`), and available
+/// packs discovered across configured sources.
+pub fn list_packs(paths: &StorePaths) -> DaloResult<InstructionPackListReport> {
+    let config = store::read_config(paths)?;
+    let state = store::read_state(paths)?;
+    let lock = store::read_user_lock(paths)?;
+    let linked = crate::target::resolve_linked_instruction_files(&state.targets)?;
+
+    let mut linked_targets: Vec<String> = linked
+        .destinations
+        .iter()
+        .flat_map(|dest| dest.logical_targets.iter().cloned())
+        .collect();
+    linked_targets.sort();
+    linked_targets.dedup();
+
+    let mut unsupported_targets: Vec<String> = linked
+        .skipped_targets
+        .iter()
+        .map(|skipped| skipped.target_id.clone())
+        .collect();
+    unsupported_targets.sort();
+    unsupported_targets.dedup();
+
+    let mut destinations: Vec<PathBuf> = linked
+        .destinations
+        .iter()
+        .map(|dest| dest.path.clone())
+        .collect();
+    destinations.sort();
+
+    let global_refs = globally_enabled_pack_refs(&config);
+    let mut global_packs = Vec::with_capacity(global_refs.len());
+    for pack_ref in &global_refs {
+        let Ok((source_id, pack_id)) = parse_pack_selector(pack_ref) else {
+            continue;
+        };
+        let delivered_destinations = destinations
+            .iter()
+            .filter(|dest| {
+                lock.active_instruction_packs.iter().any(|entry| {
+                    entry.source_id == source_id
+                        && entry.pack_id == pack_id
+                        && targets_match(entry, dest)
+                })
+            })
+            .count();
+        global_packs.push(GlobalInstructionPackSummary {
+            pack_ref: pack_ref.clone(),
+            source_id,
+            pack_id,
+            linked_targets: linked_targets.clone(),
+            unsupported_targets: unsupported_targets.clone(),
+            destinations: destinations.clone(),
+            delivered_destinations,
+        });
+    }
+
+    let scoped_bindings = lock
+        .active_instruction_packs
+        .iter()
+        .filter(|entry| {
+            let entry_ref = format!("{}:{}", entry.source_id, entry.pack_id);
+            let is_global_native = global_refs.contains(&entry_ref)
+                && (destinations.iter().any(|dest| targets_match(entry, dest))
+                    || crate::target::is_known_native_instruction_file(&entry.target));
+            !is_global_native
+        })
+        .cloned()
+        .collect();
+
+    let available_packs = discover_packs(paths, &config.sources, &lock.active_instruction_packs)
+        .into_iter()
+        .filter(|pack| !pack.enabled && !global_refs.contains(&pack.pack_ref()))
+        .collect();
+
+    Ok(InstructionPackListReport {
+        active_instruction_packs: lock.active_instruction_packs,
+        global_packs,
+        scoped_bindings,
+        available_packs,
+    })
+}
+
+/// Inspect one instruction pack without acquiring locks or mutating files.
+pub fn show_pack(paths: &StorePaths, selector: &str) -> DaloResult<InstructionPackShowReport> {
+    let (source_id, pack_id) = parse_pack_selector(selector)?;
+    let config = store::read_config(paths)?;
+    let pack = if source_id == "local" {
+        read_local_pack(paths, &pack_id)?
+    } else {
+        let source = config
+            .sources
+            .iter()
+            .find(|source| source.id == source_id)
+            .ok_or_else(|| {
+                DaloError::unknown_source(
+                    source_id.clone(),
+                    config
+                        .sources
+                        .iter()
+                        .map(|source| source.id.clone())
+                        .collect(),
+                )
+            })?;
+        read_source_pack(source, &pack_id)?
+    };
+    let pack_ref = format!("{source_id}:{pack_id}");
+    let global = globally_enabled_pack_refs(&config).contains(&pack_ref);
+    let state = store::read_state(paths)?;
+    let linked = crate::target::resolve_linked_instruction_files(&state.targets)?;
+    let lock = store::read_user_lock(paths).unwrap_or_else(|_| crate::lockfile::UserLock::empty());
+
+    let mut linked_targets = linked
+        .destinations
+        .iter()
+        .map(|dest| {
+            let active = lock.active_instruction_packs.iter().any(|entry| {
+                entry.source_id == source_id
+                    && entry.pack_id == pack_id
+                    && targets_match(entry, &dest.path)
+            });
+            InstructionPackDestinationStatus {
+                logical_targets: dest.logical_targets.clone(),
+                target: dest.path.clone(),
+                active,
+            }
+        })
+        .collect::<Vec<_>>();
+    linked_targets.sort_by(|left, right| left.target.cmp(&right.target));
+
+    let explicit_files = lock
+        .active_instruction_packs
+        .iter()
+        .filter(|entry| {
+            entry.source_id == source_id
+                && entry.pack_id == pack_id
+                && !linked
+                    .destinations
+                    .iter()
+                    .any(|dest| targets_match(entry, &dest.path))
+        })
+        .map(|entry| entry.target.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    Ok(InstructionPackShowReport {
+        pack_ref,
+        source_id,
+        pack_id: pack.id,
+        version: pack.version,
+        global,
+        body: pack.body,
+        linked_targets,
+        skipped_targets: linked.skipped_targets,
+        explicit_files,
+    })
 }
 
 /// Drift detected for an active instruction pack's rendered block.

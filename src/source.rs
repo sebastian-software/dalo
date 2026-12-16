@@ -105,6 +105,30 @@ pub struct SourceConfig {
     pub declared_ref: Option<String>,
 }
 
+/// Non-skill stack assets discovered in a source checkout.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct SourceStackAssets {
+    /// Instruction packs under `instructions/*.md`.
+    pub instruction_packs: usize,
+    /// Canonical agent packages under `agents/`.
+    pub agents: usize,
+    /// Portable plugin packages under `plugins/`.
+    pub plugins: usize,
+    /// MCP server definitions under `servers/*.toml`.
+    pub mcp_servers: usize,
+}
+
+impl SourceStackAssets {
+    /// Return whether no non-skill stack assets were found.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.instruction_packs == 0
+            && self.agents == 0
+            && self.plugins == 0
+            && self.mcp_servers == 0
+    }
+}
+
 /// Source add report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SourceAddReport {
@@ -117,6 +141,9 @@ pub struct SourceAddReport {
     /// Non-fatal inventory warnings for skipped or invalid skills.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inventory_warnings: Vec<InventoryWarning>,
+    /// Non-skill stack assets discovered in the checkout (MCP servers, instruction packs, agents, plugins).
+    #[serde(default, skip_serializing_if = "SourceStackAssets::is_empty")]
+    pub stack_assets: SourceStackAssets,
 }
 
 /// Tracking source that could not be refreshed during sync.
@@ -628,6 +655,7 @@ where
             dry_run: true,
             audits: Vec::new(),
             inventory_warnings: Vec::new(),
+            stack_assets: SourceStackAssets::default(),
         });
     }
 
@@ -644,8 +672,8 @@ where
         remove_empty_source_dir(&checkout);
     })?;
 
-    let (audits, inventory_warnings) =
-        audit_source_checkout(paths, id, &source_root).inspect_err(|_| {
+    let (audits, inventory_warnings, stack_assets) = audit_source_checkout(paths, id, &source_root)
+        .inspect_err(|_| {
             let _ = std::fs::remove_dir_all(&checkout);
             remove_empty_source_dir(&checkout);
         })?;
@@ -663,6 +691,7 @@ where
         dry_run: false,
         audits,
         inventory_warnings,
+        stack_assets,
     })
 }
 
@@ -732,12 +761,42 @@ pub fn scoped_source_root(checkout: &Path, subpath: Option<&Path>) -> DaloResult
     Ok(candidate_canonical)
 }
 
+/// Count non-skill stack assets under a source root (`instructions/*.md`, `servers/*.toml`,
+/// plus already-scanned `agents` and `plugins` counts). Read-only and non-fatal on I/O errors.
+pub(crate) fn scan_non_skill_stack_assets(
+    source_root: &Path,
+    agents: usize,
+    plugins: usize,
+) -> SourceStackAssets {
+    SourceStackAssets {
+        instruction_packs: count_files_with_extension(&source_root.join("instructions"), "md"),
+        agents,
+        plugins,
+        mcp_servers: count_files_with_extension(&source_root.join("servers"), "toml"),
+    }
+}
+
+fn count_files_with_extension(dir: &Path, extension: &str) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            entry.path().extension().and_then(|ext| ext.to_str()) == Some(extension)
+                && entry.file_type().is_ok_and(|ty| ty.is_file())
+        })
+        .count()
+}
+
 fn audit_source_checkout(
     paths: &StorePaths,
     source_id: &str,
     source_root: &Path,
-) -> DaloResult<(Vec<AuditReport>, Vec<InventoryWarning>)> {
+) -> DaloResult<(Vec<AuditReport>, Vec<InventoryWarning>, SourceStackAssets)> {
     let inventory = crate::inventory::scan_source(source_id, source_root)?;
+    let stack_assets =
+        scan_non_skill_stack_assets(source_root, inventory.agents.len(), inventory.plugins.len());
     let audits = inventory
         .skills
         .iter()
@@ -754,7 +813,7 @@ fn audit_source_checkout(
             )
         })
         .collect::<DaloResult<Vec<_>>>()?;
-    Ok((audits, inventory.warnings))
+    Ok((audits, inventory.warnings, stack_assets))
 }
 
 /// Clone a source through a temporary sibling and atomically publish it.

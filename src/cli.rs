@@ -41,115 +41,8 @@ use crate::term;
 use crate::tool;
 use crate::update;
 
-/// The `--help` epilogue.
-///
-/// It is a named constant so `target::link_hint_should_name_every_builtin`
-/// can assert that its quickstart names every built-in target.
-pub const AFTER_LONG_HELP: &str = "Mental model:\n  store   local database under ~/.dalo, or --store PATH\n  source  Git-backed skill collection, including the built-in local source\n  sync    refreshes clean tracking sources, resolves approved skills, and links them into targets\n\nQuickstart:\n  1. dalo   (creates the store on first use; run dalo init for a sandbox or a project)\n  2. dalo target link <codex|claude|cursor|openclaw|hermes|opencode|antigravity|generic> [path]\n  3. Choose a skill path:\n     team:     dalo source add <id> <git-url-or-path>\n     local:    create <store>/local/skills/<name>/SKILL.md\n     existing: dalo adopt <skill>\n  4. dalo sync\n\nSafe sandbox:\n  export DALO_STORE=\"$(mktemp -d)/store\"\n  dalo init\n  dalo target link generic \"$(mktemp -d)/skills\"";
-
-/// Top-level commands in the order `dalo --help` lists them, grouped by purpose.
-///
-/// Every visible command belongs to exactly one group. The unit test
-/// `help_groups_should_place_every_visible_command_once` fails the build when a
-/// new command is left out.
-const COMMAND_GROUPS: &[(&str, &[&str])] = &[
-    ("Everyday", &["status", "sync", "next", "doctor"]),
-    (
-        "Agent stack",
-        &[
-            "plugin",
-            "instructions",
-            "hook",
-            "agent",
-            "mcp",
-            "plan",
-            "tool",
-            "binary",
-        ],
-    ),
-    ("Trust", &["approve", "audit", "adopt", "resolve"]),
-    (
-        "Setup",
-        &["init", "target", "source", "assistant", "migrate-v2"],
-    ),
-    (
-        "Team and projects",
-        &["team", "promote", "project", "install", "migrate"],
-    ),
-    (
-        "Automation & settings",
-        &["autosync", "completions", "telemetry"],
-    ),
-];
-
-/// Render the top-level command list from the live subcommands, grouped by `COMMAND_GROUPS`.
-///
-/// A visible command that no group names is listed under `Other`, so it stays
-/// discoverable at runtime even before the unit test flags it.
-fn grouped_commands_help(command: &clap::Command) -> String {
-    let visible: Vec<(&str, String)> = command
-        .get_subcommands()
-        .filter(|subcommand| !subcommand.is_hide_set())
-        .map(|subcommand| (subcommand.get_name(), one_line_about(subcommand)))
-        .collect();
-    let width = visible
-        .iter()
-        .map(|(name, _)| name.len())
-        .max()
-        .unwrap_or(0);
-    let line =
-        |(name, about): &(&str, String)| format!("  {name:<width$}  {about}").trim_end().to_owned();
-
-    let mut sections = Vec::new();
-    let mut placed = Vec::new();
-    for (heading, names) in COMMAND_GROUPS {
-        let entries: Vec<String> = names
-            .iter()
-            .filter_map(|wanted| visible.iter().find(|(name, _)| name == wanted))
-            .map(|entry| {
-                placed.push(entry.0);
-                line(entry)
-            })
-            .collect();
-        if !entries.is_empty() {
-            sections.push(format!("{heading}:\n{}", entries.join("\n")));
-        }
-    }
-    let other: Vec<String> = visible
-        .iter()
-        .filter(|(name, _)| !placed.contains(name))
-        .map(line)
-        .collect();
-    if !other.is_empty() {
-        sections.push(format!("Other:\n{}", other.join("\n")));
-    }
-    sections.join("\n\n")
-}
-
-/// The one-line description clap would show for a subcommand.
-fn one_line_about(command: &clap::Command) -> String {
-    command
-        .get_about()
-        .map(|about| {
-            about
-                .to_string()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .unwrap_or_default()
-}
-
-/// Help template that keeps clap's usage and option layout but replaces its `Commands:` block.
-///
-/// `{all-args}` would print clap's own `Commands:` block too, so options are
-/// rendered by their own tag under a heading written here. Clap reads braces in
-/// `commands` as template tags, so the grouped text must not contain any.
-fn help_template(commands: &str) -> String {
-    format!(
-        "{{before-help}}{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{commands}\n\nOptions:\n{{options}}{{after-help}}"
-    )
-}
+pub use crate::cli_help::AFTER_LONG_HELP;
+use crate::cli_help::{AFTER_SHORT_HELP, apply_help};
 
 /// Parsed command-line arguments.
 #[derive(Debug, Parser)]
@@ -158,7 +51,7 @@ fn help_template(commands: &str) -> String {
     version,
     about = "Your team's agent stack, versioned like code.",
     long_about = "Your team's agent stack, versioned like code.\n\nDalo keeps skills, standing instructions, hooks, agents, and MCP servers in Git, resolves one approved set, and delivers it to every linked agent.",
-    after_help = "Start:    dalo                      creates ~/.dalo on first use and shows the next step\n          dalo target link <agent>  ->  dalo source add <id> <git-url>  ->  dalo sync\nSandbox:  export DALO_STORE=\"$(mktemp -d)/store\"; dalo init; dalo target link generic <path>\nMore:     dalo --help, dalo next, dalo doctor",
+    after_help = AFTER_SHORT_HELP,
     after_long_help = AFTER_LONG_HELP
 )]
 pub struct Cli {
@@ -329,6 +222,10 @@ impl GlobalOptions {
 /// Binary command tree, including the integrated MCP namespace.
 #[doc(hidden)]
 pub fn binary_command() -> clap::Command {
+    apply_help(binary_command_base())
+}
+
+fn binary_command_base() -> clap::Command {
     let mcp_cli = crate::mcp::Cli::command();
     let mcp = clap::Command::new("mcp")
         .version(env!("CARGO_PKG_VERSION"))
@@ -342,10 +239,7 @@ pub fn binary_command() -> clap::Command {
         )
         .subcommands(mcp_cli.get_subcommands().cloned())
         .after_help(mcp_cli.get_after_help().cloned().unwrap_or_default());
-    let mut command = Cli::command().subcommand(mcp);
-    let commands = grouped_commands_help(&command);
-    command = command.help_template(help_template(&commands));
-    command
+    Cli::command().subcommand(mcp)
 }
 
 /// A parsed `dalo` command line: a core command, or the `dalo mcp`
@@ -624,7 +518,7 @@ pub enum Command {
     Adopt(AdoptCommand),
     /// Run explicit safe repair helpers.
     #[command(
-        after_help = "Examples:\n  dalo resolve list\n  dalo resolve adopt review-helper --replace\n  dalo resolve keep review-helper\n  dalo resolve unkeep claude:review-helper\n  dalo resolve remove-owned claude:review-helper"
+        after_help = "Examples:\n  dalo resolve list\n  dalo resolve keep review-helper\n  dalo resolve unkeep claude:review-helper\n  dalo resolve remove-owned claude:review-helper\n\nTo copy an unmanaged skill into your local source, use `dalo adopt <skill>`."
     )]
     Resolve(ResolveCommand),
     /// Diagnose store, target, Git, and lockfile health.
@@ -828,6 +722,8 @@ pub enum PluginSubcommand {
     Unselect(PluginReferenceArgs),
     /// Keep a selection but block it with local policy.
     Decline(PluginDeclineArgs),
+    /// Remove local decline policy rule(s) blocking one plugin.
+    Undecline(PluginReferenceArgs),
     /// Review a plugin's components and approval needs.
     Review(PluginReferenceArgs),
     /// Validate a source tree's portable plugin packages without a store.
@@ -865,9 +761,9 @@ pub struct PluginReferenceArgs {
 pub struct PluginDeclineArgs {
     /// Plugin in `<source-id>:<slot-or-stable-id>` form.
     pub plugin: String,
-    /// Stable lower-kebab policy rule ID.
+    /// Optional stable lower-kebab policy rule ID (defaults to `decline-<slug>`).
     #[arg(long)]
-    pub rule_id: String,
+    pub rule_id: Option<String>,
     /// Required audit context.
     #[arg(long)]
     pub reason: String,
@@ -892,8 +788,17 @@ pub enum InstructionsSubcommand {
     Reconcile(InstructionsReconcileArgs),
     /// Keep an edited source-backed block as a local instruction pack.
     Adopt(InstructionsAdoptArgs),
-    /// List active instruction packs recorded in the user lock.
+    /// List global, scoped, and available instruction packs.
     List,
+    /// Show one instruction pack's status, destinations, and rendered content preview.
+    Show(InstructionsShowArgs),
+}
+
+/// Arguments for `instructions show`.
+#[derive(Debug, Args)]
+pub struct InstructionsShowArgs {
+    /// Local pack ID or source-qualified `<source>:<pack>` reference.
+    pub pack: String,
 }
 
 /// Arguments for reconciling partial global instruction packs across linked targets.
@@ -1316,9 +1221,15 @@ impl From<AgentProviderArg> for agent::AgentProvider {
 /// `source` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum SourceSubcommand {
-    /// Add a team source from a Git URL or local path.
+    /// Add a team source (tracks its branch; trusts first-party skills automatically).
+    #[command(
+        long_about = "Add a team source from a Git URL or local path.\n\nTeam sources track their default branch on `dalo sync` (unless pinned with `--ref`) and trust first-party skills automatically. Executable assets (tools, hooks, release binaries, and MCP servers) still require explicit approval."
+    )]
     Add(SourceAddArgs),
-    /// Add a catalog source (a multi-skill repository) from a Git URL or local path.
+    /// Add a catalog source (pinned; requires selection and per-skill approval).
+    #[command(
+        long_about = "Add a catalog source (a multi-skill repository) from a Git URL or local path.\n\nCatalog sources stay pinned to the cloned commit until you run `dalo source refresh <id> --advance`. Skills are not enabled automatically: select them with `dalo source select` and approve each with `dalo approve skill`."
+    )]
     AddCatalog(SourceAddCatalogArgs),
     /// List configured sources.
     List,
@@ -1654,7 +1565,8 @@ pub struct ResolveCommand {
 pub enum ResolveSubcommand {
     /// List known blockers and repairable states.
     List,
-    /// Adopt the referenced unmanaged skill.
+    /// Adopt the referenced unmanaged skill (compatibility route; prefer `dalo adopt`).
+    #[command(hide = true)]
     Adopt(ResolveAdoptArgs),
     /// Keep an unmanaged entry in place and treat its sync conflict as non-failing.
     Keep(ResolveKeepArgs),
@@ -1925,7 +1837,7 @@ fn run_cli_inner(cli: Cli) -> DaloResult<()> {
         Command::Binary(command) => run_binary(&options, command),
         Command::Plan(args) => run_plan(&options, args),
         Command::Team(command) => run_team(&options, command),
-        Command::Status(args) => run_status(&options, args),
+        Command::Status(args) => run_status(&options, args, true),
         Command::Next => run_next(&options),
         Command::Sync(args) => run_sync(&options, args, discover_assistant_targets),
         Command::Autosync(command) => run_autosync(&options, command),
@@ -2135,7 +2047,7 @@ fn run_project(
         return run_sync_locked(&options, CheckArgs { check: true });
     }
     let result = match command {
-        Command::Status(args) => run_status(&options, args),
+        Command::Status(args) => run_status(&options, args, false),
         Command::Next => {
             let report =
                 status::build_project_next_action_report(&project.root, &project.store, &manifest)?;
@@ -2306,7 +2218,8 @@ fn command_effect(command: &Command) -> CommandEffect {
             PluginSubcommand::Review(_) => CommandEffect::Preview,
             PluginSubcommand::Select(_)
             | PluginSubcommand::Unselect(_)
-            | PluginSubcommand::Decline(_) => CommandEffect::Mutate,
+            | PluginSubcommand::Decline(_)
+            | PluginSubcommand::Undecline(_) => CommandEffect::Mutate,
         },
         Command::Hook(command) => match command.command {
             HookSubcommand::List(_) | HookSubcommand::Show(_) => CommandEffect::Inspect,
@@ -2326,7 +2239,9 @@ fn command_effect(command: &Command) -> CommandEffect {
             | ApproveSubcommand::Revoke(_) => CommandEffect::Mutate,
         },
         Command::Instructions(command) => match command.command {
-            InstructionsSubcommand::List => CommandEffect::Inspect,
+            InstructionsSubcommand::List | InstructionsSubcommand::Show(_) => {
+                CommandEffect::Inspect
+            }
             InstructionsSubcommand::Enable(_)
             | InstructionsSubcommand::Disable(_)
             | InstructionsSubcommand::Reconcile(_)
@@ -2364,7 +2279,7 @@ fn run_completions(command: CompletionsCommand) -> DaloResult<()> {
 
 fn run_manpage() -> DaloResult<()> {
     let mut buffer = Vec::new();
-    Man::new(binary_command()).render(&mut buffer)?;
+    Man::new(binary_command_base()).render(&mut buffer)?;
     let roff = String::from_utf8_lossy(&buffer);
     // Dalo ships one unified `dalo(1)` man page with all subcommands inline;
     // omit the auto-generated SEE ALSO references to nonexistent `dalo-*(1)` pages.
@@ -2554,6 +2469,14 @@ struct PluginMutationReport {
     action: &'static str,
     changed: bool,
     dry_run: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    removed_rule_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    retained_by_team_manifests: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_command: Option<String>,
 }
 
 fn run_plugin(options: &GlobalOptions, command: PluginCommand) -> DaloResult<()> {
@@ -2720,11 +2643,19 @@ fn run_plugin(options: &GlobalOptions, command: PluginCommand) -> DaloResult<()>
                 config.plugins.direct.push(canonical.clone());
                 config.plugins.direct.sort();
             }
+            let next_command = Some(store::dalo_command(
+                &options.store,
+                &format!("plugin review {canonical}"),
+            ));
             PluginMutationReport {
                 plugin: canonical,
                 action: "selected",
                 changed,
                 dry_run: options.dry_run,
+                rule_id: None,
+                removed_rule_ids: Vec::new(),
+                retained_by_team_manifests: Vec::new(),
+                next_command,
             }
         }
         PluginSubcommand::Unselect(args) => {
@@ -2735,32 +2666,62 @@ fn run_plugin(options: &GlobalOptions, command: PluginCommand) -> DaloResult<()>
                 .plugins
                 .direct
                 .retain(|value| value != &canonical && value != &args.plugin);
+            let mut retained_by_team_manifests: Vec<String> = live
+                .plugins
+                .plugins
+                .iter()
+                .find(|resolved| resolved.source_ref == canonical)
+                .map(|resolved| {
+                    resolved
+                        .origins
+                        .iter()
+                        .filter(|origin| origin.kind == plugin::SelectionOriginKind::Stack)
+                        .map(|origin| origin.declared_by.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            retained_by_team_manifests.sort();
+            retained_by_team_manifests.dedup();
             PluginMutationReport {
                 plugin: canonical,
                 action: "unselected",
                 changed: before != config.plugins.direct.len(),
                 dry_run: options.dry_run,
+                rule_id: None,
+                removed_rule_ids: Vec::new(),
+                retained_by_team_manifests,
+                next_command: None,
             }
         }
         PluginSubcommand::Decline(args) => {
-            if !valid_plugin_rule_id(&args.rule_id) || args.reason.trim().is_empty() {
+            if args.reason.trim().is_empty() {
                 return Err(DaloError::StateError {
-                    reason:
-                        "plugin decline requires a lower-kebab --rule-id and non-empty --reason"
-                            .to_owned(),
-                });
-            }
-            if config
-                .plugin_policy
-                .iter()
-                .any(|policy| policy.rule_id == args.rule_id)
-            {
-                return Err(DaloError::StateError {
-                    reason: format!("plugin policy rule `{}` already exists", args.rule_id),
+                    reason: "plugin decline requires a non-empty --reason".to_owned(),
                 });
             }
             let canonical = plugin::normalize_plugin_reference(&config, &inventories, &args.plugin)
                 .map_err(|reason| DaloError::StateError { reason })?;
+            let rule_id = match args.rule_id {
+                Some(explicit) => {
+                    if !valid_plugin_rule_id(&explicit) {
+                        return Err(DaloError::StateError {
+                            reason: "plugin decline requires a lower-kebab --rule-id and non-empty --reason"
+                                .to_owned(),
+                        });
+                    }
+                    if config
+                        .plugin_policy
+                        .iter()
+                        .any(|policy| policy.rule_id == explicit)
+                    {
+                        return Err(DaloError::StateError {
+                            reason: format!("plugin policy rule `{explicit}` already exists"),
+                        });
+                    }
+                    explicit
+                }
+                None => default_decline_rule_id(&canonical, &config.plugin_policy),
+            };
             if !live
                 .plugins
                 .plugins
@@ -2775,7 +2736,7 @@ fn run_plugin(options: &GlobalOptions, command: PluginCommand) -> DaloResult<()>
             }
             config.plugin_policy.push(crate::config::PluginPolicy {
                 layer: crate::config::PluginPolicyLayer::UserLocal,
-                rule_id: args.rule_id,
+                rule_id: rule_id.clone(),
                 plugin: canonical.clone(),
                 decision: crate::config::PluginPolicyDecision::Decline,
                 reason: args.reason,
@@ -2788,6 +2749,37 @@ fn run_plugin(options: &GlobalOptions, command: PluginCommand) -> DaloResult<()>
                 action: "declined",
                 changed: true,
                 dry_run: options.dry_run,
+                rule_id: Some(rule_id),
+                removed_rule_ids: Vec::new(),
+                retained_by_team_manifests: Vec::new(),
+                next_command: None,
+            }
+        }
+        PluginSubcommand::Undecline(args) => {
+            let canonical = plugin::normalize_plugin_reference(&config, &inventories, &args.plugin)
+                .unwrap_or_else(|_| args.plugin.clone());
+            let mut removed_rule_ids = Vec::new();
+            config.plugin_policy.retain(|policy| {
+                let matches = policy.layer == crate::config::PluginPolicyLayer::UserLocal
+                    && policy.decision == crate::config::PluginPolicyDecision::Decline
+                    && (policy.plugin == canonical || policy.plugin == args.plugin);
+                if matches {
+                    removed_rule_ids.push(policy.rule_id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            removed_rule_ids.sort();
+            PluginMutationReport {
+                plugin: canonical,
+                action: "undeclined",
+                changed: !removed_rule_ids.is_empty(),
+                dry_run: options.dry_run,
+                rule_id: None,
+                removed_rule_ids,
+                retained_by_team_manifests: Vec::new(),
+                next_command: None,
             }
         }
         PluginSubcommand::List | PluginSubcommand::Show(_) | PluginSubcommand::Review(_) => {
@@ -2801,12 +2793,42 @@ fn run_plugin(options: &GlobalOptions, command: PluginCommand) -> DaloResult<()>
     if options.json {
         print_json(&report)?;
     } else {
+        let verb = match (report.action, report.dry_run) {
+            ("selected", true) => "would select",
+            ("unselected", true) => "would unselect",
+            ("declined", true) => "would decline",
+            ("undeclined", true) => "would undecline",
+            (action, _) => action,
+        };
+        let suffix = if !report.changed {
+            " (unchanged)".to_owned()
+        } else if let Some(rule_id) = &report.rule_id {
+            format!(" (rule {rule_id})")
+        } else if !report.removed_rule_ids.is_empty() {
+            format!(" (removed: {})", report.removed_rule_ids.join(", "))
+        } else {
+            String::new()
+        };
         println!(
-            "{} {}{}",
-            report.action,
-            report.plugin,
-            if report.changed { "" } else { " (unchanged)" }
+            "{verb} {}{suffix}",
+            term::terminal_safe_text(&report.plugin)
         );
+        if !report.retained_by_team_manifests.is_empty() {
+            println!(
+                "note: {} remains selected via team manifest (`dalo.toml`) in {}; run `{}` to suppress it locally",
+                term::terminal_safe_text(&report.plugin),
+                report.retained_by_team_manifests.join(", "),
+                store::dalo_command(
+                    &options.store,
+                    &format!("plugin decline {} --reason \"...\"", report.plugin)
+                )
+            );
+        }
+        if !report.dry_run
+            && let Some(next_command) = &report.next_command
+        {
+            println!("next: {next_command}");
+        }
     }
     Ok(())
 }
@@ -3641,6 +3663,38 @@ fn valid_plugin_rule_id(value: &str) -> bool {
         && !value.contains("--")
 }
 
+fn default_decline_rule_id(canonical_plugin: &str, existing: &[config::PluginPolicy]) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in canonical_plugin.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_lowercase() || lower.is_ascii_digit() {
+            slug.push(lower);
+            prev_dash = false;
+        } else if !slug.is_empty() && !prev_dash {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    let slug = slug.trim_matches('-');
+    let base = if slug.is_empty() {
+        "decline-plugin".to_owned()
+    } else {
+        format!("decline-{slug}")
+    };
+    if existing.iter().all(|policy| policy.rule_id != base) {
+        return base;
+    }
+    let mut suffix = 2u32;
+    loop {
+        let candidate = format!("{base}-{suffix}");
+        if existing.iter().all(|policy| policy.rule_id != candidate) {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
 fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> DaloResult<()> {
     let paths = store::StorePaths::new(options.store.clone());
     match command.command {
@@ -3698,35 +3752,26 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                     status::print_instruction_pack_report(&report);
                 }
             } else if !args.targets.is_empty() {
-                let destinations = target::resolve_instruction_files(&args.targets)?;
+                let canonical = instructions::canonical_pack_ref(&args.pack)?;
                 let config = store::read_config(&paths)?;
-                let global = config.instructions.global.iter().any(|entry| {
-                    entry.strip_prefix("local:").unwrap_or(entry)
-                        == args.pack.strip_prefix("local:").unwrap_or(&args.pack)
-                });
-                let linked = if global {
-                    target::resolve_linked_instruction_files(&store::read_state(&paths)?.targets)?
-                        .destinations
-                } else {
-                    Vec::new()
-                };
-                let mut report = instructions::disable_pack_for_targets(
+                if instructions::globally_enabled_pack_refs(&config).contains(&canonical) {
+                    let disable_cmd = store::dalo_command(
+                        &options.store,
+                        &format!("instructions disable {}", args.pack),
+                    );
+                    return Err(DaloError::StateError {
+                        reason: format!(
+                            "`{canonical}` is enabled globally; refusing to disable it for `--target` destinations because `dalo sync` would restore it. Run `{disable_cmd}` without `--target` to disable it globally (or disable it globally first before enabling only specific destinations)."
+                        ),
+                    });
+                }
+                let destinations = target::resolve_instruction_files(&args.targets)?;
+                let report = instructions::disable_pack_for_targets(
                     &paths,
                     &args.pack,
                     &destinations,
                     options.dry_run,
                 )?;
-                for op in &mut report.operations {
-                    if linked.iter().any(|dest| {
-                        store::comparable_path(&dest.path) == store::comparable_path(&op.target)
-                    }) {
-                        let note = "This pack is enabled globally. The next `dalo sync` will restore the block. Disable without --target to remove it globally.";
-                        op.warning = Some(match op.warning.take() {
-                            Some(w) => format!("{w} {note}"),
-                            None => note.to_owned(),
-                        });
-                    }
-                }
                 if options.json {
                     print_json(&report)?;
                 } else {
@@ -3791,25 +3836,113 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
             Ok(())
         }
         InstructionsSubcommand::List => {
-            let lock = store::read_user_lock(&paths)?;
+            let report = instructions::list_packs(&paths)?;
             if options.json {
-                print_json(&instructions::InstructionPackListReport {
-                    active_instruction_packs: lock.active_instruction_packs,
-                })?;
-            } else if lock.active_instruction_packs.is_empty() {
-                println!("no active instruction packs");
+                print_json(&report)?;
+            } else if report.global_packs.is_empty()
+                && report.scoped_bindings.is_empty()
+                && report.available_packs.is_empty()
+            {
+                println!("no instruction packs configured or available");
             } else {
-                for pack in &lock.active_instruction_packs {
-                    let pack_ref = if pack.source_id == "local" {
-                        pack.pack_id.clone()
-                    } else {
-                        format!("{}:{}", pack.source_id, pack.pack_id)
-                    };
-                    println!(
-                        "{} -> {}",
-                        pack_ref,
-                        status::compact_human_path(&pack.target)
-                    );
+                if !report.global_packs.is_empty() {
+                    println!("global instruction packs:");
+                    for pack in &report.global_packs {
+                        let linked = pack.linked_targets.len();
+                        let unsupported = pack.unsupported_targets.len();
+                        let coverage = match (linked, unsupported) {
+                            (0, 0) => "global (0 compatible targets linked)".to_owned(),
+                            (0, u) => {
+                                format!("global (0 compatible targets linked · {u} unsupported)")
+                            }
+                            (l, 0) => format!("global ({l} linked)"),
+                            (l, u) => format!("global ({l} linked · {u} unsupported)"),
+                        };
+                        println!("  {}  {coverage}", term::terminal_safe_text(&pack.pack_ref));
+                    }
+                }
+                if !report.scoped_bindings.is_empty() {
+                    println!("scoped bindings:");
+                    for pack in &report.scoped_bindings {
+                        let pack_ref = if pack.source_id == "local" {
+                            pack.pack_id.clone()
+                        } else {
+                            format!("{}:{}", pack.source_id, pack.pack_id)
+                        };
+                        println!(
+                            "  {} -> {}",
+                            term::terminal_safe_text(&pack_ref),
+                            status::compact_human_path(&pack.target)
+                        );
+                    }
+                }
+                if !report.available_packs.is_empty() {
+                    println!("available instruction packs (disabled):");
+                    for pack in &report.available_packs {
+                        let pack_ref = pack.pack_ref();
+                        println!(
+                            "  {}  (enable: {})",
+                            term::terminal_safe_text(&pack_ref),
+                            store::dalo_command(
+                                &options.store,
+                                &format!("instructions enable {pack_ref}")
+                            )
+                        );
+                    }
+                }
+            }
+            Ok(())
+        }
+        InstructionsSubcommand::Show(args) => {
+            ensure_initialized(&paths)?;
+            let report = instructions::show_pack(&paths, &args.pack)?;
+            if options.json {
+                print_json(&report)?;
+            } else {
+                println!("pack: {}", term::terminal_safe_text(&report.pack_ref));
+                println!("source: {}", term::terminal_safe_text(&report.source_id));
+                if let Some(version) = &report.version {
+                    println!("version: {}", term::terminal_safe_text(version));
+                }
+                println!("global: {}", if report.global { "yes" } else { "no" });
+                if report.linked_targets.is_empty() {
+                    println!("linked native targets: none");
+                } else {
+                    println!("linked native targets:");
+                    for dest in &report.linked_targets {
+                        let state = if dest.active {
+                            "active"
+                        } else if report.global {
+                            "would receive on sync"
+                        } else {
+                            "not active"
+                        };
+                        println!(
+                            "  {} [{}] ({state})",
+                            status::compact_human_path(&dest.target),
+                            dest.logical_targets.join(", ")
+                        );
+                    }
+                }
+                if !report.skipped_targets.is_empty() {
+                    println!("unsupported linked targets:");
+                    for skipped in &report.skipped_targets {
+                        println!(
+                            "  {}: {}",
+                            term::terminal_safe_text(&skipped.target_id),
+                            term::terminal_safe_text(&skipped.reason)
+                        );
+                    }
+                }
+                if !report.explicit_files.is_empty() {
+                    println!("explicit files:");
+                    for path in &report.explicit_files {
+                        println!("  {}", status::compact_human_path(path));
+                    }
+                }
+                println!("preview:");
+                for line in report.body.lines() {
+                    println!("  {}", term::terminal_safe_text(line));
                 }
             }
             Ok(())
@@ -4323,7 +4456,7 @@ fn run_next(options: &GlobalOptions) -> DaloResult<()> {
     Ok(())
 }
 
-fn run_status(options: &GlobalOptions, args: StatusArgs) -> DaloResult<()> {
+fn run_status(options: &GlobalOptions, args: StatusArgs, include_mcp: bool) -> DaloResult<()> {
     let paths = store::StorePaths::new(options.store.clone());
     let _lock = if args.check && paths.config_file.exists() {
         Some(store::StoreLock::acquire(&paths)?)
@@ -4331,11 +4464,14 @@ fn run_status(options: &GlobalOptions, args: StatusArgs) -> DaloResult<()> {
         None
     };
     let mut report = status::build_status_report(&options.store)?;
+    if include_mcp {
+        let env = crate::mcp::store::Environment::from_process();
+        report.mcp = crate::mcp::compact_summary(&paths.mcp.root, &env);
+    }
 
     if options.json {
         print_json(&report)?;
     } else {
-        report.dirty_sources = status::dirty_tracking_sources(&options.store)?;
         status::print_status_report(&report, status::StatusView { all: args.all });
     }
 
@@ -7730,7 +7866,13 @@ mod tests {
 mod help_tests {
     use std::collections::BTreeSet;
 
-    use super::{COMMAND_GROUPS, binary_command, grouped_commands_help, one_line_about};
+    use clap::Parser;
+
+    use super::binary_command;
+    use crate::cli_help::{
+        COMMAND_GROUPS, SHORT_COMMAND_GROUPS, grouped_commands_help, one_line_about,
+        short_commands_help,
+    };
 
     fn visible_commands() -> BTreeSet<String> {
         binary_command()
@@ -7817,6 +7959,104 @@ mod help_tests {
     }
 
     #[test]
+    fn short_help_should_be_task_oriented_and_omit_niche_commands() {
+        let visible = visible_commands();
+        let short_grouped: Vec<&str> = SHORT_COMMAND_GROUPS
+            .iter()
+            .flat_map(|(_, names)| names.iter().copied())
+            .collect();
+        for name in &short_grouped {
+            assert!(
+                visible.contains(*name),
+                "SHORT_COMMAND_GROUPS names `{name}`, which is not a visible command"
+            );
+        }
+
+        let mut short_buf = Vec::new();
+        binary_command().write_help(&mut short_buf).unwrap();
+        let short_help = String::from_utf8(short_buf).unwrap();
+        assert!(short_help.contains("Get started:\n"), "{short_help}");
+        assert!(short_help.contains("Everyday:\n"), "{short_help}");
+        assert!(
+            short_help.contains("Review and customize:\n"),
+            "{short_help}"
+        );
+        assert!(
+            short_help.contains("Run dalo --help for all commands."),
+            "{short_help}"
+        );
+        let short_block = short_commands_help(&binary_command());
+        for niche in [
+            "tool",
+            "hook",
+            "binary",
+            "agent",
+            "plan",
+            "team",
+            "promote",
+            "migrate",
+            "migrate-v2",
+            "autosync",
+            "assistant",
+            "completions",
+            "telemetry",
+        ] {
+            assert!(
+                !short_block
+                    .lines()
+                    .any(|line| line.trim_start().starts_with(&format!("{niche} "))),
+                "short help should defer `{niche}` to --help:\n{short_block}"
+            );
+        }
+
+        let mut long_buf = Vec::new();
+        binary_command().write_long_help(&mut long_buf).unwrap();
+        let long_help = String::from_utf8(long_buf).unwrap();
+        for niche in [
+            "tool",
+            "hook",
+            "binary",
+            "agent",
+            "plan",
+            "team",
+            "promote",
+            "migrate-v2",
+            "autosync",
+            "assistant",
+            "completions",
+            "telemetry",
+        ] {
+            assert!(
+                long_help
+                    .lines()
+                    .any(|line| line.trim_start().starts_with(&format!("{niche} "))),
+                "long help must list `{niche}`:\n{long_help}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_adopt_should_be_hidden_in_help_but_remain_parseable() {
+        let mut resolve_help = Vec::new();
+        let mut cmd = binary_command();
+        cmd.find_subcommand_mut("resolve")
+            .unwrap()
+            .write_long_help(&mut resolve_help)
+            .unwrap();
+        let resolve_help = String::from_utf8(resolve_help).unwrap();
+        assert!(
+            !resolve_help
+                .lines()
+                .any(|line| line.trim_start().starts_with("adopt ")),
+            "resolve --help should hide `adopt`:\n{resolve_help}"
+        );
+        assert!(
+            super::Cli::try_parse_from(["dalo", "resolve", "adopt", "review-helper"]).is_ok(),
+            "dalo resolve adopt must remain invocable as a compatibility route"
+        );
+    }
+
+    #[test]
     fn binary_command_help_includes_mcp_and_manpage_omits_broken_see_also() {
         let mut help = Vec::new();
         binary_command().write_help(&mut help).unwrap();
@@ -7827,7 +8067,7 @@ mod help_tests {
         );
 
         let mut buffer = Vec::new();
-        super::Man::new(binary_command())
+        super::Man::new(super::binary_command_base())
             .render(&mut buffer)
             .unwrap();
         let roff = String::from_utf8_lossy(&buffer);
