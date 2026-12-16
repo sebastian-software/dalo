@@ -65,6 +65,7 @@
     <a href="/docs/assistant.html">Dalo assistant</a>
     <a href="/docs/getting-started.html">Getting started</a>
     <a href="/docs/projects.html">Project installations</a>
+    <a href="/docs/mcp.html">MCP servers</a>
     <a href="/docs/team.html">Team repository</a>
     <a href="/docs/reference.html">Command reference</a>
     <a href="/docs/agents.html">Agent integration</a>
@@ -85,6 +86,7 @@
       <a href="/docs/assistant.html">Dalo assistant</a>
       <a href="/docs/getting-started.html">Getting started</a>
       <a href="/docs/projects.html">Project installations</a>
+      <a href="/docs/mcp.html">MCP servers</a>
       <a href="/docs/team.html">Team repository</a>
       <a href="/docs/reference.html">Command reference</a>
       <a href="/docs/agents.html">Agent integration</a>
@@ -107,27 +109,137 @@ local executable and a hook that binds it to a provider event.</p>
 only: it never grants a skill or agent approval, never enables instructions,
 and never runs a tool. Every executable boundary is a separate, exact approval
 that is bound to a hash, and any change to the contract invalidates it.</p>
+<figure class="doc-diagram">
+<svg id="doc-diagram-1" role="img" aria-labelledby="doc-diagram-1-title" aria-describedby="doc-diagram-1-desc" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 271.62199999999996 496.80000000000007" width="271.62199999999996" height="496.80000000000007" style="--bg:var(--diagram-bg);--fg:var(--ink);--line:var(--diagram-line);--accent:var(--rust);--surface:var(--diagram-surface);--border:var(--diagram-border)">
+<title id="doc-diagram-1-title">Selected, reviewed, enabled, and delivered</title>
+<desc id="doc-diagram-1-desc">Plugin selection records intent. Plugin review asks for exact component approvals and can enable recommended instruction packs globally on confirmation. Core sync delivers the remaining approved components.</desc>
+<style>
+
+#doc-diagram-1 text { font-family: 'system-ui', system-ui, sans-serif; }
+#doc-diagram-1 {
+    /* Derived from --bg and --fg (overridable via --line, --accent, etc.) */
+    --_text:          var(--fg);
+    --_text-sec:      var(--muted, color-mix(in srgb, var(--fg) 60%, var(--bg)));
+    --_text-muted:    var(--muted, color-mix(in srgb, var(--fg) 40%, var(--bg)));
+    --_text-faint:    color-mix(in srgb, var(--fg) 25%, var(--bg));
+    --_line:          var(--line, color-mix(in srgb, var(--fg) 50%, var(--bg)));
+    --_arrow:         var(--accent, color-mix(in srgb, var(--fg) 85%, var(--bg)));
+    --_node-fill:     var(--surface, color-mix(in srgb, var(--fg) 3%, var(--bg)));
+    --_node-stroke:   var(--border, color-mix(in srgb, var(--fg) 20%, var(--bg)));
+    --_group-fill:    var(--bg);
+    --_group-hdr:     color-mix(in srgb, var(--fg) 5%, var(--bg));
+    --_inner-stroke:  color-mix(in srgb, var(--fg) 12%, var(--bg));
+    --_key-badge:     color-mix(in srgb, var(--fg) 10%, var(--bg));
+  }
+</style>
+<defs>
+  <marker id="doc-diagram-1-arrowhead" markerWidth="8" markerHeight="5" refX="7" refY="2.5" orient="auto">
+    <polygon points="0 0, 8 2.5, 0 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+  <marker id="doc-diagram-1-arrowhead-start" markerWidth="8" markerHeight="5" refX="1" refY="2.5" orient="auto-start-reverse">
+    <polygon points="8 0, 0 2.5, 8 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+</defs>
+<polyline class="edge" data-from="_start" data-to="Selected" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="team or local selection" points="127.214,44 127.214,116.3" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Selected" data-to="Reviewed" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="confirm exact approvals in plugin review" points="127.214,153.2 127.214,225.5" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Reviewed" data-to="Enabled" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="opt in to global instructions" points="96.51033333333334,262.40000000000003 96.51033333333334,276.40000000000003 82.5,276.40000000000003 82.5,334.70000000000005" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Reviewed" data-to="Delivered" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="dalo sync" points="157.91766666666666,262.40000000000003 157.91766666666666,385.6000000000001 171.928,385.6000000000001 171.928,431.9000000000001 143.83866666666665,431.9000000000001 143.83866666666665,443.9000000000001" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<polyline class="edge" data-from="Enabled" data-to="Delivered" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="dalo sync" points="82.5,371.6 82.5,431.9000000000001 110.58933333333334,431.9000000000001 110.58933333333334,443.9000000000001" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#doc-diagram-1-arrowhead)" />
+<g class="edge-label" data-from="_start" data-to="Selected" data-label="team or local selection">
+  <rect x="66.714" y="65" width="120.41200000000002" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="126.92000000000002" y="80.15" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">team or local selection</text>
+</g>
+<g class="edge-label" data-from="Selected" data-to="Reviewed" data-label="confirm exact approvals in plugin review">
+  <rect x="24.714" y="174.2" width="204.76" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="127.094" y="189.35" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">confirm exact approvals in plugin review</text>
+</g>
+<g class="edge-label" data-from="Reviewed" data-to="Enabled" data-label="opt in to global instructions">
+  <rect x="12" y="283.40000000000003" width="140.014" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="82.007" y="298.55" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">opt in to global instructions</text>
+</g>
+<g class="edge-label" data-from="Reviewed" data-to="Delivered" data-label="dalo sync">
+  <rect x="139.928" y="392.6000000000001" width="63.388" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="171.62199999999999" y="407.75000000000006" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">dalo sync</text>
+</g>
+<g class="edge-label" data-from="Enabled" data-to="Delivered" data-label="dalo sync">
+  <rect x="50.5" y="392.6000000000001" width="63.388" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="82.194" y="407.75000000000006" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">dalo sync</text>
+</g>
+<g class="node" data-id="_start" data-label="" data-shape="state-start">
+  <circle cx="127.214" cy="30" r="12" fill="var(--_text)" stroke="none" />
+</g>
+<g class="node" data-id="Selected" data-label="Selected" data-shape="rounded">
+  <rect x="80.304" y="116.3" width="93.82" height="36.900000000000006" rx="6" ry="6" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="127.214" y="134.75" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Selected</text>
+</g>
+<g class="node" data-id="Reviewed" data-label="Reviewed and approved" data-shape="rounded">
+  <rect x="35.10300000000001" y="225.5" width="184.22199999999998" height="36.900000000000006" rx="6" ry="6" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="127.214" y="243.95" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Reviewed and approved</text>
+</g>
+<g class="node" data-id="Enabled" data-label="Enabled" data-shape="rounded">
+  <rect x="37.072" y="334.70000000000005" width="90.856" height="36.900000000000006" rx="6" ry="6" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="82.5" y="353.15000000000003" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Enabled</text>
+</g>
+<g class="node" data-id="Delivered" data-label="Delivered" data-shape="rounded">
+  <rect x="77.34" y="443.9000000000001" width="99.74799999999999" height="36.900000000000006" rx="6" ry="6" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="127.214" y="462.3500000000001" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Delivered</text>
+</g>
+</svg>
+</figure>
 <p>This guide walks the whole path. For field-by-field rules, see the
 <a href="/docs/reference.html#plugintoml-portable-plugins-tools-and-hooks"><code>PLUGIN.toml</code> reference</a>.
 The cross-implementation
 <a href="https://dalo.sh/spec/0.1/" rel="noopener">Portable Agent Packages specification</a> is an
 experimental draft, with a downloadable schema and an
 <a href="https://dalo.sh/spec/0.1/compatibility.html" rel="noopener">evidence-based compatibility matrix</a>.</p>
-<h2 id="validate-a-source-before-anyone-adds-it"><a class="doc-anchor" href="#validate-a-source-before-anyone-adds-it">Validate a source before anyone adds it</a></h2>
-<p>Authors can check a source without a personal store:</p>
-<pre><code class="language-sh">dalo plugin validate ./my-source
-dalo --json plugin validate ./my-source
-dalo --json plugin validate ./my-source --source-id company
+<h2 id="select-a-plugin"><a class="doc-anchor" href="#select-a-plugin">Select a plugin</a></h2>
+<p>List the packages Dalo discovered in your sources, inspect the one you want,
+and select it for your store:</p>
+<pre><code class="language-sh">dalo plugin list
+dalo plugin show company:review-workflow
+dalo plugin select company:review-workflow
 </code></pre>
-<p>Validation applies the production discovery and dependency rules, reads package
-files, and reports contract errors and unresolved references. It never runs
-handlers, installs dependencies, grants trust, or changes provider files.
-Unqualified references resolve inside the supplied source; <code>--source-id</code>
-defaults to <code>validation</code> and should be set when the package uses explicit
-references such as <code>skill:company:review</code>.</p>
+<p>A team can also select packages for everyone in its source&#39;s <code>dalo.toml</code>. A
+local selection adds to that stack. <a href="/docs/projects.html">Project installations</a>
+ignore plugin selections and deliver the skills selected in
+<code>dalo-project.toml</code> and their required dependencies.</p>
+<h2 id="preview-before-anything-is-written"><a class="doc-anchor" href="#preview-before-anything-is-written">Preview before anything is written</a></h2>
+<pre><code class="language-sh">dalo plan
+dalo plan --target codex --json
+</code></pre>
+<p>The plan reports every linked target without writing provider state. A
+recommended instruction stays inactive until you enable it during
+<code>dalo plugin review</code> or separately with <code>dalo instructions enable</code>.</p>
+<h2 id="review-the-whole-closure-at-once"><a class="doc-anchor" href="#review-the-whole-closure-at-once">Review the whole closure at once</a></h2>
+<pre><code class="language-sh">dalo plugin review company:review-workflow
+dalo --dry-run plugin review company:review-workflow
+dalo --json plugin review company:review-workflow
+</code></pre>
+<p>Review covers the plugin and its selected dependencies. Dalo asks separately
+for each pending skill, agent, tool, and hook approval. It shows the exact
+hashes and provider mappings, then asks you to confirm the decisions before
+recording them.</p>
+<p>Review also offers to enable recommended instruction packs globally. If you
+opt in and confirm, Dalo records the pack in <code>[instructions].global</code> and
+writes its managed blocks to linked targets with a native user instruction
+file. Skip that prompt if you want to keep the pack inactive.</p>
+<p><code>--json</code> and <code>--dry-run</code> show the decisions without prompting or writing.
+Use the individual <code>dalo approve ...</code> commands to review or revoke one
+component, or when a blocking skill audit needs explicit risk acceptance.</p>
+<h2 id="sync-and-check-delivery"><a class="doc-anchor" href="#sync-and-check-delivery">Sync and check delivery</a></h2>
+<pre><code class="language-sh">dalo sync
+dalo status
+</code></pre>
+<p>Sync delivers approved components to linked targets that support them. Review
+the resulting status for pending approvals or blocked provider writes.</p>
+<p>To remove your local selection later, run
+<code>dalo plugin unselect company:review-workflow</code>. A selection from the team
+source stays in effect. To block a selected plugin in your store, use
+<code>dalo plugin decline</code> with a unique lower-kebab <code>--rule-id</code> and a non-empty
+<code>--reason</code>.</p>
 <h2 id="the-package"><a class="doc-anchor" href="#the-package">The package</a></h2>
 <p>A package lives at <code>plugins/&lt;name&gt;/PLUGIN.toml</code> inside a source. The top-level
-schema is closed: unknown fields are rejected.</p>
+schema rejects unknown fields.</p>
 <pre><code class="language-toml">schema_version = 1
 
 [plugin]
@@ -156,51 +268,26 @@ valid for an agent member, uses <code>kind = &quot;inline&quot;</code>, names a 
 and that skill must also be a required member. Dependencies between packages
 use <code>[[plugin.requires]]</code> with a <code>ref</code> and a <code>required</code> or <code>optional</code>
 <code>requirement</code>.</p>
-<h2 id="select-a-plugin"><a class="doc-anchor" href="#select-a-plugin">Select a plugin</a></h2>
-<p>The source root <code>dalo.toml</code> can select a package for everyone who uses that
-source:</p>
+<p>To select this plugin for consumers of the team source, add it to the source
+root&#39;s <code>dalo.toml</code>:</p>
 <pre><code class="language-toml">[source]
 id = &quot;company&quot;
 
 [selection]
 plugins = [{ ref = &quot;company:review-workflow&quot;, requirement = &quot;required&quot; }]
 </code></pre>
-<p><a href="/docs/projects.html">Project installations</a> do not support plugins and ignore this
-selection: a project store delivers only the skills its <code>dalo-project.toml</code>
-selects and their required closure.</p>
-<p>A local selection is additive on top of that stack:</p>
-<pre><code class="language-sh">dalo plugin list
-dalo plugin show company:review-workflow
-dalo plugin select company:review-workflow
-dalo plugin unselect company:review-workflow
+<h2 id="validate-a-source-before-anyone-adds-it"><a class="doc-anchor" href="#validate-a-source-before-anyone-adds-it">Validate a source before anyone adds it</a></h2>
+<p>Authors can check a source without a personal store:</p>
+<pre><code class="language-sh">dalo plugin validate ./my-source
+dalo --json plugin validate ./my-source
+dalo --json plugin validate ./my-source --source-id company
 </code></pre>
-<p><code>plugin unselect</code> removes only that local origin and never edits the
-source-authored stack. <code>plugin decline</code> keeps the selected intent but blocks the
-plugin with a local policy record; it needs a unique lower-kebab <code>--rule-id</code> and
-a non-empty <code>--reason</code>.</p>
-<h2 id="preview-before-anything-is-written"><a class="doc-anchor" href="#preview-before-anything-is-written">Preview before anything is written</a></h2>
-<pre><code class="language-sh">dalo plan
-dalo plan --target codex --json
-</code></pre>
-<p>The plan reports every linked target without writing provider state. A
-recommended instruction stays inactive until the explicit
-<code>dalo instructions enable</code> flow has completed.</p>
-<h2 id="review-the-whole-closure-at-once"><a class="doc-anchor" href="#review-the-whole-closure-at-once">Review the whole closure at once</a></h2>
-<pre><code class="language-sh">dalo plugin review company:review-workflow
-dalo --dry-run plugin review company:review-workflow
-dalo --json plugin review company:review-workflow
-</code></pre>
-<p><code>plugin review</code> turns the selected plugin and its dependency closure into one
-coherent session. It still asks separately for each pending skill, agent, tool,
-and hook contract, shows exact hashes and Codex/Claude mappings, and then asks
-once more before committing that explicit set with one atomic approval-ledger
-write. It never creates plugin-, source-, author-, organization-, or wildcard
-trust.</p>
-<p><code>--json</code> and <code>--dry-run</code> are strictly read-only: they never prompt, stage
-executable bytes, run external reviewers, or write provider targets. Use the
-individual <code>dalo approve ...</code> commands when reviewing just one known boundary,
-when revoking, or when a blocking skill audit needs an explicit <code>--accept-risk</code>
-reason.</p>
+<p>Validation applies the production discovery and dependency rules, reads package
+files, and reports contract errors and unresolved references. It never runs
+handlers, installs dependencies, grants trust, or changes provider files.
+Unqualified references resolve inside the supplied source; <code>--source-id</code>
+defaults to <code>validation</code> and should be set when the package uses explicit
+references such as <code>skill:company:review</code>.</p>
 <h2 id="tools"><a class="doc-anchor" href="#tools">Tools</a></h2>
 <p>A package may declare a narrowly typed local executable. Discovery, <code>status</code>,
 <code>doctor</code>, <code>plan</code>, and <code>sync --dry-run</code> only inventory and hash it; they never
@@ -301,7 +388,7 @@ harness-neutral skills still use the existing byte-identical direct symlinks.</p
 <ul>
 <li><a href="/docs/reference.html">Command reference</a> — every flag, JSON shape, and diagnostic code</li>
 <li><a href="/docs/security.html">Security overview</a> — trust boundaries and the stated limits</li>
-<li><a href="/docs/compatibility.html">Compatibility and stability</a> — what the 1.x contract covers</li>
+<li><a href="/docs/compatibility.html">Compatibility and stability</a> — what the 2.x contract covers</li>
 <li><a href="/docs/troubleshooting.html">Troubleshooting and FAQ</a> — the command that clears each finding</li>
 </ul>
 <p class="doc-source">Source: <a href="https://github.com/sebastian-software/dalo/blob/main/docs/plugins.md" rel="noopener">docs/plugins.md</a></p>
@@ -309,11 +396,12 @@ harness-neutral skills still use the existing byte-identical direct symlinks.</p
   <nav class="doc-toc" aria-label="On this page">
     <p class="doc-toc-h">On this page</p>
     <ul>
-      <li><a href="#validate-a-source-before-anyone-adds-it">Validate a source before anyone adds it</a></li>
-      <li><a href="#the-package">The package</a></li>
       <li><a href="#select-a-plugin">Select a plugin</a></li>
       <li><a href="#preview-before-anything-is-written">Preview before anything is written</a></li>
       <li><a href="#review-the-whole-closure-at-once">Review the whole closure at once</a></li>
+      <li><a href="#sync-and-check-delivery">Sync and check delivery</a></li>
+      <li><a href="#the-package">The package</a></li>
+      <li><a href="#validate-a-source-before-anyone-adds-it">Validate a source before anyone adds it</a></li>
       <li><a href="#tools">Tools</a></li>
       <li><a href="#hooks">Hooks</a></li>
       <li><a href="#native-provider-packages">Native provider packages</a></li>

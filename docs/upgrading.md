@@ -10,7 +10,22 @@ and MCP**), moves linked targets and global instruction packs into declarative
 Google Antigravity parity (`~/.gemini/AGENTS.md`, `~/.gemini/config/hooks.json`,
 canonical agents, native plugins, and `~/.gemini/config/mcp_config.json`).
 
-**How to migrate a 1.x store:**
+### What to back up
+
+Before migrating, copy these files and directories from your store (usually
+`~/.dalo`) if present:
+
+- `config.toml` for sources, targets after migration, and global instruction selections.
+- `approvals.toml` for approval decisions, and `local/` for your own skills and packs.
+- `mcp/` for MCP definitions, selections, approvals, and local credential bindings.
+- `source-lock.toml` for exact personal catalog pins.
+- `state.toml` for targets on 1.x and slots protected by `dalo resolve keep`.
+- `lock.toml` for file-specific and target-specific instruction bindings and
+  records of managed deliveries.
+
+Keep any uncommitted changes or unpushed commits in a source checkout separately.
+
+### Migrate a 1.x store
 
 1. Install Dalo 2.0 and inspect what will change without writing anything:
 
@@ -30,14 +45,14 @@ What `dalo migrate-v2` does:
 
 - **Automatic backup first:** copies `config.toml`, `state.toml`, `lock.toml`,
   and `approvals.toml` into `<store>/backup-v1/v1-<timestamp>/` before writing.
+  Keep the separate backup above for the rest of the store.
 - **Declarative targets (`config.toml` v3):** copies your linked targets from
   `state.toml` into `[[targets]]` in `config.toml`. An empty list means no
   linked targets. Use `dalo target unlink <target>` to clean up managed files.
 - **Recovery:** Keep `lock.toml` for file-specific and target-specific
   instruction bindings. If you lose it, `dalo sync` rebuilds global packs.
   Review any changed blocks before re-enabling individual bindings with
-  `dalo instructions enable <pack> <file>` or `--target <agent>`. Include
-  `mcp/` in your backups if you use MCP.
+  `dalo instructions enable <pack> <file>` or `--target <agent>`.
 - **Global instruction packs:** promotes active packs that targeted native user
   instruction files (`~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md`,
   `~/.gemini/AGENTS.md`, `~/.config/opencode/AGENTS.md`) into
@@ -61,10 +76,10 @@ What changed in Dalo 2.0 CLI behavior:
 - `dalo target unlink <target>` now also removes Dalo-owned managed global
   instruction blocks from that target's native instruction file while keeping
   all user-authored prose intact.
-- `dalo plugin review` now lets you enable a plugin's recommended instruction
-  packs globally in the same atomic review pass as tools and hooks.
-- `dalo mcp` is no longer marked `(beta)` and now supports Claude Code, Codex,
-  and Google Antigravity.
+- `dalo plugin review` now offers global activation for a plugin's recommended
+  instruction packs alongside the review of tools and hooks.
+- `dalo mcp` graduated in 2.0 and supports Claude Code, Codex, and Google
+  Antigravity. See the [MCP guide](mcp.md).
 - **Unified CLI flags (breaking 1.x flag names removed without aliases):**
   - `dalo promote <skill> --target <team>` → **`dalo promote <skill> --to <team>`** (`--target` now exclusively refers to agent targets across the CLI)
   - `dalo source add ... --subpath <dir>` → **`dalo source add ... --path <dir>`** (matching `project add --path` and `team catalog add --path`)
@@ -73,6 +88,15 @@ What changed in Dalo 2.0 CLI behavior:
 
 To roll back a 2.0 migration, reinstall Dalo 1.x and restore the files from
 `<store>/backup-v1/v1-<timestamp>/`.
+
+### Related
+
+- [Compatibility and stability](compatibility.md) — the current 2.x contract,
+  including how Dalo handles upgrades and downgrades.
+- [Security overview](security.md) — the trust boundaries, the approval model,
+  and what the preflight does and does not block.
+- [Troubleshooting and FAQ](troubleshooting.md) — every diagnostic code with
+  the command that clears it.
 
 ---
 
@@ -93,7 +117,7 @@ migration command, nothing is unlinked, and no approval has to be granted
 again.** The rest of this page is what you see while that happens, plus the
 four CLI spellings that were removed before the 1.x line froze.
 
-## Supported upgrade paths
+### Supported upgrade paths
 
 Any store written by Dalo **0.6.0 or later** opens in 1.0 with no manual steps.
 There is no intermediate version you have to install on the way.
@@ -114,7 +138,7 @@ A store older than 0.6.0 is not covered by a fixture. Dalo still carries the
 read paths for it, but the honest answer is that nobody tests it — take a copy
 of the store first.
 
-## What the first run does
+### What the first run does
 
 Migration is lazy. A newer Dalo reads an older file, upgrades it in memory, and
 persists the current version the next time it writes that file at all. Because
@@ -132,7 +156,7 @@ empty `refs/` and `objects/` recreated before Git will recognize them. Without
 that the `local` source reports a `dirty_source` warning that no real upgrade
 produces, so the run behind this transcript recreates them first.
 
-### Before the first sync
+#### Before the first sync
 
 ```text
 $ dalo doctor
@@ -148,7 +172,7 @@ details: 23 ok findings omitted; use --json for the full report
 `doctor` exits `0`. These are `info` findings, not problems: nothing is broken
 and nothing is waiting for you.
 
-### The sync itself
+#### The sync itself
 
 ```text
 $ dalo sync
@@ -162,7 +186,7 @@ security preflight: deterministic checks only
 Every link is `noop`. The migration happened inside the files Dalo owns; the
 agent folder did not move.
 
-### After the first sync
+#### After the first sync
 
 ```text
 $ dalo doctor
@@ -178,7 +202,7 @@ version 1 because **`sync` does not write `config.toml`** — it migrates the
 first time you change a setting, add a source, or link a target. Leaving it is
 safe; the line is there so the state is visible rather than silent.
 
-### Which file migrates when
+#### Which file migrates when
 
 | File | Migrates on | Reported by `doctor` until then |
 | --- | --- | --- |
@@ -208,7 +232,7 @@ itself.
 The full list of older shapes Dalo accepts on read is
 [Accepted 0.x Store Shapes](reference.md#accepted-0x-store-shapes).
 
-## Removed flags, spellings, and platforms
+### Removed flags, spellings, and platforms
 
 Four CLI spellings and one release platform were removed before 1.0 froze the
 surface, so that nothing deprecated enters the 1.x line. Cursor's former target
@@ -254,7 +278,7 @@ For more information, try '--help'.
 granted an approval — it was documented as a no-op. Removing it changes no
 behavior beyond the new error, so a script that passed it can simply stop.
 
-### About Cursor
+#### About Cursor
 
 Cursor is now a supported built-in target. Cursor 3.13.25 discovered and invoked
 Dalo-managed symlinked skills from both user-level and project-level skill
@@ -273,7 +297,7 @@ dalo sync
 See the [Cursor support notes](agents.md#cursor) for verified versions and the
 instruction-file mapping.
 
-## Other changes a 0.x user notices
+### Other changes a 0.x user notices
 
 Only behavior confirmed against this tree is listed here.
 
@@ -294,7 +318,7 @@ Only behavior confirmed against this tree is listed here.
   store recorded it as an absolute path; `sync` rewrites it so a later `sync`
   cannot mistake the slot for an orphan and unlink it. Nothing on disk moves.
 
-## Downgrade
+### Downgrade
 
 Downgrade is not supported, and Dalo fails closed rather than pretending
 otherwise. An older binary that meets a file written by a newer one refuses to
@@ -332,14 +356,3 @@ is identical — exit `1`, nothing written.
 binary picks up exactly where it left off. If you must stay on the older
 version, restore the store from a backup taken before the newer binary ran;
 there is no supported way to convert a newer store back.
-
-## Where the promise lives
-
-- [Compatibility and stability](compatibility.md) — what 1.x guarantees, what
-  is experimental, and the change policy that governs every future removal.
-  Its [Upgrade and downgrade](compatibility.md#upgrade-and-downgrade) section
-  is the contract this page demonstrates.
-- [Security overview](security.md) — the trust boundaries, the approval model,
-  and what the preflight does and does not block.
-- [Troubleshooting and FAQ](troubleshooting.md) — every diagnostic code with
-  the command that clears it.

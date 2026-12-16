@@ -77,7 +77,7 @@ what the team should actually get:
 
 ```sh
 dalo team catalog add marketing https://github.com/coreyhaines31/marketingskills.git \
-  --version 0123456789abcdef0123456789abcdef01234567 \
+  --ref 0123456789abcdef0123456789abcdef01234567 \
   --skill +copywriting \
   --skill +launch
 ```
@@ -87,7 +87,7 @@ catalog_added team manifest …/company-skills/dalo.toml catalog=marketing
 next: commit and push dalo.toml
 ```
 
-`--version` accepts a commit, tag, or ref. An immutable commit is the
+`--ref` accepts a commit, tag, or ref. An immutable commit is the
 reproducible choice; a branch name means different teammates can resolve
 different content. Use `--priority <number>` to override the derived default.
 
@@ -224,7 +224,7 @@ For a catalog you maintain and want to follow continuously, opt in explicitly:
 
 ```sh
 dalo team catalog add internal https://github.com/acme/internal-skills.git \
-  --version main --track
+  --ref main --track
 ```
 
 For an existing catalog, use `dalo team catalog version internal main --track`.
@@ -374,7 +374,7 @@ other work remains blocked. The agent can explain changed skills or the exact
 approval needed and notify the teammate through its own host. See
 [Automate updates](assistant.md#automate-updates). Existing
 [autosync installations](reference.md#dalo-autosync-installstatusuninstall) remain
-supported in Dalo 1.x.
+supported in Dalo 2.x.
 
 ## 9. A second machine
 

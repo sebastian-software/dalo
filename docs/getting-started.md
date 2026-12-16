@@ -14,15 +14,38 @@ You do not need to learn Dalo's commands. Its approval, audit, and ownership
 checks apply when your agent uses Dalo. See [Use Dalo through your agent](assistant.md)
 for everyday requests, existing setups, and how those protections work.
 
-The rest of this guide is the command-line walkthrough from a fresh install to
-agents that read your team's skills. If you own the repository those skills
-come from, read the [team repository guide](team.md) as well.
+The rest of this guide walks through the command-line setup for your own skills,
+a team repository, or a public catalog. If you maintain a shared repository,
+see the [team repository guide](team.md).
 
 Before you start:
 
 - install Dalo (see the [README installation instructions](../README.md#installation))
 - have `git` on `PATH`
 - use Linux or macOS
+
+## From repository to agent
+
+**Sources** provide content · **Selections** describe what you want ·
+**Approvals** describe what you trust · **Targets** describe where it goes.
+
+```mermaid
+flowchart LR
+    accTitle: From repository to agent
+    accDescr: The default Dalo store tracks local, team, and catalog sources. Config and approvals guide core sync for skills, instructions, agents, and hooks. MCP reads team server definitions from the checkout and applies them separately to supported clients with dalo mcp sync.
+    Local[local] --> Store["~/.dalo<br/>config.toml<br/>approvals.toml"]
+    Team[team] --> Store
+    Catalog[catalog] --> Store
+    Store --> Core[dalo sync]
+    Core --> Stack["Skills · Instructions<br/>Agents · Hooks and tools"]
+    Stack --> Targets["Linked agents<br/>Claude Code, Codex,<br/>Antigravity, OpenCode, …"]
+    Store --> MCP["MCP servers<br/>dalo mcp sync"]
+    MCP --> Clients["MCP clients<br/>Claude Code, Codex,<br/>Antigravity"]
+```
+
+Core `dalo sync` refreshes tracking team repositories and delivers eligible
+components to your linked targets. To apply a team repository's MCP server
+definitions to a supported client, follow the [MCP guide](mcp.md).
 
 ## Pick your starting point
 
@@ -33,10 +56,26 @@ that matches your situation:
 | --- | --- |
 | You want to look around without risk | [Explore without touching your agent folders](#explore-without-touching-your-agent-folders), then come back |
 | Your team already has a skill repository | Continue with step 1 below |
-| It is just you, with no team repository yet | Steps 1 and 2, then the catalog path in [step 3](#3-add-your-teams-skill-repository) |
+| It is just you, with no team repository yet | Steps 1 and 2, then [choose a source](#which-source-should-i-add) |
 | Skills already live in your agent folder | Steps 1 and 2, then [adopt them](#adopt-a-skill-an-agent-wrote) — Dalo leaves them untouched until you do |
 | Your project installed skills with skills.sh | [Migrate a skills.sh project](projects.md#migrate-a-skillssh-project) |
 | The skills belong to one repository, not your whole machine | [Project installations](projects.md) |
+
+### Which source should I add?
+
+```mermaid
+flowchart TD
+    accTitle: Which source should I add?
+    accDescr: Keep your own content in the built-in local source. Add a trusted team repository as a team source, which tracks by default. To choose individual skills from a public repository, add it as a pinned, untrusted catalog.
+    Start{"Where is the content?"}
+    Start -->|My own skills| Local["local<br/>Built into the store"]
+    Start -->|Trusted team repo| Team["team<br/>Tracks by default"]
+    Start -->|Public repo| Catalog["catalog<br/>Pick skills to approve<br/>Pinned and untrusted"]
+```
+
+Dalo creates the `local` source at `~/.dalo/local/` for your own skills. You can
+[adopt a skill an agent wrote](#adopt-a-skill-an-agent-wrote) into that source.
+For a Git repository, follow [step 3](#3-add-your-teams-skill-repository).
 
 ## 1. Let Dalo create the store
 
@@ -102,8 +141,9 @@ Linking records a directory. It does not move or delete anything yet.
 
 ## 3. Add your team's skill repository
 
-A source is a Git-backed collection of skills. A team source is trusted by
-default, so its skills do not need per-skill approval:
+A team source is a Git-backed collection of skills and other shared content.
+Dalo trusts a team source's skills by default, so they do not need per-skill
+approval:
 
 ```sh
 dalo source add company git@github.com:acme/agent-skills.git
@@ -126,8 +166,10 @@ those arrive automatically as `company.<catalog-id>` sources. They are
 untrusted, so their skills wait for your approval — see
 [pending approval](troubleshooting.md#pending-approval).
 
-No team repository yet? Skip `source add`. A public catalog gives you real
-skills to start from, and you pick only the ones you want:
+### Start with a public catalog
+
+If you don't have a team repository, you can add a public catalog and pick the
+skills you want:
 
 ```sh
 dalo source add-catalog sebastian https://github.com/sebastian-software/skills.sebastian-software.com.git
@@ -224,7 +266,7 @@ the sync; it returns a failure when the result needs review. Pending approvals,
 security findings, local edits, and conflicts require attention. See
 [Automate updates](assistant.md#automate-updates) for the scope and update-policy
 choices. Existing [autosync installations](reference.md#dalo-autosync-installstatusuninstall)
-remain supported in Dalo 1.x.
+remain supported in Dalo 2.x.
 
 For a focused health check:
 
@@ -422,6 +464,7 @@ the cases it blocks.
 - [Team repository guide](team.md) — publish the source your teammates add
 - [Project installations](projects.md) — pin skills per repository and restore
   them with `dalo install`
+- [MCP servers](mcp.md) — select, approve, and sync a server to your client
 - [Dalo assistant](assistant.md) — do all of this by talking to your agent
 - [Command reference](reference.md) — every command, flag, and file format
 - [Agent integration](agents.md) — supported agents and their directories

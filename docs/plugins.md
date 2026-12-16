@@ -9,6 +9,18 @@ only: it never grants a skill or agent approval, never enables instructions,
 and never runs a tool. Every executable boundary is a separate, exact approval
 that is bound to a hash, and any change to the contract invalidates it.
 
+```mermaid
+stateDiagram-v2
+    accTitle: Selected, reviewed, enabled, and delivered
+    accDescr: Plugin selection records intent. Plugin review asks for exact component approvals and can enable recommended instruction packs globally on confirmation. Core sync delivers the remaining approved components.
+    [*] --> Selected: team or local selection
+    state "Reviewed and approved" as Reviewed
+    Selected --> Reviewed: confirm exact approvals in plugin review
+    Reviewed --> Enabled: opt in to global instructions
+    Reviewed --> Delivered: dalo sync
+    Enabled --> Delivered: dalo sync
+```
+
 This guide walks the whole path. For field-by-field rules, see the
 [`PLUGIN.toml` reference](reference.md#plugintoml-portable-plugins-tools-and-hooks).
 The cross-implementation
@@ -16,27 +28,75 @@ The cross-implementation
 experimental draft, with a downloadable schema and an
 [evidence-based compatibility matrix](https://dalo.sh/spec/0.1/compatibility.html).
 
-## Validate a source before anyone adds it
+## Select a plugin
 
-Authors can check a source without a personal store:
+List the packages Dalo discovered in your sources, inspect the one you want,
+and select it for your store:
 
 ```sh
-dalo plugin validate ./my-source
-dalo --json plugin validate ./my-source
-dalo --json plugin validate ./my-source --source-id company
+dalo plugin list
+dalo plugin show company:review-workflow
+dalo plugin select company:review-workflow
 ```
 
-Validation applies the production discovery and dependency rules, reads package
-files, and reports contract errors and unresolved references. It never runs
-handlers, installs dependencies, grants trust, or changes provider files.
-Unqualified references resolve inside the supplied source; `--source-id`
-defaults to `validation` and should be set when the package uses explicit
-references such as `skill:company:review`.
+A team can also select packages for everyone in its source's `dalo.toml`. A
+local selection adds to that stack. [Project installations](projects.md)
+ignore plugin selections and deliver the skills selected in
+`dalo-project.toml` and their required dependencies.
+
+## Preview before anything is written
+
+```sh
+dalo plan
+dalo plan --target codex --json
+```
+
+The plan reports every linked target without writing provider state. A
+recommended instruction stays inactive until you enable it during
+`dalo plugin review` or separately with `dalo instructions enable`.
+
+## Review the whole closure at once
+
+```sh
+dalo plugin review company:review-workflow
+dalo --dry-run plugin review company:review-workflow
+dalo --json plugin review company:review-workflow
+```
+
+Review covers the plugin and its selected dependencies. Dalo asks separately
+for each pending skill, agent, tool, and hook approval. It shows the exact
+hashes and provider mappings, then asks you to confirm the decisions before
+recording them.
+
+Review also offers to enable recommended instruction packs globally. If you
+opt in and confirm, Dalo records the pack in `[instructions].global` and
+writes its managed blocks to linked targets with a native user instruction
+file. Skip that prompt if you want to keep the pack inactive.
+
+`--json` and `--dry-run` show the decisions without prompting or writing.
+Use the individual `dalo approve ...` commands to review or revoke one
+component, or when a blocking skill audit needs explicit risk acceptance.
+
+## Sync and check delivery
+
+```sh
+dalo sync
+dalo status
+```
+
+Sync delivers approved components to linked targets that support them. Review
+the resulting status for pending approvals or blocked provider writes.
+
+To remove your local selection later, run
+`dalo plugin unselect company:review-workflow`. A selection from the team
+source stays in effect. To block a selected plugin in your store, use
+`dalo plugin decline` with a unique lower-kebab `--rule-id` and a non-empty
+`--reason`.
 
 ## The package
 
 A package lives at `plugins/<name>/PLUGIN.toml` inside a source. The top-level
-schema is closed: unknown fields are rejected.
+schema rejects unknown fields.
 
 ```toml
 schema_version = 1
@@ -69,10 +129,8 @@ and that skill must also be a required member. Dependencies between packages
 use `[[plugin.requires]]` with a `ref` and a `required` or `optional`
 `requirement`.
 
-## Select a plugin
-
-The source root `dalo.toml` can select a package for everyone who uses that
-source:
+To select this plugin for consumers of the team source, add it to the source
+root's `dalo.toml`:
 
 ```toml
 [source]
@@ -82,55 +140,22 @@ id = "company"
 plugins = [{ ref = "company:review-workflow", requirement = "required" }]
 ```
 
-[Project installations](projects.md) do not support plugins and ignore this
-selection: a project store delivers only the skills its `dalo-project.toml`
-selects and their required closure.
+## Validate a source before anyone adds it
 
-A local selection is additive on top of that stack:
+Authors can check a source without a personal store:
 
 ```sh
-dalo plugin list
-dalo plugin show company:review-workflow
-dalo plugin select company:review-workflow
-dalo plugin unselect company:review-workflow
+dalo plugin validate ./my-source
+dalo --json plugin validate ./my-source
+dalo --json plugin validate ./my-source --source-id company
 ```
 
-`plugin unselect` removes only that local origin and never edits the
-source-authored stack. `plugin decline` keeps the selected intent but blocks the
-plugin with a local policy record; it needs a unique lower-kebab `--rule-id` and
-a non-empty `--reason`.
-
-## Preview before anything is written
-
-```sh
-dalo plan
-dalo plan --target codex --json
-```
-
-The plan reports every linked target without writing provider state. A
-recommended instruction stays inactive until the explicit
-`dalo instructions enable` flow has completed.
-
-## Review the whole closure at once
-
-```sh
-dalo plugin review company:review-workflow
-dalo --dry-run plugin review company:review-workflow
-dalo --json plugin review company:review-workflow
-```
-
-`plugin review` turns the selected plugin and its dependency closure into one
-coherent session. It still asks separately for each pending skill, agent, tool,
-and hook contract, shows exact hashes and Codex/Claude mappings, and then asks
-once more before committing that explicit set with one atomic approval-ledger
-write. It never creates plugin-, source-, author-, organization-, or wildcard
-trust.
-
-`--json` and `--dry-run` are strictly read-only: they never prompt, stage
-executable bytes, run external reviewers, or write provider targets. Use the
-individual `dalo approve ...` commands when reviewing just one known boundary,
-when revoking, or when a blocking skill audit needs an explicit `--accept-risk`
-reason.
+Validation applies the production discovery and dependency rules, reads package
+files, and reports contract errors and unresolved references. It never runs
+handlers, installs dependencies, grants trust, or changes provider files.
+Unqualified references resolve inside the supplied source; `--source-id`
+defaults to `validation` and should be set when the package uses explicit
+references such as `skill:company:review`.
 
 ## Tools
 
@@ -251,5 +276,5 @@ harness-neutral skills still use the existing byte-identical direct symlinks.
 
 - [Command reference](reference.md) — every flag, JSON shape, and diagnostic code
 - [Security overview](security.md) — trust boundaries and the stated limits
-- [Compatibility and stability](compatibility.md) — what the 1.x contract covers
+- [Compatibility and stability](compatibility.md) — what the 2.x contract covers
 - [Troubleshooting and FAQ](troubleshooting.md) — the command that clears each finding

@@ -65,6 +65,7 @@
     <a href="/docs/assistant.html">Dalo assistant</a>
     <a href="/docs/getting-started.html">Getting started</a>
     <a href="/docs/projects.html">Project installations</a>
+    <a href="/docs/mcp.html">MCP servers</a>
     <a href="/docs/team.html">Team repository</a>
     <a href="/docs/reference.html" aria-current="page">Command reference</a>
     <a href="/docs/agents.html">Agent integration</a>
@@ -85,6 +86,7 @@
       <a href="/docs/assistant.html">Dalo assistant</a>
       <a href="/docs/getting-started.html">Getting started</a>
       <a href="/docs/projects.html">Project installations</a>
+      <a href="/docs/mcp.html">MCP servers</a>
       <a href="/docs/team.html">Team repository</a>
       <a href="/docs/reference.html" aria-current="page">Command reference</a>
       <a href="/docs/agents.html">Agent integration</a>
@@ -255,7 +257,7 @@ another value fails when its release archive cannot be fetched.</p>
 </tr>
 <tr>
 <td><code>--color &lt;auto|always|never&gt;</code></td>
-<td>When to add ANSI color to human-readable output; default <code>auto</code>. <code>auto</code> colors only terminals and honors <code>NO_COLOR</code> and <code>TERM=dumb</code>. <code>always</code> colors even when output is piped, and wins over <code>NO_COLOR</code> and <code>TERM=dumb</code>. <code>never</code> turns color off. It does not change <code>--help</code> text, which the help renderer styles on its own. The flag is additive in 1.x.</td>
+<td>When to add ANSI color to human-readable output; default <code>auto</code>. <code>auto</code> colors only terminals and honors <code>NO_COLOR</code> and <code>TERM=dumb</code>. <code>always</code> colors even when output is piped, and wins over <code>NO_COLOR</code> and <code>TERM=dumb</code>. <code>never</code> turns color off. The help renderer styles <code>--help</code> text separately.</td>
 </tr>
 <tr>
 <td><code>-h</code>, <code>--help</code></td>
@@ -1059,7 +1061,7 @@ metadata fingerprints for upstream drift checks.</p>
 <h3 id="dalo-autosync-installstatusuninstall"><a class="doc-anchor" href="#dalo-autosync-installstatusuninstall"><code>dalo autosync install|status|uninstall</code></a></h3>
 <p>For updates managed by an agent, use the host&#39;s automation facility to choose
 timing, retries, and notifications; see <a href="/docs/assistant.html#automate-updates">Automate updates</a>.
-The existing OS-native scheduler commands below remain supported in Dalo 1.x.</p>
+The existing OS-native scheduler commands below remain supported in Dalo 2.x.</p>
 <p>Install recurring <code>dalo sync --check</code> behavior through the current user&#39;s
 native scheduler. macOS uses launchd. Linux prefers a systemd user timer and
 falls back to cron only when the user manager is unavailable. Supported
@@ -1391,14 +1393,15 @@ timeout/failure semantics, and provider mappings or fallbacks. Existing exact
 approvals are marked <code>reused</code>; changed hash-bound contracts are <code>invalidated</code>;
 blocked, unsupported, and inactive boundaries stay distinct.</p>
 <p>Interactive mode collects <code>y</code>/<code>n</code> answers in memory and requires a final
-confirmation before one atomic approval-ledger write. EOF, <code>q</code>, or declining
-the final confirmation grants nothing. The displayed review token is rebuilt
-under the store lock immediately before commit, so source, approval, audit, or
-target drift requires a fresh review. Only the displayed exact <code>skill</code>,
-<code>agent</code>, <code>tool</code>, and <code>hook</code> values can be committed—never a plugin/source/
-author/org/wildcard approval. Tool bytes may be content-addressed and staged as
-an inert prepare step; tools, hooks, generators, semantic reviewers, and target
-mutations are never executed by review.</p>
+confirmation. EOF, <code>q</code>, or declining the final confirmation discards the
+answers. Dalo rebuilds the review token under the store lock before commit, so
+source, approval, audit, or target drift requires a fresh review. Only the
+displayed exact <code>skill</code>, <code>agent</code>, <code>tool</code>, and <code>hook</code> approvals are recorded.
+Tool bytes may be content-addressed and staged without running them.</p>
+<p>You can also opt in to a recommended instruction pack. On confirmation, Dalo
+adds it to <code>[instructions].global</code> and writes its managed blocks for linked
+targets with native user instruction files. Run <code>dalo sync</code> to deliver the
+remaining approved components.</p>
 <p>JSON and dry-run modes are read-only and do not prompt. JSON reports set
 <code>interactive_approvals</code> to <code>skipped_in_json_mode</code> explicitly; no approval is
 granted. Prefer the individual commands below for a single known component,
@@ -1693,7 +1696,8 @@ dalo completions fish &gt; dalo.fish
 <p>Manage Model Context Protocol (MCP) server definitions for Claude Code, Codex,
 and Google Antigravity. Use <code>dalo mcp --help</code> for the MCP commands and flags.
 In Dalo 2.0, <code>dalo mcp</code> is part of the unified agent stack alongside skills,
-instructions, canonical agents, and hooks.</p>
+instructions, canonical agents, and hooks. See the <a href="/docs/mcp.html">MCP guide</a> for a
+first setup with a team server.</p>
 <p>MCP configuration, selections, approvals and ownership records live in the
 <code>mcp/</code> directory of the global Dalo store: <code>~/.dalo</code>, or the store selected
 with <code>--store</code> or <code>DALO_STORE</code>. Because <code>dalo mcp</code> writes user-level Claude Code,
@@ -2255,9 +2259,9 @@ one <code>ok</code> check says that every helper is an executable file and every
 matches. <code>dalo mcp status</code> shows a warning for a helper problem.</p>
 <h3 id="mcp-errors-and-json-output"><a class="doc-anchor" href="#mcp-errors-and-json-output">MCP errors and JSON output</a></h3>
 <p><code>dalo mcp</code> uses the <a href="#exit-codes">exit codes</a> and the
-<a href="#json-output-shapes">JSON error document</a> of core Dalo. Every MCP error also
-names a stable snake_case <code>reason</code>. With <code>--json</code> it is the <code>reason</code> field of
-the error document on stderr:</p>
+<a href="#json-output-shapes">JSON error document</a> of core Dalo. The optional
+snake_case <code>reason</code> gives more detail and belongs to <a href="/docs/compatibility.html#tier-2-experimental">Tier 2</a>.
+With <code>--json</code>, it appears in the error document on stderr:</p>
 <pre><code class="language-json">{&quot;error&quot;: {&quot;code&quot;: &quot;expected_failure&quot;, &quot;message&quot;: &quot;the store at /home/me/.dalo/mcp is not initialized; run `dalo mcp init`&quot;, &quot;reason&quot;: &quot;store_not_initialized&quot;}}
 </code></pre>
 <p>Text output prints <code>error: &lt;message&gt;</code> without the reason. Each reason belongs
@@ -3044,9 +3048,9 @@ enabled = true
 trusted = true
 
 [[sources]]
-id = &quot;team&quot;
+id = &quot;company&quot;
 kind = &quot;team&quot;
-path = &quot;/Users/alex/.dalo/sources/team/checkout&quot;
+path = &quot;/Users/alex/.dalo/sources/company/checkout&quot;
 priority = 10
 enabled = true
 trusted = true
@@ -3059,18 +3063,19 @@ kind = &quot;catalog&quot;
 path = &quot;/Users/alex/.dalo/sources/public/checkout&quot;
 priority = 20
 enabled = true
-trusted = true
+trusted = false
 url = &quot;https://github.com/example/catalog.git&quot;
 update_policy = &quot;pin&quot;
 selection = [&quot;review-helper&quot;]
+
 [plugins]
 direct = [&quot;company:review-suite&quot;]
 
 [[plugin_policy]]
-layer = &quot;user&quot;
+layer = &quot;user_local&quot;
 rule_id = &quot;skip-experimental&quot;
 plugin = &quot;company:beta-plugin&quot;
-decision = &quot;deny&quot;
+decision = &quot;decline&quot;
 reason = &quot;Not ready for daily use&quot;
 </code></pre>
 <p>Fields:</p>
@@ -3106,8 +3111,8 @@ reason = &quot;Not ready for daily use&quot;
 <td>Whether the target receives materialized skills, global instructions, plugins, and hooks.</td>
 </tr>
 <tr>
-<td><code>targets[].hook_root</code></td>
-<td>Optional explicit provider hook directory override for custom named targets.</td>
+<td><code>targets[].config_root</code></td>
+<td>Optional pinned native configuration root for hook and plugin delivery to a custom named target.</td>
 </tr>
 <tr>
 <td><code>instructions.global</code></td>
@@ -3119,7 +3124,7 @@ reason = &quot;Not ready for daily use&quot;
 </tr>
 <tr>
 <td><code>plugin_policy[].layer</code></td>
-<td>Policy layer (<code>user</code> or <code>team</code>).</td>
+<td><code>user_local</code>, the policy layer for decisions stored in local user config.</td>
 </tr>
 <tr>
 <td><code>plugin_policy[].rule_id</code></td>
@@ -3131,7 +3136,7 @@ reason = &quot;Not ready for daily use&quot;
 </tr>
 <tr>
 <td><code>plugin_policy[].decision</code></td>
-<td>Policy decision (for example <code>deny</code>, written by <code>dalo plugin decline</code>).</td>
+<td><code>decline</code>, written by <code>dalo plugin decline</code>.</td>
 </tr>
 <tr>
 <td><code>plugin_policy[].reason</code></td>

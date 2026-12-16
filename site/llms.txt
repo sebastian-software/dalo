@@ -72,13 +72,14 @@ the user's request or current agent, asking only when it remains ambiguous.
 - [Getting started](https://dalo.sh/docs/getting-started.html): pick a starting point (team repository, public catalog, existing skills, or a sandbox), link an agent target, add sources, and reach a first synced skill set.
 - [Project installations](https://dalo.sh/docs/projects.html): a committed `dalo-project.toml` that pins skills per repository, `dalo install` to restore it in any clone, and `dalo migrate skills-sh` for an existing skills.sh project.
 - [Team repository](https://dalo.sh/docs/team.html): publish a team source, pin external catalogs to a commit, advance a pin, and onboard a teammate.
+- [MCP servers](https://dalo.sh/docs/mcp.html): select, approve, and sync a team server, optionally bind a credential helper, and log in when needed.
 - [Command reference](https://dalo.sh/docs/reference.html): every command, flag, config file, `--json` report shape, and diagnostic code.
 - [Troubleshooting](https://dalo.sh/docs/troubleshooting.html): resolver, doctor, and security findings with the command that clears each one.
 
 ## Contract and safety
 
-- [Compatibility and stability](https://dalo.sh/docs/compatibility.html): what the 1.x line promises for the CLI, exit codes, `--json` output, and persisted files — read this before automating anything.
-- [Upgrading](https://dalo.sh/docs/upgrading.html): moving a 0.6+ store forward, what the first run migrates, and what downgrading does.
+- [Compatibility and stability](https://dalo.sh/docs/compatibility.html): what the 2.x line promises for the CLI, exit codes, `--json` output, and persisted files.
+- [Upgrading](https://dalo.sh/docs/upgrading.html): back up a 1.x store, migrate it to 2.0, or look up the historical 0.x transition.
 - [Security overview](https://dalo.sh/docs/security.html): trust boundaries, what the preflight blocks, the approval model, and the stated limits.
 
 ## Integration

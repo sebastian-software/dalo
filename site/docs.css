@@ -155,6 +155,27 @@
 .doc-body pre code { font-size: inherit; color: inherit; background: none; padding: 0; }
 .doc-body pre + pre { margin-top: 12px; }
 
+/* Inline diagrams inherit the site's light and dark palettes. */
+.doc-diagram {
+  --diagram-bg: var(--surface-2);
+  --diagram-line: var(--muted);
+  --diagram-surface: color-mix(in srgb, var(--violet) 8%, var(--surface));
+  --diagram-border: color-mix(in srgb, var(--violet) 35%, var(--muted));
+  margin-inline: 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--diagram-bg);
+}
+.doc-diagram > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+.doc-diagram[tabindex] > svg { min-width: 512px; }
+.doc-diagram:focus-visible { outline: 2px solid var(--violet); outline-offset: 3px; }
+
 /* tables: wide ones scroll inside their own frame, never the page */
 .doc-table {
   max-width: 100%; margin-top: 24px; overflow-x: auto;

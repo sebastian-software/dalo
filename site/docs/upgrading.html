@@ -65,6 +65,7 @@
     <a href="/docs/assistant.html">Dalo assistant</a>
     <a href="/docs/getting-started.html">Getting started</a>
     <a href="/docs/projects.html">Project installations</a>
+    <a href="/docs/mcp.html">MCP servers</a>
     <a href="/docs/team.html">Team repository</a>
     <a href="/docs/reference.html">Command reference</a>
     <a href="/docs/agents.html">Agent integration</a>
@@ -85,6 +86,7 @@
       <a href="/docs/assistant.html">Dalo assistant</a>
       <a href="/docs/getting-started.html">Getting started</a>
       <a href="/docs/projects.html">Project installations</a>
+      <a href="/docs/mcp.html">MCP servers</a>
       <a href="/docs/team.html">Team repository</a>
       <a href="/docs/reference.html">Command reference</a>
       <a href="/docs/agents.html">Agent integration</a>
@@ -107,7 +109,20 @@ and MCP</strong>), moves linked targets and global instruction packs into declar
 <code>config.toml</code> (<code>version = 3</code>), graduates <code>dalo mcp</code> out of beta, and adds full
 Google Antigravity parity (<code>~/.gemini/AGENTS.md</code>, <code>~/.gemini/config/hooks.json</code>,
 canonical agents, native plugins, and <code>~/.gemini/config/mcp_config.json</code>).</p>
-<p><strong>How to migrate a 1.x store:</strong></p>
+<h3 id="what-to-back-up"><a class="doc-anchor" href="#what-to-back-up">What to back up</a></h3>
+<p>Before migrating, copy these files and directories from your store (usually
+<code>~/.dalo</code>) if present:</p>
+<ul>
+<li><code>config.toml</code> for sources, targets after migration, and global instruction selections.</li>
+<li><code>approvals.toml</code> for approval decisions, and <code>local/</code> for your own skills and packs.</li>
+<li><code>mcp/</code> for MCP definitions, selections, approvals, and local credential bindings.</li>
+<li><code>source-lock.toml</code> for exact personal catalog pins.</li>
+<li><code>state.toml</code> for targets on 1.x and slots protected by <code>dalo resolve keep</code>.</li>
+<li><code>lock.toml</code> for file-specific and target-specific instruction bindings and
+records of managed deliveries.</li>
+</ul>
+<p>Keep any uncommitted changes or unpushed commits in a source checkout separately.</p>
+<h3 id="migrate-a-1x-store"><a class="doc-anchor" href="#migrate-a-1x-store">Migrate a 1.x store</a></h3>
 <ol>
 <li><p>Install Dalo 2.0 and inspect what will change without writing anything:</p>
 <pre><code class="language-sh">dalo status
@@ -123,15 +138,15 @@ dalo --dry-run migrate-v2
 <p>What <code>dalo migrate-v2</code> does:</p>
 <ul>
 <li><strong>Automatic backup first:</strong> copies <code>config.toml</code>, <code>state.toml</code>, <code>lock.toml</code>,
-and <code>approvals.toml</code> into <code>&lt;store&gt;/backup-v1/v1-&lt;timestamp&gt;/</code> before writing.</li>
+and <code>approvals.toml</code> into <code>&lt;store&gt;/backup-v1/v1-&lt;timestamp&gt;/</code> before writing.
+Keep the separate backup above for the rest of the store.</li>
 <li><strong>Declarative targets (<code>config.toml</code> v3):</strong> copies your linked targets from
 <code>state.toml</code> into <code>[[targets]]</code> in <code>config.toml</code>. An empty list means no
 linked targets. Use <code>dalo target unlink &lt;target&gt;</code> to clean up managed files.</li>
 <li><strong>Recovery:</strong> Keep <code>lock.toml</code> for file-specific and target-specific
 instruction bindings. If you lose it, <code>dalo sync</code> rebuilds global packs.
 Review any changed blocks before re-enabling individual bindings with
-<code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> or <code>--target &lt;agent&gt;</code>. Include
-<code>mcp/</code> in your backups if you use MCP.</li>
+<code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> or <code>--target &lt;agent&gt;</code>.</li>
 <li><strong>Global instruction packs:</strong> promotes active packs that targeted native user
 instruction files (<code>~/.codex/AGENTS.md</code>, <code>~/.claude/CLAUDE.md</code>,
 <code>~/.gemini/AGENTS.md</code>, <code>~/.config/opencode/AGENTS.md</code>) into
@@ -153,10 +168,10 @@ longer need to repeat <code>--target</code> or raw file paths for global packs; 
 <li><code>dalo target unlink &lt;target&gt;</code> now also removes Dalo-owned managed global
 instruction blocks from that target&#39;s native instruction file while keeping
 all user-authored prose intact.</li>
-<li><code>dalo plugin review</code> now lets you enable a plugin&#39;s recommended instruction
-packs globally in the same atomic review pass as tools and hooks.</li>
-<li><code>dalo mcp</code> is no longer marked <code>(beta)</code> and now supports Claude Code, Codex,
-and Google Antigravity.</li>
+<li><code>dalo plugin review</code> now offers global activation for a plugin&#39;s recommended
+instruction packs alongside the review of tools and hooks.</li>
+<li><code>dalo mcp</code> graduated in 2.0 and supports Claude Code, Codex, and Google
+Antigravity. See the <a href="/docs/mcp.html">MCP guide</a>.</li>
 <li><strong>Unified CLI flags (breaking 1.x flag names removed without aliases):</strong><ul>
 <li><code>dalo promote &lt;skill&gt; --target &lt;team&gt;</code> → <strong><code>dalo promote &lt;skill&gt; --to &lt;team&gt;</code></strong> (<code>--target</code> now exclusively refers to agent targets across the CLI)</li>
 <li><code>dalo source add ... --subpath &lt;dir&gt;</code> → <strong><code>dalo source add ... --path &lt;dir&gt;</code></strong> (matching <code>project add --path</code> and <code>team catalog add --path</code>)</li>
@@ -167,6 +182,15 @@ and Google Antigravity.</li>
 </ul>
 <p>To roll back a 2.0 migration, reinstall Dalo 1.x and restore the files from
 <code>&lt;store&gt;/backup-v1/v1-&lt;timestamp&gt;/</code>.</p>
+<h3 id="related"><a class="doc-anchor" href="#related">Related</a></h3>
+<ul>
+<li><a href="/docs/compatibility.html">Compatibility and stability</a> — the current 2.x contract,
+including how Dalo handles upgrades and downgrades.</li>
+<li><a href="/docs/security.html">Security overview</a> — the trust boundaries, the approval model,
+and what the preflight does and does not block.</li>
+<li><a href="/docs/troubleshooting.html">Troubleshooting and FAQ</a> — every diagnostic code with
+the command that clears it.</li>
+</ul>
 <hr>
 <h2 id="upgrading-from-0x-to-10"><a class="doc-anchor" href="#upgrading-from-0x-to-10">Upgrading from 0.x to 1.0</a></h2>
 <p>This section is for someone who still runs Dalo 0.x and is moving forward. It
@@ -183,7 +207,7 @@ the same upgrade summary in short. The identical text opens the 1.0.0 entry in
 migration command, nothing is unlinked, and no approval has to be granted
 again.</strong> The rest of this page is what you see while that happens, plus the
 four CLI spellings that were removed before the 1.x line froze.</p>
-<h2 id="supported-upgrade-paths"><a class="doc-anchor" href="#supported-upgrade-paths">Supported upgrade paths</a></h2>
+<h3 id="supported-upgrade-paths"><a class="doc-anchor" href="#supported-upgrade-paths">Supported upgrade paths</a></h3>
 <p>Any store written by Dalo <strong>0.6.0 or later</strong> opens in 1.0 with no manual steps.
 There is no intermediate version you have to install on the way.</p>
 <p>This is not a claim; it is a test. <code>tests/upgrade.rs</code> restores a store written
@@ -200,7 +224,7 @@ wrote.</p>
 <p>A store older than 0.6.0 is not covered by a fixture. Dalo still carries the
 read paths for it, but the honest answer is that nobody tests it — take a copy
 of the store first.</p>
-<h2 id="what-the-first-run-does"><a class="doc-anchor" href="#what-the-first-run-does">What the first run does</a></h2>
+<h3 id="what-the-first-run-does"><a class="doc-anchor" href="#what-the-first-run-does">What the first run does</a></h3>
 <p>Migration is lazy. A newer Dalo reads an older file, upgrades it in memory, and
 persists the current version the next time it writes that file at all. Because
 of that, a file no command has written yet keeps its old version on disk, which
@@ -214,7 +238,7 @@ shortened, to <code>…</code>; every other character is what the binary printed
 empty <code>refs/</code> and <code>objects/</code> recreated before Git will recognize them. Without
 that the <code>local</code> source reports a <code>dirty_source</code> warning that no real upgrade
 produces, so the run behind this transcript recreates them first.</p>
-<h3 id="before-the-first-sync"><a class="doc-anchor" href="#before-the-first-sync">Before the first sync</a></h3>
+<h4 id="before-the-first-sync"><a class="doc-anchor" href="#before-the-first-sync">Before the first sync</a></h4>
 <pre><code class="language-text">$ dalo doctor
 summary: errors=0 warnings=0 info=5 ok=23
 info    autosync_not_installed: scheduled synchronization is not installed
@@ -226,7 +250,7 @@ details: 23 ok findings omitted; use --json for the full report
 </code></pre>
 <p><code>doctor</code> exits <code>0</code>. These are <code>info</code> findings, not problems: nothing is broken
 and nothing is waiting for you.</p>
-<h3 id="the-sync-itself"><a class="doc-anchor" href="#the-sync-itself">The sync itself</a></h3>
+<h4 id="the-sync-itself"><a class="doc-anchor" href="#the-sync-itself">The sync itself</a></h4>
 <pre><code class="language-text">$ dalo sync
 existing noop       target[generic]:/copy-editing -&gt; store:/sources/public/checkout/skills/copy-editing
 existing noop       target[generic]:/local-note -&gt; store:/local/skills/local-note
@@ -236,7 +260,7 @@ security preflight: deterministic checks only
 </code></pre>
 <p>Every link is <code>noop</code>. The migration happened inside the files Dalo owns; the
 agent folder did not move.</p>
-<h3 id="after-the-first-sync"><a class="doc-anchor" href="#after-the-first-sync">After the first sync</a></h3>
+<h4 id="after-the-first-sync"><a class="doc-anchor" href="#after-the-first-sync">After the first sync</a></h4>
 <pre><code class="language-text">$ dalo doctor
 summary: errors=0 warnings=0 info=3 ok=23
 info    autosync_not_installed: scheduled synchronization is not installed
@@ -248,7 +272,7 @@ details: 23 ok findings omitted; use --json for the full report
 version 1 because <strong><code>sync</code> does not write <code>config.toml</code></strong> — it migrates the
 first time you change a setting, add a source, or link a target. Leaving it is
 safe; the line is there so the state is visible rather than silent.</p>
-<h3 id="which-file-migrates-when"><a class="doc-anchor" href="#which-file-migrates-when">Which file migrates when</a></h3>
+<h4 id="which-file-migrates-when"><a class="doc-anchor" href="#which-file-migrates-when">Which file migrates when</a></h4>
 <div class="doc-table"><table>
 <thead>
 <tr>
@@ -298,7 +322,7 @@ it; run that command once and the warning is gone. Every other line clears
 itself.</p>
 <p>The full list of older shapes Dalo accepts on read is
 <a href="/docs/reference.html#accepted-0x-store-shapes">Accepted 0.x Store Shapes</a>.</p>
-<h2 id="removed-flags-spellings-and-platforms"><a class="doc-anchor" href="#removed-flags-spellings-and-platforms">Removed flags, spellings, and platforms</a></h2>
+<h3 id="removed-flags-spellings-and-platforms"><a class="doc-anchor" href="#removed-flags-spellings-and-platforms">Removed flags, spellings, and platforms</a></h3>
 <p>Four CLI spellings and one release platform were removed before 1.0 froze the
 surface, so that nothing deprecated enters the 1.x line. Cursor&#39;s former target
 ID was absent from Dalo 1.0 and 1.1, then returned after its symlink behavior
@@ -373,7 +397,7 @@ For more information, try &#39;--help&#39;.
 <p><code>--yes</code> never confirmed a prompt, implied <code>--replace</code>, created a commit, or
 granted an approval — it was documented as a no-op. Removing it changes no
 behavior beyond the new error, so a script that passed it can simply stop.</p>
-<h3 id="about-cursor"><a class="doc-anchor" href="#about-cursor">About Cursor</a></h3>
+<h4 id="about-cursor"><a class="doc-anchor" href="#about-cursor">About Cursor</a></h4>
 <p>Cursor is now a supported built-in target. Cursor 3.13.25 discovered and invoked
 Dalo-managed symlinked skills from both user-level and project-level skill
 directories. The built-in <code>codex</code> target continues to reach Cursor through its
@@ -386,7 +410,7 @@ dalo sync
 </code></pre>
 <p>See the <a href="/docs/agents.html#cursor">Cursor support notes</a> for verified versions and the
 instruction-file mapping.</p>
-<h2 id="other-changes-a-0x-user-notices"><a class="doc-anchor" href="#other-changes-a-0x-user-notices">Other changes a 0.x user notices</a></h2>
+<h3 id="other-changes-a-0x-user-notices"><a class="doc-anchor" href="#other-changes-a-0x-user-notices">Other changes a 0.x user notices</a></h3>
 <p>Only behavior confirmed against this tree is listed here.</p>
 <ul>
 <li><strong><code>doctor</code> prints migration lines in text mode.</strong> <code>schema_migration_pending</code>
@@ -406,7 +430,7 @@ any more.</li>
 store recorded it as an absolute path; <code>sync</code> rewrites it so a later <code>sync</code>
 cannot mistake the slot for an orphan and unlink it. Nothing on disk moves.</li>
 </ul>
-<h2 id="downgrade"><a class="doc-anchor" href="#downgrade">Downgrade</a></h2>
+<h3 id="downgrade"><a class="doc-anchor" href="#downgrade">Downgrade</a></h3>
 <p>Downgrade is not supported, and Dalo fails closed rather than pretending
 otherwise. An older binary that meets a file written by a newer one refuses to
 read it. It never truncates the file, ignores fields it does not know, or
@@ -434,17 +458,6 @@ is identical — exit <code>1</code>, nothing written.</p>
 binary picks up exactly where it left off. If you must stay on the older
 version, restore the store from a backup taken before the newer binary ran;
 there is no supported way to convert a newer store back.</p>
-<h2 id="where-the-promise-lives"><a class="doc-anchor" href="#where-the-promise-lives">Where the promise lives</a></h2>
-<ul>
-<li><a href="/docs/compatibility.html">Compatibility and stability</a> — what 1.x guarantees, what
-is experimental, and the change policy that governs every future removal.
-Its <a href="/docs/compatibility.html#upgrade-and-downgrade">Upgrade and downgrade</a> section
-is the contract this page demonstrates.</li>
-<li><a href="/docs/security.html">Security overview</a> — the trust boundaries, the approval model,
-and what the preflight does and does not block.</li>
-<li><a href="/docs/troubleshooting.html">Troubleshooting and FAQ</a> — every diagnostic code with
-the command that clears it.</li>
-</ul>
 <p class="doc-source">Source: <a href="https://github.com/sebastian-software/dalo/blob/main/docs/upgrading.md" rel="noopener">docs/upgrading.md</a></p>
   </article>
   <nav class="doc-toc" aria-label="On this page">
@@ -452,12 +465,6 @@ the command that clears it.</li>
     <ul>
       <li><a href="#upgrading-from-1x-to-20">Upgrading from 1.x to 2.0</a></li>
       <li><a href="#upgrading-from-0x-to-10">Upgrading from 0.x to 1.0</a></li>
-      <li><a href="#supported-upgrade-paths">Supported upgrade paths</a></li>
-      <li><a href="#what-the-first-run-does">What the first run does</a></li>
-      <li><a href="#removed-flags-spellings-and-platforms">Removed flags, spellings, and platforms</a></li>
-      <li><a href="#other-changes-a-0x-user-notices">Other changes a 0.x user notices</a></li>
-      <li><a href="#downgrade">Downgrade</a></li>
-      <li><a href="#where-the-promise-lives">Where the promise lives</a></li>
     </ul>
   </nav>
 </main>

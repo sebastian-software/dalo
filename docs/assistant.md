@@ -103,7 +103,7 @@ discard work. A request for recurring updates does not select a cadence or
 notification policy for you.
 
 Existing OS-native [autosync commands](reference.md#dalo-autosync-installstatusuninstall)
-remain supported in Dalo 1.x. Agent-managed update workflows use the host's
+remain supported in Dalo 2.x. Agent-managed update workflows use the host's
 automation facilities; desktop, webhook, and mail notifications are handled
 there.
 

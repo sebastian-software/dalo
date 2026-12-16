@@ -65,6 +65,7 @@
     <a href="/docs/assistant.html">Dalo assistant</a>
     <a href="/docs/getting-started.html">Getting started</a>
     <a href="/docs/projects.html">Project installations</a>
+    <a href="/docs/mcp.html">MCP servers</a>
     <a href="/docs/team.html" aria-current="page">Team repository</a>
     <a href="/docs/reference.html">Command reference</a>
     <a href="/docs/agents.html">Agent integration</a>
@@ -85,6 +86,7 @@
       <a href="/docs/assistant.html">Dalo assistant</a>
       <a href="/docs/getting-started.html">Getting started</a>
       <a href="/docs/projects.html">Project installations</a>
+      <a href="/docs/mcp.html">MCP servers</a>
       <a href="/docs/team.html" aria-current="page">Team repository</a>
       <a href="/docs/reference.html">Command reference</a>
       <a href="/docs/agents.html">Agent integration</a>
@@ -155,14 +157,14 @@ unaccepted high or critical findings.</p>
 <p>External skill sets are added as pinned catalogs. Pin a commit, and select only
 what the team should actually get:</p>
 <pre><code class="language-sh">dalo team catalog add marketing https://github.com/coreyhaines31/marketingskills.git \
-  --version 0123456789abcdef0123456789abcdef01234567 \
+  --ref 0123456789abcdef0123456789abcdef01234567 \
   --skill +copywriting \
   --skill +launch
 </code></pre>
 <pre><code class="language-text">catalog_added team manifest …/company-skills/dalo.toml catalog=marketing
 next: commit and push dalo.toml
 </code></pre>
-<p><code>--version</code> accepts a commit, tag, or ref. An immutable commit is the
+<p><code>--ref</code> accepts a commit, tag, or ref. An immutable commit is the
 reproducible choice; a branch name means different teammates can resolve
 different content. Use <code>--priority &lt;number&gt;</code> to override the derived default.</p>
 <p>When a repository contains unrelated files or history, add <code>--path &lt;directory&gt;</code>
@@ -262,7 +264,7 @@ mode supports GitHub.com origins.</p>
 <h3 id="follow-a-first-party-branch-on-each-sync"><a class="doc-anchor" href="#follow-a-first-party-branch-on-each-sync">Follow a first-party branch on each sync</a></h3>
 <p>For a catalog you maintain and want to follow continuously, opt in explicitly:</p>
 <pre><code class="language-sh">dalo team catalog add internal https://github.com/acme/internal-skills.git \
-  --version main --track
+  --ref main --track
 </code></pre>
 <p>For an existing catalog, use <code>dalo team catalog version internal main --track</code>.
 These commands upgrade the manifest to schema version 3:</p>
@@ -377,7 +379,7 @@ other work remains blocked. The agent can explain changed skills or the exact
 approval needed and notify the teammate through its own host. See
 <a href="/docs/assistant.html#automate-updates">Automate updates</a>. Existing
 <a href="/docs/reference.html#dalo-autosync-installstatusuninstall">autosync installations</a> remain
-supported in Dalo 1.x.</p>
+supported in Dalo 2.x.</p>
 <h2 id="9-a-second-machine"><a class="doc-anchor" href="#9-a-second-machine">9. A second machine</a></h2>
 <p>Same team, new laptop. Nothing is copied from the old machine:</p>
 <pre><code class="language-sh">dalo target detect

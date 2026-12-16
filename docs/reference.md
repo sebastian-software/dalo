@@ -84,7 +84,7 @@ Global flags can be placed before or after the command.
 | `--store <PATH>` | Use a store other than the resolved default. |
 | `--json` | Emit machine-readable JSON for commands that support structured output. It requires a command; bare `dalo --json` returns the standard JSON error on stderr. `manpage` and `completions` reject this flag with a plain-text usage error because they generate plain text only. |
 | `--dry-run` | Plan supported mutating operations without changing persistent state. `migrate skills-sh` still clones into temporary directories to verify content. Read-only commands ignore it. |
-| `--color <auto\|always\|never>` | When to add ANSI color to human-readable output; default `auto`. `auto` colors only terminals and honors `NO_COLOR` and `TERM=dumb`. `always` colors even when output is piped, and wins over `NO_COLOR` and `TERM=dumb`. `never` turns color off. It does not change `--help` text, which the help renderer styles on its own. The flag is additive in 1.x. |
+| `--color <auto\|always\|never>` | When to add ANSI color to human-readable output; default `auto`. `auto` colors only terminals and honors `NO_COLOR` and `TERM=dumb`. `always` colors even when output is piped, and wins over `NO_COLOR` and `TERM=dumb`. `never` turns color off. The help renderer styles `--help` text separately. |
 | `-h`, `--help` | Print command help. |
 | `-V`, `--version` | Print the installed version. |
 
@@ -1022,7 +1022,7 @@ metadata fingerprints for upstream drift checks.
 
 For updates managed by an agent, use the host's automation facility to choose
 timing, retries, and notifications; see [Automate updates](assistant.md#automate-updates).
-The existing OS-native scheduler commands below remain supported in Dalo 1.x.
+The existing OS-native scheduler commands below remain supported in Dalo 2.x.
 
 Install recurring `dalo sync --check` behavior through the current user's
 native scheduler. macOS uses launchd. Linux prefers a systemd user timer and
@@ -1452,14 +1452,16 @@ approvals are marked `reused`; changed hash-bound contracts are `invalidated`;
 blocked, unsupported, and inactive boundaries stay distinct.
 
 Interactive mode collects `y`/`n` answers in memory and requires a final
-confirmation before one atomic approval-ledger write. EOF, `q`, or declining
-the final confirmation grants nothing. The displayed review token is rebuilt
-under the store lock immediately before commit, so source, approval, audit, or
-target drift requires a fresh review. Only the displayed exact `skill`,
-`agent`, `tool`, and `hook` values can be committed—never a plugin/source/
-author/org/wildcard approval. Tool bytes may be content-addressed and staged as
-an inert prepare step; tools, hooks, generators, semantic reviewers, and target
-mutations are never executed by review.
+confirmation. EOF, `q`, or declining the final confirmation discards the
+answers. Dalo rebuilds the review token under the store lock before commit, so
+source, approval, audit, or target drift requires a fresh review. Only the
+displayed exact `skill`, `agent`, `tool`, and `hook` approvals are recorded.
+Tool bytes may be content-addressed and staged without running them.
+
+You can also opt in to a recommended instruction pack. On confirmation, Dalo
+adds it to `[instructions].global` and writes its managed blocks for linked
+targets with native user instruction files. Run `dalo sync` to deliver the
+remaining approved components.
 
 JSON and dry-run modes are read-only and do not prompt. JSON reports set
 `interactive_approvals` to `skipped_in_json_mode` explicitly; no approval is
@@ -1833,7 +1835,8 @@ Release archives include the generated man page. This command is also available 
 Manage Model Context Protocol (MCP) server definitions for Claude Code, Codex,
 and Google Antigravity. Use `dalo mcp --help` for the MCP commands and flags.
 In Dalo 2.0, `dalo mcp` is part of the unified agent stack alongside skills,
-instructions, canonical agents, and hooks.
+instructions, canonical agents, and hooks. See the [MCP guide](mcp.md) for a
+first setup with a team server.
 
 MCP configuration, selections, approvals and ownership records live in the
 `mcp/` directory of the global Dalo store: `~/.dalo`, or the store selected
@@ -2305,9 +2308,9 @@ matches. `dalo mcp status` shows a warning for a helper problem.
 ### MCP errors and JSON output
 
 `dalo mcp` uses the [exit codes](#exit-codes) and the
-[JSON error document](#json-output-shapes) of core Dalo. Every MCP error also
-names a stable snake_case `reason`. With `--json` it is the `reason` field of
-the error document on stderr:
+[JSON error document](#json-output-shapes) of core Dalo. The optional
+snake_case `reason` gives more detail and belongs to [Tier 2](compatibility.md#tier-2-experimental).
+With `--json`, it appears in the error document on stderr:
 
 ```json
 {"error": {"code": "expected_failure", "message": "the store at /home/me/.dalo/mcp is not initialized; run `dalo mcp init`", "reason": "store_not_initialized"}}
@@ -2663,9 +2666,9 @@ enabled = true
 trusted = true
 
 [[sources]]
-id = "team"
+id = "company"
 kind = "team"
-path = "/Users/alex/.dalo/sources/team/checkout"
+path = "/Users/alex/.dalo/sources/company/checkout"
 priority = 10
 enabled = true
 trusted = true
@@ -2678,18 +2681,19 @@ kind = "catalog"
 path = "/Users/alex/.dalo/sources/public/checkout"
 priority = 20
 enabled = true
-trusted = true
+trusted = false
 url = "https://github.com/example/catalog.git"
 update_policy = "pin"
 selection = ["review-helper"]
+
 [plugins]
 direct = ["company:review-suite"]
 
 [[plugin_policy]]
-layer = "user"
+layer = "user_local"
 rule_id = "skip-experimental"
 plugin = "company:beta-plugin"
-decision = "deny"
+decision = "decline"
 reason = "Not ready for daily use"
 ```
 
@@ -2703,13 +2707,13 @@ Fields:
 | `targets[].provider` | Provider ID (`codex`, `claude`, `cursor`, `openclaw`, `hermes`, `opencode`, `antigravity`, `generic`). |
 | `targets[].path` | Linked skill directory path. |
 | `targets[].enabled` | Whether the target receives materialized skills, global instructions, plugins, and hooks. |
-| `targets[].hook_root` | Optional explicit provider hook directory override for custom named targets. |
+| `targets[].config_root` | Optional pinned native configuration root for hook and plugin delivery to a custom named target. |
 | `instructions.global` | Source-qualified or local instruction pack refs delivered to every linked target with a native user instruction file. |
 | `plugins.direct` | Sorted list of source-qualified portable plugin references (`<source>:<plugin>`) explicitly selected by `dalo plugin select`. |
-| `plugin_policy[].layer` | Policy layer (`user` or `team`). |
+| `plugin_policy[].layer` | `user_local`, the policy layer for decisions stored in local user config. |
 | `plugin_policy[].rule_id` | Stable lowercase hyphenated identifier for this policy entry. |
 | `plugin_policy[].plugin` | Source-qualified portable plugin reference (`<source>:<plugin>`). |
-| `plugin_policy[].decision` | Policy decision (for example `deny`, written by `dalo plugin decline`). |
+| `plugin_policy[].decision` | `decline`, written by `dalo plugin decline`. |
 | `plugin_policy[].reason` | Non-empty human-readable reason recorded for the policy decision. |
 | `sources[].id` | Stable source ID. |
 | `sources[].kind` | `local`, `team`, or `catalog`. |

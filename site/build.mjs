@@ -11,6 +11,7 @@
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { renderMermaidSVG } from "beautiful-mermaid"
 import { Marked } from "marked"
 
 const siteDir = path.dirname(fileURLToPath(import.meta.url))
@@ -72,6 +73,12 @@ const PAGES = [
     summary: "Pin skills per repository so every clone restores the same set, and migrate a skills.sh project.",
   },
   {
+    slug: "mcp",
+    group: "start",
+    label: "MCP servers",
+    summary: "Select, approve, and sync a team MCP server, then connect it to your client.",
+  },
+  {
     slug: "team",
     group: "start",
     label: "Team repository",
@@ -118,7 +125,7 @@ const PAGES = [
     slug: "compatibility",
     group: "evaluate",
     label: "Compatibility",
-    summary: "What is stable in 1.x, what is experimental, and how breaking changes are announced.",
+    summary: "What is stable in 2.x, what is experimental, and how breaking changes are announced.",
   },
   {
     slug: "comparison",
@@ -208,9 +215,60 @@ const rewriteLink = (href, sourcePath) => {
 const renderMarkdown = (markdown, sourcePath) => {
   const seen = new Map()
   const toc = []
+  let diagramCount = 0
   const marked = new Marked({ gfm: true })
   marked.use({
     renderer: {
+      code(token) {
+        if (token.lang !== "mermaid") return false
+
+        const id = `doc-diagram-${++diagramCount}`
+        const accessibility = {}
+        // Mermaid reads these declarations natively on GitHub.
+        const diagram = token.text.replace(/^[ \t]*acc(Title|Descr):[ \t]*(.+)$/gm, (_, key, value) => {
+          accessibility[key] = value.trim()
+          return ""
+        })
+        const { Title: title, Descr: description } = accessibility
+        if (!title || !description) {
+          throw new Error(`${sourcePath}: Mermaid diagram ${diagramCount} needs accTitle and accDescr`)
+        }
+
+        let svg
+        try {
+          svg = renderMermaidSVG(diagram, {
+            bg: "var(--diagram-bg)",
+            fg: "var(--ink)",
+            line: "var(--diagram-line)",
+            accent: "var(--rust)",
+            surface: "var(--diagram-surface)",
+            border: "var(--diagram-border)",
+            transparent: true,
+            font: "system-ui",
+            padding: 16,
+            nodeSpacing: 16,
+            layerSpacing: 26,
+          })
+        } catch (error) {
+          throw new Error(`${sourcePath}: could not render Mermaid diagram “${title}”`, { cause: error })
+        }
+
+        const width = Number(svg.match(/^<svg[^>]*\bwidth="([\d.]+)"/)?.[1])
+        const scroll = width > 512 ? ` tabindex="0" aria-label="${escapeHtml(title)}"` : ""
+        const accessibleSvg = svg
+          // Keep the site's system fonts and confine SVG styles to this diagram.
+          .replace(/^\s*@import .*$/gm, "")
+          .replace(/^  (svg|text|\.mono) \{/gm, (_, selector) =>
+            `${selector === "svg" ? `#${id}` : `#${id} ${selector}`} {`)
+          // The renderer reuses marker IDs, even when diagrams share a page.
+          .replace(/<marker id="([^"]+)"/g, `<marker id="${id}-$1"`)
+          .replace(/url\(#([^)]+)\)/g, `url(#${id}-$1)`)
+          .replace(/^<svg([^>]*?)>/, (_, attributes) =>
+            `<svg id="${id}" role="img" aria-labelledby="${id}-title" aria-describedby="${id}-desc"${attributes}>\n` +
+            `<title id="${id}-title">${escapeHtml(title)}</title>\n` +
+            `<desc id="${id}-desc">${escapeHtml(description)}</desc>`)
+        return `<figure class="doc-diagram"${scroll}>\n${accessibleSvg}\n</figure>\n`
+      },
       heading(token) {
         const content = this.parser.parseInline(token.tokens)
         // The slug comes from the raw heading text, so anchors written against
