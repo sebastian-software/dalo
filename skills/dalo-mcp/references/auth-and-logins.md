@@ -43,7 +43,7 @@ Codex, whichever of them you run in. It covers user-scope entries that log in wi
 or not; it does not cover Antigravity, claude.ai connectors and project-scope entries.
 
 Log in to one server at a time. With a named target, add `--target <id>` to every `dalo mcp` command
-below except `dalo mcp target show`. Server names are untrusted, so quote them from the first command on: a name with anything
+below except `dalo mcp target show`. With `--target <id>`, `login` infers the provider. Server names are untrusted, so quote them from the first command on: a name with anything
 but letters, digits, `.`, `_` and `-` goes in single quotes (an apostrophe as `'\''`), and a name
 that starts with `-` goes last, after `--`. `next_command` in a report is already quoted and holds
 the store and target it needs: prefer it, with `--json` added right after `login`. Give each call a
@@ -57,7 +57,7 @@ and `--cancel`, and for `--check` when it fails inside the sandbox
    maybe ask for the address the browser ends on. Say that this address holds a one-time code for
    this login only: Dalo never stores or prints it, but the conversation transcript keeps it. They
    can [keep it out of the chat](#keep-the-code-out-of-the-chat).
-2. (ask first) Start it: `dalo mcp login <server> --harness <claude|codex> --json`. The user's
+2. (ask first) Start it: `dalo mcp login <server> --provider <claude|codex> --json`. The user's
    explicit request to log in to this server is that confirmation; do not ask again. A start
    while a login is running returns the running one.
 3. On any `state` but `pending`, or an error, go to [the report](#act-on-the-report) at once.
@@ -83,12 +83,12 @@ heredoc with a quoted delimiter; never put it in an argument, a variable or a fi
 it in your answer:
 
 ```sh
-dalo mcp login <server> --harness <claude|codex> --callback-stdin --json <<'DALO_CALLBACK'
+dalo mcp login <server> --provider <claude|codex> --callback-stdin --json <<'DALO_CALLBACK'
 <pasted address>
 DALO_CALLBACK
 ```
 
-**The user said "done".** Run `dalo mcp login <server> --harness <claude|codex> --check --json`.
+**The user said "done".** Run `dalo mcp login <server> --provider <claude|codex> --check --json`.
 
 ### Keep the code out of the chat
 
@@ -134,12 +134,12 @@ login. On an error instead of a report:
   `dalo mcp target show <id> --json`, say what changed, then start again.
 
 Other reasons are in [troubleshooting](troubleshooting.md). When the user gives up, end the login
-you started, without asking: `dalo mcp login <server> --harness <claude|codex> --cancel --json`.
+you started, without asking: `dalo mcp login <server> --provider <claude|codex> --cancel --json`.
 
 ### Confirm
 
 For a managed entry, say that the check may connect to the server, then run
-`dalo mcp status --auth --harness <claude|codex> <server> --json`. If it still shows `needs_login` or
+`dalo mcp status --auth --provider <claude|codex> <server> --json`. If it still shows `needs_login` or
 `unknown`, run `dalo mcp doctor --auth --json` once and explain its `login` check; do not start
 another login. For an unmanaged entry, or when the status is `not_applicable`, `logged_in` from the
 login itself is the confirmation, and after a manual login the user's word is. Running sessions may

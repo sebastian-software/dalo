@@ -137,8 +137,13 @@ pub enum TargetCommand {
     Add {
         /// Stable target ID, using the neutral name rules.
         id: String,
-        /// Immutable harness type.
-        #[arg(long, value_enum)]
+        /// Immutable provider type.
+        #[arg(
+            long = "provider",
+            alias = "harness",
+            value_enum,
+            value_name = "PROVIDER"
+        )]
         harness: Harness,
         /// Nonempty configuration root, resolved once to an absolute path.
         #[arg(long)]
@@ -372,11 +377,9 @@ fn login_command(
     else {
         unreachable!("only the login command gets here")
     };
-    paths.require_initialized()?;
-    let id = match cli.targets.as_slice() {
-        _ if cli.all_targets => return Err(invalid(TargetError::LoginTargetInvalid)),
-        [] => target::default_id(*harness),
-        [id] => id,
+    let id = match (cli.all_targets, cli.targets.as_slice(), harness) {
+        (false, [id], _) => id.as_str(),
+        (false, [], Some(provider)) => target::default_id(*provider),
         _ => return Err(invalid(TargetError::LoginTargetInvalid)),
     };
     let registry = Registry::load(paths)?;
@@ -384,7 +387,7 @@ fn login_command(
         .targets
         .get(id)
         .ok_or_else(|| invalid(TargetError::Unknown))?;
-    if target.harness != *harness {
+    if harness.is_some_and(|provider| target.harness != provider) {
         return Err(invalid(TargetError::FilterIncompatible));
     }
     let action = match (callback_stdin, check, cancel) {
@@ -646,29 +649,6 @@ pub(super) fn dispatch(
             problem.target = Some(target.id.clone());
             problem.harness = Some(target.harness);
             problem.location = location.clone();
-        }
-        if matches!(cli.command, Command::Next)
-            && let Some(command) = report.data["command"].as_str()
-        {
-            let targeted = [
-                " sync",
-                " adopt",
-                " inventory",
-                " status",
-                " doctor",
-                " unmanage",
-                " uninstall",
-                " select",
-                " unselect",
-                " resolve",
-            ]
-            .iter()
-            .any(|verb| command.contains(verb));
-            if targeted {
-                let updated = format!("{command} --target {}", target.id);
-                report.text = report.text.replace(command, &updated);
-                report.data["command"] = json!(updated);
-            }
         }
         report.data["target"] = json!(target.id);
         report.data["harness"] = json!(target.harness);

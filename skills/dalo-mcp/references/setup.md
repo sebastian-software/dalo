@@ -44,8 +44,9 @@ decides.
      ([sources and approval](sources-and-approval.md)).
 3. `dalo mcp source list --json` shows every source, `local` included.
 4. Select servers: `dalo mcp select <server> --dry-run --json`, then without `--dry-run`. Without
-   `--harness` the server goes to every harness, future ones included; `--harness claude` or
-   `--harness codex` limits it. To remove a selection, preview with
+   a target flag, Dalo selects the default roots. Use `--provider` to filter by provider,
+   `--target <id>` for specific roots, or `--all-targets` for every registered root.
+   Dalo saves the chosen target IDs. To remove a selection, preview with
    `dalo mcp unselect <server> --dry-run --json`, explain the planned operation and any refusal, then
    run `dalo mcp unselect <server> --json` after the user confirms. A local-policy Codex entry is not
    silently deleted: deselection refuses loss of local approvals and keeps the entry until the

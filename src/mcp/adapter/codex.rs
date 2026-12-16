@@ -1,7 +1,7 @@
 //! The Codex adapter: direct, format-preserving edits of
 //! `$CODEX_HOME/config.toml` at user scope.
 //!
-//! Rendering (see `docs/reference.md`, "Codex mapping"):
+//! Rendering (see `docs/reference.md`, "MCP adapters, named targets, and sync flags"):
 //!
 //! - stdio: `command`, `args` (omitted when empty); forwards go into
 //!   `env_vars`, non-secret literals into the `env` sub-table; `cwd` comes

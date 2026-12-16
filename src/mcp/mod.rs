@@ -73,3 +73,8 @@ pub mod uninstall;
 pub mod validate;
 
 pub use cli::Cli;
+#[allow(
+    unused_imports,
+    reason = "The compact API is consumed by core status integration"
+)]
+pub use status::{CompactMcpSummary, compact_summary};

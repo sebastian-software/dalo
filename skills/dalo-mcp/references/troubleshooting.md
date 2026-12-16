@@ -44,7 +44,7 @@ Relay `error.message` in plain words, then take the next step:
 | `login_callback_mismatch` | The pasted address is incomplete or belongs to another login. Nothing was sent and the login still waits: ask for the complete address of the current link. |
 | `login_callback_unreachable` | The harness no longer listens for the address, or not on this machine; in a sandbox, escalate and retry first. Otherwise `--cancel`, start anew and show the new link. |
 | `login_failed` | The login ended without success; `detail` in the report says why. Offer a new start; if it fails again, give the user the command from the message for their own terminal. |
-| `login_target_invalid` | `login` takes one target: pass a single `--target <id>`, or none. |
+| `login_target_invalid` | `login` takes one target. Pass `--target <id>` or choose a default root with `--provider <provider>`. |
 | `login_state_unsafe` | Stop (exit 3): an entry in the store's `mcp/logins/` is not what dalo mcp wrote. The user checks the named path and removes it by hand. |
 | `harness_cli_not_found` | The harness CLI (`claude` for Claude Code writes, `claude` or `codex` for a login) is not on `PATH` for dalo mcp; the user installs it or fixes `PATH`. |
 | `harness_cli_failed` | The harness CLI rejected a write. Run `dalo mcp doctor --json` and check `harness_version`. |

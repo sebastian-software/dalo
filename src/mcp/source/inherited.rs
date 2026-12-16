@@ -30,6 +30,13 @@ pub struct Registration {
     enabled: bool,
 }
 
+impl Registration {
+    /// Whether this registration can offer definitions after a checkout inspection.
+    pub(crate) fn can_offer(&self) -> bool {
+        self.enabled && self.url.is_some()
+    }
+}
+
 /// The source id of a Dalo team source, and the identity binding of
 /// everything `approvals.toml` records for it: a hash of the canonical
 /// parent store, the registration id, the URL and the normalized subpath.

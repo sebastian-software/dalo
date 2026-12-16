@@ -54,7 +54,7 @@ pub enum TargetError {
     AdoptionFilterRequired,
     /// `uninstall --purge` cannot be limited to targets.
     FilteredPurge,
-    /// A selected target does not match the `--harness` filter.
+    /// A selected target does not match the `--provider` filter.
     FilterIncompatible,
     /// The target filter selects no target.
     FilterEmpty,
@@ -225,7 +225,7 @@ impl TargetError {
             TargetError::FilterIncompatible => (
                 "target_filter_incompatible",
                 EXIT_FAILURE,
-                "a selected target does not match the `--harness` filter; drop the filter or select targets of that harness",
+                "a selected target does not match the `--provider` filter. Drop the filter or select targets of that provider",
             ),
             TargetError::FilterEmpty => (
                 "target_filter_empty",
@@ -260,7 +260,7 @@ impl TargetError {
             TargetError::LoginTargetInvalid => (
                 "login_target_invalid",
                 EXIT_FAILURE,
-                "`dalo mcp login` logs in to one target at a time; pass a single `--target <id>`, or none for the default target of the harness",
+                "`dalo mcp login` needs one target. Pass a single `--target <id>` or use `--provider <provider>` to log in to the default root",
             ),
         }
     }

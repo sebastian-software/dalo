@@ -25,7 +25,7 @@ the user which entry changed and offer:
   `dalo mcp sync --take-over <server> --dry-run --json`, then apply with
   `dalo mcp sync --take-over <server> --json` (ask first).
 - Keep the hand edit and stop managing the entry: (ask first)
-  `dalo mcp unmanage <server> --harness <harness> --dry-run --json`, then the same without
+  `dalo mcp unmanage <server> --provider <provider> --dry-run --json`, then the same without
   `--dry-run` (ask first).
 - The hand edit is a header helper on an HTTP entry of a team definition: (ask first) bind it with
   `dalo mcp bind <server> --from-harness --dry-run --json` and the same without `--dry-run`, so
@@ -52,15 +52,15 @@ policy only", the tool/mode pairs it names differ from the definition. This is o
 - For a definition without `tool_policy`, keep the mode: add it to the definition first
   (`[harness.codex.tools.<tool>]` with `approval_mode`), then take over; the rendering then equals the entry. A definition from an inherited
   source cannot be changed locally: the user changes it upstream and approves it, or (ask first)
-  stops managing the entry with `dalo mcp unmanage <server> --harness codex --dry-run --json` and
+  stops managing the entry with `dalo mcp unmanage <server> --provider codex --dry-run --json` and
   then without `--dry-run` (ask first).
 
 When the definition has a `tool_policy`, the remedy is to change `tool_policy`, never to add a
 Codex override: dalo mcp rejects a native approval key next to it (`tool_policy_native_conflict`). To
 keep an "always allow", the user sets that tool to `allow` in `tool_policy` at the definition's
 source (an inherited definition changes upstream and needs a new approval). Then preview with
-`dalo mcp sync --harness codex --take-over <server> --dry-run --json` and apply with
-`dalo mcp sync --harness codex --take-over <server> --json` (ask first). Say that an `allow` also
+`dalo mcp sync --provider codex --take-over <server> --dry-run --json` and apply with
+`dalo mcp sync --provider codex --take-over <server> --json` (ask first). Say that an `allow` also
 reaches Claude Code when the policy does. A denied tool removed from `disabled_tools` by hand is no
 drift: sync denies it again, and its notice says to change `tool_policy` to allow it.
 
@@ -87,7 +87,7 @@ manage.
 - The definition should win: (ask first) `dalo mcp sync --take-over <server> --dry-run --json`, then
   without `--dry-run` (ask first); the existing entry is rewritten to the definition.
 - The existing entry should stay: limit the server to the other harness with
-  `dalo mcp select <server> --harness <harness> --dry-run --json`, or unselect it.
+  `dalo mcp select <server> --provider <provider> --dry-run --json`, or unselect it.
 
 A collision whose existing entry carries a header helper the user wants to keep: (ask first) bind
 it first with `dalo mcp bind <server> --from-harness --dry-run --json` and the same without
@@ -104,7 +104,7 @@ without a write: preview with `dalo mcp sync --take-over <server> --dry-run --js
 Code session can rewrite its configuration from memory and undo dalo mcp's change. Sync once more
 (preview first). If it keeps happening, `dalo mcp doctor --json` reports `recurring_vanish`: ask the
 user to close other Claude Code sessions before syncing. To keep the entry removed instead:
-(ask first) preview with `dalo mcp unmanage <server> --harness <harness> --dry-run --json`, then the
+(ask first) preview with `dalo mcp unmanage <server> --provider <provider> --dry-run --json`, then the
 same without `--dry-run` (ask first).
 
 ## Held
@@ -141,7 +141,7 @@ was: (ask first) `dalo mcp sync --relocate --dry-run --json`, then `dalo mcp syn
   so nothing is written for the entry. See [troubleshooting](troubleshooting.md#error-reasons).
 - `unsupported`: a managed entry was rewritten in a style dalo mcp does not edit (a Codex inline or
   dotted table). The user rewrites it as a standard table, or (ask first) stops managing it:
-  preview with `dalo mcp unmanage <server> --harness <harness> --dry-run --json`, then the same
+  preview with `dalo mcp unmanage <server> --provider <provider> --dry-run --json`, then the same
   without `--dry-run` (ask first).
 - `orphaned`: a recorded entry is gone and no longer wanted; sync drops the record.
 
@@ -156,15 +156,15 @@ before the sync is applied. An `allow` means Claude Code calls that tool without
 
 - A `deny` or `ask` with the change `re_add`: the rule was removed outside dalo mcp and is written
   again (fail closed). To stop managing the server's rules: (ask first)
-  `dalo mcp unmanage <server> --harness claude --dry-run --json`, then the same without `--dry-run`
+  `dalo mcp unmanage <server> --provider claude --dry-run --json`, then the same without `--dry-run`
   (ask first).
 - The outcome `drift` on an `allow`: an owned `allow` is missing. A running Claude Code session may
   have rewritten its settings from a stale view, or the user removed the rule with `/permissions`;
   dalo mcp cannot tell which, so do not claim either. The entry is not drifted, the exit code does not
   change, and nothing is restored on its own. If the user wants the rule back, they restart their
   running Claude Code sessions first, then (ask first) preview with
-  `dalo mcp sync --harness claude --take-over <server> --dry-run --json` and apply with
-  `dalo mcp sync --harness claude --take-over <server> --json` (ask first).
+  `dalo mcp sync --provider claude --take-over <server> --dry-run --json` and apply with
+  `dalo mcp sync --provider claude --take-over <server> --json` (ask first).
 - The outcome `collision`: an identical rule that dalo mcp does not own already exists. It stays
   unowned; the entry and the other rules are still written. The same take-over adopts it
   (ask first).
@@ -199,7 +199,7 @@ preview and sync again.
 open the settings file to look. The next sync re-adds a missing `deny` or `ask`.
 
 **Unmanage leaves rules behind.** (ask first) The preview
-`dalo mcp unmanage <server> --harness claude --dry-run --json` lists in `rules_left_behind` every rule
+`dalo mcp unmanage <server> --provider claude --dry-run --json` lists in `rules_left_behind` every rule
 that would stay in the settings as a manual rule.
 Tell the user that a leftover `allow` also applies to a later server with the same name, and that
 they remove leftover rules themselves in Claude Code if they do not want them. Then the same

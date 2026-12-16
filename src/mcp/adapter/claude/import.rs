@@ -1,5 +1,5 @@
 //! Importing a Claude Code entry as a neutral candidate definition: the
-//! inverse of the rendering in `docs/reference.md`, "Claude Code mapping".
+//! inverse of the rendering in `docs/reference.md`, "MCP adapters, named targets, and sync flags".
 //!
 //! - `command` and `args` (`type` absent or `stdio`) make a stdio server. An
 //!   `env` value `${NAME}` or `${NAME:-}` under the key `NAME` is a forward

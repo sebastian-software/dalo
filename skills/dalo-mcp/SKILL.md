@@ -5,7 +5,7 @@ description: Manage MCP server configuration for Claude Code, Codex, and Google 
 
 For independent client roots, inspect `dalo mcp target list` and
 `dalo mcp target show work` before choosing a target. Register a named root with
-`dalo mcp target add work --harness codex --config-dir /absolute/codex-work` (ask first).
+`dalo mcp target add work --provider codex --config-dir /absolute/codex-work` (ask first).
 New targets select nothing. Sources, definitions and content approvals are shared;
 credentials and sessions stay in their client roots. These targets are separate
 configuration roots, not Codex's in-file named profiles.
@@ -247,7 +247,7 @@ the user saw that preview, and it covers that one apply; for `login` see the exc
 - (ask first) `dalo mcp unmanage <server> --json` stops managing the server's entries and drops those
   harnesses from its selection; the entries stay as they are. For Codex local policy, the complete
   entry and machine-local approvals remain unchanged and the server may remain callable.
-- (ask first) `dalo mcp login <server> --harness <claude|codex> --json` starts a background login of up
+- (ask first) `dalo mcp login <server> --provider <claude|codex> --json` starts a background login of up
   to five minutes; on success the harness stores new tokens
   ([auth and logins](references/auth-and-logins.md#guided-login)).
 - (ask first) `git push` from the store's `local/` repository publishes the definitions.

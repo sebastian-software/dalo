@@ -59,13 +59,13 @@ use crate::mcp::uninstall::{UninstallOptions, uninstall};
     arg_required_else_help = true,
     after_help = "Examples:\n  dalo mcp init\n  dalo mcp source add ~/team-mcp --id team --priority 10\n  \
                   dalo mcp approve github --expect <definition_hash>\n  \
-                  dalo mcp select github --harness claude\n  dalo mcp select --all-from team\n  \
+                  dalo mcp select github --provider claude\n  dalo mcp select --all-from team\n  \
                   dalo mcp resolve --json\n  \
                   dalo mcp inventory\n  dalo mcp adopt claude:user:github codex:user:github\n  \
                   dalo mcp sync --dry-run\n  dalo mcp status --auth\n  \
                   dalo mcp bind github --headers-helper ~/.local/bin/github-headers --dry-run\n  \
-                  dalo mcp login linear --harness claude\n  dalo mcp doctor\n  dalo mcp next\n  \
-                  dalo mcp unmanage github --harness codex\n  dalo mcp uninstall\n  \
+                  dalo mcp login linear --provider claude\n  dalo mcp doctor\n  dalo mcp next\n  \
+                  dalo mcp unmanage github --provider codex\n  dalo mcp uninstall\n  \
                   dalo mcp assistant status\n  dalo mcp assistant install --dry-run"
 )]
 pub struct Cli {
@@ -93,7 +93,7 @@ pub struct Cli {
 /// The dalo mcp commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Register and inspect independent Claude Code or Codex configuration roots.
+    /// Register and inspect independent provider configuration roots.
     Target {
         /// Registry operation (Codex in-file named profiles are separate).
         #[command(subcommand)]
@@ -107,7 +107,7 @@ pub enum Command {
         #[command(subcommand)]
         command: SourceCommand,
     },
-    /// Select a server for harnesses (all harnesses by default).
+    /// Select a server for the default roots or explicitly chosen targets.
     Select {
         /// Explicit source ID, required for inherited source collisions.
         #[arg(long, conflicts_with = "all_from")]
@@ -115,12 +115,18 @@ pub enum Command {
         /// The server name.
         #[arg(required_unless_present = "all_from")]
         server: Option<String>,
-        /// Target harness; repeat for several. Without it, `all` is stored,
-        /// which includes future adapters.
-        #[arg(long = "harness", value_enum, value_name = "HARNESS")]
+        /// Filter by provider. Repeat for several. With no target flag, filter the default roots.
+        /// Use --target for specific roots or --all-targets for every registered root.
+        /// The store saves the registered target IDs selected at invocation.
+        #[arg(
+            long = "provider",
+            alias = "harness",
+            value_enum,
+            value_name = "PROVIDER"
+        )]
         harnesses: Vec<Harness>,
         /// Select every server this source offers that is not selected yet,
-        /// for all harnesses; existing selections are kept as they are.
+        /// within the chosen target scope. Existing selections are kept as they are.
         #[arg(long, value_name = "SOURCE", conflicts_with_all = ["server", "harnesses"])]
         all_from: Option<String>,
     },
@@ -179,9 +185,13 @@ pub enum Command {
     /// (read-only; entry content is redacted). Codex local-policy approval
     /// output is a safe user-layer observation, not a global policy claim.
     Inventory {
-        /// List only this harness; repeat for several. Without it, every
-        /// harness with an adapter.
-        #[arg(long = "harness", value_enum, value_name = "HARNESS")]
+        /// List only roots for this provider. Repeat for several.
+        #[arg(
+            long = "provider",
+            alias = "harness",
+            value_enum,
+            value_name = "PROVIDER"
+        )]
         harnesses: Vec<Harness>,
     },
     /// Adopt existing harness entries as one dalo mcp definition per name, in
@@ -255,12 +265,15 @@ pub enum Command {
         #[arg(long)]
         allow_insecure_http: bool,
     },
-    /// Write the selected servers into the harnesses (Codex and Claude
-    /// Code), at user scope.
+    /// Write the selected servers to user-scope configuration roots.
     Sync {
-        /// Sync only this harness; repeat for several. Without it, every
-        /// harness with an adapter is synced.
-        #[arg(long = "harness", value_enum, value_name = "HARNESS")]
+        /// Sync only roots for this provider. Repeat for several.
+        #[arg(
+            long = "provider",
+            alias = "harness",
+            value_enum,
+            value_name = "PROVIDER"
+        )]
         harnesses: Vec<Harness>,
         /// Accept the current harness entry of this server as managed
         /// (resolves Drift and Collision); repeat for several.
@@ -280,9 +293,13 @@ pub enum Command {
         /// get`, which connects to each OAuth server.
         #[arg(long)]
         auth: bool,
-        /// Only this harness; repeat for several. Without it, every harness
-        /// with an adapter.
-        #[arg(long = "harness", value_enum, value_name = "HARNESS")]
+        /// Include only roots for this provider. Repeat for several.
+        #[arg(
+            long = "provider",
+            alias = "harness",
+            value_enum,
+            value_name = "PROVIDER"
+        )]
         harnesses: Vec<Harness>,
         /// Only these servers. Without them, every selected or managed one.
         #[arg(value_name = "SERVER")]
@@ -298,9 +315,14 @@ pub enum Command {
     Login {
         /// The entry name in the harness.
         server: String,
-        /// The harness to log in to.
-        #[arg(long, value_enum, value_name = "HARNESS")]
-        harness: Harness,
+        /// Log in to this provider's default root, or infer the provider from one --target.
+        #[arg(
+            long = "provider",
+            alias = "harness",
+            value_enum,
+            value_name = "PROVIDER"
+        )]
+        harness: Option<Harness>,
         /// Read the callback URL from stdin and deliver it to the waiting
         /// login. It holds a one-time code, so it is never taken as an
         /// argument and never shown.
@@ -322,7 +344,7 @@ pub enum Command {
         auth: bool,
     },
     /// Recommend one next step from the current state, with the command to
-    /// run when one fits (read-only; runs no harness CLI and no `git`).
+    /// run when one fits (read-only; runs no provider CLI).
     Next,
     /// Stop managing every harness entry: remove the entries dalo mcp created,
     /// release adopted ones, and leave drifted ones. Without `--apply` this
@@ -402,9 +424,13 @@ pub enum Command {
     Unmanage {
         /// The server name.
         server: String,
-        /// Only this harness; repeat for several. Without it, every harness
-        /// with a record.
-        #[arg(long = "harness", value_enum, value_name = "HARNESS")]
+        /// Include only roots for this provider. Repeat for several.
+        #[arg(
+            long = "provider",
+            alias = "harness",
+            value_enum,
+            value_name = "PROVIDER"
+        )]
         harnesses: Vec<Harness>,
     },
 }
@@ -432,11 +458,14 @@ pub enum SourceCommand {
         /// The source id (neutral name rule).
         #[arg(long)]
         id: String,
-        /// Priority, at least 1 and unique. Higher wins; `local` has 0.
+        /// Higher numbers win in MCP. Use a unique number of 1 or more. Local has priority 0.
         #[arg(long)]
         priority: u32,
     },
-    /// List the sources, including the built-in `local` source (read-only).
+    /// List MCP sources in descending priority (read-only).
+    #[command(
+        long_about = "List MCP sources in descending priority. Higher numbers win in MCP. The built-in local source has priority 0 and custom sources start at 1."
+    )]
     List,
     /// Unregister a directory source. The built-in `local` source and
     /// inherited Dalo sources cannot be removed here.
@@ -445,6 +474,8 @@ pub enum SourceCommand {
         id: String,
     },
 }
+
+const SOURCE_PRIORITY_NOTE: &str = "In MCP, higher numbers win. The built-in local source has priority 0 and custom sources start at 1.";
 
 /// Runs `run` with a fresh warning list and prints what it collected.
 fn with_warnings<T>(ui: &mut Ui<'_>, run: impl FnOnce(&mut Vec<String>) -> T) -> T {
@@ -822,7 +853,7 @@ fn source_add(
         ));
     }
     let text = format!(
-        "{}{} source `{}` (priority {}): {}",
+        "{}{} source `{}` (priority {}) at {}\n{SOURCE_PRIORITY_NOTE}",
         prefix(dry_run),
         if dry_run { "added" } else { "Added" },
         added.id,
@@ -864,6 +895,8 @@ fn source_list(paths: &StorePaths) -> Result<Report> {
             }
         }
     }
+    text.push('\n');
+    text.push_str(SOURCE_PRIORITY_NOTE);
     Ok(Report::new(json!({ "sources": sources }), text))
 }
 
