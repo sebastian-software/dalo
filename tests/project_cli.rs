@@ -3558,3 +3558,163 @@ fn declaration_trust_never_approves_instruction_packs() {
         ));
     assert!(!instruction_file.exists());
 }
+
+#[test]
+fn project_next_and_recovery_hints_preserve_project_scope() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("upstream");
+    let commit = upstream(&repo);
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    manifest(&project, &repo, &commit);
+
+    // 1. Before `dalo install`, `dalo next` works read-only and recommends `dalo install`.
+    let before_install = dalo_command()
+        .current_dir(&project)
+        .args(["--json", "next"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let before_install: serde_json::Value = serde_json::from_slice(&before_install).unwrap();
+    assert_eq!(before_install["state"], "uninitialized");
+    assert_eq!(before_install["command"], "dalo install");
+    assert!(!project.join(".dalo").exists());
+
+    // Invoked from outside the project via `--project`, `next` preserves `--project`.
+    let outside_next = dalo_command()
+        .arg("--project")
+        .arg(&project)
+        .args(["--json", "next"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let outside_next: serde_json::Value = serde_json::from_slice(&outside_next).unwrap();
+    let outside_cmd = outside_next["command"].as_str().unwrap();
+    assert!(
+        outside_cmd.starts_with("dalo --project ") && outside_cmd.ends_with(" install"),
+        "expected `--project ... install`, got: {outside_cmd}"
+    );
+    assert!(!outside_cmd.contains("--store"));
+
+    // 2. After initial install with pending local approval, `dalo next` recommends
+    // approving the pending skill using a project-scoped command (never `--store`).
+    dalo_command()
+        .current_dir(&project)
+        .arg("install")
+        .assert()
+        .failure();
+    let pending_next = dalo_command()
+        .current_dir(&project)
+        .args(["--json", "next"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let pending_next: serde_json::Value = serde_json::from_slice(&pending_next).unwrap();
+    assert_eq!(pending_next["state"], "pending_approval");
+    assert_eq!(pending_next["command"], "dalo approve skill shared:review");
+
+    // 3. Approving the skill inside the project recommends `dalo install`, NOT `--store ... sync`.
+    let approve_in_project = dalo_command()
+        .current_dir(&project)
+        .args(["approve", "skill", "shared:review"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let approve_text = String::from_utf8(approve_in_project).unwrap();
+    assert!(
+        approve_text.contains("next: dalo install to link it"),
+        "expected `dalo install` hint in project scope, got:\n{approve_text}"
+    );
+    assert!(
+        !approve_text.contains("--store"),
+        "unexpected `--store` hint in project scope:\n{approve_text}"
+    );
+
+    // 4. After approving, `dalo next` recommends `dalo install`.
+    let after_approve_next = dalo_command()
+        .current_dir(&project)
+        .args(["--json", "next"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let after_approve_next: serde_json::Value =
+        serde_json::from_slice(&after_approve_next).unwrap();
+    assert_eq!(after_approve_next["state"], "sync_needed");
+    assert_eq!(after_approve_next["command"], "dalo install");
+
+    // 5. After `dalo install`, `dalo next` reports synced with no pending command.
+    dalo_command()
+        .current_dir(&project)
+        .arg("install")
+        .assert()
+        .success();
+    let synced_next = dalo_command()
+        .current_dir(&project)
+        .args(["--json", "next"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let synced_next: serde_json::Value = serde_json::from_slice(&synced_next).unwrap();
+    assert_eq!(synced_next["state"], "synced");
+    assert!(synced_next["command"].is_null());
+
+    // 6. Revoking from outside via `--project` recommends `dalo --project <root> install`.
+    let revoke_outside = dalo_command()
+        .arg("--project")
+        .arg(&project)
+        .args(["approve", "revoke", "skill", "shared:review"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let revoke_text = String::from_utf8(revoke_outside).unwrap();
+    assert!(
+        revoke_text.contains("next: dalo --project ")
+            && revoke_text.contains(" install to remove its links"),
+        "expected `--project ... install` hint outside cwd, got:\n{revoke_text}"
+    );
+    assert!(!revoke_text.contains("--store"), "{revoke_text}");
+
+    // 7. Unsupported commands in project scope suggest their project equivalent or `--global`.
+    dalo_command()
+        .current_dir(&project)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("dalo install"))
+        .stderr(predicate::str::contains("--global"));
+    dalo_command()
+        .current_dir(&project)
+        .args(["source", "list"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("dalo project"))
+        .stderr(predicate::str::contains("--global"));
+    dalo_command()
+        .current_dir(&project)
+        .args(["target", "detect"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("dalo-project.toml"))
+        .stderr(predicate::str::contains("--global"));
+    dalo_command()
+        .current_dir(&project)
+        .arg("plan")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("next"))
+        .stderr(predicate::str::contains("--global"));
+}

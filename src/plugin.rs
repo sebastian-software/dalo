@@ -2244,11 +2244,16 @@ pub fn normalize_plugin_reference(
 
 /// Project existing component activation facts onto the canonical plugin graph.
 /// This operation never grants approval or enables an instruction pack.
+///
+/// `globally_active_instructions` must contain only globally enabled packs from
+/// `config.instructions.global` (canonical `<source>:<pack>` references);
+/// explicit file-scoped lock entries such as `./AGENTS.md` do not satisfy
+/// global plugin instruction activation.
 pub fn apply_component_resolution(
     plugins: &mut PluginResolution,
     skills: &Resolution,
     agents: &AgentResolution,
-    active_instructions: &BTreeSet<String>,
+    globally_active_instructions: &BTreeSet<String>,
 ) {
     for plugin in &mut plugins.plugins {
         let previous_member_states = plugin
@@ -2314,7 +2319,7 @@ pub fn apply_component_resolution(
                 } else {
                     PluginComponentState::Available
                 }
-            } else if active_instructions.contains(identity) {
+            } else if globally_active_instructions.contains(identity) {
                 PluginComponentState::Active
             } else {
                 PluginComponentState::Inactive

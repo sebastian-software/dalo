@@ -411,6 +411,12 @@ fn first_use_bootstraps_without_init_and_inspection_reports_the_matching_bundle(
     for arguments in [
         &["--dry-run", "init"][..],
         &["assistant", "status"],
+        &["status"],
+        &["next"],
+        &["doctor"],
+        &["target", "detect"],
+        &["approve", "list"],
+        &["plan"],
         &["--help"],
         &["--version"],
     ] {
@@ -418,7 +424,9 @@ fn first_use_bootstraps_without_init_and_inspection_reports_the_matching_bundle(
         assert!(!String::from_utf8_lossy(&output.stdout).contains("[y/N]"));
         assert_eq!(fs::read(&receipt).unwrap(), before, "{arguments:?}");
     }
-    in_terminal(&store, &["next"], "", &[]);
+    assert_eq!(assistant_status(&store)["state"], "update_available");
+    // Bare interactive `dalo` (or explicit `sync`) updates the stale bundle.
+    in_terminal(&store, &[], "", &[]);
     assert_eq!(assistant_status(&store)["state"], "current");
 }
 
@@ -905,8 +913,22 @@ fn first_default_use_delivers_only_the_packaged_companion_to_existing_agents() {
             .stdout
             .clone()
     };
-    let first: Value =
-        serde_json::from_slice(&run(&["--global", "--json", "status", "--check"])).unwrap();
+    // Read-only `status` must never auto-initialize the store or link companions.
+    dalo_command()
+        .env("HOME", &home)
+        .env_remove("DALO_ASSISTANT_CHECK")
+        .env("DALO_OFFLINE", "1")
+        .args(["--global", "--json", "status", "--check"])
+        .assert()
+        .code(1);
+    let store = home.join(".dalo");
+    assert!(!store.exists());
+    assert!(!codex.join("dalo").exists());
+    assert!(!claude.join("dalo").exists());
+
+    // Explicit `init` on the global store delivers only the packaged companion
+    // to existing agent directories without linking those targets.
+    let first: Value = serde_json::from_slice(&run(&["--global", "--json", "init"])).unwrap();
     assert_eq!(first["assistant"]["state"], "current");
     assert_eq!(
         first["assistant"]["delivered_paths"]
@@ -915,26 +937,31 @@ fn first_default_use_delivers_only_the_packaged_companion_to_existing_agents() {
             .len(),
         2
     );
-    assert_eq!(first["targets"], serde_json::json!([]));
-    let store = home.join(".dalo");
     let paths = dalo::store::StorePaths::new(store.clone());
     assert!(dalo::store::read_state(&paths).unwrap().targets.is_empty());
     assert!(codex.join("dalo/references/setup.md").is_file());
     assert!(claude.join("dalo/references/maintenance.md").is_file());
     let receipt = fs::read(store.join("assistant-links.toml")).unwrap();
     fs::remove_file(codex.join("dalo")).unwrap();
-    run(&["--global", "--json", "status", "--check"]);
+    // Read-only `status` does not recreate the deleted companion link.
+    run(&["--global", "--json", "status"]);
+    assert!(!codex.join("dalo").exists());
+    // Explicit `sync` repairs the missing companion link.
+    run(&["--global", "--json", "sync"]);
     assert!(codex.join("dalo").is_symlink());
     assert_eq!(
         fs::read(store.join("assistant-links.toml")).unwrap(),
         receipt
     );
     make_bundle_stale(&store);
+    // Read-only `next` does not update the stale bundle.
     run(&["--global", "next"]);
-    assert_eq!(assistant_status(&store)["state"], "current");
+    assert_eq!(assistant_status(&store)["state"], "update_available");
+    // Explicit `sync` updates the stale bundle without leaking other skills into unlinked dirs.
     fs::create_dir_all(store.join("local/skills/other")).unwrap();
     fs::write(store.join("local/skills/other/SKILL.md"), "# Other\n").unwrap();
     run(&["--global", "--json", "sync"]);
+    assert_eq!(assistant_status(&store)["state"], "current");
     assert!(!codex.join("other").exists());
     assert!(!claude.join("other").exists());
     assert!(codex.join("dalo").is_symlink());
@@ -980,7 +1007,7 @@ fn first_use_preserves_custom_bundles_and_does_not_claim_foreign_companion_links
     dalo_command()
         .env("HOME", &home)
         .env_remove("DALO_ASSISTANT_CHECK")
-        .args(["--global", "next"])
+        .args(["--global", "init"])
         .assert()
         .success();
     let store = home.join(".dalo");
@@ -989,7 +1016,7 @@ fn first_use_preserves_custom_bundles_and_does_not_claim_foreign_companion_links
     dalo_command()
         .env("HOME", &home)
         .env_remove("DALO_ASSISTANT_CHECK")
-        .args(["--global", "next"])
+        .args(["--global", "sync"])
         .assert()
         .success();
     assert_eq!(fs::read_to_string(&skill).unwrap(), "# My changes\n");
@@ -1000,7 +1027,7 @@ fn first_use_preserves_custom_bundles_and_does_not_claim_foreign_companion_links
     dalo_command()
         .env("HOME", &home)
         .env_remove("DALO_ASSISTANT_CHECK")
-        .args(["--global", "next"])
+        .args(["--global", "sync"])
         .assert()
         .success();
     assert_eq!(fs::read_link(target.join("dalo")).unwrap(), foreign);
@@ -1014,7 +1041,7 @@ fn newer_companion_receipt_blocks_updates_without_overwriting_recovery_data() {
     dalo_command()
         .env("HOME", &home)
         .env_remove("DALO_ASSISTANT_CHECK")
-        .args(["--global", "next"])
+        .args(["--global", "init"])
         .assert()
         .success();
     let store = home.join(".dalo");
@@ -1025,7 +1052,7 @@ fn newer_companion_receipt_blocks_updates_without_overwriting_recovery_data() {
     dalo_command()
         .env("HOME", &home)
         .env_remove("DALO_ASSISTANT_CHECK")
-        .args(["--global", "next"])
+        .args(["--global", "sync"])
         .assert()
         .success();
     assert_eq!(
@@ -1046,11 +1073,22 @@ fn first_use_of_an_explicit_custom_store_does_not_install_global_companions() {
     let mut command = dalo_command();
     let target = command.test_environment().home.join(".agents/skills");
     fs::create_dir_all(&target).unwrap();
+    // Read-only `status` must not initialize an explicit missing store.
     command
         .arg("--store")
         .arg(&store)
         .env_remove("DALO_ASSISTANT_CHECK")
         .args(["--json", "status"])
+        .assert()
+        .code(1);
+    assert!(!store.exists());
+    // Explicit `init` prepares the custom store's bundle without installing global companions.
+    dalo_command()
+        .env("HOME", &command.test_environment().home)
+        .arg("--store")
+        .arg(&store)
+        .env_remove("DALO_ASSISTANT_CHECK")
+        .args(["--json", "init"])
         .assert()
         .success();
     assert!(store.join("local/skills/dalo/SKILL.md").is_file());
@@ -1168,7 +1206,15 @@ fn the_global_store_reports_an_external_assistant_once() {
     }
 
     fs::remove_dir_all(&foreign).unwrap();
-    let resolved = run(&["status"]);
+    // Read-only `status` must not mutate the store or deliver companions.
+    let after_remove_status = run(&["status"]);
+    assert!(
+        !after_remove_status.contains("assistant:"),
+        "{after_remove_status}"
+    );
+    assert!(!environment.home.join(".agents/skills/dalo").exists());
+    // Explicit `sync` prepares the bundle, delivers the companion, and clears the marker.
+    let resolved = run(&["sync"]);
     assert!(
         resolved
             .contains("assistant: prepared the bundled Dalo skill in ~/.dalo/local/skills/dalo"),
@@ -1179,6 +1225,146 @@ fn the_global_store_reports_an_external_assistant_once() {
         "{resolved}"
     );
     assert!(!marker.exists());
-    let settled = run(&["status"]);
+    let settled = run(&["sync"]);
     assert!(!settled.contains("assistant:"), "{settled}");
+}
+
+#[test]
+fn read_only_inspection_and_dry_run_commands_leave_filesystem_untouched() {
+    let seed = dalo_command();
+    let home = seed.test_environment().home.clone();
+    let codex = home.join(".agents/skills");
+    let claude = home.join(".claude/skills");
+    fs::create_dir_all(&codex).unwrap();
+    fs::create_dir_all(&claude).unwrap();
+    let store = home.join(".dalo");
+
+    // 1. Uninitialized default store: no inspection or --dry-run command may
+    // initialize ~/.dalo or link companion symlinks into existing agent dirs.
+    for arguments in [
+        &["--global", "status"][..],
+        &["--global", "--json", "status"],
+        &["--global", "next"],
+        &["--global", "--json", "next"],
+        &["--global", "doctor"],
+        &["--global", "--json", "doctor"],
+        &["--global", "target", "detect"],
+        &["--global", "--json", "target", "detect"],
+        &["--global", "approve", "list"],
+        &["--global", "plan"],
+        &["--global"], // non-TTY bare invocation prints help only
+        &["--global", "--dry-run", "init"],
+        &["--global", "--dry-run", "sync"],
+        &["--global", "--dry-run", "target", "link", "codex"],
+    ] {
+        let _ = dalo_command()
+            .env("HOME", &home)
+            .env_remove("DALO_ASSISTANT_CHECK")
+            .env("DALO_OFFLINE", "1")
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(
+            !store.exists(),
+            "{arguments:?} created the uninitialized store"
+        );
+        assert!(
+            !codex.join("dalo").exists() && !claude.join("dalo").exists(),
+            "{arguments:?} created companion symlinks"
+        );
+    }
+
+    // 2. Initialized store with stale bundle and a selected plugin: inspection
+    // and `--json plugin review` must leave the bundle, store files, and
+    // unlinked agent directories byte-for-byte untouched.
+    dalo_command()
+        .env("HOME", &home)
+        .args(["--global", "init"])
+        .assert()
+        .success();
+    dalo_command()
+        .env("HOME", &home)
+        .args(["--global", "assistant", "install"])
+        .assert()
+        .success();
+    make_bundle_stale(&store);
+
+    fs::create_dir_all(store.join("local/skills/s1")).unwrap();
+    fs::write(
+        store.join("local/skills/s1/SKILL.md"),
+        "---\nname: s1\ndescription: Skill one.\n---\nBody.\n",
+    )
+    .unwrap();
+    let plugin_dir = store.join("local/plugins/demo");
+    fs::create_dir_all(&plugin_dir).unwrap();
+    fs::write(
+        plugin_dir.join("PLUGIN.toml"),
+        "schema_version = 1\n[plugin]\nname = \"demo\"\ndescription = \"Demo plugin\"\nmembers = [{ ref = \"skill:s1\", requirement = \"required\" }]\n",
+    )
+    .unwrap();
+    dalo_command()
+        .env("HOME", &home)
+        .args(["--global", "plugin", "select", "local:demo"])
+        .assert()
+        .success();
+
+    let receipt_path = store.join("local/skills/dalo/.dalo-bundle.toml");
+    let receipt_before = fs::read(&receipt_path).unwrap();
+    let config_before = fs::read(store.join("config.toml")).unwrap();
+    let approvals_before = fs::read(store.join("approvals.toml")).unwrap();
+    let lock_before = fs::read(store.join("lock.toml")).unwrap();
+    let state_before = fs::read(store.join("state.toml")).unwrap();
+
+    for arguments in [
+        &["--global", "status"][..],
+        &["--global", "next"],
+        &["--global", "doctor"],
+        &["--global", "target", "detect"],
+        &["--global", "approve", "list"],
+        &["--global", "plan"],
+        &["--global", "--json", "plugin", "review", "local:demo"],
+        &["--global", "--dry-run", "plugin", "review", "local:demo"],
+        &["--global", "--dry-run", "sync"],
+    ] {
+        dalo_command()
+            .env("HOME", &home)
+            .env_remove("DALO_ASSISTANT_CHECK")
+            .env("DALO_OFFLINE", "1")
+            .args(arguments)
+            .assert()
+            .success();
+        assert_eq!(
+            fs::read(&receipt_path).unwrap(),
+            receipt_before,
+            "{arguments:?} mutated bundle receipt"
+        );
+        assert_eq!(
+            fs::read(store.join("config.toml")).unwrap(),
+            config_before,
+            "{arguments:?} mutated config.toml"
+        );
+        assert_eq!(
+            fs::read(store.join("approvals.toml")).unwrap(),
+            approvals_before,
+            "{arguments:?} mutated approvals.toml"
+        );
+        assert_eq!(
+            fs::read(store.join("lock.toml")).unwrap(),
+            lock_before,
+            "{arguments:?} mutated lock.toml"
+        );
+        assert_eq!(
+            fs::read(store.join("state.toml")).unwrap(),
+            state_before,
+            "{arguments:?} mutated state.toml"
+        );
+        assert!(
+            !codex.join("dalo").exists() && !claude.join("dalo").exists(),
+            "{arguments:?} created companion symlinks"
+        );
+        assert!(
+            !store.join("assistant-links.toml").exists(),
+            "{arguments:?} created assistant-links.toml"
+        );
+    }
 }

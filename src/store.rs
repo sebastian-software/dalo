@@ -546,37 +546,158 @@ pub fn resolve_store_path(explicit: Option<&Path>) -> DaloResult<PathBuf> {
     absolute_path(&expand_user_path(&candidate)?)
 }
 
-/// Build a copyable Dalo command for a resolved store.
-///
-/// The effective default (including `DALO_STORE`) needs no flag. Other stores
-/// need an explicit, shell-quoted `--store` so a pasted recovery command acts
-/// on the same store that produced it.
-#[must_use]
-pub fn dalo_command(store_root: &Path, arguments: &str) -> String {
-    if resolve_store_path(None)
-        .ok()
-        .is_some_and(|default_store| comparable_path(&default_store) == comparable_path(store_root))
-        && (env::var_os(STORE_ENV_VAR).is_some()
-            || env::current_dir()
-                .ok()
-                .and_then(|cwd| crate::project::discover(&cwd).ok())
-                .flatten()
-                .is_none())
-    {
-        format!("dalo {arguments}")
-    } else {
-        format!("dalo --store {} {arguments}", shell_quote_path(store_root))
+/// Scope context for rendering copyable Dalo commands in hints and diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandScope {
+    /// Default user store (`~/.dalo` or `DALO_STORE`).
+    Global {
+        /// Resolved store path.
+        store_root: PathBuf,
+    },
+    /// Project-scoped store (`<project>/.dalo` governed by `dalo-project.toml`).
+    Project {
+        /// Project root directory containing `dalo-project.toml`.
+        project_root: PathBuf,
+    },
+    /// Explicit non-default store (`--store PATH`).
+    ExplicitStore {
+        /// Explicit store path.
+        store_root: PathBuf,
+    },
+}
+
+impl CommandScope {
+    /// Infer the command scope for a resolved store path.
+    #[must_use]
+    pub fn for_store(store_root: &Path) -> Self {
+        if env::var_os(STORE_ENV_VAR).is_some()
+            && resolve_store_path(None).ok().is_some_and(|default_store| {
+                comparable_path(&default_store) == comparable_path(store_root)
+            })
+        {
+            return Self::Global {
+                store_root: store_root.to_path_buf(),
+            };
+        }
+        if let Some(project_root) = project_root_for_store(store_root) {
+            return Self::Project { project_root };
+        }
+        if resolve_store_path(None).ok().is_some_and(|default_store| {
+            comparable_path(&default_store) == comparable_path(store_root)
+        }) {
+            return Self::Global {
+                store_root: store_root.to_path_buf(),
+            };
+        }
+        Self::ExplicitStore {
+            store_root: store_root.to_path_buf(),
+        }
+    }
+
+    /// Format a copyable `dalo ...` command for this scope.
+    #[must_use]
+    pub fn command(&self, arguments: &str) -> String {
+        let rewritten = match self {
+            Self::Project { .. } => rewrite_project_arguments(arguments),
+            Self::Global { .. } | Self::ExplicitStore { .. } => arguments.to_owned(),
+        };
+        let prefix = self.command_prefix();
+        if rewritten.is_empty() {
+            prefix
+        } else {
+            format!("{prefix}{rewritten}")
+        }
+    }
+
+    fn command_prefix(&self) -> String {
+        match self {
+            Self::Global { store_root } => {
+                let cwd_in_project = env::var_os(STORE_ENV_VAR).is_none()
+                    && env::current_dir()
+                        .ok()
+                        .and_then(|cwd| crate::project::discover(&cwd).ok())
+                        .flatten()
+                        .is_some();
+                if cwd_in_project {
+                    format!("dalo --store {} ", shell_quote_path(store_root))
+                } else if resolve_store_path(None).ok().is_some_and(|default_store| {
+                    comparable_path(&default_store) == comparable_path(store_root)
+                }) {
+                    "dalo ".to_owned()
+                } else {
+                    format!("dalo --store {} ", shell_quote_path(store_root))
+                }
+            }
+            Self::Project { project_root } => {
+                let cwd_discovers_same_project = env::var_os(STORE_ENV_VAR).is_none()
+                    && env::current_dir()
+                        .ok()
+                        .and_then(|cwd| crate::project::discover(&cwd).ok())
+                        .flatten()
+                        .is_some_and(|discovered| {
+                            comparable_path(&discovered) == comparable_path(project_root)
+                        });
+                if cwd_discovers_same_project {
+                    "dalo ".to_owned()
+                } else {
+                    format!("dalo --project {} ", shell_quote_path(project_root))
+                }
+            }
+            Self::ExplicitStore { store_root } => {
+                format!("dalo --store {} ", shell_quote_path(store_root))
+            }
+        }
     }
 }
 
-/// Add the resolved store to embedded inline-code Dalo commands when it is not
-/// the effective default. A complete command may also begin the text, as in a
+fn project_root_for_store(store_root: &Path) -> Option<PathBuf> {
+    if store_root.file_name() != Some(std::ffi::OsStr::new(DEFAULT_STORE_DIR)) {
+        return None;
+    }
+    let parent = store_root.parent()?;
+    if crate::project::is_project_store(store_root) {
+        return Some(parent.to_path_buf());
+    }
+    let is_default_home_store = resolve_store_path(None).ok().is_some_and(|default_store| {
+        comparable_path(&default_store) == comparable_path(store_root)
+    });
+    if !is_default_home_store && parent.join(crate::project::MANIFEST).is_file() {
+        return Some(parent.to_path_buf());
+    }
+    None
+}
+
+fn rewrite_project_arguments(arguments: &str) -> String {
+    match arguments.trim() {
+        "sync" | "sync --check" | "init" => "install".to_owned(),
+        "--dry-run sync" | "--dry-run sync --check" => "--dry-run install".to_owned(),
+        "--json sync" | "--json sync --check" => "--json install".to_owned(),
+        "--dry-run --json sync" | "--json --dry-run sync" => "--dry-run --json install".to_owned(),
+        _ => arguments.to_owned(),
+    }
+}
+
+/// Build a copyable Dalo command for a resolved store.
+///
+/// Preserves the store's scope: global default stores omit flags (or emit
+/// `--global` when invoked inside a project directory), project stores emit
+/// bare `dalo ...` (or `--project <root>`) and map `sync`/`init` to `install`,
+/// and explicit custom stores emit a shell-quoted `--store`.
+#[must_use]
+pub fn dalo_command(store_root: &Path, arguments: &str) -> String {
+    CommandScope::for_store(store_root).command(arguments)
+}
+
+/// Add the resolved store or project scope to embedded inline-code Dalo
+/// commands when needed. A complete command may also begin the text, as in a
 /// doctor's `next_command`. Existing explicit `--store` commands and prose
 /// such as "dalo store" are left intact.
 #[must_use]
 pub fn contextualize_dalo_commands(store_root: &Path, text: &str) -> String {
-    let prefix = dalo_command(store_root, "");
-    if prefix == "dalo " {
+    let scope = CommandScope::for_store(store_root);
+    let prefix = scope.command_prefix();
+    let is_project = matches!(scope, CommandScope::Project { .. });
+    if prefix == "dalo " && !is_project {
         return text.to_owned();
     }
 
@@ -593,7 +714,9 @@ pub fn contextualize_dalo_commands(store_root: &Path, text: &str) -> String {
             && matches!(
                 command,
                 "init"
+                    | "install"
                     | "status"
+                    | "next"
                     | "sync"
                     | "approve"
                     | "target"
@@ -612,6 +735,29 @@ pub fn contextualize_dalo_commands(store_root: &Path, text: &str) -> String {
             )
         {
             contextualized.push_str(&prefix);
+            if is_project {
+                if let Some(rest) = after_command.strip_prefix("sync --check")
+                    && (rest.is_empty() || rest.starts_with([' ', '`', '\n', ',', '.', ';']))
+                {
+                    contextualized.push_str("install");
+                    remaining = rest;
+                    continue;
+                }
+                if let Some(rest) = after_command.strip_prefix("sync")
+                    && (rest.is_empty() || rest.starts_with([' ', '`', '\n', ',', '.', ';']))
+                {
+                    contextualized.push_str("install");
+                    remaining = rest;
+                    continue;
+                }
+                if let Some(rest) = after_command.strip_prefix("--dry-run sync")
+                    && (rest.is_empty() || rest.starts_with([' ', '`', '\n', ',', '.', ';']))
+                {
+                    contextualized.push_str("--dry-run install");
+                    remaining = rest;
+                    continue;
+                }
+            }
         } else {
             contextualized.push_str("dalo ");
         }
@@ -2419,6 +2565,49 @@ mod tests {
         assert_eq!(
             contextualize_dalo_commands(custom_store, message),
             "the store at /tmp/custom store/mcp is not initialized; run `dalo --store '/tmp/custom store' mcp init`"
+        );
+    }
+
+    #[test]
+    fn command_scope_should_detect_project_store_and_rewrite_sync_to_install() {
+        let temp = tempfile::tempdir().unwrap();
+        let project = temp.path().join("my project");
+        let project_store = project.join(".dalo");
+        fs::create_dir_all(&project_store).unwrap();
+        fs::write(
+            project.join(crate::project::MANIFEST),
+            "schema_version = 1\ntargets = [\"codex\"]\n",
+        )
+        .unwrap();
+        fs::write(project_store.join("project-owner"), "dalo-project-v1\n").unwrap();
+
+        let scope = CommandScope::for_store(&project_store);
+        assert_eq!(
+            scope,
+            CommandScope::Project {
+                project_root: project.clone(),
+            }
+        );
+        let expected_prefix = format!("dalo --project {} ", shell_quote_path(&project));
+        assert_eq!(
+            dalo_command(&project_store, "sync"),
+            format!("{expected_prefix}install")
+        );
+        assert_eq!(
+            dalo_command(&project_store, "sync --check"),
+            format!("{expected_prefix}install")
+        );
+        assert_eq!(
+            dalo_command(&project_store, "init"),
+            format!("{expected_prefix}install")
+        );
+        assert_eq!(
+            dalo_command(&project_store, "approve skill shared:review"),
+            format!("{expected_prefix}approve skill shared:review")
+        );
+        assert_eq!(
+            contextualize_dalo_commands(&project_store, "run `dalo sync` then `dalo status`"),
+            format!("run `{expected_prefix}install` then `{expected_prefix}status`")
         );
     }
 

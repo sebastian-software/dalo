@@ -367,11 +367,7 @@ pub fn build_status_report(store_root: &Path) -> DaloResult<StatusReport> {
         }
     }
     resolver::degrade_audit_failures(&mut live_resolution, &audits.failures);
-    let active_instruction_refs = previous_lock
-        .active_instruction_packs
-        .iter()
-        .map(|pack| format!("{}:{}", pack.source_id, pack.pack_id))
-        .collect::<std::collections::BTreeSet<_>>();
+    let active_instruction_refs = crate::instructions::globally_enabled_pack_refs(&config);
     crate::plugin::apply_component_resolution(
         &mut plugins,
         &live_resolution,
@@ -641,6 +637,112 @@ pub fn build_next_action_report(store_root: &Path) -> DaloResult<NextActionRepor
         (
             NextActionState::Synced,
             "All configured skills are synchronized.".to_owned(),
+            None,
+        )
+    };
+
+    Ok(NextActionReport {
+        store: report.store,
+        initialized: true,
+        linked_targets,
+        sources: report.sources.len(),
+        active_skills: report.resolution.active_skills.len(),
+        pending_approvals,
+        state,
+        message,
+        command,
+    })
+}
+
+/// Build compact next-step guidance for a project-scoped installation.
+#[must_use = "the next action should be rendered or inspected"]
+pub fn build_project_next_action_report(
+    project_root: &Path,
+    store_root: &Path,
+    manifest: &crate::project::Manifest,
+) -> DaloResult<NextActionReport> {
+    let paths = StorePaths::new(store_root.to_path_buf());
+    let scope = store::CommandScope::Project {
+        project_root: project_root.to_path_buf(),
+    };
+    if !paths.config_file.exists() {
+        let message = if manifest.sources.is_empty() {
+            "Add pinned sources to dalo-project.toml, or run install to initialize the project store."
+                .to_owned()
+        } else {
+            "Install this project's declared skills into its local store and targets.".to_owned()
+        };
+        return Ok(NextActionReport {
+            store: store_root.to_path_buf(),
+            initialized: false,
+            linked_targets: manifest.targets.len(),
+            sources: manifest.sources.len(),
+            active_skills: 0,
+            pending_approvals: 0,
+            state: NextActionState::Uninitialized,
+            message,
+            command: Some(scope.command("install")),
+        });
+    }
+
+    let report = build_status_report(store_root)?;
+    let linked_targets = report.targets.iter().filter(|target| target.linked).count();
+    let sources_with_skills = report.sources.iter().any(|source| source.skill_count > 0);
+    let pending_approvals = report.resolution.pending_approval_skills.len();
+    let (state, message, command) = if let Some(message) = next_health_attention_message(&report) {
+        (
+            NextActionState::NeedsAttention,
+            message,
+            Some(scope.command("status")),
+        )
+    } else if linked_targets == 0 {
+        (
+            NextActionState::NoTarget,
+            "Add at least one target in dalo-project.toml, then run install.".to_owned(),
+            Some(scope.command("install")),
+        )
+    } else if let Some(skill) = report.resolution.pending_approval_skills.first() {
+        (
+            NextActionState::PendingApproval,
+            format!(
+                "Approve {} before it can be linked in this project.",
+                skill.source_ref
+            ),
+            Some(scope.command(&format!("approve skill {}", skill.source_ref))),
+        )
+    } else if let Some(message) = next_blocker_attention_message(&report) {
+        (
+            NextActionState::NeedsAttention,
+            message,
+            Some(scope.command("status")),
+        )
+    } else if !sources_with_skills && manifest.sources.is_empty() {
+        (
+            NextActionState::NoSkills,
+            "No project skills are declared yet; add a pinned source to dalo-project.toml."
+                .to_owned(),
+            Some(scope.command("project add <id> <git-url-or-path> --skill <skill>")),
+        )
+    } else if report
+        .materialization
+        .iter()
+        .any(|operation| operation.status == MaterializeOperationStatus::Planned)
+    {
+        (
+            NextActionState::SyncNeeded,
+            "Project skill links need to be installed.".to_owned(),
+            Some(scope.command("install")),
+        )
+    } else if !report.lock.drift.is_empty() {
+        (
+            NextActionState::SyncNeeded,
+            "The declared project skill set changed since the last install.".to_owned(),
+            Some(scope.command("install")),
+        )
+    } else {
+        (
+            NextActionState::Synced,
+            "All declared project skills are installed.".to_owned(),
             None,
         )
     };

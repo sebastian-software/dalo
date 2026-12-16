@@ -1,7 +1,8 @@
 //! Aggregated, read-only-first review of portable plugin trust boundaries.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -12,6 +13,7 @@ use crate::hook::HookTrustState;
 use crate::plan::{InstallationPlan, PlanCompatibility, TargetComponentState};
 use crate::plugin::{MemberRequirement, PluginComponentState, PluginDependencyState, PluginState};
 use crate::store::{self, ApprovalRecord, StorePaths};
+use crate::store_io::{self, Persist};
 use crate::tool::ToolState;
 
 /// Current machine-readable aggregated-review schema.
@@ -242,6 +244,7 @@ pub fn build(store_root: &Path, plugin_ref: &str) -> DaloResult<PluginReviewRepo
             blocking_reasons: plugin.blocking_reasons.clone(),
         })
         .collect::<Vec<_>>();
+    let global_instructions = crate::instructions::globally_enabled_pack_refs(&config);
     let mut decisions = Vec::new();
     for plugin in &plan.canonical_plugins.plugins {
         for member in &plugin.members {
@@ -250,6 +253,7 @@ pub fn build(store_root: &Path, plugin_ref: &str) -> DaloResult<PluginReviewRepo
                 &plan,
                 &inventories,
                 &approvals.approvals,
+                &global_instructions,
                 &plugin.source_ref,
                 member,
             ));
@@ -281,13 +285,37 @@ pub fn build(store_root: &Path, plugin_ref: &str) -> DaloResult<PluginReviewRepo
 }
 
 /// Commit an explicitly selected subset after rebuilding and matching the exact
-/// review token. All records are appended with one atomic approval-ledger write.
+/// review token. Approvals and any selected global instruction activations are
+/// applied transactionally: on any failure, `approvals.toml`, `config.toml`,
+/// `lock.toml`, and native instruction files are rolled back cleanly.
 pub fn commit(
     store_root: &Path,
     plugin_ref: &str,
     expected_token: &str,
     selected: &BTreeSet<String>,
 ) -> DaloResult<PluginReviewCommit> {
+    commit_with_io(
+        store_root,
+        plugin_ref,
+        expected_token,
+        selected,
+        store::write_approvals,
+        |paths, pack| crate::instructions::enable_pack_globally(paths, pack, false).map(|_| ()),
+    )
+}
+
+fn commit_with_io<W, E>(
+    store_root: &Path,
+    plugin_ref: &str,
+    expected_token: &str,
+    selected: &BTreeSet<String>,
+    mut write_approvals_fn: W,
+    mut enable_instruction_fn: E,
+) -> DaloResult<PluginReviewCommit>
+where
+    W: FnMut(&StorePaths, &store::ApprovalsFile) -> DaloResult<()>,
+    E: FnMut(&StorePaths, &str) -> DaloResult<()>,
+{
     let paths = StorePaths::new(store_root.to_path_buf());
     let current = build(store_root, plugin_ref)?;
     if current.review_token != expected_token {
@@ -315,7 +343,9 @@ pub fn commit(
         }
     }
 
-    // Validate every selected boundary before preparing any inert tool bytes.
+    // Validate every selected boundary before preparing any inert tool bytes or
+    // mutating any store or native instruction file.
+    let mut instruction_packs = Vec::new();
     for id in selected {
         let decision = pending[id.as_str()];
         if decision.kind == ReviewDecisionKind::SkillContent {
@@ -350,33 +380,34 @@ pub fn commit(
                 });
             }
         }
-    }
-    for id in selected {
-        let decision = pending[id.as_str()];
-        if decision.kind == ReviewDecisionKind::ToolExecution {
-            crate::tool::prepare_approval(
-                &paths,
-                &decision.component,
-                decision
-                    .approval_value
-                    .as_deref()
-                    .expect("pending tool approval value"),
-            )?;
-        }
         if decision.kind == ReviewDecisionKind::InstructionRecommendation {
             crate::instructions::enable_pack_globally(&paths, &decision.component, true)?;
+            instruction_packs.push(decision.component.clone());
         }
     }
-
     let mut approvals = store::read_approvals(&paths)?;
     let mut granted = Vec::new();
-    let mut enabled_instructions = Vec::new();
+    let mut tool_preparations = Vec::new();
     for id in selected {
         let decision = pending[id.as_str()];
         if decision.kind == ReviewDecisionKind::InstructionRecommendation {
-            crate::instructions::enable_pack_globally(&paths, &decision.component, false)?;
-            enabled_instructions.push(decision.component.clone());
             continue;
+        }
+        if decision.kind == ReviewDecisionKind::ToolExecution {
+            let approval_value = decision
+                .approval_value
+                .as_deref()
+                .expect("pending tool approval value");
+            let contract_hash = decision
+                .content_hash
+                .as_deref()
+                .expect("pending tool content hash");
+            let pre_existing_stage = paths.tools_dir.join(contract_hash).exists();
+            tool_preparations.push((
+                decision.component.clone(),
+                approval_value.to_owned(),
+                pre_existing_stage,
+            ));
         }
         let record = ApprovalRecord::granted(
             decision
@@ -402,9 +433,36 @@ pub fn commit(
             .cmp(&right.scope)
             .then(left.value.cmp(&right.value))
     });
-    if !granted.is_empty() {
-        store::write_approvals(&paths, &approvals)?;
+
+    let mut rollback = CommitRollback::capture(&paths, !instruction_packs.is_empty())?;
+    let mut enabled_instructions = Vec::new();
+    let transaction_result = (|| -> DaloResult<()> {
+        for (component, approval_value, pre_existing_stage) in &tool_preparations {
+            let staged = crate::tool::prepare_approval(&paths, component, approval_value)?;
+            if !pre_existing_stage {
+                rollback.created_dirs.push(staged);
+            }
+        }
+        if !granted.is_empty() {
+            write_approvals_fn(&paths, &approvals)?;
+        }
+        for pack in &instruction_packs {
+            enable_instruction_fn(&paths, pack)?;
+            enabled_instructions.push(pack.clone());
+        }
+        Ok(())
+    })();
+    if let Err(error) = transaction_result {
+        if let Err(rollback_error) = rollback.restore() {
+            return Err(DaloError::StateError {
+                reason: format!(
+                    "plugin review commit failed ({error}) and rollback also encountered an error ({rollback_error})"
+                ),
+            });
+        }
+        return Err(error);
     }
+
     let declined = pending
         .keys()
         .filter(|id| !selected.contains(**id))
@@ -418,6 +476,121 @@ pub fn commit(
         enabled_instructions,
         declined,
     })
+}
+
+struct CommitRollback {
+    files: Vec<(PathBuf, Option<Vec<u8>>)>,
+    created_dirs: Vec<PathBuf>,
+}
+
+impl CommitRollback {
+    fn capture(paths: &StorePaths, include_instructions: bool) -> DaloResult<Self> {
+        let mut tracked = BTreeSet::new();
+        tracked.insert(paths.approvals_file.clone());
+        if include_instructions {
+            tracked.insert(paths.config_file.clone());
+            tracked.insert(paths.lock_file.clone());
+            let state = store::read_state(paths)?;
+            let linked = crate::target::resolve_linked_instruction_files(&state.targets)?;
+            for destination in linked.destinations {
+                let physical = match fs::canonicalize(&destination.path) {
+                    Ok(path) => path,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => destination.path,
+                    Err(error) => return Err(error.into()),
+                };
+                tracked.insert(physical);
+            }
+        }
+        let mut files = Vec::with_capacity(tracked.len());
+        for path in tracked {
+            let content = match fs::read(&path) {
+                Ok(bytes) => Some(bytes),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            };
+            files.push((path, content));
+        }
+        Ok(Self {
+            files,
+            created_dirs: Vec::new(),
+        })
+    }
+
+    fn restore(self) -> DaloResult<()> {
+        let mut errors = Vec::new();
+        for dir in self.created_dirs {
+            if let Err(error) = remove_read_only_dir(&dir) {
+                errors.push(format!("{}: {error}", dir.display()));
+            }
+        }
+        for (path, original) in self.files {
+            let result: Result<(), std::io::Error> = match original {
+                Some(bytes) => {
+                    if let Some(parent) = path.parent()
+                        && let Err(error) = fs::create_dir_all(parent)
+                    {
+                        Err(error)
+                    } else {
+                        match store_io::write_atomic(
+                            &path,
+                            &bytes,
+                            None,
+                            Persist::Replace,
+                            |_| Ok(()),
+                            |error| error,
+                        ) {
+                            Ok(sync_result) => sync_result,
+                            Err(error) => Err(error),
+                        }
+                    }
+                }
+                None => match fs::remove_file(&path) {
+                    Ok(()) => Ok(()),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(error) => Err(error),
+                },
+            };
+            if let Err(error) = result {
+                errors.push(format!("{}: {error}", path.display()));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(DaloError::StateError {
+                reason: errors.join("; "),
+            })
+        }
+    }
+}
+
+fn remove_read_only_dir(root: &Path) -> std::io::Result<()> {
+    if !root.exists() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+            if let Ok(entries) = fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+                        stack.push(path);
+                    } else {
+                        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+                    }
+                }
+            }
+        }
+    }
+    match fs::remove_dir_all(root) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 fn dependency_closure(plugins: &crate::plugin::PluginResolution, root: &str) -> BTreeSet<String> {
@@ -505,6 +678,7 @@ fn member_decision(
     plan: &InstallationPlan,
     inventories: &[crate::inventory::SourceInventory],
     approvals: &[ApprovalRecord],
+    global_instructions: &BTreeSet<String>,
     plugin: &str,
     member: &crate::plugin::ResolvedPluginMember,
 ) -> ReviewDecision {
@@ -523,7 +697,7 @@ fn member_decision(
         )
     };
     let approval_value = scope.and(member.resolved_ref.clone());
-    let approval_reused = scope.is_some_and(|scope| {
+    let mut approval_reused = scope.is_some_and(|scope| {
         approval_value.as_ref().is_some_and(|value| {
             approvals
                 .iter()
@@ -607,10 +781,56 @@ fn member_decision(
             "activation",
             "enables instruction pack globally across linked targets on commit (Dalo 2.0)",
         ));
-        if member.state == PluginComponentState::Active {
-            state = ReviewDecisionState::Reused;
-        } else if member.resolved_ref.is_some() {
-            state = ReviewDecisionState::Pending;
+        let globally_active = member
+            .resolved_ref
+            .as_deref()
+            .is_some_and(|identity| global_instructions.contains(identity));
+        if member.resolved_ref.is_some() {
+            match crate::instructions::preview_pack_for_global_review(paths, &component) {
+                Ok(preview) => {
+                    content_hash = Some(preview.content_hash);
+                    let destinations = if preview.display_destinations.is_empty() {
+                        "none (will apply when a target with a native instruction file is linked)"
+                            .to_owned()
+                    } else {
+                        preview.display_destinations.join(", ")
+                    };
+                    facts.push(fact("destinations", destinations));
+                    if !preview.skipped_targets.is_empty() {
+                        facts.push(fact(
+                            "skipped_targets",
+                            preview
+                                .skipped_targets
+                                .iter()
+                                .map(|skipped| skipped.target_id.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        ));
+                    }
+                    if !preview.file_scoped_targets.is_empty() {
+                        facts.push(fact(
+                            "file_scoped_bindings",
+                            preview
+                                .file_scoped_targets
+                                .iter()
+                                .map(|path| crate::status::compact_human_path(path))
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        ));
+                    }
+                    facts.push(fact("content", compact_instruction_preview(&preview.body)));
+                    if globally_active {
+                        approval_reused = true;
+                        state = ReviewDecisionState::Reused;
+                    } else {
+                        state = ReviewDecisionState::Pending;
+                    }
+                }
+                Err(error) => {
+                    state = ReviewDecisionState::Blocked;
+                    diagnostic = format!("instruction pack could not be inspected: {error}");
+                }
+            }
         } else {
             state = ReviewDecisionState::Blocked;
         }
@@ -962,4 +1182,306 @@ fn review_token(
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>()
     ))
+}
+
+fn compact_instruction_preview(body: &str) -> String {
+    const MAX_PREVIEW_CHARS: usize = 400;
+    let trimmed = body.trim();
+    if trimmed.chars().count() <= MAX_PREVIEW_CHARS {
+        return trimmed.to_owned();
+    }
+    let prefix: String = trimmed.chars().take(MAX_PREVIEW_CHARS).collect();
+    format!("{prefix}... ({} bytes total)", trimmed.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::StorePaths;
+    use tempfile::TempDir;
+
+    fn setup_plugin_with_agent_and_two_instructions(
+        temp: &TempDir,
+    ) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
+        let store = temp.path().join("store");
+        let codex_home = temp.path().join("codex");
+        let codex_skills = codex_home.join("skills");
+        let claude_dir = temp.path().join("claude");
+        let claude_skills = claude_dir.join("skills");
+        fs::create_dir_all(&codex_skills).unwrap();
+        fs::create_dir_all(&claude_skills).unwrap();
+
+        store::init_store(store.clone(), false).unwrap();
+        let paths = StorePaths::new(store.clone());
+
+        // Write two local instruction packs and a plugin with a pending tool + two instruction packs.
+        fs::write(
+            paths.local_instructions_dir.join("alpha.md"),
+            "Alpha rule.\n",
+        )
+        .unwrap();
+        fs::write(paths.local_instructions_dir.join("beta.md"), "Beta rule.\n").unwrap();
+        let plugin_dir = paths.local_dir.join("plugins/combo");
+        fs::create_dir_all(plugin_dir.join("bin")).unwrap();
+        let tool_path = plugin_dir.join("bin/check");
+        fs::write(&tool_path, "#!/bin/sh\necho ok\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tool_path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fs::write(
+            plugin_dir.join("PLUGIN.toml"),
+            r#"schema_version = 1
+[plugin]
+name = "combo"
+description = "Plugin with local instructions and a tool"
+members = [
+  { ref = "instruction:alpha", requirement = "recommended" },
+  { ref = "instruction:beta", requirement = "recommended" },
+]
+
+[[tool]]
+schema_version = 1
+id = "check"
+entry = "bin/check"
+runtime = "executable"
+platforms = ["macos", "linux"]
+argv = []
+cwd = "tool_root"
+capabilities = ["filesystem_read"]
+availability = "required"
+"#,
+        )
+        .unwrap();
+
+        let mut config = store::read_config(&paths).unwrap();
+        config.plugins.direct.push("local:combo".to_owned());
+        store::write_config(&paths, &config).unwrap();
+
+        crate::target::link_named_target(
+            &store,
+            "codex",
+            Some(&codex_skills),
+            Some("test-codex"),
+            false,
+        )
+        .unwrap();
+        crate::target::link_named_target(
+            &store,
+            "claude",
+            Some(&claude_skills),
+            Some("test-claude"),
+            false,
+        )
+        .unwrap();
+
+        // Pre-populate codex AGENTS.md with user prose to verify rollback restores existing files
+        // while removing newly created claude CLAUDE.md.
+        let codex_agents = codex_home.join("AGENTS.md");
+        fs::write(&codex_agents, "# My existing notes\n").unwrap();
+        let claude_md = claude_dir.join("CLAUDE.md");
+
+        (store, codex_agents, claude_md, paths.local_instructions_dir)
+    }
+
+    #[test]
+    fn plugin_review_rolls_back_all_files_when_approval_or_instruction_write_fails() {
+        let temp = TempDir::new().unwrap();
+        let (store, codex_agents, claude_md, _) =
+            setup_plugin_with_agent_and_two_instructions(&temp);
+        let paths = StorePaths::new(store.clone());
+
+        let report = build(&store, "local:combo").unwrap();
+        // Verify instruction decisions expose content hash, content, and destinations.
+        let alpha = report
+            .decisions
+            .iter()
+            .find(|d| d.id == "instruction:local:alpha")
+            .expect("alpha decision");
+        assert!(alpha.content_hash.is_some());
+        assert!(
+            alpha
+                .facts
+                .iter()
+                .any(|f| f.label == "destinations" && f.value.contains("AGENTS.md"))
+        );
+        assert!(
+            alpha
+                .facts
+                .iter()
+                .any(|f| f.label == "content" && f.value.contains("Alpha rule."))
+        );
+
+        let selected = BTreeSet::from([
+            "tool:local:combo#tool:check".to_owned(),
+            "instruction:local:alpha".to_owned(),
+            "instruction:local:beta".to_owned(),
+        ]);
+
+        let approvals_before = fs::read(&paths.approvals_file).unwrap();
+        let config_before = fs::read(&paths.config_file).unwrap();
+        let lock_before = fs::read(&paths.lock_file).unwrap();
+        let codex_before = fs::read(&codex_agents).unwrap();
+        assert!(!claude_md.exists());
+
+        // 1. Failure while writing approvals.toml leaves every file untouched.
+        let err = commit_with_io(
+            &store,
+            "local:combo",
+            &report.review_token,
+            &selected,
+            |_, _| {
+                Err(DaloError::StateError {
+                    reason: "injected approvals write failure".to_owned(),
+                })
+            },
+            |paths, pack| crate::instructions::enable_pack_globally(paths, pack, false).map(|_| ()),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("injected approvals write failure"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(fs::read(&paths.approvals_file).unwrap(), approvals_before);
+        assert_eq!(fs::read(&paths.config_file).unwrap(), config_before);
+        assert_eq!(fs::read(&paths.lock_file).unwrap(), lock_before);
+        assert_eq!(fs::read(&codex_agents).unwrap(), codex_before);
+        assert!(!claude_md.exists());
+
+        // 2. Failure on the second instruction pack AFTER approvals.toml and the first
+        // instruction pack wrote config.toml, lock.toml, AGENTS.md, and CLAUDE.md
+        // rolls back ALL of them cleanly.
+        let mut enabled_count = 0usize;
+        let err = commit_with_io(
+            &store,
+            "local:combo",
+            &report.review_token,
+            &selected,
+            store::write_approvals,
+            |paths, pack| {
+                enabled_count += 1;
+                if enabled_count == 2 {
+                    return Err(DaloError::StateError {
+                        reason: "injected second pack write failure".to_owned(),
+                    });
+                }
+                crate::instructions::enable_pack_globally(paths, pack, false).map(|_| ())
+            },
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("injected second pack write failure"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(enabled_count, 2);
+        assert_eq!(fs::read(&paths.approvals_file).unwrap(), approvals_before);
+        assert_eq!(fs::read(&paths.config_file).unwrap(), config_before);
+        assert_eq!(fs::read(&paths.lock_file).unwrap(), lock_before);
+        assert_eq!(fs::read(&codex_agents).unwrap(), codex_before);
+        assert!(!claude_md.exists());
+    }
+
+    #[test]
+    fn plugin_review_rejects_commit_when_instruction_content_changes_after_display() {
+        let temp = TempDir::new().unwrap();
+        let (store, codex_agents, claude_md, instructions_dir) =
+            setup_plugin_with_agent_and_two_instructions(&temp);
+        let paths = StorePaths::new(store.clone());
+
+        let report = build(&store, "local:combo").unwrap();
+        // Mutate the instruction pack after display.
+        fs::write(instructions_dir.join("alpha.md"), "Tampered rule.\n").unwrap();
+
+        let selected = BTreeSet::from(["instruction:local:alpha".to_owned()]);
+        let err = commit(&store, "local:combo", &report.review_token, &selected).unwrap_err();
+        assert!(err.to_string().contains("changed after display"));
+        assert!(!claude_md.exists());
+        assert_eq!(
+            fs::read_to_string(&codex_agents).unwrap(),
+            "# My existing notes\n"
+        );
+        assert!(
+            store::read_config(&paths)
+                .unwrap()
+                .instructions
+                .global
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn file_scoped_instruction_binding_does_not_satisfy_global_plugin_activation() {
+        let temp = TempDir::new().unwrap();
+        let (store, _, _, _) = setup_plugin_with_agent_and_two_instructions(&temp);
+        let paths = StorePaths::new(store.clone());
+        let project_agents = temp.path().join("repo/AGENTS.md");
+        fs::create_dir_all(project_agents.parent().unwrap()).unwrap();
+        fs::write(&project_agents, "# Project\n").unwrap();
+
+        // Enable `alpha` ONLY for an explicit project file, not globally.
+        crate::instructions::enable_pack(&paths, "alpha", &project_agents, false).unwrap();
+        assert!(
+            store::read_config(&paths)
+                .unwrap()
+                .instructions
+                .global
+                .is_empty()
+        );
+
+        // Plan must keep `instruction:alpha` Inactive, and plugin review must keep it Pending.
+        let plan = crate::plan::build_installation_plan(&store, None).unwrap();
+        let plugin = plan
+            .canonical_plugins
+            .plugins
+            .iter()
+            .find(|p| p.source_ref == "local:combo")
+            .unwrap();
+        let alpha_member = plugin
+            .members
+            .iter()
+            .find(|m| m.reference == "instruction:alpha")
+            .unwrap();
+        assert_eq!(alpha_member.state, PluginComponentState::Inactive);
+
+        let review = build(&store, "local:combo").unwrap();
+        let alpha_decision = review
+            .decisions
+            .iter()
+            .find(|d| d.id == "instruction:local:alpha")
+            .unwrap();
+        assert_eq!(alpha_decision.state, ReviewDecisionState::Pending);
+        assert!(!alpha_decision.approval_reused);
+        assert!(
+            alpha_decision
+                .facts
+                .iter()
+                .any(|f| f.label == "file_scoped_bindings" && f.value.contains("AGENTS.md"))
+        );
+
+        // Once enabled globally, both plan and plugin review mark it Active / Reused.
+        crate::instructions::enable_pack_globally(&paths, "alpha", false).unwrap();
+        let plan_after = crate::plan::build_installation_plan(&store, None).unwrap();
+        let alpha_after = plan_after
+            .canonical_plugins
+            .plugins
+            .iter()
+            .find(|p| p.source_ref == "local:combo")
+            .unwrap()
+            .members
+            .iter()
+            .find(|m| m.reference == "instruction:alpha")
+            .unwrap();
+        assert_eq!(alpha_after.state, PluginComponentState::Active);
+
+        let review_after = build(&store, "local:combo").unwrap();
+        let alpha_review_after = review_after
+            .decisions
+            .iter()
+            .find(|d| d.id == "instruction:local:alpha")
+            .unwrap();
+        assert_eq!(alpha_review_after.state, ReviewDecisionState::Reused);
+        assert!(alpha_review_after.approval_reused);
+    }
 }

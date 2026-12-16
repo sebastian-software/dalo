@@ -213,6 +213,131 @@ impl InstructionRefreshRollback {
     }
 }
 
+/// Read-only preview of a global instruction pack for `dalo plugin review`.
+#[derive(Debug, Clone)]
+pub(crate) struct GlobalInstructionReviewPreview {
+    /// Pack Markdown body.
+    pub body: String,
+    /// Normalized SHA-256 hex digest of the pack body.
+    pub content_hash: String,
+    /// Deterministic display labels for native global instruction file destinations.
+    pub display_destinations: Vec<String>,
+    /// Linked targets without a verified global instruction file.
+    pub skipped_targets: Vec<crate::target::SkippedInstructionTarget>,
+    /// Explicit file-scoped bindings recorded in `lock.toml` (for example `./AGENTS.md`).
+    pub file_scoped_targets: Vec<PathBuf>,
+}
+
+/// Canonical `<source>:<pack>` references for instruction packs declared
+/// globally in `config.instructions.global`.
+///
+/// File-scoped lock entries (such as `./AGENTS.md` or `--target codex`) are
+/// intentionally excluded so a single-file binding never falsely satisfies
+/// global activation in planning or `plugin review`.
+#[must_use]
+pub fn globally_enabled_pack_refs(config: &crate::config::UserConfig) -> BTreeSet<String> {
+    config
+        .instructions
+        .global
+        .iter()
+        .map(|entry| {
+            if entry.contains(':') {
+                entry.clone()
+            } else {
+                format!("local:{entry}")
+            }
+        })
+        .collect()
+}
+
+/// Inspect an instruction pack and its global delivery destinations without
+/// acquiring target locks, requiring source approval yet, or mutating disk.
+pub(crate) fn preview_pack_for_global_review(
+    paths: &StorePaths,
+    selector: &str,
+) -> DaloResult<GlobalInstructionReviewPreview> {
+    let (source_id, pack_id) = parse_pack_selector(selector)?;
+    let pack = if source_id == "local" {
+        read_local_pack(paths, &pack_id)?
+    } else {
+        let config = store::read_config(paths)?;
+        let source = config
+            .sources
+            .iter()
+            .find(|source| source.id == source_id)
+            .ok_or_else(|| {
+                DaloError::unknown_source(
+                    source_id.clone(),
+                    config
+                        .sources
+                        .iter()
+                        .map(|source| source.id.clone())
+                        .collect(),
+                )
+            })?;
+        if !source.enabled {
+            return Err(DaloError::StateError {
+                reason: format!(
+                    "instruction pack source `{source_id}` is disabled; enable the source before activating `{selector}`"
+                ),
+            });
+        }
+        read_source_pack(source, &pack_id)?
+    };
+    let content_hash = block_sha256(&pack.body);
+    let state = store::read_state(paths)?;
+    let linked = crate::target::resolve_linked_instruction_files(&state.targets)?;
+    let lock = store::read_user_lock(paths).unwrap_or_else(|_| crate::lockfile::UserLock::empty());
+    let file_scoped_targets = lock
+        .active_instruction_packs
+        .iter()
+        .filter(|entry| {
+            entry.source_id == source_id
+                && entry.pack_id == pack_id
+                && !crate::target::is_known_native_instruction_file(&entry.target)
+        })
+        .map(|entry| entry.target.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut display_destinations = linked
+        .destinations
+        .iter()
+        .map(|dest| {
+            let display_path = deterministic_instruction_destination_display(dest, &state.targets);
+            format!("{display_path} [{}]", dest.logical_targets.join(", "))
+        })
+        .collect::<Vec<_>>();
+    display_destinations.sort();
+    Ok(GlobalInstructionReviewPreview {
+        body: pack.body,
+        content_hash,
+        display_destinations,
+        skipped_targets: linked.skipped_targets,
+        file_scoped_targets,
+    })
+}
+
+fn deterministic_instruction_destination_display(
+    dest: &crate::target::InstructionFileDestination,
+    targets: &[crate::store::TargetState],
+) -> String {
+    if dest.logical_targets.len() == 1
+        && let Some(target_id) = dest.logical_targets.first()
+        && let Some(target) = targets.iter().find(|candidate| candidate.id == *target_id)
+        && target.configured_hook_root().is_none()
+    {
+        match target.provider_id() {
+            "codex" => return "~/.codex/AGENTS.md".to_owned(),
+            "claude" => return "~/.claude/CLAUDE.md".to_owned(),
+            "antigravity" => return "~/.gemini/AGENTS.md".to_owned(),
+            "opencode" => return "~/.config/opencode/AGENTS.md".to_owned(),
+            _ => {}
+        }
+    }
+    crate::status::compact_human_path(&dest.path)
+}
+
 /// Enable one pack across de-duplicated logical target destinations.
 pub fn enable_pack_for_targets(
     paths: &StorePaths,
@@ -231,7 +356,9 @@ pub fn enable_pack_for_targets(
     let mut target_locks = Vec::with_capacity(destinations.len());
     for destination in destinations {
         let target = normalize_target_path(&destination.path)?;
-        target_locks.push(acquire_target_lock(paths, &target)?);
+        if !dry_run {
+            target_locks.push(acquire_target_lock(paths, &target)?);
+        }
         let snapshot = target_snapshot(&target)?;
         let existing = snapshot.content.clone().unwrap_or_default();
         let rendered = render_pack_block(&existing, &marker_id, &resolved.pack.body)?;
@@ -452,7 +579,9 @@ pub fn disable_pack_for_targets(
     let mut target_locks = Vec::with_capacity(destinations.len());
     for destination in destinations {
         let target = normalize_target_path(&destination.path)?;
-        target_locks.push(acquire_target_lock(paths, &target)?);
+        if !dry_run {
+            target_locks.push(acquire_target_lock(paths, &target)?);
+        }
         let snapshot = target_snapshot(&target)?;
         let existing = snapshot.content.clone().unwrap_or_default();
         let (block, malformed_error) = match find_block(&existing, &marker_id) {
