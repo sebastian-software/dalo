@@ -2122,6 +2122,43 @@ fn strip_recognized_pack_metadata(body: &str) -> String {
         .collect()
 }
 
+/// Name the one source-qualified pack an unqualified `selector` probably
+/// meant when it matched no local pack.
+///
+/// An unqualified pack ID means `local:<id>`. When exactly one other source
+/// offers a pack with that ID, the not-found error suggests its qualified
+/// reference; any other error is returned unchanged.
+#[must_use]
+pub fn suggest_qualified_pack(paths: &StorePaths, selector: &str, error: DaloError) -> DaloError {
+    let DaloError::InstructionPackNotFound {
+        pack_id,
+        path,
+        suggestion: None,
+    } = error
+    else {
+        return error;
+    };
+    let suggestion = if selector.contains(':') {
+        None
+    } else {
+        store::read_config(paths).ok().and_then(|config| {
+            let mut matches = discover_packs(paths, &config.sources, &[])
+                .into_iter()
+                .filter(|pack| pack.source_id != "local" && pack.id == pack_id)
+                .map(|pack| pack.pack_ref());
+            match (matches.next(), matches.next()) {
+                (Some(pack_ref), None) => Some(pack_ref),
+                _ => None,
+            }
+        })
+    };
+    DaloError::InstructionPackNotFound {
+        pack_id,
+        path,
+        suggestion,
+    }
+}
+
 /// Read a user-authored pack from `local/instructions/<id>.md`.
 pub fn read_local_pack(paths: &StorePaths, pack_id: &str) -> DaloResult<InstructionPack> {
     if !is_valid_pack_id(pack_id) {
@@ -2304,6 +2341,7 @@ fn read_pack_from_dir(dir: &Path, pack_id: &str) -> DaloResult<InstructionPack> 
         .map_err(|_| DaloError::InstructionPackNotFound {
             pack_id: pack_id.to_owned(),
             path: path.clone(),
+            suggestion: None,
         })?;
     Ok(InstructionPack {
         id: pack_id.to_owned(),

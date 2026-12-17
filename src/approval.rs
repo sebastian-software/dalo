@@ -6,7 +6,7 @@ use crate::agent;
 use crate::audit;
 use crate::error::{DaloError, DaloResult};
 use crate::inventory;
-use crate::source::SourceKind;
+use crate::source::{SourceConfig, SourceKind};
 use crate::store::{self, ApprovalRecord, StorePaths};
 
 /// Result of granting or revoking an approval.
@@ -212,6 +212,28 @@ fn canonical_value(paths: &StorePaths, scope: &str, value: &str) -> DaloResult<S
     }
 }
 
+/// The one source-qualified skill an unqualified slot or stable ID names
+/// across the enabled sources, so the error can suggest it.
+fn unqualified_skill_suggestion(sources: &[SourceConfig], value: &str) -> Option<String> {
+    if value.is_empty() || value.contains(':') {
+        return None;
+    }
+    let mut matches = sources
+        .iter()
+        .filter(|source| source.enabled)
+        .filter_map(|source| inventory::scan_configured_source(source, &source.path).ok())
+        .flat_map(|inventory| inventory.skills)
+        .filter(|skill| skill.slot_name == value || skill.id.as_deref() == Some(value))
+        .map(|skill| skill.source_ref)
+        .collect::<Vec<_>>();
+    matches.sort();
+    matches.dedup();
+    match matches.as_slice() {
+        [source_ref] => Some(source_ref.clone()),
+        _ => None,
+    }
+}
+
 /// Resolve a source-qualified slot or stable ID to its canonical skill ref.
 pub fn canonical_skill(paths: &StorePaths, value: &str) -> DaloResult<String> {
     canonical_skill_record(paths, value).map(|skill| skill.source_ref)
@@ -222,13 +244,23 @@ pub fn canonical_skill_record(
     paths: &StorePaths,
     value: &str,
 ) -> DaloResult<inventory::SkillRecord> {
-    let (source_id, selector) = value
+    let Some((source_id, selector)) = value
         .split_once(':')
         .filter(|(source, skill)| !source.is_empty() && !skill.is_empty())
-        .ok_or_else(|| DaloError::InvalidArgument {
-            reason: "skill approval values must use `<source>:<slot>`, for example `catalog:review-helper`"
-                .to_owned(),
-        })?;
+    else {
+        let suggestion = store::read_config(paths)
+            .ok()
+            .and_then(|config| unqualified_skill_suggestion(&config.sources, value));
+        return Err(DaloError::InvalidArgument {
+            reason: match suggestion {
+                Some(source_ref) => format!(
+                    "skill approval values must use `<source>:<slot>`; did you mean `{source_ref}`?"
+                ),
+                None => "skill approval values must use `<source>:<slot>`, for example `catalog:review-helper`"
+                    .to_owned(),
+            },
+        });
+    };
     let config = store::read_config(paths)?;
     let source = config
         .sources
