@@ -370,6 +370,25 @@ fn build_status_report_with(
         sources.push(status);
     }
 
+    // A team catalog whose declared selectors no longer resolve keeps its old
+    // selection; flag its source so `status` points at the cause.
+    for catalog in
+        crate::team_manifest::team_catalog_selection_health(&config, &live.scans).degraded
+    {
+        if let Some(source) = sources
+            .iter_mut()
+            .find(|source| source.id == catalog.source_id)
+        {
+            source.error = Some(
+                source
+                    .error
+                    .take()
+                    .map_or(catalog.reason.clone(), |existing| {
+                        format!("{existing}; {}", catalog.reason)
+                    }),
+            );
+        }
+    }
     sources.sort_by(|left, right| {
         left.priority
             .cmp(&right.priority)

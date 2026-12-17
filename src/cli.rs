@@ -4959,10 +4959,16 @@ where
         let (report, rollback) = team_manifest::reconcile_team_manifests(&paths)?;
         (Some(report), Some(rollback))
     };
-    let config = if options.dry_run {
-        team_manifest::preview_team_manifests(&paths)?
+    let (config, degraded_team_catalogs) = if options.dry_run {
+        team_manifest::preview_team_manifests_with_degraded(&paths)?
     } else {
-        store::read_config(&paths)?
+        (
+            store::read_config(&paths)?,
+            manifest_report
+                .as_ref()
+                .map(|report| report.degraded.clone())
+                .unwrap_or_default(),
+        )
     };
     let direct_catalog_pin_mismatches =
         catalog::direct_catalog_pin_mismatches(&paths, &config.sources)?;
@@ -5065,6 +5071,20 @@ where
                     code: failure
                         .git_missing
                         .then_some(materialize::DEGRADED_GIT_MISSING),
+                });
+            }
+        }
+        for catalog in degraded_team_catalogs {
+            if let Some(existing) = degraded_sources
+                .iter_mut()
+                .find(|source| source.id == catalog.source_id)
+            {
+                existing.reason = format!("{}; {}", existing.reason, catalog.reason);
+            } else {
+                degraded_sources.push(materialize::DegradedSource {
+                    id: catalog.source_id,
+                    path: catalog.path,
+                    reason: catalog.reason,
                 });
             }
         }

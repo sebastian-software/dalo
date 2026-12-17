@@ -357,6 +357,8 @@ Doctor includes `ok` and `info` codes as well as warnings/errors. Codes not list
 | `lock_invalid` | error | Inspect and repair `lock.toml`, or restore a known-good backup before running `dalo sync`. Do not remove it: it is the sole record of active instruction packs and their managed target blocks. |
 | `source_lock_invalid` | error | Inspect or restore `source-lock.toml`; do not sync until the intended catalog pins are understood. |
 | `source_provenance_mismatch` | error | Restore the intended catalog checkout. For a direct catalog, review `dalo --dry-run source refresh <id> --advance` before intentionally advancing its pin; for a manifest catalog, compare `dalo source list` with the declaring team's `dalo.toml`, then run `dalo sync`. |
+| `team_catalog_selector_unresolved` | error | A team catalog's `skills` filters match no skill (or more than one) in its checkout, so sync skips that catalog and keeps its previous selection. Fix the filters in the team repository with `dalo team catalog skills <id> <filter>...`, push `dalo.toml`, then run `dalo sync`. |
+| `team_catalog_not_synced` | warning | A team manifest declares a catalog that no sync has added. Run `dalo sync`; if it reports the catalog as a degraded source, fix the reported filter in the team's `dalo.toml`. |
 | `source_store_debris` | warning | Inspect and remove the reported unconfigured source content or interrupted-operation directory when it is no longer needed. |
 | `approvals_invalid` | error | Fix `approvals.toml`; doctor suppresses approval-dependent warnings while it is invalid. |
 | `git_missing` | error | Install Git and ensure `git` is on `PATH`. |
