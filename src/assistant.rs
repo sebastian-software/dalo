@@ -455,8 +455,12 @@ fn deliver_companion_links_locked(
     report: &mut AssistantStatusReport,
 ) -> DaloResult<()> {
     // Validate persisted state before creating links. No source or approval
-    // snapshot is rebuilt or acknowledged by companion-only setup.
-    store::read_user_lock(paths)?;
+    // snapshot is rebuilt or acknowledged by companion-only setup. An
+    // initialized store (one with `config.toml`) may lack `lock.toml`, for
+    // example while `sync` rebuilds it, so only an existing lock is read.
+    if paths.lock_file.exists() || !paths.config_file.exists() {
+        store::read_user_lock(paths)?;
+    }
     let mut receipt = read_companion_links(paths)?;
     let targets = crate::target::detect_targets(&paths.root)?;
     let mut conflicts = Vec::new();
@@ -1820,6 +1824,24 @@ mod tests {
             ),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_missing_lock_in_an_initialized_store_does_not_block_the_assistant() {
+        let (_temporary, paths) = store();
+        fs::remove_file(&paths.lock_file).unwrap();
+
+        // `sync` prepares the assistant before it rewrites the lock, so the
+        // companion step must not report the store as uninitialized.
+        let mut report = status(&paths);
+        deliver_companion_links_locked(&paths, false, AssistantState::Current, &mut report)
+            .expect("a store with config.toml is initialized");
+
+        fs::remove_file(&paths.config_file).unwrap();
+        assert!(matches!(
+            deliver_companion_links_locked(&paths, false, AssistantState::Current, &mut report),
+            Err(DaloError::StoreNotInitialized { .. })
+        ));
     }
 
     #[test]
