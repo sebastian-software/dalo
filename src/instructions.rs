@@ -718,6 +718,7 @@ pub fn refresh_active_packs(
         approvals,
         active,
         removed_source_ids,
+        &BTreeSet::new(),
         &[],
         dry_run,
     )
@@ -725,24 +726,30 @@ pub fn refresh_active_packs(
 
 // Prepare refreshes, removals and new deliveries under one lock per file.
 // Nothing is written until every pack and destination has been validated.
+#[allow(clippy::too_many_arguments)]
 fn sync_instruction_changes(
     paths: &StorePaths,
     sources: &[SourceConfig],
     approvals: &[ApprovalRecord],
     active: &[LockedInstructionPack],
     removed_source_ids: &BTreeSet<String>,
+    orphaned_entries: &BTreeSet<usize>,
     deliveries: &[crate::store_migration::PlannedInstructionDelivery],
     dry_run: bool,
 ) -> DaloResult<InstructionSyncResult> {
+    let is_removed = |index: usize, entry: &LockedInstructionPack| {
+        removed_source_ids.contains(&entry.source_id) || orphaned_entries.contains(&index)
+    };
     let mut updated = active
         .iter()
-        .filter(|entry| !removed_source_ids.contains(&entry.source_id))
-        .cloned()
+        .enumerate()
+        .filter(|(index, entry)| !is_removed(*index, entry))
+        .map(|(_, entry)| entry.clone())
         .collect::<Vec<_>>();
     let mut grouped = BTreeMap::<PathBuf, PendingInstructionTargetSync>::new();
 
     for (entry_index, entry) in active.iter().enumerate() {
-        if removed_source_ids.contains(&entry.source_id) {
+        if is_removed(entry_index, entry) {
             grouped
                 .entry(lock_entry_target_path(paths, &entry.target))
                 .or_default()
@@ -754,7 +761,8 @@ fn sync_instruction_changes(
             let pack = read_local_pack(paths, &entry.pack_id)?;
             let updated_entry_index = active[..entry_index]
                 .iter()
-                .filter(|candidate| !removed_source_ids.contains(&candidate.source_id))
+                .enumerate()
+                .filter(|(index, candidate)| !is_removed(*index, candidate))
                 .count();
             (
                 pack.body.clone(),
@@ -816,7 +824,8 @@ fn sync_instruction_changes(
             };
             let updated_entry_index = active[..entry_index]
                 .iter()
-                .filter(|candidate| !removed_source_ids.contains(&candidate.source_id))
+                .enumerate()
+                .filter(|(index, candidate)| !is_removed(*index, candidate))
                 .count();
             (
                 old_body,
@@ -886,6 +895,15 @@ fn sync_instruction_changes(
                 Ok(None) => (
                     "lock_removed".to_owned(),
                     Some("managed block was already missing; removed its lock entry".to_owned()),
+                ),
+                // A target removed from config.toml is no longer Dalo's to
+                // repair: like `dalo target unlink`, leave a malformed file
+                // untouched and drop only the lock entry.
+                Err(error) if orphaned_entries.contains(&entry_index) => (
+                    "lock_removed".to_owned(),
+                    Some(format!(
+                        "{error}; target left untouched and the lock entry was removed"
+                    )),
                 ),
                 Err(error) => return Err(error),
             };
@@ -1126,6 +1144,13 @@ pub fn sync_global_and_active_packs(
         );
     }
     let linked = crate::target::resolve_linked_instruction_files(linked_targets)?;
+    let orphaned_entries = orphaned_global_entries(
+        paths,
+        active,
+        global_packs,
+        linked_targets,
+        &linked.destinations,
+    );
     let mut entries = active.to_vec();
     let mut deliveries = Vec::new();
     for selector in global_packs {
@@ -1155,6 +1180,7 @@ pub fn sync_global_and_active_packs(
         approvals,
         &entries,
         removed_source_ids,
+        &orphaned_entries,
         &deliveries,
         dry_run,
     )?;
@@ -1162,12 +1188,62 @@ pub fn sync_global_and_active_packs(
     Ok(result)
 }
 
+/// Indexes of global lock entries whose targets were all removed from
+/// `config.toml` without `dalo target unlink`.
+///
+/// Only blocks rendered for a declared global pack into a known native global
+/// instruction file qualify. A file still shared with a linked target, or a
+/// logical target still present in state (even disabled), keeps its block,
+/// matching the conditional cleanup of `dalo target unlink`.
+fn orphaned_global_entries(
+    paths: &StorePaths,
+    active: &[LockedInstructionPack],
+    global_packs: &[String],
+    linked_targets: &[crate::store::TargetState],
+    destinations: &[crate::target::InstructionFileDestination],
+) -> BTreeSet<usize> {
+    let global_refs = global_packs
+        .iter()
+        .filter_map(|selector| canonical_pack_ref(selector).ok())
+        .collect::<BTreeSet<_>>();
+    active
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| {
+            !entry.logical_targets.is_empty()
+                && global_refs.contains(&pack_ref(&entry.source_id, &entry.pack_id))
+                && entry.logical_targets.iter().all(|target_id| {
+                    !linked_targets
+                        .iter()
+                        .any(|linked_target| &linked_target.id == target_id)
+                })
+                && crate::target::is_known_native_instruction_file(&lock_entry_target_path(
+                    paths,
+                    &entry.target,
+                ))
+                && !destinations
+                    .iter()
+                    .any(|destination| targets_match(entry, &destination.path))
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
 pub(crate) fn deliver_missing_blocks(
     paths: &StorePaths,
     deliveries: &[crate::store_migration::PlannedInstructionDelivery],
     dry_run: bool,
 ) -> DaloResult<InstructionSyncResult> {
-    sync_instruction_changes(paths, &[], &[], &[], &BTreeSet::new(), deliveries, dry_run)
+    sync_instruction_changes(
+        paths,
+        &[],
+        &[],
+        &[],
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        deliveries,
+        dry_run,
+    )
 }
 
 /// Remove active managed blocks and lock entries for sources being deleted.

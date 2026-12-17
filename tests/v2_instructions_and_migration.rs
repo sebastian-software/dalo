@@ -663,6 +663,110 @@ fn scoped_packs_stay_scoped_and_reconcile_repairs_missing_global_blocks() {
 }
 
 #[test]
+fn sync_removes_global_blocks_of_targets_removed_from_config() {
+    let (_temp, home, store) = instruction_store();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    fs::write(&claude, "# Personal Claude rules\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    assert!(
+        fs::read_to_string(&claude)
+            .unwrap()
+            .contains("Original rule.")
+    );
+
+    // Remove the claude target by editing config.toml instead of `target unlink`.
+    remove_config_target(&store, "claude");
+
+    let preview = dalo_in(&home, &store)
+        .args(["--dry-run", "sync"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    assert!(
+        String::from_utf8_lossy(&preview).contains("instruction removed: local:style"),
+        "{}",
+        String::from_utf8_lossy(&preview)
+    );
+    assert!(
+        fs::read_to_string(&claude)
+            .unwrap()
+            .contains("Original rule.")
+    );
+
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert_eq!(
+        fs::read_to_string(&claude).unwrap(),
+        "# Personal Claude rules\n",
+        "the removed target's block is gone and its prose is kept"
+    );
+    assert!(
+        fs::read_to_string(home.join(".codex/AGENTS.md"))
+            .unwrap()
+            .contains("Original rule.")
+    );
+    let lock = common::read_user_lock(&store);
+    assert_eq!(lock.active_instruction_packs.len(), 1);
+    assert_eq!(lock.active_instruction_packs[0].logical_targets, ["codex"]);
+
+    // Later pack edits refresh only the remaining linked target.
+    fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert_eq!(
+        fs::read_to_string(&claude).unwrap(),
+        "# Personal Claude rules\n"
+    );
+    assert!(
+        fs::read_to_string(home.join(".codex/AGENTS.md"))
+            .unwrap()
+            .contains("Updated rule.")
+    );
+}
+
+fn remove_config_target(store: &Path, target_id: &str) {
+    let config_path = store.join("config.toml");
+    let mut config: toml::Table = fs::read_to_string(&config_path).unwrap().parse().unwrap();
+    config["targets"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|target| target["id"].as_str() != Some(target_id));
+    fs::write(&config_path, toml::to_string(&config).unwrap()).unwrap();
+}
+
+#[test]
+fn sync_leaves_a_malformed_block_of_a_removed_target_untouched() {
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    let broken = fs::read_to_string(&claude)
+        .unwrap()
+        .replace("<!-- dalo:end style -->", "");
+    fs::write(&claude, &broken).unwrap();
+    remove_config_target(&store, "claude");
+
+    dalo_in(&home, &store)
+        .arg("sync")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "instruction lock_removed: local:style",
+        ))
+        .stdout(predicates::str::contains("target left untouched"));
+    assert_eq!(fs::read_to_string(&claude).unwrap(), broken);
+    let lock = common::read_user_lock(&store);
+    assert_eq!(lock.active_instruction_packs.len(), 1);
+    assert_eq!(lock.active_instruction_packs[0].logical_targets, ["codex"]);
+}
+
+#[test]
 fn file_disable_of_a_global_pack_refuses_for_linked_instruction_files() {
     let (temp, home, store) = instruction_store();
     dalo_in(&home, &store)
