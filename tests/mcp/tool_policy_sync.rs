@@ -436,7 +436,7 @@ fn assert_frozen(value: &Value, env: &TestEnv, outcome: &str) {
     );
     assert!(has(env, "deny", DELETE));
     assert!(!has(env, "allow", "mcp__gh__list"));
-    assert!(notice(value, "gh").contains("dalo mcp unmanage gh --harness claude"));
+    assert!(notice(value, "gh").contains("dalo mcp unmanage gh --provider claude"));
     assert!(notices(value).iter().any(|n| n.starts_with(RESTART)));
 }
 
@@ -580,7 +580,7 @@ fn a_removed_or_moved_deny_or_should_ask_is_re_added_with_an_unmanage_hint() {
             row("deny", DELETE, "re_add", "applied"),
         ]
     );
-    assert!(notice(&value, "gh").contains("run `dalo mcp unmanage gh --harness claude`"));
+    assert!(notice(&value, "gh").contains("run `dalo mcp unmanage gh --provider claude`"));
     assert!(notices(&value).iter().any(|n| n.starts_with(RESTART)));
     assert!(has(&env, "deny", DELETE) && has(&env, "ask", WRITE));
     // The manual allow element stays.
@@ -598,7 +598,7 @@ fn a_removed_should_allow_is_per_rule_drift_restored_only_by_take_over() {
         rules(&value, "gh")[0],
         row("allow", READ, "re_add", "drift")
     );
-    assert!(notice(&value, "gh").contains("dalo mcp sync --harness claude --take-over gh"));
+    assert!(notice(&value, "gh").contains("dalo mcp sync --provider claude --take-over gh"));
     assert!(!has(&env, "allow", READ));
     // Still drift on the next run; the record stays owned.
     let (code, value) = sync_json(&env, &[]);

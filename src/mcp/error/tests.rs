@@ -329,7 +329,7 @@ fn samples() -> Vec<Error> {
             server: "github".into(),
             harness: "claude",
             why: "the last one expired".into(),
-            command: "dalo mcp login github --harness claude".into(),
+            command: "dalo mcp login github --provider claude".into(),
         },
         Error::LoginCallbackMismatch {
             why: "its `state` belongs to another login",

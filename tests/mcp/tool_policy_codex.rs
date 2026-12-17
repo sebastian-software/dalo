@@ -2,7 +2,7 @@
 //! deny change in `approval_policy_changes` (`disabled_tools`,
 //! `deny_changes`), the inherited-behavior notice, and the re-render of a
 //! hand-removed neutral `deny` (fail closed) next to every other difference,
-//! which stays entry drift until `sync --harness codex --take-over <server>`.
+//! which stays entry drift until `sync --provider codex --take-over <server>`.
 
 use super::common;
 

@@ -42,7 +42,7 @@ pub(super) enum RuleChangeKind {
     Add,
     /// An owned rule that is missing from its array, written again: a lost
     /// `deny` / `ask` always (fail closed), a lost `allow` only under
-    /// `sync --harness claude --take-over <server>`.
+    /// `sync --provider claude --take-over <server>`.
     ReAdd,
     /// An owned rule that dalo mcp removes.
     Remove,
@@ -100,10 +100,10 @@ pub(super) enum RuleOutcome {
     /// A take-over: only the write state changed.
     Recorded,
     /// A lost owned `allow`: per-rule drift, not restored without
-    /// `sync --harness claude --take-over <server>`.
+    /// `sync --provider claude --take-over <server>`.
     Drift,
     /// An identical manual rule exists; it stays unowned until
-    /// `sync --harness claude --take-over <server>`.
+    /// `sync --provider claude --take-over <server>`.
     Collision,
     /// Not written: the entry is frozen (`drift`, `held`, `unsupported`,
     /// `location_changed` without `--relocate`).
@@ -315,21 +315,21 @@ pub(super) const DENY_RESTORED: &str = "a denied tool was removed from `disabled
 /// The entry notice part for a re-added lost owned `deny` / `ask`.
 pub(super) fn re_add_hint(server: &str) -> String {
     format!(
-        "a managed `deny` or `ask` rule was removed outside dalo mcp and re-added; run `dalo mcp unmanage {server} --harness claude` to stop managing its rules"
+        "a managed `deny` or `ask` rule was removed outside dalo mcp and re-added; run `dalo mcp unmanage {server} --provider claude` to stop managing its rules"
     )
 }
 
 /// The entry notice part for a lost owned `allow` (per-rule drift).
 pub(super) fn drift_hint(server: &str) -> String {
     format!(
-        "a managed `allow` rule was removed outside dalo-mcp; run `dalo mcp sync --harness claude --take-over {server}` to restore it"
+        "a managed `allow` rule was removed outside dalo-mcp; run `dalo mcp sync --provider claude --take-over {server}` to restore it"
     )
 }
 
 /// The entry notice part for a rule-level collision.
 pub(super) fn collision_hint(server: &str) -> String {
     format!(
-        "an identical permission rule exists and is not managed by dalo-mcp; run `dalo mcp sync --harness claude --take-over {server}` to manage it"
+        "an identical permission rule exists and is not managed by dalo-mcp; run `dalo mcp sync --provider claude --take-over {server}` to manage it"
     )
 }
 
@@ -520,9 +520,9 @@ mod tests {
 
     #[test]
     fn hints_should_name_the_server_and_the_command() {
-        assert!(re_add_hint("gh").contains("`dalo mcp unmanage gh --harness claude`"));
-        assert!(drift_hint("gh").contains("`dalo mcp sync --harness claude --take-over gh`"));
-        assert!(collision_hint("gh").contains("`dalo mcp sync --harness claude --take-over gh`"));
+        assert!(re_add_hint("gh").contains("`dalo mcp unmanage gh --provider claude`"));
+        assert!(drift_hint("gh").contains("`dalo mcp sync --provider claude --take-over gh`"));
+        assert!(collision_hint("gh").contains("`dalo mcp sync --provider claude --take-over gh`"));
         assert!(CLAUDE_INHERITED.contains("own prompting"));
         assert!(CODEX_INHERITED.contains("server default mode"));
     }

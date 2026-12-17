@@ -558,7 +558,7 @@ fn inventory_findings(inventory: &Inventory, state: Option<&State>) -> Vec<Check
                             format!("`{}` was changed outside Dalo MCP", entry.name),
                         )
                         .hint(format!(
-                            "run `dalo mcp sync --take-over {}` to accept the change, or `dalo mcp unmanage {} --harness {name}` to keep it unmanaged",
+                            "run `dalo mcp sync --take-over {}` to accept the change, or `dalo mcp unmanage {} --provider {name}` to keep it unmanaged",
                             entry.name, entry.name
                         ))),
                         Class::LocationChanged => Some(Check::warn(
@@ -651,7 +651,7 @@ fn vanish_checks(state: &State) -> Vec<Check> {
                 ),
             )
             .hint(format!(
-                "something keeps removing it (a running {} session can rewrite its configuration from memory); close it before syncing, or run `dalo mcp unmanage {} --harness {}`",
+                "something keeps removing it (a running {} session can rewrite its configuration from memory); close it before syncing, or run `dalo mcp unmanage {} --provider {}`",
                 key.harness.as_str(), key.name, key.harness.as_str()
             ))
             .harness(key.harness)

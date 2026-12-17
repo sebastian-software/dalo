@@ -297,7 +297,7 @@ pub(super) fn notice(
         // A take-over of an entry that is no longer desired removes it;
         // `unmanage` keeps it as it is.
         Operation::Drift if !desired => format!(
-            "changed outside dalo mcp and no longer selected; run `dalo mcp sync --take-over {name}` to remove it; `dalo mcp unmanage {name} --harness {harness}` keeps it{}",
+            "changed outside dalo mcp and no longer selected; run `dalo mcp sync --take-over {name}` to remove it; `dalo mcp unmanage {name} --provider {harness}` keeps it{}",
             if policy.carried {
                 ", including its approval policy"
             } else {
@@ -323,7 +323,7 @@ pub(super) fn notice(
             "an identical entry exists and is not managed by dalo-mcp; run `dalo mcp sync --take-over {name}` to manage it without a write"
         ),
         Operation::Vanished => format!(
-            "removed outside dalo mcp and re-added; run `dalo mcp unmanage {name} --harness {harness}` to keep it removed"
+            "removed outside dalo mcp and re-added; run `dalo mcp unmanage {name} --provider {harness}` to keep it removed"
         ),
         Operation::Held => "held; the managed entry is left unchanged".to_owned(),
         Operation::Orphaned => {
@@ -334,7 +334,7 @@ pub(super) fn notice(
             texts.location_variable
         ),
         Operation::Unsupported => format!(
-            "{} or run `dalo mcp unmanage {name} --harness {harness}`",
+            "{} or run `dalo mcp unmanage {name} --provider {harness}`",
             texts.unsupported_entry
         ),
         Operation::Blocked => "an important gap blocks this entry; it is not written".to_owned(),
@@ -428,7 +428,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             unselected,
-            "changed outside dalo mcp and no longer selected; run `dalo mcp sync --take-over a` to remove it; `dalo mcp unmanage a --harness codex` keeps it"
+            "changed outside dalo mcp and no longer selected; run `dalo mcp sync --take-over a` to remove it; `dalo mcp unmanage a --provider codex` keeps it"
         );
         let carried = DriftPolicy {
             carried: true,

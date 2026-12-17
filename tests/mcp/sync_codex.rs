@@ -283,7 +283,7 @@ fn vanished_entries_should_be_re_added_with_a_notice() {
         .to_owned();
     assert!(notice.contains("removed outside dalo mcp"), "{notice}");
     assert!(
-        notice.contains("dalo mcp unmanage github --harness codex"),
+        notice.contains("dalo mcp unmanage github --provider codex"),
         "{notice}"
     );
     assert!(config(&env).contains("[mcp_servers.github]"));
@@ -1166,7 +1166,7 @@ fn drift_of_an_unselected_entry_should_point_to_take_over_and_unmanage() {
     assert_eq!(
         notice,
         "changed outside dalo mcp and no longer selected; run `dalo mcp sync --take-over github` to remove it; \
-         `dalo mcp unmanage github --harness codex` keeps it"
+         `dalo mcp unmanage github --provider codex` keeps it"
     );
     assert_eq!(config(&env), edited);
 }
@@ -1470,7 +1470,7 @@ fn the_unselected_drift_notice_should_name_a_policy_of_hidden_parts_only() {
         assert_eq!(op(&value, "plain"), "drift", "{value:#}");
         assert!(
             notice(&value, "plain").ends_with(
-                "`dalo mcp unmanage plain --harness codex` keeps it, including its approval policy"
+                "`dalo mcp unmanage plain --provider codex` keeps it, including its approval policy"
             ),
             "{part}: {value:#}"
         );
@@ -1563,7 +1563,7 @@ fn policy_drift_should_be_reported_with_its_notices_and_never_overwritten() {
     assert_eq!(
         notice(&value, "pol-default"),
         "changed outside dalo mcp and no longer selected; run `dalo mcp sync --take-over pol-default` \
-         to remove it; `dalo mcp unmanage pol-default --harness codex` keeps it, including its approval policy"
+         to remove it; `dalo mcp unmanage pol-default --provider codex` keeps it, including its approval policy"
     );
     let removal = policy_changes(&value, "pol-default");
     assert_eq!(removal["take_over_preview"], true);

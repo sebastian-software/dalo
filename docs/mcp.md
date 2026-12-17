@@ -98,8 +98,8 @@ For servers that require OAuth, use your client's login flow. With Claude Code
 or Codex, Dalo can start it and check the result. For example, with Codex:
 
 ```sh
-dalo mcp login team-search --harness codex
-dalo mcp login team-search --harness codex --check
+dalo mcp login team-search --provider codex
+dalo mcp login team-search --provider codex --check
 ```
 
 Open the authorization URL before running `--check`. For a browser on another
