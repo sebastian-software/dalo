@@ -304,6 +304,59 @@ pub struct ManifestReconcileReport {
     pub removed: Vec<String>,
     /// Per-catalog policy and exact commit selected by this pass.
     pub catalogs: Vec<ManifestCatalogSyncReport>,
+    /// Catalogs skipped because their declared skill selectors do not resolve.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub degraded: Vec<DegradedTeamCatalog>,
+}
+
+/// Team catalog whose declared skill selectors do not resolve.
+///
+/// Sync skips such a catalog instead of failing every other source: a catalog
+/// that was synced before keeps its previous commit and selection, and a new
+/// catalog is not added until the declaration is fixed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DegradedTeamCatalog {
+    /// Namespaced source ID derived from the team and catalog IDs.
+    pub source_id: String,
+    /// Team source that declares the catalog.
+    pub team_id: String,
+    /// Catalog ID local to the team manifest.
+    pub catalog_id: String,
+    /// Managed catalog checkout path.
+    pub path: PathBuf,
+    /// Whether an earlier sync configured this catalog, so its previous
+    /// selection is still active.
+    pub configured: bool,
+    /// Why the declared selection could not be applied, with the next step.
+    pub reason: String,
+}
+
+impl DegradedTeamCatalog {
+    fn new(
+        team: &SourceConfig,
+        declaration: &ManifestCatalog,
+        source_id: &str,
+        path: PathBuf,
+        configured: bool,
+        error: &DaloError,
+    ) -> Self {
+        let consequence = if configured {
+            "the previous selection stays active"
+        } else {
+            "the catalog is not added"
+        };
+        Self {
+            source_id: source_id.to_owned(),
+            team_id: team.id.clone(),
+            catalog_id: declaration.id.clone(),
+            path,
+            configured,
+            reason: format!(
+                "team `{}` catalog `{}` skill selectors do not resolve at `{}`, so sync skips it and {consequence}: {error}; fix the selectors with `dalo team catalog skills {} <filter>...` in the team repository, push `{TEAM_MANIFEST_FILE}`, then run `dalo sync`",
+                team.id, declaration.id, declaration.version, declaration.id
+            ),
+        }
+    }
 }
 
 /// Exact local result of resolving one manifest catalog.
@@ -577,7 +630,7 @@ pub fn add_team_catalog(
     }
     validate_filters(options.skills)?;
     let namespace = source::validate_source_namespace(options.namespace)?;
-    let mut report = mutate_team_manifest(
+    let mut report = mutate_team_manifest_checked(
         repo,
         TeamManifestAction::CatalogAdded,
         Some(id),
@@ -618,12 +671,14 @@ pub fn add_team_catalog(
                 .sort_by(|left, right| left.id.cmp(&right.id));
             Ok(())
         },
+        |path, manifest| verify_catalog_selectors(path, manifest, id),
     )?;
+    let selectors_verified = !options.skills.is_empty() && report.warnings.is_empty();
     if Path::new(url).is_absolute() {
         report.warnings.push(format!(
             "catalog path `{url}` is absolute and will not be portable to other team checkouts; use a path relative to the team repository or a Git URL"
         ));
-    } else if git::looks_like_remote_location(&location) {
+    } else if git::looks_like_remote_location(&location) && !selectors_verified {
         report.warnings.push(format!(
             "catalog URL `{}` was not contacted; `dalo sync` will verify repository access",
             git::display_remote_url(url)
@@ -640,7 +695,7 @@ pub fn set_team_catalog_skills(
     dry_run: bool,
 ) -> DaloResult<TeamManifestMutationReport> {
     validate_filters(skills)?;
-    mutate_team_manifest(
+    mutate_team_manifest_checked(
         repo,
         TeamManifestAction::CatalogSkillsUpdated,
         Some(id),
@@ -649,6 +704,7 @@ pub fn set_team_catalog_skills(
             manifest_catalog_mut(manifest, id)?.skills = deduplicate_filters(skills);
             Ok(())
         },
+        |path, manifest| verify_catalog_selectors(path, manifest, id),
     )
 }
 
@@ -660,7 +716,7 @@ pub fn set_team_catalog_version(
     dry_run: bool,
 ) -> DaloResult<TeamManifestMutationReport> {
     git::validate_manifest_revision(version)?;
-    mutate_team_manifest(
+    mutate_team_manifest_checked(
         repo,
         TeamManifestAction::CatalogVersionUpdated,
         Some(id),
@@ -671,6 +727,7 @@ pub fn set_team_catalog_version(
             catalog.update_policy = CatalogUpdatePolicy::Pin;
             Ok(())
         },
+        |path, manifest| verify_catalog_selectors(path, manifest, id),
     )
 }
 
@@ -682,7 +739,7 @@ pub fn set_team_catalog_tracking(
     dry_run: bool,
 ) -> DaloResult<TeamManifestMutationReport> {
     git::validate_tracking_branch(branch)?;
-    mutate_team_manifest(
+    mutate_team_manifest_checked(
         repo,
         TeamManifestAction::CatalogVersionUpdated,
         Some(id),
@@ -694,6 +751,7 @@ pub fn set_team_catalog_tracking(
             manifest.schema_version = manifest.schema_version.max(TRACKING_CATALOG_SCHEMA_VERSION);
             Ok(())
         },
+        |path, manifest| verify_catalog_selectors(path, manifest, id),
     )
 }
 
@@ -780,8 +838,13 @@ pub fn update_team_catalog_pin(
         inventory::scan_source(&source_id, &checkout)
     };
     let old_scan = scan_revision(&old_commit)?;
-    let selection_before =
-        apply_skill_filters(&source_id, &checkout, &old_scan.skills, &declaration.skills)?;
+    let selection_before = apply_skill_filters(
+        &source_id,
+        &checkout,
+        &old_scan.skills,
+        &declaration.skills,
+        scope,
+    )?;
     let old_inventory = catalog::catalog_inventory(&checkout, &selection_before)?;
 
     let candidate_scan = scan_revision(&candidate_commit)?;
@@ -790,6 +853,7 @@ pub fn update_team_catalog_pin(
         &checkout,
         &candidate_scan.skills,
         &declaration.skills,
+        scope,
     ) {
         Ok(selection) => selection,
         Err(error) => {
@@ -915,11 +979,28 @@ fn mutate_team_manifest(
     dry_run: bool,
     mutation: impl FnOnce(&mut TeamManifest) -> DaloResult<()>,
 ) -> DaloResult<TeamManifestMutationReport> {
+    mutate_team_manifest_checked(repo, action, catalog_id, dry_run, mutation, |_, _| {
+        Ok(Vec::new())
+    })
+}
+
+/// Apply a manifest mutation, then run `check` on the result before writing.
+///
+/// `check` returns warnings for the report; an error leaves the file untouched.
+fn mutate_team_manifest_checked(
+    repo: &Path,
+    action: TeamManifestAction,
+    catalog_id: Option<&str>,
+    dry_run: bool,
+    mutation: impl FnOnce(&mut TeamManifest) -> DaloResult<()>,
+    check: impl FnOnce(&Path, &TeamManifest) -> DaloResult<Vec<String>>,
+) -> DaloResult<TeamManifestMutationReport> {
     let path = team_manifest_path(repo)?;
     reject_symlinked_manifest(&path)?;
     let mut manifest = read_managed_manifest(&path)?;
     mutation(&mut manifest)?;
     validate_managed_manifest(&path, &manifest)?;
+    let warnings = check(&path, &manifest)?;
     if !dry_run {
         write_manifest_atomic(&path, &manifest)?;
     }
@@ -928,9 +1009,76 @@ fn mutate_team_manifest(
         action,
         catalog_id: catalog_id.map(str::to_owned),
         dry_run,
-        warnings: Vec::new(),
+        warnings,
         manifest,
     })
+}
+
+/// Resolve one catalog's skill selectors against its declared version.
+///
+/// A selector that matches no skill, or more than one, is refused before the
+/// manifest is written, so it never reaches a teammate's sync. When the
+/// upstream cannot be read (offline, missing ref), the declaration is still
+/// written and a warning says the selectors were not verified.
+fn verify_catalog_selectors(
+    manifest_path: &Path,
+    manifest: &TeamManifest,
+    catalog_id: &str,
+) -> DaloResult<Vec<String>> {
+    let Some(declaration) = manifest
+        .catalogs
+        .iter()
+        .find(|catalog| catalog.id == catalog_id)
+    else {
+        return Ok(Vec::new());
+    };
+    if declaration.skills.is_empty() {
+        return Ok(Vec::new());
+    }
+    let team_id = manifest
+        .source
+        .as_ref()
+        .and_then(|source| source.id.as_deref())
+        .expect("managed manifest validation requires a source id");
+    let source_id = derived_source_id(team_id, catalog_id);
+    let manifest_root = manifest_path
+        .parent()
+        .expect("team manifest path has a parent");
+    let location = source::resolve_source_location(&declaration.url, manifest_root);
+    let scope = declaration.path.as_deref();
+    let temp = tempfile::tempdir()?;
+    let checkout = temp.path().join("checkout");
+    let scanned = (|| -> DaloResult<(String, Vec<SkillRecord>)> {
+        git::clone_repo_with_scope(&location, &checkout, scope)?;
+        let commit = git::resolve_manifest_revision(&checkout, &declaration.version)?;
+        git::checkout_detached(&checkout, &commit)?;
+        if let Some(path) = scope {
+            git::resolve_project_skill_scope(&checkout, Some(path))?;
+        }
+        Ok((
+            commit,
+            inventory::scan_source(&source_id, &checkout)?.skills,
+        ))
+    })();
+    let (commit, skills) = match scanned {
+        Ok(scanned) => scanned,
+        Err(error) => {
+            return Ok(vec![format!(
+                "skill selectors for catalog `{catalog_id}` were not verified against `{}`: {error}; a teammate's `dalo sync` skips the catalog if a selector matches no skill",
+                declaration.version
+            )]);
+        }
+    };
+    apply_skill_filters(&source_id, &checkout, &skills, &declaration.skills, scope).map_err(
+        |error| DaloError::StateError {
+            reason: format!(
+                "catalog `{catalog_id}` skill selectors do not resolve at `{}` ({}); {error}",
+                declaration.version,
+                short_commit(&commit)
+            ),
+        },
+    )?;
+    Ok(Vec::new())
 }
 
 fn team_manifest_path(repo: &Path) -> DaloResult<PathBuf> {
@@ -1043,7 +1191,18 @@ fn write_manifest_atomic(path: &Path, manifest: &TeamManifest) -> DaloResult<()>
 /// honestly by `sync --dry-run`; that case fails with an actionable message
 /// instead of silently omitting the team declaration.
 pub fn preview_team_manifests(paths: &StorePaths) -> DaloResult<UserConfig> {
+    preview_team_manifests_with_degraded(paths).map(|(config, _)| config)
+}
+
+/// Preview manifest-derived sources and report catalogs a real sync would skip.
+///
+/// A catalog whose declared selectors do not resolve keeps its current source
+/// entry in the preview, exactly as a real sync keeps it.
+pub fn preview_team_manifests_with_degraded(
+    paths: &StorePaths,
+) -> DaloResult<(UserConfig, Vec<DegradedTeamCatalog>)> {
     let mut config = store::read_config(paths)?;
+    let mut degraded = Vec::new();
     let lock = catalog::read_source_lock(paths)?;
     let team_sources = config
         .sources
@@ -1091,12 +1250,26 @@ pub fn preview_team_manifests(paths: &StorePaths) -> DaloResult<UserConfig> {
                 ));
             }
             let scanned = inventory::scan_source(&source_id, &existing.path)?;
-            let selection = apply_skill_filters(
+            let selection = match apply_skill_filters(
                 &source_id,
                 &existing.path,
                 &scanned.skills,
                 &declaration.skills,
-            )?;
+                declaration.path.as_deref(),
+            ) {
+                Ok(selection) => selection,
+                Err(error) => {
+                    degraded.push(DegradedTeamCatalog::new(
+                        team,
+                        declaration,
+                        &source_id,
+                        existing.path.clone(),
+                        true,
+                        &error,
+                    ));
+                    continue;
+                }
+            };
             let mut preview = existing;
             preview.branch = (declaration.update_policy == CatalogUpdatePolicy::Track)
                 .then(|| declaration.version.clone());
@@ -1118,7 +1291,94 @@ pub fn preview_team_manifests(paths: &StorePaths) -> DaloResult<UserConfig> {
         .sources
         .retain(|candidate| candidate.declared_by.is_none() || expected.contains(&candidate.id));
     source::sort_sources(&mut config.sources);
-    Ok(config)
+    Ok((config, degraded))
+}
+
+/// Team catalog declared by an enabled team source but absent from config.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnsyncedTeamCatalog {
+    /// Namespaced source ID the catalog will use once synced.
+    pub source_id: String,
+    /// Team source that declares the catalog.
+    pub team_id: String,
+    /// Catalog ID local to the team manifest.
+    pub catalog_id: String,
+}
+
+/// Read-only team catalog selection health for `status` and `doctor`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct TeamCatalogSelectionHealth {
+    /// Synced catalogs whose current declaration selects skills their
+    /// checkout does not provide; sync skips them and keeps the old selection.
+    pub degraded: Vec<DegradedTeamCatalog>,
+    /// Declared catalogs that no sync has added yet.
+    pub unsynced: Vec<UnsyncedTeamCatalog>,
+}
+
+/// Check every enabled team manifest against configured catalogs without
+/// touching Git state.
+///
+/// Selectors are resolved only for catalogs whose configured version matches
+/// the declaration, because only then is the local checkout the declared
+/// content; version drift is reported by the provenance check instead.
+/// Unreadable or invalid manifests are skipped here and reported elsewhere.
+pub fn team_catalog_selection_health(
+    config: &UserConfig,
+    scans: &[crate::resolver::SourceScan],
+) -> TeamCatalogSelectionHealth {
+    let mut health = TeamCatalogSelectionHealth::default();
+    for team in config.sources.iter().filter(|candidate| {
+        candidate.enabled && candidate.kind == SourceKind::Team && candidate.subpath.is_none()
+    }) {
+        let manifest_path = team.path.join(TEAM_MANIFEST_FILE);
+        let Ok(Some(manifest)) = read_manifest(&manifest_path) else {
+            continue;
+        };
+        if validate_manifest(&team.id, &manifest_path, &manifest).is_err() {
+            continue;
+        }
+        for declaration in &manifest.catalogs {
+            let source_id = derived_source_id(&team.id, &declaration.id);
+            let Some(source) = config.sources.iter().find(|candidate| {
+                candidate.declared_by.as_deref() == Some(team.id.as_str())
+                    && source_matches_owned_declaration(candidate, &declaration.id)
+            }) else {
+                health.unsynced.push(UnsyncedTeamCatalog {
+                    source_id,
+                    team_id: team.id.clone(),
+                    catalog_id: declaration.id.clone(),
+                });
+                continue;
+            };
+            if source.declared_ref.as_deref() != Some(declaration.version.as_str()) {
+                continue;
+            }
+            let Some(inventory) = scans
+                .iter()
+                .find(|scan| scan.source.id == source.id)
+                .and_then(|scan| scan.inventory.as_ref())
+            else {
+                continue;
+            };
+            if let Err(error) = apply_skill_filters(
+                &source.id,
+                &source.path,
+                &inventory.skills,
+                &declaration.skills,
+                declaration.path.as_deref(),
+            ) {
+                health.degraded.push(DegradedTeamCatalog::new(
+                    team,
+                    declaration,
+                    &source.id,
+                    source.path.clone(),
+                    true,
+                    &error,
+                ));
+            }
+        }
+    }
+    health
 }
 
 fn dry_run_requires_sync(source_id: &str, reason: &str) -> DaloError {
@@ -1200,6 +1460,7 @@ pub fn reconcile_team_manifests(
     let mut checkout_commits = Vec::new();
     let mut replaced_checkouts = Vec::new();
     let mut new_source_ids = Vec::new();
+    let mut degraded = Vec::new();
 
     // Validate all declarations before any catalog checkout can move. A later
     // team's malformed manifest must not strand an earlier tracking update.
@@ -1257,10 +1518,40 @@ pub fn reconcile_team_manifests(
                 .join(&source_id)
                 .join("checkout/.git")
                 .exists();
+            let previous_path = config
+                .sources
+                .iter()
+                .find(|candidate| candidate.id == source_id)
+                .map(|candidate| candidate.path.clone());
+            // A pending legacy-ID migration has no derived source to keep yet;
+            // skipping it would remove the legacy one, so fail closed instead.
+            let legacy_migration_pending = config.sources.iter().any(|candidate| {
+                candidate.id != source_id
+                    && candidate.declared_by.as_deref() == Some(team.id.as_str())
+                    && source_matches_owned_declaration(candidate, &declaration.id)
+            });
             let reconciled =
                 match reconcile_catalog(paths, team, declaration, &source_id, &config, &mut lock) {
-                    Ok(reconciled) => reconciled,
-                    Err(error) => {
+                    Ok(CatalogReconcile::Reconciled(reconciled)) => *reconciled,
+                    Ok(CatalogReconcile::SelectionFailed(error)) if !legacy_migration_pending => {
+                        // Only this catalog is skipped. A previous checkout,
+                        // pin, and source entry stay exactly as they were.
+                        if !checkout_existed {
+                            cleanup_removed_checkouts(paths, std::slice::from_ref(&source_id));
+                        }
+                        degraded.push(DegradedTeamCatalog::new(
+                            team,
+                            declaration,
+                            &source_id,
+                            previous_path.clone().unwrap_or_else(|| {
+                                paths.sources_dir.join(&source_id).join("checkout")
+                            }),
+                            previous_path.is_some(),
+                            &error,
+                        ));
+                        continue;
+                    }
+                    Ok(CatalogReconcile::SelectionFailed(error)) | Err(error) => {
                         rollback_checkouts(&checkout_commits);
                         rollback_replaced_checkouts(&replaced_checkouts);
                         cleanup_removed_checkouts(paths, &new_source_ids);
@@ -1335,6 +1626,7 @@ pub fn reconcile_team_manifests(
             configured,
             removed,
             catalogs,
+            degraded,
         },
         ManifestRollback {
             original_config,
@@ -2041,8 +2333,13 @@ pub(crate) fn audit_consumer_candidate(
         desired
     };
     let scanned = inventory::scan_source(source_id, &checkout)?;
-    let selection =
-        apply_skill_filters(source_id, &checkout, &scanned.skills, &declaration.skills)?;
+    let selection = apply_skill_filters(
+        source_id,
+        &checkout,
+        &scanned.skills,
+        &declaration.skills,
+        declaration.path.as_deref(),
+    )?;
     catalog::catalog_inventory(&checkout, &selection)?;
     let matches = scanned
         .skills
@@ -2106,6 +2403,13 @@ struct ReconciledCatalog {
     new_checkout: bool,
 }
 
+/// Result of reconciling one declaration that did not hit a fatal error.
+enum CatalogReconcile {
+    Reconciled(Box<ReconciledCatalog>),
+    /// The declared skill selectors do not resolve; nothing was published.
+    SelectionFailed(DaloError),
+}
+
 fn reconcile_catalog(
     paths: &StorePaths,
     team: &SourceConfig,
@@ -2113,7 +2417,7 @@ fn reconcile_catalog(
     source_id: &str,
     config: &UserConfig,
     lock: &mut catalog::SourceLock,
-) -> DaloResult<ReconciledCatalog> {
+) -> DaloResult<CatalogReconcile> {
     let location = source::resolve_source_location(&declaration.url, &team.path);
     let checkout = managed_catalog_checkout(paths, source_id)?;
     let existing = config
@@ -2156,7 +2460,7 @@ fn reconcile_catalog(
     {
         upstream_checked = new_checkout
             || !git::scoped_catalog_checkout_matches(&checkout, &declaration.version, scope)?;
-        let (selection, inventory, replacement) = reconcile_scoped_catalog(
+        let (selection, inventory, replacement) = match reconcile_scoped_catalog(
             paths,
             team,
             source_id,
@@ -2165,7 +2469,10 @@ fn reconcile_catalog(
             declaration,
             scope,
             new_checkout,
-        )?;
+        )? {
+            Ok(reconciled) => reconciled,
+            Err(error) => return Ok(CatalogReconcile::SelectionFailed(error)),
+        };
         (
             declaration.version.clone(),
             selection,
@@ -2244,7 +2551,10 @@ fn reconcile_catalog(
         } else {
             Ok(())
         };
-        let (selection, inventory) = finish_candidate_after_cleanup(candidate, cleanup)?;
+        let (selection, inventory) = match finish_candidate_after_cleanup(candidate, cleanup)? {
+            Ok(candidate) => candidate,
+            Err(error) => return Ok(CatalogReconcile::SelectionFailed(error)),
+        };
         if tracking && let Some(previous) = lock.catalog(source_id) {
             let drift = catalog::compare_catalog_inventory(
                 &previous.inventory,
@@ -2280,7 +2590,7 @@ fn reconcile_catalog(
     lock.catalogs
         .sort_by(|left, right| left.source_id.cmp(&right.source_id));
 
-    Ok(ReconciledCatalog {
+    Ok(CatalogReconcile::Reconciled(Box::new(ReconciledCatalog {
         report: ManifestCatalogSyncReport {
             source_id: source_id.to_owned(),
             update_policy: declaration.update_policy,
@@ -2315,8 +2625,12 @@ fn reconcile_catalog(
         previous_commit,
         replaced_checkout,
         new_checkout,
-    })
+    })))
 }
+
+/// Selected refs and inventory of a catalog candidate, or the selector error
+/// that keeps only this catalog from being reconciled.
+type CatalogSelection = Result<(Vec<String>, Vec<catalog::CatalogEntry>), DaloError>;
 
 fn scan_catalog_selection(
     paths: &StorePaths,
@@ -2325,9 +2639,18 @@ fn scan_catalog_selection(
     checkout: &Path,
     declaration: &ManifestCatalog,
     commit: &str,
-) -> DaloResult<(Vec<String>, Vec<catalog::CatalogEntry>)> {
+) -> DaloResult<CatalogSelection> {
     let scanned = inventory::scan_source(source_id, checkout)?;
-    let selection = apply_skill_filters(source_id, checkout, &scanned.skills, &declaration.skills)?;
+    let selection = match apply_skill_filters(
+        source_id,
+        checkout,
+        &scanned.skills,
+        &declaration.skills,
+        declaration.path.as_deref(),
+    ) {
+        Ok(selection) => selection,
+        Err(error) => return Ok(Err(error)),
+    };
     let location = source::resolve_source_location(&declaration.url, &team.path);
     let provenance = candidate_provenance(
         team,
@@ -2339,8 +2662,19 @@ fn scan_catalog_selection(
     )?;
     audit_selected(paths, checkout, &scanned.skills, &selection, &provenance)?;
     let inventory = catalog::catalog_inventory(checkout, &selection)?;
-    Ok((selection, inventory))
+    Ok(Ok((selection, inventory)))
 }
+
+/// A scoped catalog's selection plus the checkout it replaced, or the
+/// selector error that skips only this catalog.
+type ScopedCatalogSelection = Result<
+    (
+        Vec<String>,
+        Vec<catalog::CatalogEntry>,
+        Option<CheckoutReplacement>,
+    ),
+    DaloError,
+>;
 
 #[allow(clippy::too_many_arguments)]
 fn reconcile_scoped_catalog(
@@ -2352,16 +2686,13 @@ fn reconcile_scoped_catalog(
     declaration: &ManifestCatalog,
     scope: &str,
     new_checkout: bool,
-) -> DaloResult<(
-    Vec<String>,
-    Vec<catalog::CatalogEntry>,
-    Option<CheckoutReplacement>,
-)> {
+) -> DaloResult<ScopedCatalogSelection> {
     let commit = &declaration.version;
     if !new_checkout && git::scoped_catalog_checkout_matches(checkout, commit, scope)? {
-        let (selection, inventory) =
-            scan_catalog_selection(paths, team, source_id, checkout, declaration, commit)?;
-        return Ok((selection, inventory, None));
+        return Ok(
+            scan_catalog_selection(paths, team, source_id, checkout, declaration, commit)?
+                .map(|(selection, inventory)| (selection, inventory, None)),
+        );
     }
     if !new_checkout && git::has_checkout_local_content(checkout)? {
         return Err(DaloError::DirtySource {
@@ -2375,11 +2706,15 @@ fn reconcile_scoped_catalog(
     let staged_dir = tempfile::tempdir_in(parent)?;
     let staged = staged_dir.path().join("checkout");
     source::clone_scoped_catalog_checkout(location, &staged, commit, scope)?;
+    // A selector failure drops the staged clone and leaves the old checkout.
     let (selection, inventory) =
-        scan_catalog_selection(paths, team, source_id, &staged, declaration, commit)?;
+        match scan_catalog_selection(paths, team, source_id, &staged, declaration, commit)? {
+            Ok(candidate) => candidate,
+            Err(error) => return Ok(Err(error)),
+        };
     if new_checkout {
         fs::rename(&staged, checkout)?;
-        return Ok((selection, inventory, None));
+        return Ok(Ok((selection, inventory, None)));
     }
 
     let backup_dir = tempfile::Builder::new()
@@ -2392,40 +2727,48 @@ fn reconcile_scoped_catalog(
         let _ = fs::rename(&old, checkout);
         return Err(error.into());
     }
-    Ok((
+    Ok(Ok((
         selection,
         inventory,
         Some(CheckoutReplacement {
             checkout: checkout.to_path_buf(),
             backup_dir,
         }),
-    ))
+    )))
 }
 
+/// Resolve a catalog declaration's include/exclude filters to canonical refs.
+///
+/// Path selectors may be written relative to the repository root or, when the
+/// declaration sets `path`, relative to that directory. A selector that names
+/// two different skills is refused as ambiguous instead of guessed.
 fn apply_skill_filters(
     source_id: &str,
     checkout: &Path,
     skills: &[SkillRecord],
     filters: &[String],
+    scope: Option<&str>,
 ) -> DaloResult<Vec<String>> {
+    let scope = scope.and_then(|scope| git::validate_project_skill_path(scope).ok().flatten());
     let candidates = skills
         .iter()
         .map(|skill| {
-            let path = skill
-                .path
-                .strip_prefix(checkout)
-                .unwrap_or(&skill.path)
-                .to_string_lossy()
-                .into_owned();
+            let relative = skill.path.strip_prefix(checkout).unwrap_or(&skill.path);
+            let scoped = scope
+                .as_deref()
+                .and_then(|scope| relative.strip_prefix(scope).ok())
+                .filter(|scoped| !scoped.as_os_str().is_empty())
+                .map(Path::to_path_buf);
+            let path = relative.to_string_lossy().into_owned();
             let canonical = skill.id.clone().unwrap_or_else(|| path.clone());
-            (skill, path, canonical)
+            (skill, path, canonical, scoped)
         })
         .collect::<Vec<_>>();
     let has_positive = filters.iter().any(|filter| !filter.starts_with('-'));
     let mut selected = if filters.is_empty() || !has_positive {
         candidates
             .iter()
-            .map(|(_, _, canonical)| canonical.clone())
+            .map(|(_, _, canonical, _)| canonical.clone())
             .collect::<BTreeSet<_>>()
     } else {
         BTreeSet::new()
@@ -2440,11 +2783,12 @@ fn apply_skill_filters(
             .unwrap_or(filter);
         let matches = candidates
             .iter()
-            .filter(|(skill, path, _)| {
+            .filter(|(skill, path, _, scoped)| {
                 skill.slot_name == reference
                     || skill.source_ref == reference
                     || skill.id.as_deref() == Some(reference)
                     || path == reference
+                    || scoped.as_deref() == Some(Path::new(reference))
             })
             .collect::<Vec<_>>();
         match matches.as_slice() {
@@ -2453,7 +2797,7 @@ fn apply_skill_filters(
                     format!("{source_id}:{reference}"),
                     candidates
                         .iter()
-                        .map(|(skill, path, _)| {
+                        .map(|(skill, path, _, _)| {
                             skill
                                 .id
                                 .as_ref()
@@ -2463,7 +2807,7 @@ fn apply_skill_filters(
                     format!("edit {TEAM_MANIFEST_FILE} in the declaring team repository"),
                 ));
             }
-            [(_, _, canonical)] => {
+            [(_, _, canonical, _)] => {
                 if exclude {
                     excluded.insert(canonical.clone());
                 } else {
@@ -2475,7 +2819,7 @@ fn apply_skill_filters(
                     reference: reference.to_owned(),
                     matches: matches
                         .iter()
-                        .map(|(_, path, _)| path.clone())
+                        .map(|(_, path, _, _)| path.clone())
                         .collect::<Vec<_>>()
                         .join(", "),
                 });
@@ -2710,8 +3054,9 @@ mod tests {
             skill("team.marketing", "copy", Some("marketing.copy"), "copy"),
             skill("team.marketing", "seo", None, "seo"),
         ];
-        let selected = apply_skill_filters("team.marketing", Path::new("/catalog"), &skills, &[])
-            .expect("empty filter should select all");
+        let selected =
+            apply_skill_filters("team.marketing", Path::new("/catalog"), &skills, &[], None)
+                .expect("empty filter should select all");
         assert_eq!(selected, ["marketing.copy", "seo"]);
     }
 
@@ -2726,6 +3071,7 @@ mod tests {
             Path::new("/catalog"),
             &skills,
             &["-seo".to_owned()],
+            None,
         )
         .expect("blacklist should filter all");
         assert_eq!(selected, ["copy"]);
@@ -2742,6 +3088,7 @@ mod tests {
             Path::new("/catalog"),
             &skills,
             &["+copy".to_owned(), "+seo".to_owned(), "-seo".to_owned()],
+            None,
         )
         .expect("minus should win");
         assert_eq!(selected, ["copy"]);
@@ -2758,9 +3105,55 @@ mod tests {
             Path::new("/catalog"),
             &skills,
             &["copy".to_owned()],
+            None,
         )
         .expect("bare positive should select from an empty base");
         assert_eq!(selected, ["copy"]);
+    }
+
+    #[test]
+    fn path_selectors_resolve_from_the_repository_root_or_the_declared_path() {
+        let skills = vec![
+            skill("team.ext", "review", None, ".agents/skills/group/review"),
+            skill("team.ext", "lint", None, ".agents/skills/lint"),
+        ];
+        for selector in ["+group/review", "+.agents/skills/group/review", "+review"] {
+            let selected = apply_skill_filters(
+                "team.ext",
+                Path::new("/catalog"),
+                &skills,
+                &[selector.to_owned()],
+                Some(".agents/skills"),
+            )
+            .expect("scope-relative and root-relative selectors should both match");
+            assert_eq!(selected, [".agents/skills/group/review"], "{selector}");
+        }
+        let error = apply_skill_filters(
+            "team.ext",
+            Path::new("/catalog"),
+            &skills,
+            &["+group/review".to_owned()],
+            None,
+        )
+        .expect_err("without a declared path the selector stays root-relative");
+        assert!(matches!(error, DaloError::SkillNotFound { .. }));
+    }
+
+    #[test]
+    fn a_path_selector_matching_two_skills_across_roots_is_ambiguous() {
+        let skills = vec![
+            skill("team.ext", "a", None, "skills/x"),
+            skill("team.ext", "b", None, "skills/skills/x"),
+        ];
+        let error = apply_skill_filters(
+            "team.ext",
+            Path::new("/catalog"),
+            &skills,
+            &["+skills/x".to_owned()],
+            Some("skills"),
+        )
+        .expect_err("a selector naming two skills must not be guessed");
+        assert!(matches!(error, DaloError::AmbiguousSkillReference { .. }));
     }
 
     #[test]

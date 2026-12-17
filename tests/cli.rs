@@ -13,12 +13,12 @@ use common::{
     add_source, approve_source, create_git_catalog_repo,
     create_git_catalog_repo_with_duplicate_slots, create_git_repo_without_skills,
     create_git_skill_repo, create_git_skill_repo_with_required_pair,
-    create_git_skill_repo_with_skill, create_git_skill_repo_with_skills, create_unmanaged_skill,
-    create_unmanaged_skill_with_body, dalo_command, dalo_command_with_git_search_path,
-    dalo_command_with_open_file_limit, git_command_succeeds, git_read_faults, git_rev_parse_logger,
-    git_stdout, read_source_lock, read_user_lock, remove_source_update_policy, run_git,
-    set_source_untrusted, setup_store_with_skill_and_target, setup_store_with_target,
-    write_local_only_config, write_source_lock,
+    create_git_skill_repo_with_skill, create_git_skill_repo_with_skills, create_local_skill,
+    create_unmanaged_skill, create_unmanaged_skill_with_body, dalo_command,
+    dalo_command_with_git_search_path, dalo_command_with_open_file_limit, git_command_succeeds,
+    git_read_faults, git_rev_parse_logger, git_stdout, read_source_lock, read_user_lock,
+    remove_source_update_policy, run_git, set_source_untrusted, setup_store_with_skill_and_target,
+    setup_store_with_target, write_local_only_config, write_source_lock,
 };
 
 #[test]
@@ -3842,6 +3842,7 @@ fn approve_agent_should_activate_and_revoke_a_team_agent() {
 struct TeamCatalogFixture {
     _temp: tempfile::TempDir,
     repo: std::path::PathBuf,
+    upstream: std::path::PathBuf,
     unused_store: std::path::PathBuf,
 }
 
@@ -3849,11 +3850,24 @@ impl TeamCatalogFixture {
     fn new() -> Self {
         let temp = tempfile::tempdir().expect("tempdir should be created");
         let repo = temp.path().join("team-repo");
+        let upstream = temp.path().join("marketing-upstream");
         let unused_store = temp.path().join("unused-store");
         std::fs::create_dir_all(&repo).expect("team repo should be created");
+        // A local upstream keeps selector verification offline and hermetic.
+        create_git_skill_repo_with_skill(&upstream, "copywriting", "# Copywriting\n");
+        for slot in ["launch", "seo-audit"] {
+            let skill = upstream.join("skills").join(slot);
+            std::fs::create_dir_all(&skill).expect("upstream skill dir should be created");
+            std::fs::write(skill.join("SKILL.md"), format!("# {slot}\n"))
+                .expect("upstream skill should be written");
+        }
+        run_git(&upstream, &["add", "."]);
+        commit_test_repo(&upstream, "add marketing skills");
+        run_git(&upstream, &["tag", "v1.0.0"]);
         Self {
             _temp: temp,
             repo,
+            upstream,
             unused_store,
         }
     }
@@ -3885,7 +3899,9 @@ impl TeamCatalogFixture {
                 "catalog",
                 "add",
                 "marketing",
-                "https://github.com/coreyhaines31/marketingskills.git",
+                self.upstream
+                    .to_str()
+                    .expect("upstream path should be UTF-8"),
                 "--ref",
                 "v1.0.0",
                 "--skill",
@@ -3977,7 +3993,7 @@ fn team_manifest_mutations_should_explain_git_delivery_and_catalog_portability()
     dalo_command()
         .args(["team", "--repo"])
         .arg(&git_repo)
-        .args(["catalog", "skills", "local", "+copy"])
+        .args(["catalog", "skills", "local", "+copy-editing"])
         .assert()
         .success()
         .stdout(predicate::str::contains("next: commit and push dalo.toml"));
@@ -4344,9 +4360,12 @@ fn scoped_team_catalog_should_replace_a_clean_full_checkout_and_preserve_approva
     std::fs::remove_file(checkout.join("my-notes.txt")).unwrap();
 
     let mut invalid_manifest = read_team_manifest(&manifest_path);
+    // A later catalog that fails hard must roll back the earlier replacement.
+    // (An unresolvable selector would only skip that one catalog.)
     let mut later = invalid_manifest.catalogs[0].clone();
     later.id = "later".to_owned();
-    later.skills = vec!["+missing".to_owned()];
+    later.path = None;
+    later.version = "f".repeat(40);
     invalid_manifest.catalogs.push(later);
     std::fs::write(&manifest_path, toml::to_string(&invalid_manifest).unwrap()).unwrap();
     run_git(&team, &["add", "dalo.toml"]);
@@ -4646,6 +4665,294 @@ fn team_catalog_update_limits_drift_and_audits_to_the_declared_skill_root() {
         read_team_manifest(&team.join("dalo.toml")).catalogs[0].version,
         pin
     );
+}
+
+#[test]
+fn team_catalog_path_selectors_should_resolve_relative_to_the_declared_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let upstream = temp.path().join("upstream");
+    let team = temp.path().join("team");
+    let store = temp.path().join("store");
+    let target = temp.path().join("target");
+    create_git_skill_repo_with_skill(&upstream, "outside", "# Outside\n");
+    let nested = upstream.join(".agents/skills/group/review");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("SKILL.md"), "# Review\n").unwrap();
+    run_git(&upstream, &["add", "."]);
+    commit_test_repo(&upstream, "add a grouped skill");
+    run_git(&upstream, &["config", "uploadpack.allowFilter", "true"]);
+    let pin = test_git_head(&upstream);
+    create_git_repo_without_skills(&team);
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "init", "company"])
+        .assert()
+        .success();
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "catalog", "add", "external"])
+        .arg(&upstream)
+        .args(["--ref", &pin, "--path", ".agents/skills"])
+        .assert()
+        .success();
+
+    // Repository-root paths keep working; paths relative to `path` now match too.
+    for selector in ["+.agents/skills/group/review", "+group/review"] {
+        dalo_command()
+            .current_dir(&team)
+            .args(["team", "catalog", "skills", "external", selector])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("warning").not());
+    }
+    let output = dalo_command()
+        .current_dir(&team)
+        .args([
+            "--json",
+            "--dry-run",
+            "team",
+            "catalog",
+            "update",
+            "external",
+            "--from",
+            "main",
+        ])
+        .assert()
+        .success();
+    let report: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(report["blocking_reasons"], serde_json::json!([]));
+    assert_eq!(report["audits"][0]["source_ref"], "company.external:review");
+
+    run_git(&team, &["add", "dalo.toml"]);
+    commit_test_repo(&team, "select a grouped skill");
+    setup_store_with_target(&store, &target);
+    add_source(&store, "company", &team);
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success();
+    assert_eq!(
+        read_source_lock(&store).catalogs[0].selected,
+        [".agents/skills/group/review"]
+    );
+}
+
+#[test]
+fn team_catalog_mutations_should_refuse_selectors_that_match_nothing_at_the_pin() {
+    let temp = tempfile::tempdir().unwrap();
+    let upstream = temp.path().join("upstream");
+    let team = temp.path().join("team");
+    create_git_skill_repo_with_skill(&upstream, "review", "# Review\n");
+    let pin = test_git_head(&upstream);
+    create_git_repo_without_skills(&team);
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "init", "company"])
+        .assert()
+        .success();
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "catalog", "add", "typo"])
+        .arg(&upstream)
+        .args(["--ref", &pin, "--skill", "+reviw"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "catalog `typo` skill selectors do not resolve",
+        ))
+        .stderr(predicate::str::contains("skills/review"));
+    assert!(
+        read_team_manifest(&team.join("dalo.toml"))
+            .catalogs
+            .is_empty()
+    );
+
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "catalog", "add", "external"])
+        .arg(&upstream)
+        .args(["--ref", &pin, "--skill", "+review"])
+        .assert()
+        .success();
+    let manifest_path = team.join("dalo.toml");
+    let before = std::fs::read(&manifest_path).unwrap();
+    for dry_run in [true, false] {
+        let mut command = dalo_command();
+        command.current_dir(&team);
+        if dry_run {
+            command.arg("--dry-run");
+        }
+        command
+            .args(["team", "catalog", "skills", "external", "+review", "-reviw"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(
+                "catalog `external` skill selectors do not resolve",
+            ))
+            .stderr(predicate::str::contains(
+                "`company.external:reviw` was not found",
+            ));
+        assert_eq!(std::fs::read(&manifest_path).unwrap(), before);
+    }
+
+    // An unreachable upstream cannot be checked, so the change is written with a warning.
+    std::fs::remove_dir_all(&upstream).unwrap();
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "catalog", "skills", "external", "+review", "+other"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "skill selectors for catalog `external` were not verified",
+        ));
+    assert_eq!(
+        read_team_manifest(&manifest_path).catalogs[0].skills,
+        ["+review", "+other"]
+    );
+}
+
+#[test]
+fn member_sync_should_skip_only_the_team_catalog_whose_selector_does_not_resolve() {
+    let temp = tempfile::tempdir().unwrap();
+    let upstream = temp.path().join("upstream");
+    let team = temp.path().join("team");
+    let store = temp.path().join("store");
+    let target = temp.path().join("target");
+    create_git_skill_repo_with_skill(&upstream, "review", "# Review\n");
+    let pin = test_git_head(&upstream);
+    create_git_repo_without_skills(&team);
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "init", "company"])
+        .assert()
+        .success();
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "catalog", "add", "external"])
+        .arg(&upstream)
+        .args(["--ref", &pin, "--skill", "+review"])
+        .assert()
+        .success();
+    run_git(&team, &["add", "dalo.toml"]);
+    commit_test_repo(&team, "pin a catalog");
+    setup_store_with_target(&store, &target);
+    add_source(&store, "company", &team);
+    let sync = || {
+        dalo_command()
+            .args(["--store"])
+            .arg(&store)
+            .arg("sync")
+            .assert()
+            .success();
+    };
+    sync();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["approve", "skill", "company.external:review"])
+        .assert()
+        .success();
+    sync();
+    assert!(target.join("review").is_symlink());
+    let checkout = store.join("sources/company.external/checkout");
+    let lock_before = read_source_lock(&store);
+
+    // A pushed typo must not stop delivery of anything else.
+    let manifest_path = team.join("dalo.toml");
+    let mut manifest = std::fs::read_to_string(&manifest_path)
+        .unwrap()
+        .parse::<toml::Table>()
+        .unwrap();
+    let catalogs = manifest["catalog"].as_array_mut().unwrap();
+    catalogs[0]["skills"] = toml::Value::Array(vec!["+reviw".into()]);
+    std::fs::write(&manifest_path, toml::to_string(&manifest).unwrap()).unwrap();
+    run_git(&team, &["add", "dalo.toml"]);
+    commit_test_repo(&team, "push a selector typo");
+    create_local_skill(&store, "mine", "# Mine\n");
+
+    let sync_output = |dry_run: bool| {
+        let mut command = dalo_command();
+        command.args(["--store"]).arg(&store);
+        if dry_run {
+            command.arg("--dry-run");
+        }
+        let output = command.arg("sync").output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success(),
+            "sync should succeed\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        stdout
+    };
+    for dry_run in [false, true] {
+        let stdout = sync_output(dry_run);
+        assert!(
+            stdout.contains("degraded source: company.external")
+                && stdout.contains("skill selectors do not resolve")
+                && stdout.contains("the previous selection stays active"),
+            "sync should name the skipped catalog\n{stdout}"
+        );
+    }
+    assert!(target.join("mine").is_symlink());
+    assert!(target.join("review").is_symlink());
+    assert_eq!(read_source_lock(&store), lock_before);
+    assert_eq!(test_git_head(&checkout), pin);
+
+    // A new catalog with a typo is not added, and nothing is left behind.
+    let catalogs = manifest["catalog"].as_array_mut().unwrap();
+    let mut fresh = catalogs[0].as_table().unwrap().clone();
+    fresh.insert("id".to_owned(), "fresh".into());
+    fresh.insert(
+        "skills".to_owned(),
+        toml::Value::Array(vec!["+missing".into()]),
+    );
+    catalogs.push(toml::Value::Table(fresh));
+    std::fs::write(&manifest_path, toml::to_string(&manifest).unwrap()).unwrap();
+    run_git(&team, &["add", "dalo.toml"]);
+    commit_test_repo(&team, "add a catalog with a typo");
+    let stdout = sync_output(false);
+    assert!(
+        stdout.contains("degraded source: company.fresh")
+            && stdout.contains("the catalog is not added"),
+        "{stdout}"
+    );
+    assert!(!store.join("sources/company.fresh").exists());
+    assert_eq!(read_source_lock(&store), lock_before);
+
+    let output = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "doctor"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    let unresolved = findings
+        .iter()
+        .find(|finding| finding["code"] == "team_catalog_selector_unresolved")
+        .expect("doctor should explain the skipped catalog");
+    assert_eq!(unresolved["severity"], "error");
+    let message = unresolved["message"].as_str().unwrap();
+    assert!(message.contains("company.external:reviw"), "{message}");
+    assert!(
+        message.contains("team catalog skills external"),
+        "{message}"
+    );
+    let unsynced = findings
+        .iter()
+        .find(|finding| finding["code"] == "team_catalog_not_synced")
+        .expect("doctor should report the catalog that was never added");
+    assert!(unsynced["message"].as_str().unwrap().contains("`fresh`"));
+
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["status", "--all"])
+        .assert()
+        .stdout(predicate::str::contains("skill selectors do not resolve"));
 }
 
 #[test]

@@ -302,7 +302,8 @@ fn tracking_catalog_rolls_back_when_a_later_catalog_cannot_reconcile() {
     f.approve();
     let before = f.snapshot();
     f.advance("# Review v2\n");
-    // Invalid later selection fails after the first catalog advanced.
+    // A later catalog that cannot resolve its version fails after the first
+    // catalog advanced. (An unresolvable selector would only skip that catalog.)
     let manifest_path = f.team.join("dalo.toml");
     let mut manifest: dalo::team_manifest::TeamManifest =
         toml::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
@@ -311,7 +312,7 @@ fn tracking_catalog_rolls_back_when_a_later_catalog_cannot_reconcile() {
         .iter_mut()
         .find(|catalog| catalog.id == "pinned")
         .unwrap()
-        .skills = vec!["missing".to_owned()];
+        .version = "f".repeat(40);
     std::fs::write(&manifest_path, toml::to_string(&manifest).unwrap()).unwrap();
     commit(&f.team);
     f.sync().assert().failure();

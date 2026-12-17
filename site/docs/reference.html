@@ -554,7 +554,9 @@ with <code>--path</code>. Without <code>--track</code>, symbolic refs retain the
 pin until the declaration changes. See <a href="/docs/team.html#follow-a-first-party-branch-on-each-sync">branch tracking</a>.</p>
 <h3 id="dalo-team-catalog-skills-id-filter"><a class="doc-anchor" href="#dalo-team-catalog-skills-id-filter"><code>dalo team catalog skills &lt;id&gt; [filter]...</code></a></h3>
 <p>Replace the complete filter list. Calling the command without filters sets
-<code>skills = []</code>, which means all skills.</p>
+<code>skills = []</code>, which means all skills. Filters are resolved against the
+declared version first; one that matches no skill is refused with the list of
+known skills.</p>
 <pre><code class="language-sh">dalo team catalog skills marketing +copywriting +launch -seo-audit
 dalo team catalog skills marketing
 </code></pre>
@@ -3395,7 +3397,7 @@ namespace = &quot;marketing&quot;
 </tr>
 <tr>
 <td><code>skills</code></td>
-<td>Include/exclude filters. Omitted or empty means all.</td>
+<td>Include/exclude filters. Omitted or empty means all. Each filter names a stable ID, slot name, or skill path relative to the repository root or, when <code>path</code> is set, to <code>path</code>.</td>
 </tr>
 <tr>
 <td><code>priority</code></td>
@@ -3413,10 +3415,18 @@ namespace = &quot;marketing&quot;
 <li>any <code>+skill</code> or bare <code>skill</code>: whitelist mode</li>
 <li>exclusions always win over inclusions</li>
 </ul>
-<p>Unknown or ambiguous filter references block sync. <code>team catalog add</code> rejects
-missing or non-Git local paths before writing the manifest, warns for absolute
-paths because they are not portable to another checkout, and defers remote
-access checks to <code>sync</code> so team authoring remains usable offline. Manifest-derived catalogs
+<p><code>team catalog add</code>, <code>team catalog skills</code>, and <code>team catalog version</code> resolve
+non-empty filters against the declared version and refuse unknown or ambiguous
+references before writing the manifest. When the upstream cannot be read, they
+write the change and warn that the filters were not verified, so team authoring
+remains usable offline. On a member&#39;s machine, sync skips a catalog whose
+filters do not resolve and reports it as a degraded source: a previously synced
+catalog keeps its commit and selection, a new one is not added, and every other
+source still syncs. <code>dalo doctor</code> reports <code>team_catalog_selector_unresolved</code>
+or <code>team_catalog_not_synced</code> until the declaration is fixed. <code>team catalog add</code>
+rejects missing or non-Git local paths before writing the manifest, warns for
+absolute paths because they are not portable to another checkout, and defers
+remote access checks without filters to <code>sync</code>. Manifest-derived catalogs
 are untrusted by default, so their newly selected skills remain pending until a
 local approval matches. <code>source select</code>, <code>source priority</code>, <code>source remove</code>, and
 pin advancement reject derived catalogs; edit and review <code>dalo.toml</code> instead.

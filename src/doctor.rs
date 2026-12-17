@@ -169,6 +169,10 @@ pub enum DoctorCode {
     SourceProvenanceMismatch,
     /// Store contains checkout or staging content not owned by config.
     SourceStoreDebris,
+    /// A team catalog's declared skill selectors do not resolve, so sync skips it.
+    TeamCatalogSelectorUnresolved,
+    /// A team manifest declares a catalog that no sync has added yet.
+    TeamCatalogNotSynced,
     /// A skill is pending approval.
     PendingApproval,
     /// A skill is blocked because its required closure is not linkable.
@@ -329,6 +333,7 @@ pub fn run_doctor(store_root: &Path) -> DoctorReport {
             &mut findings,
         );
         check_source_inventories(live_resolution.as_ref(), &mut findings);
+        check_team_catalog_selection(config, live_resolution.as_ref(), &mut findings);
         check_skill_commands(live_resolution.as_ref(), &mut findings);
         check_source_store_debris(&paths, config, &mut findings);
     }
@@ -1723,6 +1728,34 @@ fn check_source_inventories(
     }
 }
 
+/// Explain team catalogs that sync skips because their selectors do not
+/// resolve, and declared catalogs no sync has added yet.
+fn check_team_catalog_selection(
+    config: &UserConfig,
+    live_resolution: Option<&resolver::LiveResolution>,
+    findings: &mut Vec<DoctorFinding>,
+) {
+    let scans = live_resolution.map_or(&[][..], |live| live.scans.as_slice());
+    let health = crate::team_manifest::team_catalog_selection_health(config, scans);
+    for catalog in health.degraded {
+        findings.push(finding_error(
+            DoctorCode::TeamCatalogSelectorUnresolved,
+            catalog.reason,
+            None,
+        ));
+    }
+    for catalog in health.unsynced {
+        findings.push(finding_warning(
+            DoctorCode::TeamCatalogNotSynced,
+            format!(
+                "team `{}` declares catalog `{}` (source `{}`), but it is not synced; `dalo sync` adds it or reports why it cannot",
+                catalog.team_id, catalog.catalog_id, catalog.source_id
+            ),
+            Some("dalo sync".to_owned()),
+        ));
+    }
+}
+
 /// Warn about active skills whose `dalo.requires-commands` are not on `PATH`.
 ///
 /// A missing command is a warning, not an error, because skills usually degrade
@@ -2351,6 +2384,8 @@ fn code_name(code: DoctorCode) -> &'static str {
         DoctorCode::SourceProvenanceOk => "source_provenance_ok",
         DoctorCode::SourceProvenanceMismatch => "source_provenance_mismatch",
         DoctorCode::SourceStoreDebris => "source_store_debris",
+        DoctorCode::TeamCatalogSelectorUnresolved => "team_catalog_selector_unresolved",
+        DoctorCode::TeamCatalogNotSynced => "team_catalog_not_synced",
         DoctorCode::PendingApproval => "pending_approval",
         DoctorCode::RequiredClosureBlocked => "required_closure_blocked",
         DoctorCode::SecurityAuditBlocked => "security_audit_blocked",

@@ -856,6 +856,16 @@ the JSON code in scripts.</p>
 <td>Restore the intended catalog checkout. For a direct catalog, review <code>dalo --dry-run source refresh &lt;id&gt; --advance</code> before intentionally advancing its pin; for a manifest catalog, compare <code>dalo source list</code> with the declaring team&#39;s <code>dalo.toml</code>, then run <code>dalo sync</code>.</td>
 </tr>
 <tr>
+<td><code>team_catalog_selector_unresolved</code></td>
+<td>error</td>
+<td>A team catalog&#39;s <code>skills</code> filters match no skill (or more than one) in its checkout, so sync skips that catalog and keeps its previous selection. Fix the filters in the team repository with <code>dalo team catalog skills &lt;id&gt; &lt;filter&gt;...</code>, push <code>dalo.toml</code>, then run <code>dalo sync</code>.</td>
+</tr>
+<tr>
+<td><code>team_catalog_not_synced</code></td>
+<td>warning</td>
+<td>A team manifest declares a catalog that no sync has added. Run <code>dalo sync</code>; if it reports the catalog as a degraded source, fix the reported filter in the team&#39;s <code>dalo.toml</code>.</td>
+</tr>
+<tr>
 <td><code>source_store_debris</code></td>
 <td>warning</td>
 <td>Inspect and remove the reported unconfigured source content or interrupted-operation directory when it is no longer needed.</td>

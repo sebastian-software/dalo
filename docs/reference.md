@@ -394,7 +394,9 @@ pin until the declaration changes. See [branch tracking](team.md#follow-a-first-
 ### `dalo team catalog skills <id> [filter]...`
 
 Replace the complete filter list. Calling the command without filters sets
-`skills = []`, which means all skills.
+`skills = []`, which means all skills. Filters are resolved against the
+declared version first; one that matches no skill is refused with the list of
+known skills.
 
 ```sh
 dalo team catalog skills marketing +copywriting +launch -seo-audit
@@ -2892,7 +2894,7 @@ Catalog fields:
 | `version` | Required Git commit, tag, or ref. `ref` is accepted as an alias. Immutable commits are recommended. |
 | `update` | `pin` (default) or `track` (requires schema version 3). `update_policy` is accepted as a compatibility alias. Tracking interprets `version` as a short branch name, fetches it on every real sync, and accepts fast-forwards only. Cannot be combined with `path`. |
 | `path` | Optional repository-relative subdirectory containing the selected skills. Requires schema version 2 and a full lowercase 40- or 64-character commit ID. Dalo acquires only this directory with a shallow, blob-filtered sparse checkout. |
-| `skills` | Include/exclude filters. Omitted or empty means all. |
+| `skills` | Include/exclude filters. Omitted or empty means all. Each filter names a stable ID, slot name, or skill path relative to the repository root or, when `path` is set, to `path`. |
 | `priority` | Optional global resolver priority; defaults to the team source priority plus one. |
 | `namespace` | Optional prefix applied to every materialized skill from this catalog. |
 
@@ -2903,10 +2905,18 @@ Filter evaluation is set-based and independent of list order:
 - any `+skill` or bare `skill`: whitelist mode
 - exclusions always win over inclusions
 
-Unknown or ambiguous filter references block sync. `team catalog add` rejects
-missing or non-Git local paths before writing the manifest, warns for absolute
-paths because they are not portable to another checkout, and defers remote
-access checks to `sync` so team authoring remains usable offline. Manifest-derived catalogs
+`team catalog add`, `team catalog skills`, and `team catalog version` resolve
+non-empty filters against the declared version and refuse unknown or ambiguous
+references before writing the manifest. When the upstream cannot be read, they
+write the change and warn that the filters were not verified, so team authoring
+remains usable offline. On a member's machine, sync skips a catalog whose
+filters do not resolve and reports it as a degraded source: a previously synced
+catalog keeps its commit and selection, a new one is not added, and every other
+source still syncs. `dalo doctor` reports `team_catalog_selector_unresolved`
+or `team_catalog_not_synced` until the declaration is fixed. `team catalog add`
+rejects missing or non-Git local paths before writing the manifest, warns for
+absolute paths because they are not portable to another checkout, and defers
+remote access checks without filters to `sync`. Manifest-derived catalogs
 are untrusted by default, so their newly selected skills remain pending until a
 local approval matches. `source select`, `source priority`, `source remove`, and
 pin advancement reject derived catalogs; edit and review `dalo.toml` instead.
