@@ -6,7 +6,6 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
-const { ProxyAgent } = require('undici');
 const { Transform, Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { createWriteStream } = require('node:fs');
@@ -45,7 +44,22 @@ function targetFor(platform = process.platform, arch = process.arch, libc) {
   return target;
 }
 
-async function detectLinuxLibc() {
+// Classifies the C library the running Node process loaded from the contents
+// of /proc/self/maps. Returns undefined when the mapping is missing or
+// ambiguous so the slower probes below decide instead.
+function libcFromProcessMaps(contents) {
+  let musl = false;
+  let gnu = false;
+  for (const line of String(contents).split('\n')) {
+    const file = line.slice(line.lastIndexOf('/') + 1).trim();
+    if (/^ld-musl-[^/]*\.so\.1$/.test(file) || /^libc\.musl-[^/]*\.so\.1$/.test(file)) musl = true;
+    else if (file === 'libc.so.6' || /^libc-2\.\d+\.so$/.test(file)) gnu = true;
+  }
+  if (musl === gnu) return undefined;
+  return musl ? 'musl' : 'gnu';
+}
+
+async function detectLinuxLibc({ processMapsPath = '/proc/self/maps' } = {}) {
   const override = process.env.DALO_LINUX_LIBC;
   if (override !== undefined) {
     if (override !== 'gnu' && override !== 'musl') {
@@ -53,6 +67,10 @@ async function detectLinuxLibc() {
     }
     return override;
   }
+  // Reading the process's own memory map costs well under a millisecond, while
+  // process.report.getReport() takes ~15 ms on every launch.
+  const mapped = libcFromProcessMaps(await fs.readFile(processMapsPath, 'utf8').catch(() => ''));
+  if (mapped) return mapped;
   if (process.report?.getReport?.().header?.glibcVersionRuntime) return 'gnu';
   try {
     const { stdout, stderr } = await execFileAsync('ldd', ['--version']);
@@ -166,6 +184,9 @@ function fetchOptions(url, options, environment = process.env) {
   if (!proxyUrl) return options;
   let dispatcher = proxyAgents.get(proxyUrl);
   if (!dispatcher) {
+    // undici adds ~50 ms to startup, so only proxied downloads load it; warm
+    // launches and hook dispatch never reach this path.
+    const { ProxyAgent } = require('undici');
     dispatcher = new ProxyAgent(proxyUrl);
     proxyAgents.set(proxyUrl, dispatcher);
   }
@@ -447,6 +468,7 @@ module.exports = {
   fetchOptions,
   formatLauncherError,
   launcherEnvironment,
+  libcFromProcessMaps,
   npmInstallChannel,
   normalizeTag,
   proxyUrlFor,

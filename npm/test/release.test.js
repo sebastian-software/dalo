@@ -18,6 +18,7 @@ const {
   fetchOptions,
   formatLauncherError,
   launcherEnvironment,
+  libcFromProcessMaps,
   npmInstallChannel,
   normalizeTag,
   proxyUrlFor,
@@ -26,6 +27,7 @@ const {
 } = require('../lib/release');
 
 const execFileAsync = promisify(execFile);
+const NO_PROC_MAPS = { processMapsPath: path.join(os.tmpdir(), 'dalo-no-proc-maps') };
 
 test('publishes discovery and supported-platform metadata', () => {
   assert.match(packageManifest.description, /agent skills, versioned like code/);
@@ -101,7 +103,7 @@ test('detects Linux libc from overrides and the runtime report', async () => {
     delete process.env.DALO_LINUX_LIBC;
     process.report.getReport = () => ({ header: { glibcVersionRuntime: '2.39' } });
     process.env.PATH = path.join(os.tmpdir(), 'dalo-no-ldd');
-    assert.equal(await detectLinuxLibc(), 'gnu');
+    assert.equal(await detectLinuxLibc(NO_PROC_MAPS), 'gnu');
   } finally {
     if (originalOverride === undefined) delete process.env.DALO_LINUX_LIBC;
     else process.env.DALO_LINUX_LIBC = originalOverride;
@@ -124,14 +126,14 @@ test('detects musl from ldd output and warns on an unknown libc', async () => {
     process.env.PATH = temp;
 
     await fs.writeFile(ldd, '#!/bin/sh\nprintf "musl libc 1.2.5\\n"\n', { mode: 0o755 });
-    assert.equal(await detectLinuxLibc(), 'musl');
+    assert.equal(await detectLinuxLibc(NO_PROC_MAPS), 'musl');
 
     await fs.writeFile(ldd, '#!/bin/sh\nprintf "musl loader error\\n" >&2\nexit 1\n', { mode: 0o755 });
-    assert.equal(await detectLinuxLibc(), 'musl');
+    assert.equal(await detectLinuxLibc(NO_PROC_MAPS), 'musl');
 
     await fs.writeFile(ldd, '#!/bin/sh\nprintf "unknown libc\\n" >&2\nexit 1\n', { mode: 0o755 });
     process.emitWarning = (warning) => warnings.push(warning);
-    assert.equal(await detectLinuxLibc(), 'gnu');
+    assert.equal(await detectLinuxLibc(NO_PROC_MAPS), 'gnu');
     assert.deepEqual(warnings, [
       'could not detect Linux libc; falling back to GNU (set DALO_LINUX_LIBC=gnu or musl to override)'
     ]);
@@ -231,6 +233,77 @@ test('bypasses matching proxies through NO_PROXY', () => {
     HTTPS_PROXY: 'http://proxy.example:8080',
     NO_PROXY: '*'
   }), undefined);
+});
+
+test('classifies the loaded libc from /proc/self/maps', () => {
+  const gnu = [
+    '7f0000000000-7f0000028000 r--p 00000000 08:01 123 /usr/lib/x86_64-linux-gnu/libc.so.6',
+    '7f0000100000-7f0000102000 r--p 00000000 08:01 456 /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2'
+  ].join('\n');
+  const oldGnu = '7f0000000000-7f0000028000 r-xp 00000000 08:01 123 /lib/x86_64-linux-gnu/libc-2.31.so\n';
+  const musl = '7f0000000000-7f0000028000 r-xp 00000000 08:01 123 /lib/ld-musl-x86_64.so.1\n';
+  const muslArm = '7f0000000000-7f0000028000 r-xp 00000000 08:01 123 /usr/lib/libc.musl-aarch64.so.1\n';
+  assert.equal(libcFromProcessMaps(gnu), 'gnu');
+  assert.equal(libcFromProcessMaps(oldGnu), 'gnu');
+  assert.equal(libcFromProcessMaps(musl), 'musl');
+  assert.equal(libcFromProcessMaps(muslArm), 'musl');
+  // A compatibility shim that maps both, or a map without either, stays
+  // undecided so the runtime report and ldd decide as before.
+  assert.equal(libcFromProcessMaps(`${gnu}\n${musl}`), undefined);
+  assert.equal(libcFromProcessMaps(''), undefined);
+  assert.equal(libcFromProcessMaps('7f00-7f01 r--p 00000000 00:00 0 [vdso]\n'), undefined);
+});
+
+test('detects Linux libc from the process map before the slower probes', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'dalo-npm-test-'));
+  const maps = path.join(temp, 'maps');
+  const originalOverride = process.env.DALO_LINUX_LIBC;
+  const originalGetReport = process.report.getReport;
+  const originalPath = process.env.PATH;
+  try {
+    delete process.env.DALO_LINUX_LIBC;
+    process.report.getReport = () => {
+      throw new Error('the runtime report must not run when the process map decides');
+    };
+    process.env.PATH = path.join(temp, 'no-ldd');
+    await fs.writeFile(maps, '7f00-7f28 r-xp 00000000 08:01 1 /lib/ld-musl-x86_64.so.1\n');
+    assert.equal(await detectLinuxLibc({ processMapsPath: maps }), 'musl');
+    await fs.writeFile(maps, '7f00-7f28 r-xp 00000000 08:01 1 /usr/lib/x86_64-linux-gnu/libc.so.6\n');
+    assert.equal(await detectLinuxLibc({ processMapsPath: maps }), 'gnu');
+
+    process.env.DALO_LINUX_LIBC = 'gnu';
+    await fs.writeFile(maps, '7f00-7f28 r-xp 00000000 08:01 1 /lib/ld-musl-x86_64.so.1\n');
+    assert.equal(await detectLinuxLibc({ processMapsPath: maps }), 'gnu');
+  } finally {
+    if (originalOverride === undefined) delete process.env.DALO_LINUX_LIBC;
+    else process.env.DALO_LINUX_LIBC = originalOverride;
+    process.report.getReport = originalGetReport;
+    process.env.PATH = originalPath;
+    await fs.rm(temp, { recursive: true, force: true });
+  }
+});
+
+test('does not load undici when the binary cache is warm', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'dalo-npm-test-'));
+  const cacheRoot = path.join(temp, 'cache');
+  const target = 'x86_64-unknown-linux-gnu';
+  try {
+    await writeCachedBinary(cacheRoot, packageVersion, target);
+    const script = `
+      const release = require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'release.js'))});
+      release.ensureBinary({ target: ${JSON.stringify(target)}, cacheRoot: ${JSON.stringify(cacheRoot)} })
+        .then(() => {
+          const loaded = Object.keys(require.cache).some((file) => file.includes(\`\${require('node:path').sep}undici\${require('node:path').sep}\`));
+          process.stdout.write(String(loaded));
+        });
+    `;
+    const env = { ...process.env };
+    delete env.DALO_VERSION;
+    const { stdout } = await execFileAsync(process.execPath, ['-e', script], { env });
+    assert.equal(stdout, 'false');
+  } finally {
+    await fs.rm(temp, { recursive: true, force: true });
+  }
 });
 
 test('adds an undici dispatcher only when a request uses a proxy', () => {
