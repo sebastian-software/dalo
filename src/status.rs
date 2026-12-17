@@ -270,6 +270,18 @@ pub fn build_status_report(store_root: &Path) -> DaloResult<StatusReport> {
     let mut agent_inventory_warnings = Vec::new();
     let mut plugin_inventory_warnings = Vec::new();
     let mut source_head_cache = SourceHeadCache::default();
+    // Provenance and the live lock below need the HEAD of every non-local
+    // source and of each enabled local one, and tracking sources need a dirty
+    // check. Run those independent reads together instead of one at a time.
+    let head_sources = config
+        .sources
+        .iter()
+        .filter(|source| source.kind != SourceKind::Local || source.enabled)
+        .collect::<Vec<_>>();
+    let dirty_candidates = dirty_tracking_candidates(&config);
+    let dirty_results =
+        source_head_cache.prefetch_with_dirty_state(&head_sources, &dirty_candidates);
+    let dirty_sources = dirty_source_ids(&dirty_candidates, dirty_results);
 
     for source in &config.sources {
         let status = if let Some(scan) = scan_by_id.get(source.id.as_str()) {
@@ -499,7 +511,6 @@ pub fn build_status_report(store_root: &Path) -> DaloResult<StatusReport> {
     let v2_migration = crate::store_migration::plan_v2_migration(&paths, None)
         .ok()
         .filter(|plan| plan.needs_migration);
-    let dirty_sources = dirty_tracking_sources_from_config(&config);
 
     Ok(StatusReport {
         store: store_root.to_path_buf(),
@@ -545,6 +556,13 @@ pub fn dirty_tracking_sources(store_root: &Path) -> DaloResult<Vec<String>> {
 }
 
 fn dirty_tracking_sources_from_config(config: &crate::config::UserConfig) -> Vec<String> {
+    let candidates = dirty_tracking_candidates(config);
+    let results = SourceHeadCache::default().prefetch_with_dirty_state(&[], &candidates);
+    dirty_source_ids(&candidates, results)
+}
+
+/// Enabled tracking team sources with a checkout to inspect for local changes.
+fn dirty_tracking_candidates(config: &crate::config::UserConfig) -> Vec<&SourceConfig> {
     config
         .sources
         .iter()
@@ -553,9 +571,21 @@ fn dirty_tracking_sources_from_config(config: &crate::config::UserConfig) -> Vec
                 && source.kind == SourceKind::Team
                 && source.update_policy.as_deref() == Some("track")
                 && source.path.is_dir()
-                && crate::git::is_dirty(&source.path).unwrap_or(false)
         })
-        .map(|source| source.id.clone())
+        .collect()
+}
+
+/// IDs of the candidates whose dirty check reported local changes. A failed
+/// check is treated as clean, as before: `doctor` reports why it failed.
+fn dirty_source_ids(
+    candidates: &[&SourceConfig],
+    results: Vec<Result<bool, String>>,
+) -> Vec<String> {
+    candidates
+        .iter()
+        .zip(results)
+        .filter(|(_, result)| matches!(result, Ok(true)))
+        .map(|(source, _)| source.id.clone())
         .collect()
 }
 

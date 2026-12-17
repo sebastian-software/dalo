@@ -236,6 +236,56 @@ impl SourceHeadCache {
             .clone()
     }
 
+    /// Resolve checkout HEADs and dirty state for several sources concurrently.
+    ///
+    /// HEADs of `head_sources` that are not cached yet land in this cache, so
+    /// later provenance and lock passes reuse them. Dirty results come back
+    /// in the order of `dirty_sources`, with errors rendered as text. Every
+    /// Git command still runs exactly once; only the waiting overlaps.
+    pub(crate) fn prefetch_with_dirty_state(
+        &mut self,
+        head_sources: &[&SourceConfig],
+        dirty_sources: &[&SourceConfig],
+    ) -> Vec<Result<bool, String>> {
+        enum Read<'a> {
+            Head(&'a Path),
+            Dirty(&'a Path),
+        }
+        enum Outcome {
+            Head(Result<String, String>),
+            Dirty(Result<bool, String>),
+        }
+        let mut pending_heads = BTreeSet::new();
+        let mut reads = head_sources
+            .iter()
+            .filter(|source| {
+                !self.commits.contains_key(&source.path)
+                    && pending_heads.insert(source.path.as_path())
+            })
+            .map(|source| Read::Head(&source.path))
+            .collect::<Vec<_>>();
+        reads.extend(dirty_sources.iter().map(|source| Read::Dirty(&source.path)));
+        let outcomes = git::run_local_reads_bounded(&reads, |read| match read {
+            Read::Head(path) => {
+                Outcome::Head(git::rev_parse_head(path).map_err(|error| error.to_string()))
+            }
+            Read::Dirty(path) => {
+                Outcome::Dirty(git::is_dirty(path).map_err(|error| error.to_string()))
+            }
+        });
+        let mut dirty = Vec::with_capacity(dirty_sources.len());
+        for (read, outcome) in reads.iter().zip(outcomes) {
+            match (read, outcome) {
+                (Read::Head(path), Outcome::Head(result)) => {
+                    self.commits.insert(path.to_path_buf(), result);
+                }
+                (Read::Dirty(_), Outcome::Dirty(result)) => dirty.push(result),
+                _ => unreachable!("each read produces its own outcome kind"),
+            }
+        }
+        dirty
+    }
+
     /// Whether this cache has resolved (or failed to resolve) `path`.
     #[cfg(test)]
     pub(crate) fn has_resolved(&self, path: &Path) -> bool {
@@ -1970,6 +2020,52 @@ mod tests {
             .expect("git should run");
         assert!(status.success(), "git {args:?} should succeed");
     }
+    #[test]
+    fn head_cache_prefetch_should_match_serial_reads_in_input_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = temp.path().join("store");
+        store::init_store(store.clone(), false).unwrap();
+        let paths = StorePaths::new(store);
+        for id in ["alpha", "beta"] {
+            let remote = temp.path().join(format!("{id}-remote"));
+            create_git_repo(&remote);
+            add_team_source(&paths, id, remote.to_str().unwrap(), None, false).unwrap();
+        }
+        let config = store::read_config(&paths).unwrap();
+        let source = |id: &str| {
+            config
+                .sources
+                .iter()
+                .find(|source| source.id == id)
+                .unwrap()
+                .clone()
+        };
+        let alpha = source("alpha");
+        let beta = source("beta");
+        std::fs::write(beta.path.join("README.md"), "# Changed\n").unwrap();
+        let mut missing = alpha.clone();
+        missing.id = "missing".to_owned();
+        missing.path = temp.path().join("missing-checkout");
+
+        let mut cache = SourceHeadCache::default();
+        let dirty = cache.prefetch_with_dirty_state(
+            &[&alpha, &beta, &alpha, &missing],
+            &[&beta, &alpha, &missing],
+        );
+
+        assert_eq!(dirty.len(), 3);
+        assert_eq!(dirty[0], Ok(true));
+        assert_eq!(dirty[1], Ok(false));
+        assert!(dirty[2].is_err());
+        for checkout in [&alpha, &beta, &missing] {
+            assert!(cache.has_resolved(&checkout.path));
+            assert_eq!(
+                cache.resolve_result(checkout),
+                git::rev_parse_head(&checkout.path).map_err(|error| error.to_string())
+            );
+        }
+    }
+
     #[test]
     fn source_namespace_should_use_portable_skill_name_rules() {
         assert_eq!(

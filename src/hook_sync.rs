@@ -55,7 +55,9 @@ pub struct HookTargetReport {
 const NO_SELECTED_PORTABLE_HOOKS: &str =
     "no selected portable hooks; prior owned entries are removed";
 const PROVIDER_VERSION_TIMEOUT: Duration = Duration::from_secs(5);
-const PROVIDER_VERSION_POLL_INTERVAL: Duration = Duration::from_millis(10);
+// Version probes usually exit within a few milliseconds; a short poll keeps
+// the wait from adding a fixed latency floor to every probed `status`.
+const PROVIDER_VERSION_POLL_INTERVAL: Duration = Duration::from_millis(1);
 const MAX_PROVIDER_VERSION_OUTPUT: u64 = 64 * 1024;
 
 /// Distinct provider hook states required by #501.
@@ -149,32 +151,44 @@ fn reconcile_with_loaded_hooks(
     }
     let mut reports = Vec::new();
     let mut active_sidecars = Vec::new();
-    let mut versions = std::collections::BTreeMap::new();
     let mut resolved_executable: Option<Result<PathBuf, String>> = None;
-    for target in &state.targets {
-        if !matches!(target.provider_id(), "codex" | "claude" | "antigravity") {
-            continue;
-        }
-        let selected = if target.enabled {
-            hooks
-                .iter()
-                .filter(|status| {
-                    selected_plugins.iter().any(|plugin| {
-                        status
-                            .hook
-                            .source_ref
-                            .starts_with(&format!("{plugin}#hook:"))
+    let hook_targets = state
+        .targets
+        .iter()
+        .filter(|target| matches!(target.provider_id(), "codex" | "claude" | "antigravity"))
+        .map(|target| {
+            let selected = if target.enabled {
+                hooks
+                    .iter()
+                    .filter(|status| {
+                        selected_plugins.iter().any(|plugin| {
+                            status
+                                .hook
+                                .source_ref
+                                .starts_with(&format!("{plugin}#hook:"))
+                        })
                     })
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        let needs_runtime_probe = target.enabled
-            && selected
-                .iter()
-                .any(|status| status.state == HookTrustState::Ready);
+                    .cloned()
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            let needs_runtime_probe = target.enabled
+                && selected
+                    .iter()
+                    .any(|status| status.state == HookTrustState::Ready);
+            (target, selected, needs_runtime_probe)
+        })
+        .collect::<Vec<_>>();
+    // Learn which provider CLIs the loop below would ask for `--version`, then
+    // run those probes at the same time instead of one after another. Errors
+    // are ignored here; the loop reports them in target order.
+    let mut versions = ProviderVersions::planning();
+    for (target, _, needs_runtime_probe) in &hook_targets {
+        let _ = provider_facts(target, *needs_runtime_probe, &mut versions);
+    }
+    versions.probe_planned();
+    for (target, selected, needs_runtime_probe) in hook_targets {
         let facts = provider_facts(target, needs_runtime_probe, &mut versions)?;
         active_sidecars.push(facts.sidecar.clone());
         if !target.enabled {
@@ -561,10 +575,80 @@ pub(crate) fn warning_lines(target: &HookTargetReport) -> impl Iterator<Item = S
         .map(|warning| format!("warning: {}", crate::term::terminal_safe_text(warning)))
 }
 
+/// Provider CLI version probes for one reconciliation.
+///
+/// A planning pass records which probes the targets need; [`probe_planned`]
+/// then runs them concurrently. Each provider is still probed at most once.
+///
+/// [`probe_planned`]: ProviderVersions::probe_planned
+#[derive(Debug, Default)]
+struct ProviderVersions {
+    planning: bool,
+    planned: std::collections::BTreeMap<&'static str, (&'static str, &'static str)>,
+    known: std::collections::BTreeMap<&'static str, (bool, Option<String>)>,
+}
+
+impl ProviderVersions {
+    fn planning() -> Self {
+        Self {
+            planning: true,
+            ..Self::default()
+        }
+    }
+
+    fn get(
+        &mut self,
+        provider: &'static str,
+        program: &'static str,
+        prefix: &'static str,
+    ) -> (bool, Option<String>) {
+        if self.planning {
+            self.planned.insert(provider, (program, prefix));
+            return (false, None);
+        }
+        self.known
+            .entry(provider)
+            .or_insert_with(|| provider_version(program, prefix))
+            .clone()
+    }
+
+    fn probe_planned(&mut self) {
+        self.planning = false;
+        let planned = std::mem::take(&mut self.planned);
+        if planned.len() < 2 {
+            for (provider, (program, prefix)) in planned {
+                self.known
+                    .insert(provider, provider_version(program, prefix));
+            }
+            return;
+        }
+        let probed = thread::scope(|scope| {
+            planned
+                .into_iter()
+                .map(|(provider, (program, prefix))| {
+                    (
+                        provider,
+                        scope.spawn(move || provider_version(program, prefix)),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|(provider, probe)| {
+                    let version = probe
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                    (provider, version)
+                })
+                .collect::<Vec<_>>()
+        });
+        self.known.extend(probed);
+    }
+}
+
 fn provider_facts(
     target: &crate::store::TargetState,
     needs_runtime_probe: bool,
-    versions: &mut std::collections::BTreeMap<String, (bool, Option<String>)>,
+    versions: &mut ProviderVersions,
 ) -> DaloResult<ProviderFacts> {
     let root = target
         .configured_hook_root()
@@ -590,10 +674,7 @@ fn provider_facts(
                 .unwrap_or(false);
             let (runtime_available, version) =
                 if needs_runtime_probe && hooks_enabled && !managed_only {
-                    versions
-                        .entry("codex".to_owned())
-                        .or_insert_with(|| provider_version("codex", "codex-cli "))
-                        .clone()
+                    versions.get("codex", "codex", "codex-cli ")
                 } else {
                     (false, None)
                 };
@@ -615,10 +696,7 @@ fn provider_facts(
                 .and_then(serde_json::Value::as_bool)
                 != Some(true);
             let (runtime_available, version) = if needs_runtime_probe && hooks_enabled {
-                versions
-                    .entry("claude".to_owned())
-                    .or_insert_with(|| provider_version("claude", ""))
-                    .clone()
+                versions.get("claude", "claude", "")
             } else {
                 (false, None)
             };
@@ -634,10 +712,7 @@ fn provider_facts(
         }
         "antigravity" => {
             let (runtime_available, version) = if needs_runtime_probe {
-                versions
-                    .entry("antigravity".to_owned())
-                    .or_insert_with(|| provider_version("agy", "agy "))
-                    .clone()
+                versions.get("antigravity", "agy", "agy ")
             } else {
                 (false, None)
             };
@@ -865,6 +940,45 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn provider_versions_should_probe_each_planned_provider_once() {
+        let mut versions = ProviderVersions::planning();
+        // Planning records the request without running anything.
+        assert_eq!(
+            versions.get("codex", "dalo-test-missing-codex", "codex-cli "),
+            (false, None)
+        );
+        assert_eq!(
+            versions.get("claude", "dalo-test-missing-claude", ""),
+            (false, None)
+        );
+        assert_eq!(
+            versions.get("codex", "dalo-test-missing-codex", "codex-cli "),
+            (false, None)
+        );
+        assert!(versions.known.is_empty());
+        assert_eq!(versions.planned.len(), 2);
+
+        versions.probe_planned();
+
+        assert!(versions.planned.is_empty());
+        assert_eq!(versions.known.len(), 2);
+        assert_eq!(
+            versions.get("codex", "dalo-test-missing-codex", "codex-cli "),
+            (false, None)
+        );
+        assert_eq!(
+            versions.get("claude", "dalo-test-missing-claude", ""),
+            (false, None)
+        );
+        // An unplanned provider is still probed lazily after planning ends.
+        assert_eq!(
+            versions.get("antigravity", "dalo-test-missing-agy", "agy "),
+            (false, None)
+        );
+        assert_eq!(versions.known.len(), 3);
+    }
+
     #[test]
     fn provider_version_probe_should_parse_prefixed_stdout() {
         let temporary = tempfile::tempdir().expect("tempdir should be created");

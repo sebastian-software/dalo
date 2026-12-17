@@ -320,7 +320,14 @@ pub fn run_doctor(store_root: &Path) -> DoctorReport {
     let mut source_head_cache = source::SourceHeadCache::default();
 
     if let Some(config) = config.as_ref() {
-        check_sources(config, &source_lock, &mut source_head_cache, &mut findings);
+        let plugin_sources = sources_with_tools_or_hooks(config, plugin_inventories.as_deref());
+        check_sources(
+            config,
+            &source_lock,
+            &plugin_sources,
+            &mut source_head_cache,
+            &mut findings,
+        );
         check_source_inventories(live_resolution.as_ref(), &mut findings);
         check_skill_commands(live_resolution.as_ref(), &mut findings);
         check_source_store_debris(&paths, config, &mut findings);
@@ -1509,12 +1516,61 @@ fn owned_selector(owned: &OwnedSkillState) -> String {
     format!("{}:{}", owned.target_id, owned.slot_name)
 }
 
+/// Enabled sources whose tool or hook listing later needs their checkout HEAD.
+fn sources_with_tools_or_hooks<'a>(
+    config: &'a UserConfig,
+    inventories: Option<&[crate::inventory::SourceInventory]>,
+) -> Vec<&'a SourceConfig> {
+    let Some(inventories) = inventories else {
+        return Vec::new();
+    };
+    config
+        .sources
+        .iter()
+        .filter(|source| {
+            source.enabled
+                && inventories.iter().any(|inventory| {
+                    inventory.source_id == source.id
+                        && inventory
+                            .plugins
+                            .iter()
+                            .any(|plugin| !plugin.tools.is_empty() || !plugin.hooks.is_empty())
+                })
+        })
+        .collect()
+}
+
 fn check_sources(
     config: &UserConfig,
     source_lock: &SourceLockRead,
+    plugin_sources: &[&SourceConfig],
     source_head_cache: &mut source::SourceHeadCache,
     findings: &mut Vec<DoctorFinding>,
 ) {
+    // Each enabled checkout gets a dirty check, and catalog provenance plus
+    // the later tool and hook listings need checkout HEADs. Those Git reads are
+    // independent, so run them together; findings keep the config order.
+    let dirty_candidates = config
+        .sources
+        .iter()
+        .filter(|source| source.enabled && matches!(source.path.try_exists(), Ok(true)))
+        .collect::<Vec<_>>();
+    let head_sources = config
+        .sources
+        .iter()
+        .filter(|source| {
+            source.enabled
+                && source.kind == SourceKind::Catalog
+                && source_lock.can_check_provenance()
+        })
+        .chain(plugin_sources.iter().copied())
+        .filter(|source| source.kind != SourceKind::Local)
+        .collect::<Vec<_>>();
+    let mut dirty_states = dirty_candidates
+        .iter()
+        .map(|source| source.id.as_str())
+        .zip(source_head_cache.prefetch_with_dirty_state(&head_sources, &dirty_candidates))
+        .collect::<BTreeMap<_, _>>();
     for source in config.sources.iter().filter(|source| source.enabled) {
         if let Some(url) = source
             .url
@@ -1565,7 +1621,10 @@ fn check_sources(
             }
             Ok(true) => {}
         }
-        match git::is_dirty(&source.path) {
+        let dirty = dirty_states
+            .remove(source.id.as_str())
+            .unwrap_or_else(|| git::is_dirty(&source.path).map_err(|error| error.to_string()));
+        match dirty {
             Ok(true) => {
                 let severity = if source.kind == SourceKind::Team
                     && source.update_policy.as_deref() != Some("pin")

@@ -40,6 +40,10 @@ const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 const GIT_POLL_INTERVAL: Duration = Duration::from_millis(1);
 const GIT_TIMEOUT_ENV: &str = "DALO_GIT_TIMEOUT_SECS";
 const MAX_CONCURRENT_FETCHES: usize = 4;
+/// Upper bound for concurrent local read-only Git commands such as
+/// `rev-parse HEAD` and `status`. They are CPU and filesystem bound, so a
+/// small fixed cap keeps a large store from flooding the machine.
+const MAX_CONCURRENT_LOCAL_READS: usize = 8;
 pub(crate) const SSH_CONFIG_ARGS: [&str; 3] = ["config", "--get", "core.sshCommand"];
 const GIT_ALLOWED_PROTOCOLS: &str = "https:ssh:git:file";
 
@@ -829,11 +833,29 @@ pub(crate) fn fetch_upstreams_bounded(paths: &[PathBuf]) -> Vec<DaloResult<()>> 
     })
 }
 
-fn run_bounded<T, F>(items: &[T], limit: usize, operation: F) -> Vec<DaloResult<()>>
+/// Run independent local read-only Git work concurrently.
+///
+/// Results keep the input order, so callers render deterministic output no
+/// matter which subprocess finishes first.
+pub(crate) fn run_local_reads_bounded<T, R, F>(items: &[T], operation: F) -> Vec<R>
 where
     T: Sync,
-    F: Fn(&T) -> DaloResult<()> + Sync,
+    R: Send,
+    F: Fn(&T) -> R + Sync,
 {
+    run_bounded(items, MAX_CONCURRENT_LOCAL_READS, operation)
+}
+
+fn run_bounded<T, R, F>(items: &[T], limit: usize, operation: F) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+    F: Fn(&T) -> R + Sync,
+{
+    // A single item gains nothing from a worker thread.
+    if items.len() == 1 {
+        return vec![operation(&items[0])];
+    }
     if items.is_empty() {
         return Vec::new();
     }
@@ -1860,6 +1882,22 @@ mod tests {
             assert_eq!(result.is_err(), matches!(index, 1 | 5));
         }
         assert_eq!(active.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn bounded_local_reads_should_return_values_in_input_order() {
+        let items = (0..20_u64).collect::<Vec<_>>();
+        let results = run_local_reads_bounded(&items, |item| {
+            // Finish later items first to prove ordering does not depend on timing.
+            thread::sleep(Duration::from_millis(20 - item));
+            item * 2
+        });
+        assert_eq!(
+            results,
+            items.iter().map(|item| item * 2).collect::<Vec<_>>()
+        );
+        assert_eq!(run_local_reads_bounded(&[7_u64], |item| item + 1), vec![8]);
+        assert!(run_local_reads_bounded(&[] as &[u64], |item| *item).is_empty());
     }
 
     #[test]
