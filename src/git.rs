@@ -1204,7 +1204,8 @@ fn run_git_program_with_options(
             stdout: stdout.as_file(),
             stderr: stderr.as_file(),
         },
-    )?
+    )
+    .map_err(|error| missing_git_error(error, program, path))?
     else {
         return Err(DaloError::CommandFailed {
             program: program.to_owned(),
@@ -1231,6 +1232,31 @@ fn run_git_program_with_options(
             .map_or_else(|| "signal".to_owned(), |code| code.to_string()),
         stderr: humanize_git_failure(args, &stderr_text),
     })
+}
+
+/// Map a spawn `NotFound` to [`DaloError::GitMissing`] when the working
+/// directory exists, so the missing executable is named instead of a bare
+/// `os error 2`. A missing working directory fails the same way and stays an
+/// I/O error.
+fn missing_git_error(error: std::io::Error, program: &str, cwd: &Path) -> DaloError {
+    if error.kind() == std::io::ErrorKind::NotFound && cwd.is_dir() {
+        DaloError::GitMissing {
+            program: program.to_owned(),
+        }
+    } else {
+        DaloError::Io(error)
+    }
+}
+
+/// Fail with [`DaloError::GitMissing`] when Git cannot be started.
+///
+/// Any other failure of `git --version` is left to the Git operation that
+/// follows, which reports it with its own context.
+pub(crate) fn ensure_git_available(cwd: &Path) -> DaloResult<()> {
+    match run_git(cwd, &["--version"]) {
+        Err(error @ DaloError::GitMissing { .. }) => Err(error),
+        _ => Ok(()),
+    }
 }
 
 pub(crate) fn configure_command(command: &mut Command, protocols: &str) {
@@ -1605,7 +1631,34 @@ mod tests {
         )
         .expect_err("missing binary should fail");
 
-        assert!(matches!(error, DaloError::Io(_)));
+        assert!(
+            matches!(&error, DaloError::GitMissing { program } if program == "dalo-definitely-missing-git-binary"),
+            "{error:?}"
+        );
+        assert_eq!(error.detail_code(), Some("git_missing"));
+        assert_eq!(
+            error.exit_code(),
+            crate::error::DaloExitCode::EnvironmentProblem
+        );
+        assert_eq!(
+            error.to_string(),
+            "git is not installed or not on PATH; install Git, then rerun the command"
+        );
+    }
+
+    #[test]
+    fn run_git_program_should_keep_a_missing_working_directory_an_io_error() {
+        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+
+        let error = run_git_program(
+            "dalo-definitely-missing-git-binary",
+            &temp_dir.path().join("missing"),
+            &["--version"],
+            Duration::from_millis(10),
+        )
+        .expect_err("missing directory should fail");
+
+        assert!(matches!(error, DaloError::Io(_)), "{error:?}");
     }
 
     #[test]

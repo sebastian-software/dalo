@@ -4929,6 +4929,15 @@ where
     let assistant_setup =
         automatic_assistant_report_with_companions(options, None, discover_companions);
     let config_before_manifests = store::read_config(&paths)?;
+    // Without Git every team and catalog source would degrade one by one and
+    // sync would suggest pin changes for an environmental cause; stop instead.
+    if config_before_manifests
+        .sources
+        .iter()
+        .any(|source| source.enabled && source.kind != source::SourceKind::Local)
+    {
+        crate::git::ensure_git_available(&paths.root)?;
+    }
     let unrefreshed_tracking_sources = if options.dry_run {
         tracking_team_source_ids(&config_before_manifests)
     } else {

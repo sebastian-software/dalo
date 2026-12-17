@@ -221,7 +221,17 @@ pub struct SourceProvenance {
 /// Per-command cache for checkout HEADs shared by provenance and lock building.
 #[derive(Debug, Default)]
 pub(crate) struct SourceHeadCache {
-    commits: BTreeMap<PathBuf, Result<String, String>>,
+    commits: BTreeMap<PathBuf, Result<String, SourceHeadError>>,
+}
+
+/// Why a checkout HEAD could not be read.
+#[derive(Debug, Clone)]
+pub(crate) struct SourceHeadError {
+    /// Human-readable failure.
+    pub(crate) message: String,
+    /// Whether Git itself could not be started, an environmental cause that
+    /// no change to the checkout or its pin can fix.
+    pub(crate) git_missing: bool,
 }
 
 impl SourceHeadCache {
@@ -229,10 +239,18 @@ impl SourceHeadCache {
         self.resolve_result(source).ok()
     }
 
-    pub(crate) fn resolve_result(&mut self, source: &SourceConfig) -> Result<String, String> {
+    pub(crate) fn resolve_result(
+        &mut self,
+        source: &SourceConfig,
+    ) -> Result<String, SourceHeadError> {
         self.commits
             .entry(source.path.clone())
-            .or_insert_with(|| git::rev_parse_head(&source.path).map_err(|error| error.to_string()))
+            .or_insert_with(|| {
+                git::rev_parse_head(&source.path).map_err(|error| SourceHeadError {
+                    git_missing: matches!(error, DaloError::GitMissing { .. }),
+                    message: error.to_string(),
+                })
+            })
             .clone()
     }
 

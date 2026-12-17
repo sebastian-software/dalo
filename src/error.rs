@@ -278,6 +278,13 @@ pub enum DaloError {
         stderr: String,
     },
 
+    /// The Git executable is not installed or not on `PATH`.
+    #[error("git is not installed or not on PATH; install Git, then rerun the command")]
+    GitMissing {
+        /// Program Dalo tried to start.
+        program: String,
+    },
+
     /// A requested AI-agent reviewer is not installed or discoverable.
     #[error("agent reviewer `{requested}` is unavailable: {reason}")]
     AgentUnavailable {
@@ -512,6 +519,7 @@ impl DaloError {
             Self::StorePath { .. }
             | Self::InvalidStorePath { .. }
             | Self::CommandFailed { .. }
+            | Self::GitMissing { .. }
             | Self::CatalogMigrationFailed { .. }
             | Self::AgentUnavailable { .. }
             | Self::AgentReviewFailed { .. } => DaloExitCode::EnvironmentProblem,
@@ -526,14 +534,16 @@ impl DaloError {
     /// The stable detail code of this error: the `reason` field of the JSON
     /// error envelope.
     ///
-    /// Only `dalo mcp` errors carry one; every core error returns `None`, so
-    /// its envelope keeps the `code` and `message` fields only. The method is
+    /// `dalo mcp` errors carry one, and so does a missing Git executable
+    /// (`git_missing`); every other core error returns `None`, so its
+    /// envelope keeps the `code` and `message` fields only. The method is
     /// not called `reason`, because many variants carry a `reason` field with
     /// human prose.
     #[must_use]
     pub fn detail_code(&self) -> Option<&'static str> {
         match self {
             Self::Mcp(error) => Some(error.reason()),
+            Self::GitMissing { .. } => Some("git_missing"),
             _ => None,
         }
     }

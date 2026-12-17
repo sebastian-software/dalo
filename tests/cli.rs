@@ -17181,6 +17181,107 @@ fn catalog_select_should_report_mutations_and_no_ops() {
 }
 
 #[test]
+fn source_add_should_name_a_missing_git_executable() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let repo = temp_dir.path().join("team-repo");
+    create_git_skill_repo(&repo);
+    store::init_store(store.clone(), false).expect("store should initialize");
+
+    dalo_command()
+        .env("PATH", "")
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add", "company"])
+        .arg(&repo)
+        .assert()
+        .code(4)
+        .stderr(predicate::str::contains(
+            "git is not installed or not on PATH; install Git, then rerun the command",
+        ))
+        .stderr(predicate::str::contains("os error").not());
+    let output = dalo_command()
+        .env("PATH", "")
+        .args(["--json", "--store"])
+        .arg(&store)
+        .args(["source", "add", "company"])
+        .arg(&repo)
+        .assert()
+        .code(4)
+        .get_output()
+        .stderr
+        .clone();
+    let error: serde_json::Value =
+        serde_json::from_slice(&output).expect("error JSON should parse");
+    assert_eq!(error["error"]["code"], "environment_problem");
+    assert_eq!(error["error"]["reason"], "git_missing");
+}
+
+#[test]
+fn sync_should_stop_when_git_is_missing_instead_of_degrading_catalogs() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    let repo = temp_dir.path().join("catalog-repo");
+    create_git_catalog_repo(&repo);
+    setup_store_with_target(&store, &target);
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add-catalog", "marketing"])
+        .arg(&repo)
+        .assert()
+        .success();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "select", "marketing", "copy-editing"])
+        .assert()
+        .success();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["approve", "skill", "marketing:copy-editing"])
+        .assert()
+        .success();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success();
+    let lock_before = std::fs::read(store.join("lock.toml")).expect("lock should exist");
+
+    for dry_run in [false, true] {
+        let mut command = dalo_command();
+        command.env("PATH", "").args(["--store"]).arg(&store);
+        if dry_run {
+            command.arg("--dry-run");
+        }
+        command
+            .arg("sync")
+            .assert()
+            .code(4)
+            .stdout(predicate::str::contains("degraded").not())
+            .stdout(predicate::str::contains("--advance").not())
+            .stderr(predicate::str::contains(
+                "git is not installed or not on PATH; install Git, then rerun the command",
+            ))
+            .stderr(predicate::str::contains("--advance").not());
+    }
+    assert_eq!(
+        std::fs::read(store.join("lock.toml")).expect("lock should exist"),
+        lock_before
+    );
+    assert!(
+        std::fs::symlink_metadata(target.join("copy-editing"))
+            .expect("linked skill should stay")
+            .file_type()
+            .is_symlink()
+    );
+}
+
+#[test]
 fn source_select_should_reject_the_removed_unselect_flag() {
     dalo_command()
         .args(["source", "select", "marketing", "--unselect", "launch-copy"])

@@ -217,8 +217,12 @@ pub(crate) fn catalog_checkout_pin_mismatch_with_head_cache(
             short_commit(&catalog_lock.commit),
             catalog_pin_recovery_guidance(source),
         )),
+        // A missing Git is environmental: no checkout restore or pin advance
+        // fixes it, so suggest neither.
+        Err(error) if error.git_missing => Some(error.message),
         Err(error) => Some(format!(
-            "checkout commit could not be read: {error}; {}",
+            "checkout commit could not be read: {}; {}",
+            error.message,
             catalog_pin_recovery_guidance(source)
         )),
     }
