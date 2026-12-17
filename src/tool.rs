@@ -494,9 +494,9 @@ fn audit_status(status: &ToolStatusReport) -> ToolAuditReport {
     let mut findings = Vec::new();
     for file in &status.tool.files {
         let path = status.plugin_path.join(&file.path);
-        match fs::read(&path) {
-            Ok(bytes)
-                if hash_bytes(&bytes) == file.content_hash
+        match hash_file(&path) {
+            Ok(digest)
+                if digest == file.content_hash
                     && fs::symlink_metadata(&path).is_ok_and(|metadata| {
                         metadata.is_file()
                             && !metadata.file_type().is_symlink()
@@ -588,8 +588,7 @@ fn verify_staged(tool: &ToolRecord, root: &Path) -> bool {
         fs::symlink_metadata(root.join(&file.path)).is_ok_and(|metadata| {
             metadata.is_file()
                 && !metadata.file_type().is_symlink()
-                && fs::read(root.join(&file.path))
-                    .is_ok_and(|bytes| hash_bytes(&bytes) == file.content_hash)
+                && hash_file(&root.join(&file.path)).is_ok_and(|digest| digest == file.content_hash)
         })
     })
 }
@@ -696,10 +695,32 @@ fn validate_input_value(kind: ToolInputType, value: &str) -> DaloResult<()> {
 }
 
 fn hash_bytes(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    hex_digest(&Sha256::digest(bytes))
+}
+
+/// SHA-256 of a file, read in fixed-size chunks.
+///
+/// Every hook dispatch re-verifies the staged closure, and a closure file may
+/// be up to 64 MiB, so hashing must not hold a whole file in memory.
+fn hash_file(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => hasher.update(&buffer[..read]),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(hex_digest(&hasher.finalize()))
+}
+
+fn hex_digest(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]
@@ -784,6 +805,20 @@ availability = "required"
         fs::write(&entry, b"#!/bin/sh\nexit 0\n").unwrap();
         fs::set_permissions(&entry, fs::Permissions::from_mode(0o755)).unwrap();
         (temp, paths, package)
+    }
+
+    #[test]
+    fn streamed_file_hash_should_match_whole_buffer_hash() {
+        let temp = TempDir::new().unwrap();
+        for size in [0_usize, 1, 64 * 1024 - 1, 64 * 1024, 64 * 1024 + 1, 300_000] {
+            let bytes = (0..size)
+                .map(|index| (index * 31 % 251) as u8)
+                .collect::<Vec<_>>();
+            let path = temp.path().join(format!("file-{size}"));
+            fs::write(&path, &bytes).unwrap();
+            assert_eq!(hash_file(&path).unwrap(), hash_bytes(&bytes), "size {size}");
+        }
+        assert!(hash_file(&temp.path().join("missing")).is_err());
     }
 
     #[test]

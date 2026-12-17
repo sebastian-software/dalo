@@ -453,7 +453,9 @@ fn invoke_hook(
                 reason: "hook handler timed out".to_owned(),
             });
         }
-        thread::sleep(Duration::from_millis(5));
+        // Most handlers exit within milliseconds; a short poll keeps the wait
+        // from adding a fixed latency floor to every matched agent tool call.
+        thread::sleep(Duration::from_millis(1));
     };
     terminate_handler_process_group(&mut child)?;
     // Bound reader completion by the remaining handler deadline so a detached
