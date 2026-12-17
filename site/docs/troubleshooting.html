@@ -195,7 +195,7 @@ dalo --json doctor
 <tr>
 <td><code>instruction_block_drift</code></td>
 <td>A managed instruction block is missing, malformed, stale, or points to a missing pack.</td>
-<td>Re-render with <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code>, or disable with <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> if no longer wanted.</td>
+<td><code>dalo status</code> and <code>dalo doctor</code> print the command for each block. For a global pack (listed under <code>global instruction packs</code> by <code>dalo instructions list</code>), restore a missing block with <code>dalo instructions reconcile &lt;pack&gt;</code>, or remove the pack everywhere with <code>dalo instructions disable &lt;pack&gt;</code>; the sync re-renders a global pack, so disabling it for one file does not stick. For a file or <code>--target</code> binding, re-render with <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> (or the same <code>--target</code> list), or remove it with <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code>. A block edited in the instruction file stops <code>dalo sync</code>; see <a href="#instruction-block-drift">Instruction Block Drift</a> to keep or discard the edit.</td>
 </tr>
 <tr>
 <td><code>selected_removed</code> from catalog drift</td>
@@ -796,6 +796,13 @@ the JSON code in scripts.</p>
 </tr>
 </tbody></table></div>
 <h3 id="instruction-block-drift"><a class="doc-anchor" href="#instruction-block-drift">Instruction Block Drift</a></h3>
+<p>A global pack is listed under <code>global instruction packs</code> by
+<code>dalo instructions list</code> and is recorded in <code>config.toml</code>; <code>dalo sync</code> delivers
+it to every linked target. A binding is listed under <code>scoped bindings</code>: a pack
+enabled for one explicit file or for a <code>--target</code> list. Recover a global pack
+with the commands that take no file, because the next sync restores whatever a
+file-specific command changes in a linked target&#39;s instruction file.
+<code>dalo status</code> and <code>dalo doctor</code> print the exact command for each block.</p>
 <div class="doc-table"><table>
 <thead>
 <tr>
@@ -807,22 +814,22 @@ the JSON code in scripts.</p>
 <tbody><tr>
 <td><code>missing</code></td>
 <td>The target file or managed block is missing.</td>
-<td>Re-render with <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code>, or disable the pack if no longer wanted.</td>
+<td>Global pack: restore it with <code>dalo instructions reconcile &lt;pack&gt;</code>. Binding: re-render with <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> (or the same <code>--target</code> list). If the pack is no longer wanted, disable it: <code>dalo instructions disable &lt;pack&gt;</code> for a global pack, <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> for a binding.</td>
 </tr>
 <tr>
 <td><code>malformed</code></td>
 <td>Managed block markers are duplicated, reversed, unreadable, or malformed.</td>
-<td>Re-run <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> to remove the stale lock entry while leaving the malformed target untouched, then fix or remove the markers before re-enabling.</td>
+<td>Fix or remove the broken markers by hand, then run <code>dalo sync</code>. To drop the pack instead, run <code>dalo instructions disable &lt;pack&gt;</code> for a global pack or <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> for a binding: Dalo removes the lock entry and leaves the malformed file untouched.</td>
 </tr>
 <tr>
 <td><code>stale</code></td>
 <td>The block exists but no longer matches the pack body.</td>
-<td>Re-render with <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code>, or preview <code>dalo --dry-run instructions adopt &lt;source:pack&gt; &lt;file&gt;</code> to keep manual edits as a local pack.</td>
+<td>If the pack itself changed (an edited local pack file or an updated team source), <code>dalo sync</code> refreshes the block. If the block was edited in the instruction file, <code>dalo sync</code> stops until you decide. To keep the edit of a team or catalog pack, preview <code>dalo --dry-run instructions adopt &lt;source:pack&gt; &lt;file&gt;</code>, then run it without <code>--dry-run</code>. To keep the edit of a local pack, copy it into <code>local/instructions/&lt;pack&gt;.md</code>. To discard the edit, re-enable the pack: <code>dalo instructions enable &lt;pack&gt;</code> for a global pack, <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> for a binding.</td>
 </tr>
 <tr>
 <td><code>source_missing</code></td>
 <td>The active lock entry points to a pack that cannot be read.</td>
-<td>Restore the pack file or disable the pack.</td>
+<td>Restore the pack file or its source, or disable the pack: <code>dalo instructions disable &lt;pack&gt;</code> for a global pack, <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> for a binding.</td>
 </tr>
 </tbody></table></div>
 <h2 id="doctor-findings"><a class="doc-anchor" href="#doctor-findings">Doctor Findings</a></h2>
