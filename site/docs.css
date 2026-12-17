@@ -139,7 +139,11 @@
   font-size: .86em; color: var(--ink);
   background: var(--surface); box-shadow: inset 0 0 0 1px var(--line);
   -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  /* Long identifiers and paths wrap instead of widening the page at 320 px
+     (WCAG 1.4.10). Tables scroll on their own, so their cells keep whole words. */
+  overflow-wrap: anywhere;
 }
+.doc-body :is(th, td) code { overflow-wrap: normal; }
 .doc-body :is(h2, h3, h4) code { font-size: .88em; font-weight: 600; padding: 1px 7px; }
 .doc-body a > code { color: inherit; }
 

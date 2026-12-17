@@ -30,6 +30,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: each sitemap <lastmod> is the date of the last commit
+          # that touched the served file. A shallow clone falls back to today.
+          fetch-depth: 0
 
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
@@ -40,7 +44,7 @@ jobs:
           node-version: 24
 
       # site/build.mjs renders docs/*.md, stamps the crate version into
-      # index.html, replaces __DALO_LASTMOD__ in the sitemap, and assembles the
+      # index.html, dates each sitemap entry from Git, and assembles the
       # deployable tree in site/build/. --check first proves the committed
       # render is current, so a stale checkout fails here rather than deploying.
       - name: Build site

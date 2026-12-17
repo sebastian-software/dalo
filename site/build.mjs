@@ -2,12 +2,16 @@
 // Builds the deployable dalo.sh tree.
 //
 //   node build.mjs           render docs/*.md into site/docs/, stamp the
-//                            version into site/index.html, assemble site/build/
+//                            version into site/index.html, regenerate
+//                            site/sitemap.xml, assemble site/build/
 //   node build.mjs --check   verify the checked-in output is up to date
 //
-// The rendered documentation and the stamped version are committed so the site
-// stays deployable from a plain checkout; --check keeps them honest.
+// The rendered documentation, the stamped version, and the sitemap template are
+// committed so the site stays deployable from a plain checkout; --check keeps
+// them honest. Only site/build/sitemap.xml carries real <lastmod> dates, read
+// from Git history at deploy time.
 
+import { execFileSync } from "node:child_process"
 import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -46,58 +50,68 @@ const GROUPS = [
 
 // Documentation pages published on dalo.sh, in reading order. The title comes
 // from each document's own first heading; only navigation label, index group,
-// and summary live here.
+// summary, and sitemap hints (priority, changefreq) live here. The sitemap's
+// documentation entries are generated from this list.
 const PAGES = [
   {
     slug: "five-minutes",
+    priority: "0.8",
     group: "start",
     label: "Five minutes",
     summary: "Install Dalo, link one agent, add one team source, and sync, in about five minutes.",
   },
   {
     slug: "assistant",
+    priority: "0.8",
     group: "start",
     label: "Dalo assistant",
     summary: "Recommended: manage skills through your agent, backed by Dalo's approval, audit, and ownership checks.",
   },
   {
     slug: "getting-started",
+    priority: "0.8",
     group: "start",
     label: "Getting started",
     summary: "The command-line walkthrough: pick your starting point, connect an agent, and sync skills.",
   },
   {
     slug: "projects",
+    priority: "0.8",
     group: "start",
     label: "Project installations",
     summary: "Pin skills per repository so every clone restores the same set, and migrate a skills.sh project.",
   },
   {
     slug: "mcp",
+    priority: "0.8",
     group: "start",
     label: "MCP servers",
     summary: "Select, approve, and sync a team MCP server, then connect it to your client.",
   },
   {
     slug: "team",
+    priority: "0.8",
     group: "start",
     label: "Team repository",
     summary: "Publish a team source: pin external catalogs, advance a pin, and onboard a teammate.",
   },
   {
     slug: "reference",
+    priority: "0.8",
     group: "look-up",
     label: "Command reference",
     summary: "Every command, flag, config file, JSON report, and diagnostic code.",
   },
   {
     slug: "agents",
+    priority: "0.7",
     group: "look-up",
     label: "Agent integration",
     summary: "Supported agents, their skill directories, and how instruction packs are written.",
   },
   {
     slug: "plugins",
+    priority: "0.7",
     group: "look-up",
     label: "Plugins",
     summary:
@@ -105,42 +119,50 @@ const PAGES = [
   },
   {
     slug: "troubleshooting",
+    priority: "0.7",
     group: "look-up",
     label: "Troubleshooting",
     summary: "Resolver, doctor, and security findings with the command that clears each one, plus the FAQ.",
   },
   {
     slug: "ci",
+    priority: "0.7",
     group: "look-up",
     label: "Dalo in CI",
     summary: "Run a reproducible, non-interactive sync in a pipeline.",
   },
   {
     slug: "security",
+    priority: "0.7",
     group: "evaluate",
     label: "Security overview",
     summary: "Trust boundaries, what the preflight blocks, the approval model, and the stated limits.",
   },
   {
     slug: "compatibility",
+    priority: "0.8",
     group: "evaluate",
     label: "Compatibility",
     summary: "What is stable in 2.x, what is experimental, and how breaking changes are announced.",
   },
   {
     slug: "comparison",
+    priority: "0.7",
+    changefreq: "monthly",
     group: "evaluate",
     label: "Comparison",
     summary: "How Dalo compares with agentfiles and Vercel's skills CLI, and when each one is the better fit.",
   },
   {
     slug: "upgrading",
+    priority: "0.8",
     group: "evaluate",
     label: "Upgrading",
     summary: "Upgrade a 1.x store to Dalo 2.0 with guided migration and backup, or move a 0.x store forward.",
   },
   {
     slug: "uninstall",
+    priority: "0.6",
     group: "evaluate",
     label: "Uninstall",
     summary: "Remove targets, autosync, the store, and the binary.",
@@ -390,6 +412,9 @@ const shell = ({
   <meta property="og:title" content="${escapeHtml(title)} · Dalo ${sectionName.toLowerCase()}" />
   <meta property="og:description" content="${escapeHtml(description)}" />
   <meta property="og:image" content="${SITE}/assets/img/og.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/assets/img/favicon.ico" sizes="any" />
   <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png" />
@@ -660,6 +685,82 @@ const stampVersion = (html, version) => {
   return stamped
 }
 
+// Every public URL with the committed file it serves. The documentation entries
+// come from PAGES, so a new page cannot be left out of the sitemap.
+const SITEMAP = [
+  { loc: "/", file: "index.html", changefreq: "weekly", priority: "1.0" },
+  { loc: "/docs/", file: "docs/index.html", changefreq: "weekly", priority: "0.9" },
+  ...PAGES.map((page) => ({
+    loc: `/docs/${page.slug}.html`,
+    file: `docs/${page.slug}.html`,
+    changefreq: page.changefreq ?? "weekly",
+    priority: page.priority,
+  })),
+  { loc: "/spec/", file: "spec/index.html", changefreq: "monthly", priority: "0.8" },
+  { loc: `/spec/${SPEC_VERSION}/`, file: `spec/${SPEC_VERSION}/index.html`, changefreq: "monthly", priority: "0.8" },
+  {
+    loc: `/spec/${SPEC_VERSION}/compatibility.html`,
+    file: `spec/${SPEC_VERSION}/compatibility.html`,
+    changefreq: "monthly",
+    priority: "0.7",
+  },
+  {
+    loc: `/spec/${SPEC_VERSION}/plugin-v1.schema.json`,
+    file: `spec/${SPEC_VERSION}/plugin-v1.schema.json`,
+    changefreq: "monthly",
+    priority: "0.6",
+  },
+  { loc: "/install.md", file: "install.md", changefreq: "weekly", priority: "0.6" },
+  { loc: "/llms.txt", file: "llms.txt", changefreq: "monthly", priority: "0.5" },
+  { loc: "/install.sh", file: "install.sh", changefreq: "weekly", priority: "0.6" },
+]
+
+const missingPriority = SITEMAP.filter((entry) => !entry.priority)
+if (missingPriority.length > 0) {
+  throw new Error(`sitemap entries without a priority: ${missingPriority.map((entry) => entry.loc).join(", ")}`)
+}
+
+// The committed sitemap keeps the __DALO_LASTMOD__ placeholder so --check never
+// depends on Git history; the deploy build fills in each file's own date.
+const renderSitemap = (lastmodFor) => `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${SITEMAP.map(
+  (entry) => `  <url>
+    <loc>${SITE}${entry.loc}</loc>
+    <lastmod>${lastmodFor(entry)}</lastmod>
+    <changefreq>${entry.changefreq}</changefreq>
+    <priority>${entry.priority}</priority>
+  </url>`,
+).join("\n")}
+</urlset>
+`
+
+const git = (...args) =>
+  execFileSync("git", args, { cwd: rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()
+
+// The date of the last commit that touched each served file. A shallow clone
+// reports its tip commit for every file, and a checkout without Git reports
+// nothing, so both fall back to the build date rather than inventing history.
+const gitLastmod = (fallback) => {
+  let usable = false
+  try {
+    usable = git("rev-parse", "--is-shallow-repository") === "false"
+  } catch {
+    usable = false
+  }
+  if (!usable) {
+    console.warn("sitemap: no full Git history; every <lastmod> uses the build date")
+    return () => fallback
+  }
+  return (entry) => {
+    try {
+      return git("log", "-1", "--format=%cs", "--", path.posix.join("site", entry.file)) || fallback
+    } catch {
+      return fallback
+    }
+  }
+}
+
 const collect = async () => {
   const version = await readVersion()
   const lastmod = new Date().toISOString().slice(0, 10)
@@ -676,10 +777,7 @@ const collect = async () => {
     await readFile(path.join(docsSourceDir, "spec/plugin-v1.schema.json"), "utf8"),
   )
   files.set("index.html", stampVersion(await readFile(path.join(siteDir, "index.html"), "utf8"), version))
-  files.set(
-    "sitemap.xml",
-    (await readFile(path.join(siteDir, "sitemap.xml"), "utf8")).replaceAll(LASTMOD_TOKEN, lastmod),
-  )
+  files.set("sitemap.xml", renderSitemap(() => LASTMOD_TOKEN))
   return { files, version, lastmod }
 }
 
@@ -687,8 +785,9 @@ const main = async () => {
   const check = process.argv.includes("--check")
   const { files, version, lastmod } = await collect()
 
-  // Tracked outputs: the rendered documentation and the stamped landing page.
-  const tracked = [...files.keys()].filter((name) => name !== "sitemap.xml")
+  // Tracked outputs: the rendered documentation, the stamped landing page, and
+  // the sitemap template.
+  const tracked = [...files.keys()]
   const drift = []
   for (const name of tracked) {
     const target = path.join(siteDir, name)
@@ -720,10 +819,10 @@ const main = async () => {
     if (NOT_DEPLOYED.has(entry.name)) continue
     await cp(path.join(siteDir, entry.name), path.join(buildDir, entry.name), { recursive: true })
   }
-  await writeFile(path.join(buildDir, "sitemap.xml"), files.get("sitemap.xml"))
+  await writeFile(path.join(buildDir, "sitemap.xml"), renderSitemap(gitLastmod(lastmod)))
 
   const changed = drift.length > 0 ? `updated ${drift.join(", ")}; ` : ""
-  console.log(`${changed}built site/build/ for dalo ${version} (lastmod ${lastmod})`)
+  console.log(`${changed}built site/build/ for dalo ${version} (built ${lastmod})`)
 }
 
 await main()

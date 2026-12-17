@@ -47,18 +47,22 @@ node site/build.mjs        # render docs/, stamp the version, write site/build/
 node site/build.mjs --check   # fail if the checked-in output is stale
 ```
 
-`build.mjs` does three things:
+`build.mjs` does four things:
 
 1. renders `docs/*.md` and the published `docs/spec/*.md` sources into
    `site/docs/*.html` and `site/spec/0.1/*.html` with the site's own styles,
 2. stamps the version from `Cargo.toml` into the version slots of
    `index.html` (`<span data-dalo-version>` and the JSON-LD `softwareVersion`),
    which release-please also keeps current through its `extra-files` entry,
-3. assembles `site/build/`, the deployable tree, with `__DALO_LASTMOD__` in
-   `sitemap.xml` replaced by the build date.
+3. regenerates `sitemap.xml`; its documentation entries come from `PAGES`, and
+   every `<lastmod>` holds the `__DALO_LASTMOD__` placeholder,
+4. assembles `site/build/`, the deployable tree, where each sitemap `<lastmod>`
+   is the date of the last commit that touched the served file. Without full Git
+   history (a shallow clone), every entry falls back to the build date.
 
-The rendered documentation and the stamped version are committed, so the site
-stays deployable from a plain checkout and `--check` can prove they are current.
+The rendered documentation, the stamped version, and the sitemap template are
+committed, so the site stays deployable from a plain checkout and `--check` can
+prove they are current.
 
 ## Team workflow animation
 
@@ -135,7 +139,7 @@ Before redeploying `dalo.sh`, verify the static site against the shipped repo st
 - `pnpm run render` in `video/` has refreshed `site/assets/dalo-quickstart.mp4` after video source changes.
 - `pnpm run render:og` in `video/` has refreshed `site/assets/img/og.png` after tagline or brand changes.
 - Runtime assets are self-hosted; the homepage makes no CDN/player request.
-- `site/sitemap.xml` lists every published page.
+- `site/sitemap.xml` lists every published page (`build.mjs` generates it).
 
 Quick checks:
 

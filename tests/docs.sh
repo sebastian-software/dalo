@@ -501,8 +501,19 @@ grep -q '__DALO_LASTMOD__' "$root/site/sitemap.xml"
 
 # The documentation published on dalo.sh is rendered from docs/*.md by
 # site/build.mjs and committed, so it must exist, carry the site styles, and be
-# reachable from the sitemap, the documentation index, and the footer.
-for document in five-minutes getting-started assistant projects team reference compatibility upgrading plugins agents ci troubleshooting security uninstall comparison; do
+# reachable from the sitemap, the documentation index, and the footer. The page
+# list is every docs/*.md except the pages that are deliberately unpublished, so
+# a new document cannot skip these checks; each one must also be in PAGES.
+unpublished_docs=' readme-theme '
+published_docs=0
+for source in "$root"/docs/*.md; do
+  document="$(basename "$source" .md)"
+  case "$unpublished_docs" in *" $document "*) continue ;; esac
+  published_docs=$((published_docs + 1))
+  grep -Fqx "    slug: \"$document\"," "$root/site/build.mjs" || {
+    echo "docs/$document.md is not in PAGES in site/build.mjs; publish it or add it to unpublished_docs" >&2
+    exit 1
+  }
   page="$root/site/docs/$document.html"
   test -f "$page"
   title="$(sed -n 's/^# //p' "$root/docs/$document.md" | head -n 1)"
@@ -512,6 +523,15 @@ for document in five-minutes getting-started assistant projects team reference c
   grep -Fq "https://github.com/sebastian-software/dalo/blob/main/docs/$document.md" "$page"
   grep -Fq "https://dalo.sh/docs/$document.html" "$root/site/sitemap.xml"
   grep -Fq "/docs/$document.html" "$root/site/docs/index.html"
+  # Shared links unfurl as the large card on X, like the homepage.
+  grep -Fq '<meta name="twitter:card" content="summary_large_image" />' "$page"
+  grep -Fq '<meta property="og:image:width" content="1200" />' "$page"
+  grep -Fq '<meta property="og:image:height" content="630" />' "$page"
+done
+# PAGES lists nothing beyond those documents (the spec pages use `source:`).
+test "$(sed -n '/^const PAGES = \[/,/^]/p' "$root/site/build.mjs" | grep -c '^    slug: ')" -eq "$published_docs"
+for page in "$root/site/spec/index.html" "$root/site/spec/0.1/index.html" "$root/site/spec/0.1/compatibility.html"; do
+  grep -Fq '<meta name="twitter:card" content="summary_large_image" />' "$page"
 done
 test -f "$root/site/docs/index.html"
 grep -Fq 'https://dalo.sh/docs/' "$root/site/sitemap.xml"
