@@ -771,6 +771,107 @@ impl std::fmt::Display for LockDriftCode {
     }
 }
 
+/// One source whose recorded commit a sync advanced, with the skills that moved.
+///
+/// Skills are the ones the lock records for the source: active, pending
+/// approval and shadowed. Names drop the `<source-id>:` prefix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SourceUpdate {
+    /// Source ID.
+    pub source: String,
+    /// Commit the previous lock recorded.
+    pub previous_commit: String,
+    /// Commit this sync recorded.
+    pub commit: String,
+    /// Skills recorded before and after whose directory changed between the
+    /// two commits; `None` when Git could not compare them.
+    pub changed_skills: Option<Vec<String>>,
+    /// Skills recorded now but not before.
+    pub added: Vec<String>,
+    /// Skills recorded before but not now.
+    pub removed: Vec<String>,
+}
+
+/// Compare two locks and report every source whose recorded commit moved.
+///
+/// A source new to the lock is not an update. `resolution` supplies the skill
+/// directories that decide which skills a commit range changed; `changed_paths`
+/// lists the paths that differ between two commits of a source checkout,
+/// relative to that checkout.
+pub fn source_updates(
+    previous: &UserLock,
+    current: &UserLock,
+    resolution: &Resolution,
+    mut changed_paths: impl FnMut(&LockedSource, &str, &str) -> Option<Vec<PathBuf>>,
+) -> Vec<SourceUpdate> {
+    let skill_paths = resolution
+        .active_skills
+        .iter()
+        .chain(&resolution.pending_approval_skills)
+        .chain(
+            resolution
+                .unlinked_skills
+                .iter()
+                .map(|unlinked| &unlinked.skill),
+        )
+        .map(|skill| (skill.source_ref.as_str(), skill.path.as_path()))
+        .collect::<BTreeMap<_, _>>();
+    current
+        .sources
+        .iter()
+        .filter_map(|source| {
+            let commit = source.commit.as_deref()?;
+            let previous_commit = previous
+                .sources
+                .iter()
+                .find(|recorded| recorded.id == source.id)?
+                .commit
+                .as_deref()?;
+            if previous_commit == commit {
+                return None;
+            }
+            let before = locked_skill_refs(previous, &source.id);
+            let after = locked_skill_refs(current, &source.id);
+            let name = |source_ref: &str| {
+                source_ref
+                    .strip_prefix(&format!("{}:", source.id))
+                    .unwrap_or(source_ref)
+                    .to_owned()
+            };
+            let changed_skills = changed_paths(source, previous_commit, commit).map(|changed| {
+                before
+                    .intersection(&after)
+                    .filter(|source_ref| {
+                        skill_paths.get(*source_ref).is_some_and(|path| {
+                            let relative = path.strip_prefix(&source.path).unwrap_or(path);
+                            changed.iter().any(|changed| changed.starts_with(relative))
+                        })
+                    })
+                    .map(|source_ref| name(source_ref))
+                    .collect()
+            });
+            Some(SourceUpdate {
+                source: source.id.clone(),
+                previous_commit: previous_commit.to_owned(),
+                commit: commit.to_owned(),
+                changed_skills,
+                added: after.difference(&before).map(|r| name(r)).collect(),
+                removed: before.difference(&after).map(|r| name(r)).collect(),
+            })
+        })
+        .collect()
+}
+
+fn locked_skill_refs<'a>(lock: &'a UserLock, source_id: &str) -> BTreeSet<&'a str> {
+    lock.active_skills
+        .iter()
+        .chain(&lock.pending_approval_skills)
+        .chain(&lock.unlinked_skills)
+        .filter(|skill| skill.source_id == source_id)
+        .map(|skill| skill.source_ref.as_str())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -808,6 +909,7 @@ mod tests {
             inventory_warnings: Vec::new(),
             missing_commands: Vec::new(),
             unrefreshed_tracking_sources: Vec::new(),
+            source_updates: Vec::new(),
             manifest_catalogs: Vec::new(),
             instruction_operations: Vec::new(),
             instruction_removal_operations: Vec::new(),
@@ -1107,6 +1209,62 @@ mod tests {
                 .any(|entry| entry.code == LockDriftCode::PendingApprovalRemoved
                     && entry.subject == "company:review")
         );
+    }
+
+    #[test]
+    fn source_updates_should_report_moved_sources_only() {
+        let source = |id: &str, commit: &str| LockedSource {
+            id: id.to_owned(),
+            kind: SourceKind::Team,
+            path: PathBuf::from("/store"),
+            subpath: None,
+            commit: Some(commit.to_owned()),
+        };
+        let team_skill = |source_ref: &str| LockedSkill {
+            source_id: "team".to_owned(),
+            ..locked_skill(source_ref)
+        };
+        let previous = UserLock {
+            sources: vec![source("team", "a"), source("steady", "s")],
+            active_skills: vec![team_skill("team:kept"), team_skill("team:gone")],
+            ..UserLock::default()
+        };
+        let current = UserLock {
+            sources: vec![
+                source("team", "b"),
+                source("steady", "s"),
+                source("fresh", "f"),
+            ],
+            active_skills: vec![team_skill("team:kept"), team_skill("team:new")],
+            ..UserLock::default()
+        };
+        let resolution = Resolution {
+            active_skills: vec![skill("team:kept", "kept")],
+            pending_approval_skills: Vec::new(),
+            unlinked_skills: Vec::new(),
+            blocked_skills: Vec::new(),
+            diagnostics: Vec::new(),
+        };
+
+        let updates = source_updates(&previous, &current, &resolution, |_, _, _| {
+            Some(vec![PathBuf::from("kept/SKILL.md")])
+        });
+        assert_eq!(
+            updates,
+            vec![SourceUpdate {
+                source: "team".to_owned(),
+                previous_commit: "a".to_owned(),
+                commit: "b".to_owned(),
+                changed_skills: Some(vec!["kept".to_owned()]),
+                added: vec!["new".to_owned()],
+                removed: vec!["gone".to_owned()],
+            }]
+        );
+
+        // Git could not compare the commits: the change set is unknown, not empty.
+        let updates = source_updates(&previous, &current, &resolution, |_, _, _| None);
+        assert_eq!(updates[0].changed_skills, None);
+        assert_eq!(updates[0].added, vec!["new".to_owned()]);
     }
 
     fn skill(source_ref: &str, slot_name: &str) -> ResolvedSkill {

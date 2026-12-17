@@ -5227,6 +5227,12 @@ where
                 &scanned,
                 &mut source_head_cache,
             ));
+            report.source_updates = lockfile::source_updates(
+                previous,
+                &lock,
+                &report.resolution,
+                |source, from, to| git::changed_paths_between(&source.path, from, to).ok(),
+            );
             output_context = Some(status::SyncOutputContext::new(
                 previous,
                 Some(&lock.sources),

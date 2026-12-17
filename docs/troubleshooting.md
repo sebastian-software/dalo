@@ -71,7 +71,7 @@ at the end:
 existing noop       target[claude]:/dalo -> store:/local/skills/dalo
 existing noop       target[claude]:/incident-review -> store:/sources/company/checkout/skills/incident-review
 existing noop       target[claude]:/release-notes -> store:/sources/company/checkout/skills/release-notes
-synced: 3 skills across 1 target (3 unchanged)
+synced: 3 skills across 1 target (links: 3 unchanged)
 pending approval: public:review-helper (run: dalo approve skill -- public:review-helper)
 ```
 
@@ -159,7 +159,7 @@ existing noop       target[claude]:/dalo -> store:/local/skills/dalo
 blocked  conflict   target[claude]:/standup-notes: a folder you own is already there
                     keep yours:   dalo resolve keep standup-notes
                     bring it in:  dalo adopt standup-notes --replace
-synced: 2 skills across 1 target (1 unchanged, 1 blocked)
+synced: 2 skills across 1 target (links: 1 unchanged, 1 blocked)
 ```
 
 For a real unmanaged directory, first inspect exact IDs and paths with

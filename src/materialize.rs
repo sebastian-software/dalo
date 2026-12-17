@@ -98,6 +98,9 @@ pub struct SyncReport {
     /// Tracking team sources that a dry-run intentionally did not fetch.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unrefreshed_tracking_sources: Vec<String>,
+    /// Sources whose recorded commit this sync advanced, with the skills that moved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_updates: Vec<crate::lockfile::SourceUpdate>,
     /// Manifest catalog policies and exact local commits, including upstream-check status.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manifest_catalogs: Vec<crate::team_manifest::ManifestCatalogSyncReport>,
@@ -548,6 +551,7 @@ pub fn materialize_with_degraded_sources_rollback(
             inventory_warnings: Vec::new(),
             missing_commands: Vec::new(),
             unrefreshed_tracking_sources: Vec::new(),
+            source_updates: Vec::new(),
             manifest_catalogs: Vec::new(),
             instruction_operations: Vec::new(),
             instruction_removal_operations: Vec::new(),

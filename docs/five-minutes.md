@@ -75,7 +75,7 @@ target[claude]: ~/.claude/skills
 existing noop       target[claude]:/dalo -> store:/local/skills/dalo
 applied  create     target[claude]:/incident-review -> store:/sources/company/checkout/skills/incident-review
 applied  create     target[claude]:/release-notes -> store:/sources/company/checkout/skills/release-notes
-synced: 3 skills across 1 target (2 created, 1 unchanged)
+synced: 3 skills across 1 target (links: 2 created, 1 unchanged)
 security preflight: deterministic checks only
 ```
 

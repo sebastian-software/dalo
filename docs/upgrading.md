@@ -201,7 +201,7 @@ $ dalo sync
 existing noop       target[generic]:/copy-editing -> store:/sources/public/checkout/skills/copy-editing
 existing noop       target[generic]:/local-note -> store:/local/skills/local-note
 existing noop       target[generic]:/team-review -> store:/sources/team/checkout/skills/team-review
-synced: 3 skills across 1 target (3 unchanged)
+synced: 3 skills across 1 target (links: 3 unchanged)
 security preflight: deterministic checks only
 ```
 
