@@ -17086,10 +17086,19 @@ fn catalog_select_should_report_mutations_and_no_ops() {
         ))
         .stdout(predicate::str::contains("security audit:").not())
         .stdout(predicate::str::contains("not a safety guarantee").not())
+        // Sync would not link an unapproved skill, so name the approval first.
         .stdout(predicate::str::contains(format!(
-            "next: {} to update linked targets",
-            store::dalo_command(&store_root, "sync")
-        )));
+            "next: {}, then {}\n",
+            store::dalo_command(&store_root, "audit marketing:copy-editing"),
+            store::dalo_command(&store_root, "approve skill marketing:copy-editing")
+        )))
+        .stdout(predicate::str::contains("to update linked targets").not());
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["approve", "skill", "marketing:launch-copy"])
+        .assert()
+        .success();
     dalo_command()
         .args(["--store"])
         .arg(&store)
@@ -17102,7 +17111,8 @@ fn catalog_select_should_report_mutations_and_no_ops() {
         .stdout(predicate::str::contains(format!(
             "next: {} to update linked targets",
             store::dalo_command(&store_root, "sync")
-        )));
+        )))
+        .stdout(predicate::str::contains("approve skill").not());
     dalo_command()
         .args(["--store"])
         .arg(&store)
@@ -17146,6 +17156,28 @@ fn catalog_select_should_report_mutations_and_no_ops() {
         .stdout(predicate::str::contains("catalog marketing: no change"))
         .stdout(predicate::str::contains("selection: none"))
         .stdout(predicate::str::contains("next:").not());
+    let output = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args([
+            "--json",
+            "source",
+            "select",
+            "marketing",
+            "copy-editing",
+            "launch-copy",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let report: serde_json::Value =
+        serde_json::from_slice(&output).expect("select JSON should parse");
+    assert_eq!(
+        report["pending_approval"],
+        serde_json::json!(["marketing:copy-editing"])
+    );
 }
 
 #[test]

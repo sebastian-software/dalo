@@ -4826,6 +4826,30 @@ fn status_review_reason(report: &status::StatusReport) -> Option<String> {
     (!reasons.is_empty()).then(|| reasons.join(", "))
 }
 
+/// Source references among the just-selected skills (`audits`) that the
+/// resolver still holds for approval, so the next step names the approval
+/// instead of a sync that would not link them.
+fn pending_selected_approvals(
+    config: &crate::config::UserConfig,
+    approvals: Vec<store::ApprovalRecord>,
+    audits: &[audit::AuditReport],
+) -> Vec<String> {
+    let selected = audits
+        .iter()
+        .map(|audit| audit.source_ref.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut pending = resolver::resolve_from_config(config, approvals)
+        .resolution
+        .pending_approval_skills
+        .into_iter()
+        .map(|skill| skill.source_ref)
+        .filter(|source_ref| selected.contains(source_ref.as_str()))
+        .collect::<Vec<_>>();
+    pending.sort();
+    pending.dedup();
+    pending
+}
+
 fn run_sync(options: &GlobalOptions, args: CheckArgs, discover_companions: bool) -> DaloResult<()> {
     let paths = store::StorePaths::new(options.store.clone());
     ensure_initialized(&paths)?;
@@ -5982,6 +6006,10 @@ fn run_source(options: &GlobalOptions, command: SourceCommand) -> DaloResult<()>
                 );
                 report.removed_binary_paths = cleanup.removed_paths;
                 report.binary_cleanup_warnings = cleanup.warnings;
+                if !report.added.is_empty() {
+                    report.pending_approval =
+                        pending_selected_approvals(&config, approvals.approvals, &report.audits);
+                }
             }
             if options.json {
                 print_json(&report)?;
