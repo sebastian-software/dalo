@@ -2278,17 +2278,44 @@ fn run_completions(command: CompletionsCommand) -> DaloResult<()> {
 }
 
 fn run_manpage() -> DaloResult<()> {
+    let page = render_manpage()?;
+    io::copy(&mut page.as_bytes(), &mut io::stdout())?;
+    Ok(())
+}
+
+/// Render the single `dalo(1)` page that releases ship.
+///
+/// No `dalo-<command>(1)` pages are packaged, so the generated SEE ALSO section
+/// is dropped and the SUBCOMMANDS list names each command as `dalo <command>`
+/// instead of referencing a page `man` cannot find.
+fn render_manpage() -> DaloResult<String> {
     let mut buffer = Vec::new();
     Man::new(binary_command_base()).render(&mut buffer)?;
     let roff = String::from_utf8_lossy(&buffer);
-    // Dalo ships one unified `dalo(1)` man page with all subcommands inline;
-    // omit the auto-generated SEE ALSO references to nonexistent `dalo-*(1)` pages.
-    let trimmed = match roff.find("\n.SH SEE ALSO\n") {
-        Some(index) => format!("{}\n", &roff[..index]),
-        None => roff.into_owned(),
+    let roff = match roff.find("\n.SH SEE ALSO\n") {
+        Some(index) => &roff[..=index],
+        None => roff.as_ref(),
     };
-    io::copy(&mut trimmed.as_bytes(), &mut io::stdout())?;
-    Ok(())
+    let mut page = String::with_capacity(roff.len());
+    let mut in_subcommands = false;
+    for line in roff.lines() {
+        if line.starts_with(".SH ") {
+            in_subcommands = line == ".SH SUBCOMMANDS";
+        }
+        let command = in_subcommands
+            .then(|| line.strip_prefix("dalo\\-")?.strip_suffix("(1)"))
+            .flatten();
+        match command {
+            Some(command) => {
+                page.push_str("\\fBdalo ");
+                page.push_str(command);
+                page.push_str("\\fR");
+            }
+            None => page.push_str(line),
+        }
+        page.push('\n');
+    }
+    Ok(page)
 }
 
 fn run_agent(options: &GlobalOptions, command: AgentCommand) -> DaloResult<()> {
@@ -8066,16 +8093,18 @@ mod help_tests {
             "grouped help must include mcp:\n{help}"
         );
 
-        let mut buffer = Vec::new();
-        super::Man::new(super::binary_command_base())
-            .render(&mut buffer)
-            .unwrap();
-        let roff = String::from_utf8_lossy(&buffer);
-        let trimmed = match roff.find("\n.SH SEE ALSO\n") {
-            Some(index) => &roff[..index],
-            None => roff.as_ref(),
-        };
-        assert!(trimmed.contains(".TH dalo 1"));
-        assert!(!trimmed.contains(".SH SEE ALSO"));
+        // Releases ship only `dalo.1`, so the page must not reference any
+        // `dalo-<command>(1)` page, in SEE ALSO or in the SUBCOMMANDS list.
+        let page = super::render_manpage().unwrap();
+        assert!(page.contains(".TH dalo 1"));
+        assert!(!page.contains(".SH SEE ALSO"));
+        assert!(page.contains(".SH SUBCOMMANDS"));
+        assert!(
+            !page.contains("(1)"),
+            "the man page references a page that is not shipped:\n{page}"
+        );
+        assert!(page.contains("\\fBdalo sync\\fR\n"));
+        assert!(page.contains("\\fBdalo migrate\\-v2\\fR\n"));
+        assert!(page.ends_with('\n') && !page.ends_with("\n\n"));
     }
 }
