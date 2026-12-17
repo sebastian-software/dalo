@@ -102,8 +102,13 @@ enforce the same checks and record their durable outcome separately.
 
 **Incoming team updates are staged before they are trusted.** A tracking source
 fetches into a detached worktree below `sources/.audit-staging/` and is audited
-there. The live checkout fast-forwards only after the audit passes, so target
-links keep exposing the last accepted commit while an update is blocked.
+there. The audit covers every directory a skill delivers, including each
+prebuilt provider artifact, under the same `<source>:<skill>@<provider>` refs
+the sync gate uses, and a retained staging worktree is reused only while it
+still matches its commit exactly. The live checkout fast-forwards only after the
+audit passes, so target links keep exposing the last accepted commit while an
+update is blocked. Accept a reviewed provider artifact with
+`dalo audit <source>:<skill>@<provider> --accept-risk <reason>`.
 
 For a team-derived catalog whose pending pin is blocked, a consumer can review
 and accept only the exact pending commit without changing the team manifest:

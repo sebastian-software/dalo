@@ -605,11 +605,27 @@ pub fn select_skills(
     } else {
         resolved
             .iter()
-            .map(|candidate| {
+            .flat_map(|candidate| {
+                let skill_path = source_path.join(&candidate.path);
+                let source_ref = format!("{id}:{}", candidate.slot_name);
+                // Preflight the provider artifacts a prebuilt delivery links,
+                // not just the logical skill directory.
+                let delivery = scan
+                    .skills
+                    .iter()
+                    .find(|skill| {
+                        store::comparable_path(&skill.path) == store::comparable_path(&skill_path)
+                    })
+                    .map_or(crate::inventory::SkillDelivery::Direct, |skill| {
+                        skill.delivery.clone()
+                    });
+                audit::staged_audit_artifacts(&source_ref, &skill_path, &delivery)
+            })
+            .map(|(audit_ref, artifact_path)| {
                 audit::audit_skill(
                     paths,
-                    &format!("{id}:{}", candidate.slot_name),
-                    &source_path.join(&candidate.path),
+                    &audit_ref,
+                    &artifact_path,
                     &audit::AuditOptions {
                         persist: !dry_run,
                         ..audit::AuditOptions::default()
@@ -1320,9 +1336,7 @@ pub fn advance_catalog(
         cleanup_obsolete_catalog_staging(&source, &staging_root, &staging_path)?;
         staging_path
     };
-    let staging_matches = worktree.exists()
-        && git::rev_parse_head(&worktree).is_ok_and(|commit| commit == upstream_commit);
-    if !staging_matches {
+    if !crate::source::reusable_staging_worktree(&worktree, &upstream_commit) {
         if worktree.exists() {
             let _ = git::remove_worktree(&source.path, &worktree);
             let _ = fs::remove_dir_all(&worktree);
@@ -1497,16 +1511,21 @@ fn advance_catalog_candidate(
         }
     }
     let candidate_skills = candidate_resolution_skills(&live.resolution, id);
+    // Audit the candidate bytes the advance will link, including prebuilt
+    // provider artifacts outside the logical skill directory.
     let audits = candidate_skills
         .values()
-        .map(|skill| {
+        .flat_map(|skill| {
+            audit::staged_audit_artifacts(&skill.source_ref, &skill.path, &skill.delivery)
+        })
+        .map(|(audit_ref, artifact_path)| {
             audit::audit_skill(
                 paths,
-                &skill.source_ref,
-                &skill.path,
+                &audit_ref,
+                &artifact_path,
                 &AuditOptions {
                     persist: false,
-                    exclude_root_source_metadata: store::comparable_path(&skill.path)
+                    exclude_root_source_metadata: store::comparable_path(&artifact_path)
                         == store::comparable_path(worktree),
                     ..AuditOptions::default()
                 },
@@ -1796,9 +1815,31 @@ fn candidate_resolution_skills<'a>(
 }
 
 fn rebase_resolution_paths(resolution: &mut Resolution, from: &Path, to: &Path) {
+    let rebase_path = |path: &mut PathBuf| {
+        if let Ok(relative) = path.strip_prefix(from) {
+            *path = to.join(relative);
+        }
+    };
+    // Prebuilt provider artifacts are what gets linked, so they must point at
+    // the live checkout too; otherwise the advance links agent folders into
+    // the staging worktree that is removed right afterwards.
     let rebase = |skill: &mut ResolvedSkill| {
-        if let Ok(relative) = skill.path.strip_prefix(from) {
-            skill.path = to.join(relative);
+        rebase_path(&mut skill.path);
+        match &mut skill.delivery {
+            crate::inventory::SkillDelivery::Prebuilt {
+                providers,
+                manifest_path,
+                ..
+            } => {
+                for artifact in providers.values_mut() {
+                    rebase_path(&mut artifact.path);
+                }
+                rebase_path(manifest_path);
+            }
+            crate::inventory::SkillDelivery::Generated { manifest_path, .. } => {
+                rebase_path(manifest_path);
+            }
+            crate::inventory::SkillDelivery::Direct => {}
         }
     };
     for skill in &mut resolution.active_skills {
