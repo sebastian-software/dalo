@@ -3775,6 +3775,20 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                 Some(acquire_mutating_lock(&paths)?)
             };
             if let Some(file) = args.file {
+                if let Some(canonical) =
+                    instructions::global_pack_for_linked_file(&paths, &args.pack, &file)?
+                {
+                    let disable_cmd = store::dalo_command(
+                        &options.store,
+                        &format!("instructions disable {}", args.pack),
+                    );
+                    return Err(DaloError::StateError {
+                        reason: format!(
+                            "`{canonical}` is enabled globally and `{}` is the instruction file of a linked target; refusing to disable it for that file because `dalo sync` would restore it. Run `{disable_cmd}` without a file to disable it globally.",
+                            status::compact_human_path(&file)
+                        ),
+                    });
+                }
                 let report =
                     instructions::disable_pack(&paths, &args.pack, &file, options.dry_run)?;
                 if options.json {

@@ -78,10 +78,24 @@ Run `dalo status` again and confirm `sync` no longer reports owned target entrie
 
 ## 3. Disable Instruction Packs
 
-If you enabled instruction packs, remove their managed blocks:
+If you enabled instruction packs, remove their managed blocks. List them first:
 
 ```sh
 dalo instructions list
+```
+
+Disable each pack under `global instruction packs` without a file. This removes
+it from `config.toml` and removes its block from every linked agent's
+instruction file, so the next sync does not restore it:
+
+```sh
+dalo instructions disable <pack>
+```
+
+Disable each entry under `scoped bindings` with the file it names, such as a
+project `./AGENTS.md`:
+
+```sh
 dalo instructions disable <pack> <instruction-file>
 ```
 

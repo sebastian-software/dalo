@@ -32,7 +32,7 @@ dalo --json doctor
 | `StoreLocked`, error text `another dalo operation is running` | Another Dalo command currently holds the store lock. | Wait for the other command and retry. The lock is an advisory lock the operating system releases when that process exits, so the `.lock` file staying behind is normal and never the cause; do not delete it. |
 | `owned_path_real_entry` | Dalo has an ownership record, but a real file or directory now exists at that path. | A real skill folder there already shows up as an ordinary unmanaged skill, and `dalo resolve keep <id>` or `dalo adopt <id> --replace` settles it and drops the stale record; so does the next `dalo sync`. To drop only the record, run `dalo resolve remove-owned <id>`. It leaves the real entry intact, and it reports `blocked_real_entry` and exits `1` to say the link itself was not removed — that is the expected outcome here, not a failure. Rename or remove anything that is not a skill folder. |
 | `missing_owned_symlink`, `broken_owned_symlink`, `foreign_owned_symlink` | A recorded owned symlink is missing, broken, or points outside the store. | Run `dalo resolve remove-owned <id>`, then `dalo sync` if the skill should be linked again. |
-| `instruction_block_drift` | A managed instruction block is missing, malformed, stale, or points to a missing pack. | Re-render with `dalo instructions enable <pack> <file>`, or disable with `dalo instructions disable <pack> <file>` if no longer wanted. |
+| `instruction_block_drift` | A managed instruction block is missing, malformed, stale, or points to a missing pack. | `dalo status` and `dalo doctor` print the command for each block. For a global pack (listed under `global instruction packs` by `dalo instructions list`), restore a missing block with `dalo instructions reconcile <pack>`, or remove the pack everywhere with `dalo instructions disable <pack>`; the sync re-renders a global pack, so disabling it for one file does not stick. For a file or `--target` binding, re-render with `dalo instructions enable <pack> <file>` (or the same `--target` list), or remove it with `dalo instructions disable <pack> <file>`. A block edited in the instruction file stops `dalo sync`; see [Instruction Block Drift](#instruction-block-drift) to keep or discard the edit. |
 | `selected_removed` from catalog drift | A selected catalog skill disappeared upstream. | Unselect it with `dalo source unselect <catalog> <skill>`, or wait for a catalog fix before syncing. |
 | catalog drift | A catalog's upstream inventory differs from its pinned snapshot. | Run `dalo source refresh <id>` to inspect it. Add `--check` for CI, or preview the reviewed update with `dalo --dry-run source refresh <id> --advance` before applying it without `--dry-run`. |
 | `autosync_disabled` | Dalo has install metadata, but the native scheduler no longer reports the job enabled. | Reinstall idempotently with `dalo autosync install --schedule <hourly\|daily\|weekly>`, or remove it with `dalo autosync uninstall`. |
@@ -340,12 +340,20 @@ the JSON code in scripts.
 
 ### Instruction Block Drift
 
+A global pack is listed under `global instruction packs` by
+`dalo instructions list` and is recorded in `config.toml`; `dalo sync` delivers
+it to every linked target. A binding is listed under `scoped bindings`: a pack
+enabled for one explicit file or for a `--target` list. Recover a global pack
+with the commands that take no file, because the next sync restores whatever a
+file-specific command changes in a linked target's instruction file.
+`dalo status` and `dalo doctor` print the exact command for each block.
+
 | Kind | What it means | Recovery |
 | --- | --- | --- |
-| `missing` | The target file or managed block is missing. | Re-render with `dalo instructions enable <pack> <file>`, or disable the pack if no longer wanted. |
-| `malformed` | Managed block markers are duplicated, reversed, unreadable, or malformed. | Re-run `dalo instructions disable <pack> <file>` to remove the stale lock entry while leaving the malformed target untouched, then fix or remove the markers before re-enabling. |
-| `stale` | The block exists but no longer matches the pack body. | Re-render with `dalo instructions enable <pack> <file>`, or preview `dalo --dry-run instructions adopt <source:pack> <file>` to keep manual edits as a local pack. |
-| `source_missing` | The active lock entry points to a pack that cannot be read. | Restore the pack file or disable the pack. |
+| `missing` | The target file or managed block is missing. | Global pack: restore it with `dalo instructions reconcile <pack>`. Binding: re-render with `dalo instructions enable <pack> <file>` (or the same `--target` list). If the pack is no longer wanted, disable it: `dalo instructions disable <pack>` for a global pack, `dalo instructions disable <pack> <file>` for a binding. |
+| `malformed` | Managed block markers are duplicated, reversed, unreadable, or malformed. | Fix or remove the broken markers by hand, then run `dalo sync`. To drop the pack instead, run `dalo instructions disable <pack>` for a global pack or `dalo instructions disable <pack> <file>` for a binding: Dalo removes the lock entry and leaves the malformed file untouched. |
+| `stale` | The block exists but no longer matches the pack body. | If the pack itself changed (an edited local pack file or an updated team source), `dalo sync` refreshes the block. If the block was edited in the instruction file, `dalo sync` stops until you decide. To keep the edit of a team or catalog pack, preview `dalo --dry-run instructions adopt <source:pack> <file>`, then run it without `--dry-run`. To keep the edit of a local pack, copy it into `local/instructions/<pack>.md`. To discard the edit, re-enable the pack: `dalo instructions enable <pack>` for a global pack, `dalo instructions enable <pack> <file>` for a binding. |
+| `source_missing` | The active lock entry points to a pack that cannot be read. | Restore the pack file or its source, or disable the pack: `dalo instructions disable <pack>` for a global pack, `dalo instructions disable <pack> <file>` for a binding. |
 
 ## Doctor Findings
 

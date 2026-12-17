@@ -663,6 +663,72 @@ fn scoped_packs_stay_scoped_and_reconcile_repairs_missing_global_blocks() {
 }
 
 #[test]
+fn file_disable_of_a_global_pack_refuses_for_linked_instruction_files() {
+    let (temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    let content = fs::read_to_string(&claude).unwrap();
+    let lock_before = fs::read(store.join("lock.toml")).unwrap();
+    let config_before = fs::read(store.join("config.toml")).unwrap();
+    for selector in ["style", "local:style"] {
+        dalo_in(&home, &store)
+            .args([
+                "instructions",
+                "disable",
+                selector,
+                claude.to_str().unwrap(),
+            ])
+            .assert()
+            .failure()
+            .stderr(predicates::str::contains(
+                "`local:style` is enabled globally",
+            ))
+            .stderr(predicates::str::contains(format!(
+                "instructions disable {selector}`"
+            )));
+    }
+    assert_eq!(fs::read_to_string(&claude).unwrap(), content);
+    assert_eq!(fs::read(store.join("lock.toml")).unwrap(), lock_before);
+    assert_eq!(fs::read(store.join("config.toml")).unwrap(), config_before);
+
+    // A project file no linked target uses stays an independent binding.
+    let project = temp.path().join("project/AGENTS.md");
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", project.to_str().unwrap()])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args([
+            "instructions",
+            "disable",
+            "style",
+            project.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    assert!(
+        !fs::read_to_string(&project)
+            .unwrap()
+            .contains("Original rule.")
+    );
+
+    // Disabling globally removes the block from every linked file.
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(
+        !fs::read_to_string(&claude)
+            .unwrap()
+            .contains("Original rule.")
+    );
+}
+
+#[test]
 fn instructions_list_reports_global_scoped_and_available_packs_even_without_compatible_targets() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");
