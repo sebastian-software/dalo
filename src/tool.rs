@@ -196,12 +196,21 @@ pub(crate) fn list_from_inventories_with_head_cache(
         else {
             continue;
         };
+        warnings.extend(inventory.plugin_warnings.iter().cloned());
+        // Provenance costs a `git rev-parse HEAD` per source, so only sources
+        // that actually ship tools pay for it.
+        if inventory
+            .plugins
+            .iter()
+            .all(|plugin| plugin.tools.is_empty())
+        {
+            continue;
+        }
         let provenance = crate::source::source_provenance_with_head_cache(
             source,
             source_lock.as_ref(),
             head_cache,
         );
-        warnings.extend(inventory.plugin_warnings.iter().cloned());
         for plugin in &inventory.plugins {
             for tool in &plugin.tools {
                 tools.push(status_for(
@@ -775,6 +784,50 @@ availability = "required"
         fs::write(&entry, b"#!/bin/sh\nexit 0\n").unwrap();
         fs::set_permissions(&entry, fs::Permissions::from_mode(0o755)).unwrap();
         (temp, paths, package)
+    }
+
+    #[test]
+    fn tool_listing_resolves_heads_only_for_sources_that_ship_tools() {
+        let (temp, paths, _package) = fixture();
+        let config = store::read_config(&paths).unwrap();
+        let local = config
+            .sources
+            .iter()
+            .find(|source| source.kind == crate::source::SourceKind::Local)
+            .unwrap()
+            .clone();
+        // A team source that ships the tool, and one that ships no plugin.
+        let mut with_tools = local.clone();
+        with_tools.id = "tools".to_owned();
+        with_tools.kind = crate::source::SourceKind::Team;
+        let mut without_tools = local;
+        without_tools.id = "plain".to_owned();
+        without_tools.kind = crate::source::SourceKind::Team;
+        without_tools.path = temp.path().join("plain-checkout");
+        fs::create_dir_all(&without_tools.path).unwrap();
+        let sources = vec![with_tools.clone(), without_tools.clone()];
+        let inventories = scan_plugin_inventories(&sources);
+        assert_eq!(inventories.len(), 2);
+
+        let mut head_cache = SourceHeadCache::default();
+        let report = list_from_inventories_with_head_cache(
+            &paths,
+            &sources,
+            &[],
+            &inventories,
+            &mut head_cache,
+        );
+
+        assert_eq!(report.tools.len(), 1);
+        assert_eq!(
+            report.tools[0].tool.source_ref,
+            "tools:quality#tool:detector"
+        );
+        assert!(head_cache.has_resolved(&with_tools.path));
+        assert!(
+            !head_cache.has_resolved(&without_tools.path),
+            "a source without tools must not spawn `git rev-parse HEAD`"
+        );
     }
 
     fn make_staging_removable(path: &Path) {

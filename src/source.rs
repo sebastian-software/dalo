@@ -235,6 +235,12 @@ impl SourceHeadCache {
             .or_insert_with(|| git::rev_parse_head(&source.path).map_err(|error| error.to_string()))
             .clone()
     }
+
+    /// Whether this cache has resolved (or failed to resolve) `path`.
+    #[cfg(test)]
+    pub(crate) fn has_resolved(&self, path: &Path) -> bool {
+        self.commits.contains_key(path)
+    }
 }
 
 /// Source priority report.

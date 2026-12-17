@@ -38,6 +38,10 @@ const NOOP_SYNC_RATIO_BOUND: f64 = 6.0;
 /// `26`) and the reference scenario (6 team, 4 catalogs, 1 local) spawns `47`
 /// calls (bound `49`). Splitting the budget ensures a tracking-only store is
 /// bounded accurately without pinned catalogs pulling the average down.
+///
+/// The smoke scenario also selects a plugin with one tool and one hook. The
+/// tool and hook listings reuse the head commits the lock already resolved, so
+/// a selected plugin adds no Git subprocess to this budget.
 const NOOP_SYNC_GIT_CALLS_PER_TRACKING_SOURCE: usize = 7;
 const NOOP_SYNC_GIT_CALLS_PER_PINNED_SOURCE: usize = 1;
 const NOOP_SYNC_GIT_CALLS_FIXED: usize = 3;
@@ -159,6 +163,7 @@ fn noop_sync_tracking_only_stays_within_git_subprocess_budget() {
         skills_per_catalog: 0,
         selected_per_catalog: 0,
         targets: 1,
+        selected_plugin: false,
     };
     let scenario = Scenario::build(spec);
     run(&scenario, &["sync"]);

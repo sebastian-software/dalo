@@ -11,7 +11,7 @@
 use super::TestEnvironment;
 use assert_cmd::Command;
 use dalo::store::{self, ApprovalRecord, ApprovalsFile, StorePaths};
-use dalo::{catalog, instructions, source, target};
+use dalo::{catalog, hook, instructions, source, target, tool};
 use std::path::{Path, PathBuf};
 
 /// Target IDs used by a scenario, each pointed at a temporary directory.
@@ -22,6 +22,10 @@ const TARGET_IDS: [&str; 3] = ["generic", "codex", "claude"];
 
 /// The ID of the instruction pack every scenario activates.
 pub const INSTRUCTION_PACK_ID: &str = "team-style";
+
+/// The plugin a scenario with [`ScenarioSpec::selected_plugin`] ships from its
+/// first team source, selects directly, and approves.
+pub const PLUGIN_NAME: &str = "scenario-guard";
 
 /// The size of a generated store.
 ///
@@ -37,6 +41,9 @@ pub struct ScenarioSpec {
     pub skills_per_catalog: usize,
     pub selected_per_catalog: usize,
     pub targets: usize,
+    /// Ship one plugin with one tool and one hook from the first team source,
+    /// select it, and approve both, so the tool and hook listing paths run.
+    pub selected_plugin: bool,
 }
 
 impl ScenarioSpec {
@@ -55,6 +62,7 @@ impl ScenarioSpec {
             skills_per_catalog: 20,
             selected_per_catalog: 5,
             targets: 3,
+            selected_plugin: false,
         }
     }
 
@@ -62,7 +70,9 @@ impl ScenarioSpec {
     ///
     /// Same mix of source kinds, selections, approvals, targets, and one
     /// instruction pack — roughly a twentieth of the skills, so building it
-    /// stays in the low seconds even in a debug build.
+    /// stays in the low seconds even in a debug build. It also selects one
+    /// plugin with a tool and a hook, so the Git subprocess budget covers the
+    /// tool and hook listing that a selected plugin adds to every `sync`.
     #[must_use]
     pub const fn smoke() -> Self {
         Self {
@@ -72,6 +82,7 @@ impl ScenarioSpec {
             skills_per_catalog: 4,
             selected_per_catalog: 2,
             targets: 2,
+            selected_plugin: true,
         }
     }
 
@@ -88,6 +99,7 @@ impl ScenarioSpec {
             skills_per_catalog: 0,
             selected_per_catalog: 0,
             targets: 1,
+            selected_plugin: false,
         }
     }
 
@@ -162,6 +174,9 @@ impl Scenario {
         let targets = link_targets(&store, root.path(), spec.targets);
         add_team_sources(&paths, root.path(), spec);
         add_catalogs(&paths, root.path(), spec);
+        if spec.selected_plugin {
+            select_and_approve_plugin(&paths);
+        }
         let instruction_file = enable_instruction_pack(&paths, &store, root.path());
 
         let scratch = root.path().join("scratch");
@@ -209,6 +224,9 @@ fn add_team_sources(paths: &StorePaths, root: &Path, spec: ScenarioSpec) {
     for index in 0..spec.team_sources {
         let id = format!("team{index}");
         let repo = root.join("repos").join(&id);
+        if spec.selected_plugin && index == 0 {
+            write_plugin_package(&repo);
+        }
         write_skill_repository(&repo, &id, spec.skills_per_team_source);
         source::add_team_source(paths, &id, repository_url(&repo).as_str(), None, false)
             .expect("team source should be added");
@@ -243,6 +261,75 @@ fn approve_sources(paths: &StorePaths, catalogs: usize) {
         });
     }
     store::write_approvals(paths, &approvals).expect("source approvals should be written");
+}
+
+/// Writes a plugin with one tool and one `PreToolUse` hook into a repository
+/// before its first commit.
+fn write_plugin_package(repo: &Path) {
+    let package = repo.join("plugins").join(PLUGIN_NAME);
+    std::fs::create_dir_all(package.join("bin")).expect("scenario plugin should be created");
+    std::fs::write(
+        package.join("PLUGIN.toml"),
+        format!(
+            r#"schema_version = 1
+[plugin]
+name = "{PLUGIN_NAME}"
+description = "Reference scenario plugin used to measure the performance envelope"
+
+[[tool]]
+schema_version = 1
+id = "check"
+entry = "bin/check"
+runtime = "executable"
+platforms = ["macos", "linux"]
+argv = []
+cwd = "tool_root"
+capabilities = []
+availability = "required"
+
+[[hook]]
+schema_version = 1
+id = "guard-shell"
+tool = "check"
+subject = "tool_call"
+phase = "before"
+effect = "allow_deny"
+requirement = "required"
+timeout_ms = 2000
+failure_policy = "fail_closed"
+retry = "never"
+error_visibility = "model_and_user"
+blocking_scope = "matched_event"
+matcher = {{ tool_names = ["Bash"] }}
+"#
+        ),
+    )
+    .expect("scenario plugin manifest should be written");
+    let entry = package.join("bin/check");
+    std::fs::write(&entry, "#!/bin/sh\nprintf '%s' '{\"kind\":\"allow\"}'\n")
+        .expect("scenario tool entry should be written");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o755))
+            .expect("scenario tool entry should be executable");
+    }
+}
+
+/// Selects the first team source's plugin and approves its tool and hook.
+fn select_and_approve_plugin(paths: &StorePaths) {
+    let mut config = store::read_config(paths).expect("config should be readable");
+    config.plugins.direct.push(format!("team0:{PLUGIN_NAME}"));
+    config.plugins.direct.sort();
+    store::write_config(paths, &config).expect("plugin selection should be written");
+    tool::approve(paths, &format!("team0:{PLUGIN_NAME}#tool:check"), false)
+        .expect("scenario tool should be approved");
+    hook::approve(
+        paths,
+        &format!("team0:{PLUGIN_NAME}#hook:guard-shell"),
+        false,
+    )
+    .expect("scenario hook should be approved");
 }
 
 fn enable_instruction_pack(paths: &StorePaths, store: &Path, root: &Path) -> PathBuf {
