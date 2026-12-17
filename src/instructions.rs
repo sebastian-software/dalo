@@ -949,10 +949,24 @@ fn sync_instruction_changes(
                 } if block_sha256(actual) == *recorded_hash
             );
             if actual != expected && !needs_metadata_migration && !local_matches_recorded_render {
+                let pack = pack_ref(&entry.source_id, &entry.pack_id);
+                let keep = if entry.source_id == "local" {
+                    format!(
+                        "copy the edit into `{}` to keep it",
+                        paths
+                            .local_instructions_dir
+                            .join(format!("{}.md", entry.pack_id))
+                            .display()
+                    )
+                } else {
+                    format!(
+                        "keep it as a local pack with `dalo instructions adopt {pack} {}`",
+                        crate::error::shell_quote_argument(&target.to_string_lossy())
+                    )
+                };
                 return Err(DaloError::StateError {
                     reason: format!(
-                        "managed block for `{}` in `{}` changed outside Dalo; run `dalo status` and review or re-enable the pack",
-                        pack_ref(&entry.source_id, &entry.pack_id),
+                        "managed block for `{pack}` in `{}` changed outside Dalo, so sync stopped; {keep}, or re-enable the pack to discard the edit. `dalo status` lists the exact commands",
                         target.display()
                     ),
                 });
@@ -1651,8 +1665,16 @@ pub struct InstructionBlockDrift {
     pub pack_id: String,
     /// Instruction-file target that should contain the block.
     pub target: PathBuf,
+    /// Logical target IDs the block was rendered for; empty for an explicit
+    /// file binding.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logical_targets: Vec<String>,
     /// Drift kind.
     pub kind: InstructionBlockDriftKind,
+    /// Whether the next `dalo sync` re-renders the block on its own: the pack
+    /// changed while the block still matches what Dalo rendered. A stale block
+    /// that is not refreshable was edited outside Dalo and stops sync.
+    pub refreshable: bool,
     /// Human-readable detail.
     pub message: String,
 }
@@ -1909,71 +1931,54 @@ pub(crate) fn instruction_block_drift(
     sources: &[SourceConfig],
     entry: &LockedInstructionPack,
 ) -> Option<InstructionBlockDrift> {
+    let drift = |kind, message: String| InstructionBlockDrift {
+        source_id: entry.source_id.clone(),
+        pack_id: entry.pack_id.clone(),
+        target: entry.target.clone(),
+        logical_targets: entry.logical_targets.clone(),
+        kind,
+        refreshable: false,
+        message,
+    };
     let target = lock_entry_target_path(paths, &entry.target);
     let pack = match read_pack_for_lock_entry(paths, sources, entry) {
         Ok(pack) => pack,
         Err(error) => {
-            return Some(InstructionBlockDrift {
-                source_id: entry.source_id.clone(),
-                pack_id: entry.pack_id.clone(),
-                target: entry.target.clone(),
-                kind: InstructionBlockDriftKind::SourceMissing,
-                message: format!("active instruction pack source could not be read: {error}"),
-            });
+            return Some(drift(
+                InstructionBlockDriftKind::SourceMissing,
+                format!("active instruction pack source could not be read: {error}"),
+            ));
         }
     };
     let content = match fs::read_to_string(&target) {
         Ok(content) => content,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Some(InstructionBlockDrift {
-                source_id: entry.source_id.clone(),
-                pack_id: entry.pack_id.clone(),
-                target: entry.target.clone(),
-                kind: InstructionBlockDriftKind::Missing,
-                message: "instruction target file is missing".to_owned(),
-            });
+            return Some(drift(
+                InstructionBlockDriftKind::Missing,
+                "instruction target file is missing".to_owned(),
+            ));
         }
         Err(error) => {
-            return Some(InstructionBlockDrift {
-                source_id: entry.source_id.clone(),
-                pack_id: entry.pack_id.clone(),
-                target: entry.target.clone(),
-                kind: InstructionBlockDriftKind::Malformed,
-                message: format!("instruction target file could not be read: {error}"),
-            });
+            return Some(drift(
+                InstructionBlockDriftKind::Malformed,
+                format!("instruction target file could not be read: {error}"),
+            ));
         }
     };
     let marker_id = lock_marker_id(entry);
-    let expected = match render_pack_managed_block_with_line_ending(
-        &marker_id,
-        &pack.body,
-        line_ending_for(&content),
-    ) {
-        Ok(block) => block,
+    let line_ending = line_ending_for(&content);
+    let rendered = render_pack_managed_block_with_line_ending(&marker_id, &pack.body, line_ending)
+        .and_then(|expected| {
+            render_legacy_pack_managed_block_with_line_ending(&marker_id, &pack.body, line_ending)
+                .map(|legacy| (expected, legacy))
+        });
+    let (expected, legacy_expected) = match rendered {
+        Ok(blocks) => blocks,
         Err(error) => {
-            return Some(InstructionBlockDrift {
-                source_id: entry.source_id.clone(),
-                pack_id: entry.pack_id.clone(),
-                target: entry.target.clone(),
-                kind: InstructionBlockDriftKind::SourceMissing,
-                message: format!("active instruction pack body is invalid: {error}"),
-            });
-        }
-    };
-    let legacy_expected = match render_legacy_pack_managed_block_with_line_ending(
-        &marker_id,
-        &pack.body,
-        line_ending_for(&content),
-    ) {
-        Ok(block) => block,
-        Err(error) => {
-            return Some(InstructionBlockDrift {
-                source_id: entry.source_id.clone(),
-                pack_id: entry.pack_id.clone(),
-                target: entry.target.clone(),
-                kind: InstructionBlockDriftKind::SourceMissing,
-                message: format!("active instruction pack body is invalid: {error}"),
-            });
+            return Some(drift(
+                InstructionBlockDriftKind::SourceMissing,
+                format!("active instruction pack body is invalid: {error}"),
+            ));
         }
     };
     match find_block(&content, &marker_id) {
@@ -1983,27 +1988,153 @@ pub(crate) fn instruction_block_drift(
         {
             None
         }
-        Ok(Some(_)) => Some(InstructionBlockDrift {
-            source_id: entry.source_id.clone(),
-            pack_id: entry.pack_id.clone(),
-            target: entry.target.clone(),
-            kind: InstructionBlockDriftKind::Stale,
-            message: "instruction block does not match current pack body".to_owned(),
-        }),
-        Ok(None) => Some(InstructionBlockDrift {
-            source_id: entry.source_id.clone(),
-            pack_id: entry.pack_id.clone(),
-            target: entry.target.clone(),
-            kind: InstructionBlockDriftKind::Missing,
-            message: "instruction block is missing from target file".to_owned(),
-        }),
-        Err(error) => Some(InstructionBlockDrift {
-            source_id: entry.source_id.clone(),
-            pack_id: entry.pack_id.clone(),
-            target: entry.target.clone(),
-            kind: InstructionBlockDriftKind::Malformed,
-            message: error.to_string(),
-        }),
+        Ok(Some((start_idx, end_idx))) => {
+            // Only a local pack can change under a block Dalo rendered: a
+            // source pack is read at its recorded commit. A block that still
+            // matches the recorded rendering is refreshed by the next sync;
+            // anything else was edited in the instruction file.
+            let refreshable = entry.source_id == "local"
+                && entry
+                    .rendered_block_hash
+                    .as_ref()
+                    .is_some_and(|hash| *hash == block_sha256(&content[start_idx..end_idx]));
+            let message = if refreshable {
+                "instruction pack changed since the block was rendered; the next sync refreshes it"
+            } else {
+                "instruction block was edited outside Dalo and no longer matches the pack"
+            };
+            Some(InstructionBlockDrift {
+                refreshable,
+                ..drift(InstructionBlockDriftKind::Stale, message.to_owned())
+            })
+        }
+        Ok(None) => Some(drift(
+            InstructionBlockDriftKind::Missing,
+            "instruction block is missing from target file".to_owned(),
+        )),
+        Err(error) => Some(drift(
+            InstructionBlockDriftKind::Malformed,
+            error.to_string(),
+        )),
+    }
+}
+
+/// How a person resolves one instruction block drift.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstructionDriftRecovery {
+    /// What is wrong, phrased for `status` after the pack and file.
+    pub problem: String,
+    /// Whether `dalo sync` stops on this drift until it is resolved.
+    pub blocks_sync: bool,
+    /// A command that resolves the drift without discarding anything the
+    /// person wrote, when one exists. Doctor offers it as `next`.
+    pub command: Option<String>,
+    /// Labeled ways out, each with a command or a manual step.
+    pub options: Vec<String>,
+}
+
+/// Recovery guidance for one drifted block.
+///
+/// Commands are unscoped `dalo ...` strings, always source-qualified;
+/// callers add the store or project scope. A global pack (declared in
+/// `config.instructions.global` and rendered for logical targets) is
+/// re-rendered or removed through the commands without a file, because the
+/// next sync would undo a file-specific change.
+#[must_use]
+pub fn instruction_drift_recovery(
+    paths: &StorePaths,
+    drift: &InstructionBlockDrift,
+    global_refs: &BTreeSet<String>,
+) -> InstructionDriftRecovery {
+    let pack = pack_ref(&drift.source_id, &drift.pack_id);
+    let file = lock_entry_target_path(paths, &drift.target);
+    let quoted_file = crate::error::shell_quote_argument(&file.to_string_lossy());
+    let global = !drift.logical_targets.is_empty() && global_refs.contains(&pack);
+    let scope = if global {
+        String::new()
+    } else if drift.logical_targets.is_empty() {
+        format!(" {quoted_file}")
+    } else {
+        drift
+            .logical_targets
+            .iter()
+            .map(|target| format!(" --target {}", crate::error::shell_quote_argument(target)))
+            .collect()
+    };
+    let dalo = |arguments: &str| store::dalo_command(&paths.root, arguments);
+    let enable = dalo(&format!("instructions enable {pack}{scope}"));
+    let disable = dalo(&format!("instructions disable {pack}{scope}"));
+    let sync = dalo("sync");
+    match drift.kind {
+        InstructionBlockDriftKind::Stale if drift.refreshable => InstructionDriftRecovery {
+            problem: "the pack changed; waiting for sync".to_owned(),
+            blocks_sync: false,
+            command: Some(sync.clone()),
+            options: vec![format!("run: {sync}")],
+        },
+        InstructionBlockDriftKind::Stale if drift.source_id == "local" => {
+            let pack_file = paths
+                .local_instructions_dir
+                .join(format!("{}.md", drift.pack_id));
+            InstructionDriftRecovery {
+                problem: "block edited outside Dalo, which stops the next sync".to_owned(),
+                blocks_sync: true,
+                command: None,
+                options: vec![
+                    format!(
+                        "keep the edit: copy it into {}, then run: {sync}",
+                        crate::error::shell_quote_argument(&pack_file.to_string_lossy())
+                    ),
+                    format!("discard the edit: {enable}"),
+                ],
+            }
+        }
+        InstructionBlockDriftKind::Stale => {
+            let adopt = dalo(&format!("instructions adopt {pack} {quoted_file}"));
+            InstructionDriftRecovery {
+                problem: "block edited outside Dalo, which stops the next sync".to_owned(),
+                blocks_sync: true,
+                command: Some(adopt.clone()),
+                options: vec![
+                    format!("keep the edit as a local pack: {adopt}"),
+                    format!("discard the edit: {enable}"),
+                ],
+            }
+        }
+        InstructionBlockDriftKind::Missing => {
+            let restore = if global {
+                dalo(&format!("instructions reconcile {pack}"))
+            } else {
+                enable
+            };
+            InstructionDriftRecovery {
+                problem: "managed block is missing, which stops the next sync".to_owned(),
+                blocks_sync: true,
+                command: Some(restore.clone()),
+                options: vec![
+                    format!("restore it: {restore}"),
+                    format!("or remove the pack: {disable}"),
+                ],
+            }
+        }
+        InstructionBlockDriftKind::Malformed => InstructionDriftRecovery {
+            problem: "managed block markers are malformed, which stops the next sync".to_owned(),
+            blocks_sync: true,
+            command: None,
+            options: vec![
+                format!("repair: fix the Dalo markers in {quoted_file}, then run: {sync}"),
+                format!("or remove the pack and keep the file as it is: {disable}"),
+            ],
+        },
+        InstructionBlockDriftKind::SourceMissing => InstructionDriftRecovery {
+            problem: "the pack cannot be read".to_owned(),
+            blocks_sync: true,
+            command: None,
+            options: vec![
+                format!("restore the pack file or its source, then run: {sync}"),
+                format!("or remove the pack: {disable}"),
+            ],
+        },
     }
 }
 
@@ -2546,6 +2677,21 @@ where
     let existing = snapshot.content.clone().unwrap_or_default();
     let rendered = render_pack_block(&existing, &marker_id, &pack.body)?;
     if !dry_run {
+        // Re-enabling an active global or target binding for its own file
+        // keeps the logical targets, so it stays that kind of binding.
+        let logical_targets = if logical_targets.is_empty() {
+            lock.active_instruction_packs
+                .iter()
+                .find(|entry| {
+                    entry.source_id == resolved.source_id
+                        && entry.pack_id == pack.id
+                        && targets_match(entry, &target)
+                })
+                .map(|entry| entry.logical_targets.clone())
+                .unwrap_or_default()
+        } else {
+            logical_targets.to_vec()
+        };
         lock.active_instruction_packs.retain(|entry| {
             !(entry.source_id == resolved.source_id
                 && entry.pack_id == pack.id
@@ -2557,7 +2703,7 @@ where
         lock.active_instruction_packs.push(LockedInstructionPack {
             pack_id: pack.id.clone(),
             target: target.clone(),
-            logical_targets: logical_targets.to_vec(),
+            logical_targets,
             source_id: resolved.source_id.clone(),
             commit: resolved.commit,
             version: pack.version,

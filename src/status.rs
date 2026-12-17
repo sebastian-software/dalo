@@ -110,6 +110,10 @@ pub struct StatusReport {
     pub instruction_pack_overlaps: Vec<TopicOverlap>,
     /// Active instruction blocks that are missing, malformed, or stale.
     pub instruction_block_drifts: Vec<InstructionBlockDrift>,
+    /// Recovery guidance for each entry of `instruction_block_drifts`, in
+    /// the same order. JSON already carries the drift itself.
+    #[serde(skip)]
+    pub instruction_drift_recoveries: Vec<instructions::InstructionDriftRecovery>,
     /// Advisory Dalo 1.x -> 2.0 store migration / global instruction reconciliation plan,
     /// populated only when the store has pending declarative v2 migration or partial global packs.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -547,6 +551,13 @@ fn build_status_report_with(
         &config.sources,
         &previous_lock.active_instruction_packs,
     );
+    let global_instruction_refs = instructions::globally_enabled_pack_refs(&config);
+    let instruction_drift_recoveries = instruction_block_drifts
+        .iter()
+        .map(|drift| {
+            instructions::instruction_drift_recovery(&paths, drift, &global_instruction_refs)
+        })
+        .collect();
     let autosync = crate::autosync::status(&paths).unwrap_or_else(|error| AutosyncStatusReport {
         configured: config.settings.autosync,
         installed: paths.autosync_file.exists(),
@@ -595,6 +606,7 @@ fn build_status_report_with(
         instruction_packs,
         instruction_pack_overlaps,
         instruction_block_drifts,
+        instruction_drift_recoveries,
         v2_migration,
         autosync,
         dirty_sources,
@@ -730,6 +742,12 @@ pub fn build_next_action_report(store_root: &Path) -> DaloResult<NextActionRepor
             "The live skill set changed since the last synchronization.".to_owned(),
             Some(store::dalo_command(store_root, "sync")),
         )
+    } else if !report.instruction_block_drifts.is_empty() {
+        (
+            NextActionState::SyncNeeded,
+            "An instruction pack changed since its blocks were rendered.".to_owned(),
+            Some(store::dalo_command(store_root, "sync")),
+        )
     } else {
         (
             NextActionState::Synced,
@@ -833,6 +851,12 @@ pub fn build_project_next_action_report(
         (
             NextActionState::SyncNeeded,
             "The declared project skill set changed since the last install.".to_owned(),
+            Some(scope.command("install")),
+        )
+    } else if !report.instruction_block_drifts.is_empty() {
+        (
+            NextActionState::SyncNeeded,
+            "An instruction pack changed since its blocks were rendered.".to_owned(),
             Some(scope.command("install")),
         )
     } else {
@@ -1014,11 +1038,34 @@ fn next_health_attention_message(report: &StatusReport) -> Option<String> {
                 .to_owned(),
         );
     }
-    if !report.instruction_block_drifts.is_empty() {
-        return Some(
-            "Managed instruction blocks are missing, malformed, or stale; review detailed status."
-                .to_owned(),
-        );
+    let blocking_drifts = report
+        .instruction_block_drifts
+        .iter()
+        .zip(&report.instruction_drift_recoveries)
+        .filter(|(_, recovery)| recovery.blocks_sync)
+        .collect::<Vec<_>>();
+    match blocking_drifts.as_slice() {
+        [] => {}
+        [(drift, recovery)] => {
+            return Some(format!(
+                "Instruction pack `{}:{}` in {}: {}; review detailed status.",
+                drift.source_id,
+                drift.pack_id,
+                compact_human_path(&drift.target),
+                recovery.problem
+            ));
+        }
+        drifts => {
+            return Some(format!(
+                "{} managed instruction blocks need a decision before the next sync ({}); review detailed status.",
+                drifts.len(),
+                drifts
+                    .iter()
+                    .map(|(drift, _)| format!("`{}:{}`", drift.source_id, drift.pack_id))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
     }
     if autosync_needs_attention(&report.autosync) {
         return Some(
@@ -2352,6 +2399,23 @@ fn needs_you_items(report: &StatusReport, paths: &HumanPathContext) -> Vec<Needs
                 )],
             });
         }
+    }
+
+    for (drift, recovery) in report
+        .instruction_block_drifts
+        .iter()
+        .zip(&report.instruction_drift_recoveries)
+    {
+        items.push(NeedsYouItem {
+            summary: format!(
+                "{}:{} in {}: {}",
+                terminal_safe_text(&drift.source_id),
+                terminal_safe_text(&drift.pack_id),
+                paths.path(&drift.target),
+                recovery.problem
+            ),
+            commands: recovery.options.clone(),
+        });
     }
 
     let waiting = waiting_for_sync_drift(&report.lock.drift);

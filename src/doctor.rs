@@ -2180,26 +2180,29 @@ fn check_resolution(
             Some("dalo status".to_owned()),
         ));
     }
+    let global_instruction_refs = instructions::globally_enabled_pack_refs(config);
     for drift in instructions::instruction_block_drifts(
         paths,
         &config.sources,
         &lock.active_instruction_packs,
     ) {
+        // `next` never discards an edit: an edited team block is adopted,
+        // and an edited local block has no command because only the person
+        // can merge it into the pack file.
+        let recovery =
+            instructions::instruction_drift_recovery(paths, &drift, &global_instruction_refs);
         findings.push(finding_warning(
             DoctorCode::InstructionBlockDrift,
             format!(
-                "instruction pack `{}:{}` is {} at `{}`: {}",
+                "instruction pack `{}:{}` is {} at `{}`: {}; {}",
                 drift.source_id,
                 drift.pack_id,
                 instruction_block_drift_kind_name(drift.kind),
                 drift.target.display(),
-                drift.message
+                drift.message,
+                recovery.options.join("; ")
             ),
-            Some(format!(
-                "dalo instructions enable {} {}",
-                drift.pack_id,
-                drift.target.display()
-            )),
+            recovery.command,
         ));
     }
 
@@ -3081,10 +3084,9 @@ mod tests {
         assert!(report.findings.iter().any(|finding| {
             finding.code == DoctorCode::InstructionBlockDrift
                 && finding.message.contains("missing")
-                && finding
-                    .next_command
-                    .as_deref()
-                    .is_some_and(|command| command.contains("instructions enable house-style"))
+                && finding.next_command.as_deref().is_some_and(|command| {
+                    command.contains("instructions enable local:house-style")
+                })
         }));
     }
 
@@ -3098,8 +3100,45 @@ mod tests {
         let report = run_doctor(&store);
 
         assert!(report.findings.iter().any(|finding| {
-            finding.code == DoctorCode::InstructionBlockDrift && finding.message.contains("stale")
+            finding.code == DoctorCode::InstructionBlockDrift
+                && finding.message.contains("stale")
+                && finding.message.contains("the next sync refreshes it")
+                && finding
+                    .next_command
+                    .as_deref()
+                    .is_some_and(|command| command.ends_with(" sync"))
         }));
+    }
+
+    #[test]
+    fn run_doctor_should_not_offer_a_command_that_discards_an_edited_block() {
+        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let (store, target) = setup_enabled_instruction_pack(temp_dir.path(), "Body v1\n");
+        let edited = fs::read_to_string(&target)
+            .expect("target should be readable")
+            .replace("Body v1", "Body edited by hand");
+        fs::write(&target, edited).expect("target should be edited");
+
+        let report = run_doctor(&store);
+
+        let finding = report
+            .findings
+            .iter()
+            .find(|finding| finding.code == DoctorCode::InstructionBlockDrift)
+            .expect("drift should be reported");
+        assert!(
+            finding.message.contains("edited outside Dalo"),
+            "{finding:?}"
+        );
+        assert!(
+            finding.message.contains("keep the edit: copy it into"),
+            "{finding:?}"
+        );
+        assert!(
+            finding.message.contains("discard the edit: dalo --store"),
+            "{finding:?}"
+        );
+        assert_eq!(finding.next_command, None, "{finding:?}");
     }
 
     #[test]

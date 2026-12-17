@@ -767,6 +767,74 @@ fn sync_leaves_a_malformed_block_of_a_removed_target_untouched() {
 }
 
 #[test]
+fn edited_local_block_names_the_blocker_and_keeps_global_bindings_on_reenable() {
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    let edited = fs::read_to_string(&claude)
+        .unwrap()
+        .replace("Original rule.", "Edited by hand.");
+    fs::write(&claude, &edited).unwrap();
+
+    dalo_in(&home, &store)
+        .arg("status")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "local:style in ~/.claude/CLAUDE.md: block edited outside Dalo, which stops the next sync",
+        ))
+        .stdout(predicates::str::contains("keep the edit: copy it into"))
+        .stdout(predicates::str::contains(
+            "instructions enable local:style\n",
+        ));
+    dalo_in(&home, &store)
+        .arg("next")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("Instruction pack `local:style`"));
+    dalo_in(&home, &store)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("copy the edit into"));
+    assert_eq!(fs::read_to_string(&claude).unwrap(), edited);
+
+    // Re-enabling for the file itself keeps the global binding intact.
+    dalo_in(&home, &store)
+        .args([
+            "instructions",
+            "enable",
+            "local:style",
+            claude.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let lock = common::read_user_lock(&store);
+    let claude_entry = lock
+        .active_instruction_packs
+        .iter()
+        .find(|entry| entry.logical_targets == ["claude"])
+        .expect("the claude entry keeps its logical target");
+    assert_eq!(claude_entry.pack_id, "style");
+    dalo_in(&home, &store).arg("sync").assert().success();
+
+    // A changed pack file is refreshed by sync, so next points at sync.
+    fs::write(store.join("local/instructions/style.md"), "Newer rule.\n").unwrap();
+    dalo_in(&home, &store)
+        .arg("next")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "An instruction pack changed since its blocks were rendered.",
+        ));
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(fs::read_to_string(&claude).unwrap().contains("Newer rule."));
+}
+
+#[test]
 fn file_disable_of_a_global_pack_refuses_for_linked_instruction_files() {
     let (temp, home, store) = instruction_store();
     dalo_in(&home, &store)
