@@ -8,7 +8,7 @@
 //! process (see [`broker`]) and delivers the callback URL the person copies
 //! from the browser:
 //!
-//! 1. `login <server> --harness <harness>` starts the broker, or joins the
+//! 1. `login <server> --provider <harness>` starts the broker, or joins the
 //!    one that runs, and reports the authorization URL.
 //! 2. `login … --callback-stdin` reads the callback URL from stdin, checks it
 //!    against the waiting login and requests it from the harness.
@@ -173,7 +173,7 @@ fn arguments(target: Option<&str>, harness: Harness, server: &str, action: Actio
     if !flag_like {
         text.push_str(&format!(" {server}"));
     }
-    text.push_str(&format!(" --harness {}", harness.as_str()));
+    text.push_str(&format!(" --provider {}", harness.as_str()));
     if let Some(target) = target {
         text.push_str(&format!(" --target {}", shell_quote_argument(target)));
     }
@@ -493,7 +493,7 @@ impl Command<'_> {
 
     /// The arguments of `dalo` for an action on this login.
     fn arguments(&self, action: Action) -> String {
-        // A default target is what `--harness` alone selects.
+        // A default target is what `--provider` alone selects.
         let target = self
             .target
             .config_dir

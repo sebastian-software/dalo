@@ -2100,7 +2100,7 @@ approvals are never blind.
 Named MCP targets let you manage extra config roots alongside the defaults
 (`default-antigravity`, `default-claude`, `default-codex`):
 
-- `dalo mcp target add <id> --harness <claude|codex|antigravity> --config-dir <dir>`
+- `dalo mcp target add <id> --provider <claude|codex|antigravity> --config-dir <dir>`
 - `dalo mcp target list`, `dalo mcp target show <id>`, `dalo mcp target set-path <id> --config-dir <dir>`, `dalo mcp target remove <id>`
 - Pass `--target <id>` (repeatable) or `--all-targets` to `select`, `unselect`, `resolve`, `inventory`, `adopt`, `sync`, `status`, `doctor`, `next`, `unmanage`, and `uninstall`. `login` takes exactly one `--target <id>` and refuses `--all-targets`. `bind` and `unbind` take `--target <id>` (repeatable) and no `--all-targets`.
 
@@ -2121,10 +2121,10 @@ rules, its JSON report includes `permission_rule_changes[]` (`server`, `array`,
 ### `dalo mcp login`
 
 ```sh
-dalo mcp login <server> --harness <claude|codex> [--target <id>]
-dalo mcp login <server> --harness <harness> --callback-stdin
-dalo mcp login <server> --harness <harness> --check
-dalo mcp login <server> --harness <harness> --cancel
+dalo mcp login <server> (--provider <claude|codex> | --target <id>)
+dalo mcp login <server> --provider <provider> --callback-stdin
+dalo mcp login <server> --provider <provider> --check
+dalo mcp login <server> --provider <provider> --cancel
 ```
 
 Log a server in to Claude Code or Codex through OAuth when no browser runs on
@@ -2156,8 +2156,8 @@ transcript or command line.
 
 | Flag | Effect |
 | --- | --- |
-| `--harness <claude\|codex>` | Required. The harness to log in to. |
-| `--target <id>` | The named target, at most once. Without it, the default target of the harness. `--all-targets` is refused. |
+| `--provider <claude\|codex\|antigravity>` | The provider whose default target to log in to. Not needed with `--target`, which implies the provider; if both are given, they must match. `antigravity` is accepted but refused with `login_unsupported`, because Google Antigravity has no login command. |
+| `--target <id>` | The named target, at most once. Without it, the default target of `--provider`; one of the two is required. `--all-targets` is refused. |
 | `--callback-stdin` | Reads one line of at most 8 KiB from stdin and delivers it to the waiting login. On a terminal it prompts for the line on stderr, so the URL need not pass through an agent conversation. |
 | `--check` | Reports where the login stands. Read-only; ignores `--dry-run`. |
 | `--cancel` | Ends the waiting login and its background process. If that process died, it clears the record and reports `cancelled`; the harness can then keep waiting until its own five-minute limit. |

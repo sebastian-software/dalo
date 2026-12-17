@@ -662,7 +662,7 @@ impl RuleSync {
     /// recorded settings path `settings` no longer exists.
     fn root_gone_notice(&mut self, settings: &Path) {
         let notice = format!(
-            "the recorded Claude Code settings location {} no longer exists; its permission rules stay frozen and are not written there; run `dalo mcp sync --relocate` or `dalo mcp unmanage <server> --harness claude` to resolve it",
+            "the recorded Claude Code settings location {} no longer exists; its permission rules stay frozen and are not written there; run `dalo mcp sync --relocate` or `dalo mcp unmanage <server> --provider claude` to resolve it",
             settings.parent().unwrap_or(settings).to_string_lossy()
         );
         if !self.notices.contains(&notice) {

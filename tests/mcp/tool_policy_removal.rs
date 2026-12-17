@@ -287,7 +287,7 @@ fn rules_recorded_at_another_settings_path_should_be_kept_and_said_so() {
     .unwrap();
     let records = rule_records(&env);
     let kept = format!(
-        "its owned permission rules recorded at {} are kept: they stay frozen at the recorded path and block `uninstall --purge` until `dalo mcp unmanage gh --harness claude` releases them",
+        "its owned permission rules recorded at {} are kept: they stay frozen at the recorded path and block `uninstall --purge` until `dalo mcp unmanage gh --provider claude` releases them",
         elsewhere.display()
     );
     let (code, value) = run(&env, &["uninstall"]);

@@ -959,7 +959,7 @@ pub fn select_codex(env: &TestEnv, name: &str) {
         .success();
 }
 
-/// `dalo mcp --json sync --harness codex <args>`, which must succeed.
+/// `dalo mcp --json sync --provider codex <args>`, which must succeed.
 pub fn sync_codex(env: &TestEnv, args: &[&str]) -> Value {
     let mut all = vec!["sync", "--harness", "codex"];
     all.extend_from_slice(args);

@@ -282,7 +282,7 @@ fn entry(name: &str, action: Action, record: &Record, harness: Harness) -> Entry
         }
         Action::Forget => "the entry is gone; its record is dropped".to_owned(),
         Action::Drifted => format!(
-            "changed outside Dalo MCP, so it is left and its record kept (unless --purge); run `dalo mcp sync --take-over {name}` and uninstall again to remove it, or `dalo mcp unmanage {name} --harness {}` to keep it",
+            "changed outside Dalo MCP, so it is left and its record kept (unless --purge); run `dalo mcp sync --take-over {name}` and uninstall again to remove it, or `dalo mcp unmanage {name} --provider {}` to keep it",
             harness.as_str()
         ),
         Action::LocationChanged => {
@@ -477,7 +477,7 @@ fn rule_notices(report: &mut HarnessUninstall, state: &State, current: Option<&P
     };
     let kept = |server: &str, paths: &[String]| {
         format!(
-            "its owned permission rules recorded at {} are kept: they stay frozen at the recorded path and block `uninstall --purge` until `dalo mcp unmanage {server} --harness claude` releases them",
+            "its owned permission rules recorded at {} are kept: they stay frozen at the recorded path and block `uninstall --purge` until `dalo mcp unmanage {server} --provider claude` releases them",
             paths.join(", ")
         )
     };

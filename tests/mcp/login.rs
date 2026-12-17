@@ -296,7 +296,7 @@ fn a_login_should_survive_the_command_and_complete_with_a_pasted_callback() {
         assert_eq!(report["target"], format!("default-{harness}"));
         assert_eq!(
             report["next_command"],
-            format!("dalo mcp login linear --harness {harness} --callback-stdin")
+            format!("dalo mcp login linear --provider {harness} --callback-stdin")
         );
         assert!(report["expires_at"].as_u64().is_some());
         let mode = |path: &PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
@@ -392,7 +392,7 @@ fn cancelling_should_end_the_harness_and_its_children() {
     assert_eq!((code, &report["state"]), (0, &json!("cancelled")));
     assert_eq!(
         report["next_command"],
-        "dalo mcp login linear --harness claude"
+        "dalo mcp login linear --provider claude"
     );
     setup.assert_nothing_runs();
     assert_eq!(setup.check_state("claude"), "none");
@@ -427,7 +427,7 @@ fn a_login_that_ends_before_the_url_should_say_so() {
         assert_eq!(report["state"], "failed");
         assert_eq!(
             report["next_command"],
-            "dalo mcp login linear --harness claude"
+            "dalo mcp login linear --provider claude"
         );
         assert!(
             report["detail"].as_str().unwrap().contains(why),
@@ -514,7 +514,7 @@ fn the_answer_of_the_harness_should_decide_the_outcome() {
     assert_eq!((code, &report["state"]), (0, &json!("pending")));
     assert_eq!(
         report["next_command"],
-        "dalo mcp login linear --harness claude --check"
+        "dalo mcp login linear --provider claude --check"
     );
 }
 
@@ -606,7 +606,7 @@ fn the_next_command_should_name_a_store_that_only_the_variable_selects() {
         assert_eq!(
             report["next_command"],
             format!(
-                "dalo --store {} mcp login linear --harness {harness} --callback-stdin",
+                "dalo --store {} mcp login linear --provider {harness} --callback-stdin",
                 store.display()
             )
         );
@@ -812,7 +812,7 @@ fn a_named_target_should_log_in_to_its_own_root() {
     assert_eq!(report["target"], "work");
     assert_eq!(
         report["next_command"],
-        "dalo mcp login linear --harness claude --target work --callback-stdin"
+        "dalo mcp login linear --provider claude --target work --callback-stdin"
     );
     assert_eq!(
         setup.log("start")[0]["claude_config_dir"],
@@ -865,7 +865,7 @@ fn text_output_should_show_the_url_and_the_next_command() {
     let url = report["authorization_url"].as_str().unwrap();
     assert!(text.lines().any(|line| line == url), "{text}");
     assert!(
-        text.contains("next: dalo mcp login linear --harness claude --callback-stdin"),
+        text.contains("next: dalo mcp login linear --provider claude --callback-stdin"),
         "{text}"
     );
     assert!(text.contains(" UTC."), "{text}");
@@ -1364,7 +1364,7 @@ fn a_flag_like_name_should_come_back_behind_the_double_dash_in_the_next_command(
     assert_eq!(code, 0, "{report:#}");
     assert_eq!(
         report["next_command"],
-        "dalo mcp login --harness claude --callback-stdin -- -dash"
+        "dalo mcp login --provider claude --callback-stdin -- -dash"
     );
     setup.run(&["--harness", "claude", "--cancel", "--", "-dash"]);
 }
@@ -1378,7 +1378,7 @@ fn a_quoted_flag_like_name_should_give_a_next_command_that_runs_in_a_shell() {
     let next = report["next_command"].as_str().unwrap();
     assert_eq!(
         next,
-        "dalo mcp login --harness claude --callback-stdin -- '-x y'"
+        "dalo mcp login --provider claude --callback-stdin -- '-x y'"
     );
 
     let dalo = setup.command(&[]);

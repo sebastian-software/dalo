@@ -716,7 +716,7 @@
       "dry_run": false,
       "expires_at": 1765555200,
       "harness": "claude",
-      "next_command": "dalo mcp login linear --harness claude --callback-stdin",
+      "next_command": "dalo mcp login linear --provider claude --callback-stdin",
       "server": "linear",
       "state": "pending",
       "target": "default-claude"

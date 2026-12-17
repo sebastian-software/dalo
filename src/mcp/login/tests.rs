@@ -5,23 +5,23 @@ fn commands_should_name_the_login_and_survive_a_shell() {
     let command = |target, server, action| arguments(target, Harness::Claude, server, action);
     assert_eq!(
         command(None, "linear", Action::Complete),
-        "mcp login linear --harness claude --callback-stdin"
+        "mcp login linear --provider claude --callback-stdin"
     );
     assert_eq!(
         command(Some("work"), "a b;c", Action::Cancel),
-        "mcp login 'a b;c' --harness claude --target work --cancel"
+        "mcp login 'a b;c' --provider claude --target work --cancel"
     );
     assert_eq!(
         command(None, "--check", Action::Check),
-        "mcp login --harness claude --check -- --check"
+        "mcp login --provider claude --check -- --check"
     );
     assert_eq!(
         command(None, "-x y", Action::Complete),
-        "mcp login --harness claude --callback-stdin -- '-x y'"
+        "mcp login --provider claude --callback-stdin -- '-x y'"
     );
     assert_eq!(
         start_command(None, Harness::Codex, "linear"),
-        "dalo mcp login linear --harness codex"
+        "dalo mcp login linear --provider codex"
     );
 }
 
@@ -123,7 +123,7 @@ fn commands_for_another_terminal_should_name_the_store_and_the_profile() {
         assert_eq!(
             other.dalo(Action::Check),
             format!(
-                "dalo --store {} mcp login linear --harness claude --check",
+                "dalo --store {} mcp login linear --provider claude --check",
                 shell_quote_argument(store.to_str().unwrap())
             )
         );

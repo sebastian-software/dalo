@@ -527,7 +527,7 @@ fn vanished_entries_should_be_re_added() {
         entry(&value, "github")["notice"]
             .as_str()
             .unwrap()
-            .contains("dalo mcp unmanage github --harness claude")
+            .contains("dalo mcp unmanage github --provider claude")
     );
     assert!(servers(&env).contains_key("github"));
 }

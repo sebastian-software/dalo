@@ -1955,7 +1955,7 @@ approvals are never blind.</p>
 <p>Named MCP targets let you manage extra config roots alongside the defaults
 (<code>default-antigravity</code>, <code>default-claude</code>, <code>default-codex</code>):</p>
 <ul>
-<li><code>dalo mcp target add &lt;id&gt; --harness &lt;claude|codex|antigravity&gt; --config-dir &lt;dir&gt;</code></li>
+<li><code>dalo mcp target add &lt;id&gt; --provider &lt;claude|codex|antigravity&gt; --config-dir &lt;dir&gt;</code></li>
 <li><code>dalo mcp target list</code>, <code>dalo mcp target show &lt;id&gt;</code>, <code>dalo mcp target set-path &lt;id&gt; --config-dir &lt;dir&gt;</code>, <code>dalo mcp target remove &lt;id&gt;</code></li>
 <li>Pass <code>--target &lt;id&gt;</code> (repeatable) or <code>--all-targets</code> to <code>select</code>, <code>unselect</code>, <code>resolve</code>, <code>inventory</code>, <code>adopt</code>, <code>sync</code>, <code>status</code>, <code>doctor</code>, <code>next</code>, <code>unmanage</code>, and <code>uninstall</code>. <code>login</code> takes exactly one <code>--target &lt;id&gt;</code> and refuses <code>--all-targets</code>. <code>bind</code> and <code>unbind</code> take <code>--target &lt;id&gt;</code> (repeatable) and no <code>--all-targets</code>.</li>
 </ul>
@@ -1973,10 +1973,10 @@ rules, its JSON report includes <code>permission_rule_changes[]</code> (<code>se
 <code>claude_settings_refused</code> or <code>location_changed</code>; a refused settings file blocks
 <code>sync</code>, marks the entry <code>blocked</code> in <code>status</code>, and reports an error in <code>doctor</code>).</p>
 <h3 id="dalo-mcp-login"><a class="doc-anchor" href="#dalo-mcp-login"><code>dalo mcp login</code></a></h3>
-<pre><code class="language-sh">dalo mcp login &lt;server&gt; --harness &lt;claude|codex&gt; [--target &lt;id&gt;]
-dalo mcp login &lt;server&gt; --harness &lt;harness&gt; --callback-stdin
-dalo mcp login &lt;server&gt; --harness &lt;harness&gt; --check
-dalo mcp login &lt;server&gt; --harness &lt;harness&gt; --cancel
+<pre><code class="language-sh">dalo mcp login &lt;server&gt; (--provider &lt;claude|codex&gt; | --target &lt;id&gt;)
+dalo mcp login &lt;server&gt; --provider &lt;provider&gt; --callback-stdin
+dalo mcp login &lt;server&gt; --provider &lt;provider&gt; --check
+dalo mcp login &lt;server&gt; --provider &lt;provider&gt; --cancel
 </code></pre>
 <p>Log a server in to Claude Code or Codex through OAuth when no browser runs on
 the machine, or when the caller has no terminal, such as an agent. The harness
@@ -2011,12 +2011,12 @@ transcript or command line.</p>
 </tr>
 </thead>
 <tbody><tr>
-<td><code>--harness &lt;claude|codex&gt;</code></td>
-<td>Required. The harness to log in to.</td>
+<td><code>--provider &lt;claude|codex|antigravity&gt;</code></td>
+<td>The provider whose default target to log in to. Not needed with <code>--target</code>, which implies the provider; if both are given, they must match. <code>antigravity</code> is accepted but refused with <code>login_unsupported</code>, because Google Antigravity has no login command.</td>
 </tr>
 <tr>
 <td><code>--target &lt;id&gt;</code></td>
-<td>The named target, at most once. Without it, the default target of the harness. <code>--all-targets</code> is refused.</td>
+<td>The named target, at most once. Without it, the default target of <code>--provider</code>; one of the two is required. <code>--all-targets</code> is refused.</td>
 </tr>
 <tr>
 <td><code>--callback-stdin</code></td>

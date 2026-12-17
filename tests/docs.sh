@@ -26,6 +26,11 @@ for document in "$root/skills/dalo-mcp/SKILL.md" "$root/skills/dalo-mcp/agents/o
   refute 'current MCP setup still advertises a beta' grep -iq 'beta' "$document"
 done
 
+# `--harness` is a hidden alias; documentation names the visible `--provider`.
+for document in "$root/docs/mcp.md" "$root/docs/reference.md"; do
+  refute "$document still uses the hidden --harness alias" grep -Fq -- '--harness' "$document"
+done
+
 for document in "$root/README.md" "$root/site/index.html" "$root/site/install.md" "$root/docs/uninstall.md"; do
   grep -q 'npx getdalo' "$document"
 done
