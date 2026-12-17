@@ -19,19 +19,25 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://dalo.sh/docs/getting-started.html</loc>
-    <lastmod>__DALO_LASTMOD__</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
     <loc>https://dalo.sh/docs/assistant.html</loc>
     <lastmod>__DALO_LASTMOD__</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
+    <loc>https://dalo.sh/docs/getting-started.html</loc>
+    <lastmod>__DALO_LASTMOD__</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://dalo.sh/docs/projects.html</loc>
+    <lastmod>__DALO_LASTMOD__</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://dalo.sh/docs/mcp.html</loc>
     <lastmod>__DALO_LASTMOD__</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
@@ -49,31 +55,13 @@
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://dalo.sh/docs/compatibility.html</loc>
-    <lastmod>__DALO_LASTMOD__</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://dalo.sh/docs/upgrading.html</loc>
-    <lastmod>__DALO_LASTMOD__</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.8</priority>
-  </url>
-  <url>
-    <loc>https://dalo.sh/docs/plugins.html</loc>
-    <lastmod>__DALO_LASTMOD__</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.7</priority>
-  </url>
-  <url>
     <loc>https://dalo.sh/docs/agents.html</loc>
     <lastmod>__DALO_LASTMOD__</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://dalo.sh/docs/ci.html</loc>
+    <loc>https://dalo.sh/docs/plugins.html</loc>
     <lastmod>__DALO_LASTMOD__</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
@@ -85,22 +73,40 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://dalo.sh/docs/ci.html</loc>
+    <lastmod>__DALO_LASTMOD__</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>https://dalo.sh/docs/security.html</loc>
     <lastmod>__DALO_LASTMOD__</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://dalo.sh/docs/uninstall.html</loc>
+    <loc>https://dalo.sh/docs/compatibility.html</loc>
     <lastmod>__DALO_LASTMOD__</lastmod>
     <changefreq>weekly</changefreq>
-    <priority>0.6</priority>
+    <priority>0.8</priority>
   </url>
   <url>
     <loc>https://dalo.sh/docs/comparison.html</loc>
     <lastmod>__DALO_LASTMOD__</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://dalo.sh/docs/upgrading.html</loc>
+    <lastmod>__DALO_LASTMOD__</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://dalo.sh/docs/uninstall.html</loc>
+    <lastmod>__DALO_LASTMOD__</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.6</priority>
   </url>
   <url>
     <loc>https://dalo.sh/spec/</loc>
