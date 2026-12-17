@@ -847,7 +847,9 @@ Selection runs the deterministic security preflight, writes
 <code>config.toml</code>, and updates <code>source-lock.toml</code> with the pinned commit and
 inventory snapshot. A selection whose preflight is clean is one line, such as
 <code>selected review-helper from public (checked, no findings)</code>, followed by any
-short specification note and the next step. Otherwise the human output names
+short specification note and the next step. The next step is <code>dalo sync</code> once
+every newly selected skill is approved; a skill that still needs approval gets
+<code>next: dalo audit &lt;ref&gt;, then dalo approve skill &lt;ref&gt;</code> instead. Otherwise the human output names
 the skills added or removed, reports no-op requests explicitly, shows the
 complete resulting selection as secondary detail, and prints the full audit for
 each result that needs a look.</p>
@@ -2397,7 +2399,7 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 </tbody></table></div>
 <p>Scripts should treat <code>3</code> differently from <code>1</code>: it means Dalo intentionally stopped before touching state that may require review.</p>
 <h2 id="json-output-shapes"><a class="doc-anchor" href="#json-output-shapes">JSON Output Shapes</a></h2>
-<p><code>--json</code> prints one JSON value to stdout on success for commands with structured output. <code>manpage</code> and <code>completions</code> generate plain text only and reject <code>--json</code> with a plain-text usage error. Runtime errors are printed to stderr as <code>{&quot;error&quot;:{&quot;code&quot;:&quot;...&quot;,&quot;message&quot;:&quot;...&quot;}}</code> and keep the same exit code as text output. <code>code</code> names the exit class: <code>expected_failure</code>, <code>unsafe_state</code> or <code>environment_problem</code>. A <code>dalo mcp</code> error adds an optional <code>reason</code> with a stable snake_case reason (<a href="#mcp-errors-and-json-output">MCP errors and JSON output</a>); core errors carry no <code>reason</code>. Path fields serialize as strings. Enum fields serialize as <code>snake_case</code> unless noted. Commands that mutate and support <code>--dry-run</code> include a <code>dry_run</code> boolean in their report.</p>
+<p><code>--json</code> prints one JSON value to stdout on success for commands with structured output. <code>manpage</code> and <code>completions</code> generate plain text only and reject <code>--json</code> with a plain-text usage error. Runtime errors are printed to stderr as <code>{&quot;error&quot;:{&quot;code&quot;:&quot;...&quot;,&quot;message&quot;:&quot;...&quot;}}</code> and keep the same exit code as text output. <code>code</code> names the exit class: <code>expected_failure</code>, <code>unsafe_state</code> or <code>environment_problem</code>. A <code>dalo mcp</code> error adds an optional <code>reason</code> with a stable snake_case reason (<a href="#mcp-errors-and-json-output">MCP errors and JSON output</a>). Core errors carry no <code>reason</code>, except <code>git_missing</code> (<code>environment_problem</code>) when Git is not installed or not on <code>PATH</code>; <code>dalo sync</code> stops with it before touching any team or catalog source. Path fields serialize as strings. Enum fields serialize as <code>snake_case</code> unless noted. Commands that mutate and support <code>--dry-run</code> include a <code>dry_run</code> boolean in their report.</p>
 <div class="doc-table"><table>
 <thead>
 <tr>
@@ -2509,7 +2511,7 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>source select</code></td>
 <td><code>CatalogSelectReport</code></td>
-<td><code>source_id</code>, changed user references in <code>added[]</code> / <code>removed[]</code>, complete resulting <code>selected[]</code>, <code>dry_run</code>, <code>audits[]</code> for skills named by the operation, <code>migration_warnings[]</code> for degraded legacy sibling catalogs, and optional <code>removed_binary_paths[]</code> and <code>binary_cleanup_warnings[]</code> after <code>source unselect</code></td>
+<td><code>source_id</code>, changed user references in <code>added[]</code> / <code>removed[]</code>, complete resulting <code>selected[]</code>, <code>dry_run</code>, <code>audits[]</code> for skills named by the operation, <code>migration_warnings[]</code> for degraded legacy sibling catalogs, optional <code>removed_binary_paths[]</code> and <code>binary_cleanup_warnings[]</code> after <code>source unselect</code>, and optional <code>pending_approval[]</code> with the newly selected source references that still need approval</td>
 </tr>
 <tr>
 <td><code>source refresh</code></td>
