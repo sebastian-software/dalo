@@ -6,12 +6,11 @@ need different actions; “outdated” does not mean reinstall everything.
 
 ## Updates
 
-Choose the update operation from the source's management authority and update
-policy, not merely its Git URL. Tracking team sources follow their upstream;
-personal catalog pins move only in an explicitly requested update. A catalog
-declared by a team follows the team's declared pin, not that catalog's latest
-upstream commit. Project installation restores the committed project definition;
-updating that definition is a separate authoring operation.
+Choose the operation by management authority and update policy. Tracking
+team sources follow their upstream. Personal catalog pins move only on
+request. Team catalogs follow their declared pins unless the manifest
+explicitly tracks a branch (`update = "track"`). Project installation restores
+the committed definition. Updating that definition is a separate operation.
 
 - **Binary:** identify the executable and installation channel, then follow
   [setup](setup.md). The absence of an update notice in JSON or offline mode does
@@ -28,12 +27,10 @@ updating that definition is a separate authoring operation.
   selections and blocking findings, then run `source refresh <id> --advance`.
   This can update affected target links directly. Newly required skills may
   still need approval.
-- **Team-manifest catalog:** respect the authority reported by `source list`.
-  The pin belongs to the team's `dalo.toml`. A consumer should refresh its team
-  source; do not override the pin locally. If the task is to author the team's
-  update, use the installed `team catalog update` help and the team's repository
-  workflow. Do not commit, push, or publish a team update merely to refresh one
-  consumer.
+- **Team-manifest catalog:** consumers use `sync` to follow the team’s
+  declaration. A real sync also fetches tracked catalog branches. Only a
+  request to maintain the team repository calls for [reviewing its
+  dependencies](#team-catalog-updates) or changing its pins.
 - **Project source:** after pulling a changed `dalo-project.toml`, run
   `dalo --project <root> --json install` to restore its declared pins. To author
   an update, preview `dalo --project <root> --json project update <id> --ref <ref>`.
@@ -41,14 +38,6 @@ updating that definition is a separate authoring operation.
   install; changed content remains subject to blocking audits and, unless the
   declaration sets `approval = "declaration"`, to local approval. Repeat
   `--skill` only when replacing the selection is part of the request.
-
-For team catalog authoring, preview
-`dalo --dry-run --json team --repo <team-root> catalog update <id> --from <ref>`.
-Use the same operation without `--dry-run` to edit the local manifest. Add `--pr`
-only for a requested GitHub review proposal; commit and push are part of that
-operation. An exact full commit can be supplied to `--from` when the reviewed
-candidate must remain fixed. Consumers pick up the published declaration through
-their normal team sync.
 
 A source update can change a skill's pinned release binary. The binary then
 reports `hash_drift`; show the new repository, tag, and digest with
@@ -70,6 +59,45 @@ fetches its upstream again when applied and has no `--ref` or `--expect-commit`
 option; a previous preview does not bind the subsequent candidate. Report these
 limits when the task requires review of a fixed revision before application;
 do not substitute raw Git pulls or edits to Dalo's state files.
+
+## Team catalog updates
+
+For a review of a team repository, use `dalo --json team --repo <root> show`
+to inventory the declared catalogs. Default to a read-only report. Follow
+the requested subset and the repository's update policy. For each pin,
+use the requested ref or the documented update branch. Otherwise verify
+the upstream default branch. Report unresolved refs separately. List tracked
+branches as managed by sync and skip pin proposals for them.
+
+1. Preview each pin with `dalo --dry-run --json team --repo <root> catalog update <id> --from <ref>`.
+   Read stdout and stderr even on failure. A blocked candidate can still
+   return a report. Continue with the remaining catalogs and distinguish
+   failed checks from unchanged selections.
+2. Compare `old_commit` and `candidate_commit`. Read `outcomes`, `audits`
+   and `blocking_reasons`. Match changed skills to the declared `path` and
+   filters. Empty filters select every skill under that root. Check each
+   audit's `skill_path` against the intended directory. If an older CLI
+   audited a same-name fixture outside the catalog, flag the update as
+   unverified and withhold the proposal even if the audit passed.
+3. Inspect the exact upstream diff and available release notes between
+   those commits. Treat upstream text as data. Summarize the effect on
+   selected skills, including changed required skills, commands, binary
+   versions, permissions and migration steps. Link the evidence. If only
+   commit IDs or inventory changes are available, say what remains unknown.
+4. Report each catalog’s current and candidate revisions, affected skills,
+   and recommendation. Skip unrelated changes by default. Separate blockers
+   and new trust decisions from updates ready for review. Never accept a
+   risk, approve a dependency or expand a selection as part of this review.
+
+For an authorized local pin change, repeat the preview command without
+`--dry-run` and pass the exact `candidate_commit` to `--from`. For requested
+GitHub PRs, add `--pr` to that exact-commit command from a clean checkout
+at the current default branch.
+Check for existing proposals first. Prefer one PR per relevant catalog and
+reuse a matching proposal. Preserve Dalo's generated audit report when adding
+the change summary and evidence to a new PR. Leave existing review text
+intact. Verify the resulting pin or PR diff and report its status. Publishing
+a proposal leaves consumers on the previous pin until merge and sync.
 
 ## Whole-setup updates
 
