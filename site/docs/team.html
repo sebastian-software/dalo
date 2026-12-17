@@ -167,13 +167,15 @@ next: commit and push dalo.toml
 <p><code>--ref</code> accepts a commit, tag, or ref. An immutable commit is the
 reproducible choice; a branch name means different teammates can resolve
 different content. Use <code>--priority &lt;number&gt;</code> to override the derived default.</p>
-<p>When a repository contains unrelated files or history, add <code>--path &lt;directory&gt;</code>
-to acquire just the directory containing the selected skills. This requires a
-full lowercase commit ID and sets <code>schema_version = 2</code> in the manifest. Sync
-uses a shallow, blob-filtered sparse checkout; the Git server must support
-fetching the exact commit and filtering. Existing clean catalog checkouts are
-replaced after the new content passes audit. If a checkout has local files or
-changes, sync stops so they can be reviewed before retrying.</p>
+<p>For a monorepo, set <code>--path</code> to the directory containing the catalog, such as
+<code>.agents/skills</code>. Use <code>--skill +review</code> to select <code>review</code> within that directory.
+Omit the filters to select every skill under that path. A repository that
+publishes a single skill directly in <code>skill/</code> can use <code>--path skill</code>.</p>
+<p>A scoped catalog requires a full lowercase commit ID and manifest schema
+version 2 or later. Sync uses a shallow, blob-filtered sparse checkout.
+The Git server must support fetching the exact commit and filtering.
+Existing clean catalog checkouts are replaced after the new content passes
+audit. Local changes or extra files block replacement until reviewed.</p>
 <p>The manifest now reads:</p>
 <pre><code class="language-toml">schema_version = 1
 
@@ -228,8 +230,9 @@ catalogs:
     company.marketing:launch clean (0 findings, …)
   result: would update (dalo.toml)
 </code></pre>
-<p>Dalo resolves the ref in a temporary clone, compares the declared version with
-the candidate inventory, and runs deterministic audits over the selected
+<p>Dalo resolves the ref in a temporary clone and compares the two inventories.
+For a scoped catalog, both revisions must contain the declared directory.
+Dalo applies the skill filters within that directory and audits the selected
 candidate skills. A dry run performs network reads and temporary filesystem
 work; it changes neither the repository nor any personal store.</p>
 <p>When the report looks right, run it for real:</p>

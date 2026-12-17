@@ -54,6 +54,16 @@ pub fn init_repo(path: &Path) -> DaloResult<()> {
 
 /// Clone a Git repository.
 pub fn clone_repo(url: &str, destination: &Path) -> DaloResult<()> {
+    clone_repo_with_scope(url, destination, None)
+}
+
+/// Retain commit history for ancestry checks while limiting the working tree
+/// to the catalog directory when reviewing a scoped pin.
+pub(crate) fn clone_repo_with_scope(
+    url: &str,
+    destination: &Path,
+    scope: Option<&str>,
+) -> DaloResult<()> {
     validate_remote_url(url)?;
     let cwd = destination.parent().unwrap_or_else(|| Path::new("."));
     preflight_clone_source(url, cwd)?;
@@ -64,7 +74,16 @@ pub fn clone_repo(url: &str, destination: &Path) -> DaloResult<()> {
     ));
     // `--` terminates option parsing so a user-supplied URL that looks like a
     // flag (e.g. `--upload-pack=...`) can never be treated as a git option.
-    run_git_network(cwd, &["clone", "--quiet", "--", url, &destination_arg]).map(|_| ())
+    let mut args = vec!["clone", "--quiet"];
+    if scope.is_some() {
+        args.extend(["--filter=blob:none", "--no-checkout"]);
+    }
+    args.extend(["--", url, &destination_arg]);
+    run_git_network(cwd, &args)?;
+    if let Some(scope) = scope {
+        configure_project_sparse_checkout(destination, Some(Path::new(scope)))?;
+    }
+    Ok(())
 }
 
 /// Acquire a complete working tree at an exact commit without its history.

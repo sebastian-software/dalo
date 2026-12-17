@@ -4262,6 +4262,82 @@ fn team_manifest_should_explain_future_schema_before_unknown_fields() {
 }
 
 #[test]
+fn team_catalog_update_limits_drift_and_audits_to_the_declared_skill_root() {
+    let temp = tempfile::tempdir().unwrap();
+    let upstream = temp.path().join("upstream");
+    let team = temp.path().join("team");
+    create_git_skill_repo_with_skill(&upstream, "outside", "# Outside\n");
+    let inside = upstream.join(".agents/skills/review");
+    std::fs::create_dir_all(&inside).unwrap();
+    std::fs::write(inside.join("SKILL.md"), "# Review\n").unwrap();
+    run_git(&upstream, &["add", "."]);
+    commit_test_repo(&upstream, "add scoped skills");
+    let pin = test_git_head(&upstream);
+    create_git_repo_without_skills(&team);
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "init", "company"])
+        .assert()
+        .success();
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "catalog", "add", "external"])
+        .arg(&upstream)
+        .args(["--ref", &pin, "--path", ".agents/skills"])
+        .assert()
+        .success();
+
+    std::fs::write(upstream.join("skills/outside/SKILL.md"), "# Updated\n").unwrap();
+    run_git(&upstream, &["add", "."]);
+    commit_test_repo(&upstream, "update only the unrelated skill");
+    let preview = || {
+        let mut command = dalo_command();
+        command.current_dir(&team).args([
+            "--json",
+            "--dry-run",
+            "team",
+            "catalog",
+            "update",
+            "external",
+            "--from",
+            "main",
+        ]);
+        command
+    };
+    let output = preview().assert().success();
+    let report: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(report["outcomes"], serde_json::json!([]));
+    assert_eq!(report["audits"].as_array().unwrap().len(), 1);
+    assert_eq!(report["audits"][0]["source_ref"], "company.external:review");
+
+    // An earlier same-name fixture outside the root must never replace the real audit.
+    let fixture = upstream.join(".agents/bench/review");
+    std::fs::create_dir_all(&fixture).unwrap();
+    std::fs::write(fixture.join("SKILL.md"), "# Fixture\n").unwrap();
+    run_git(&upstream, &["add", "."]);
+    commit_test_repo(&upstream, "add a same-name fixture");
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "catalog", "skills", "external", "+review"])
+        .assert()
+        .success();
+    let output = preview().assert().success();
+    let report: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(report["audits"][0]["skill_path"], ".agents/skills/review");
+
+    run_git(&upstream, &["mv", ".agents/skills", "renamed"]);
+    commit_test_repo(&upstream, "move the declared directory");
+    preview()
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(".agents/skills"));
+    assert_eq!(
+        read_team_manifest(&team.join("dalo.toml")).catalogs[0].version,
+        pin
+    );
+}
+
+#[test]
 fn team_catalog_update_should_preview_write_exact_pin_and_block_dangerous_candidate() {
     let temp_dir = tempfile::tempdir().expect("tempdir should be created");
     let repo = temp_dir.path().join("team-repo");
