@@ -131,13 +131,25 @@ package="dalo-${version}-${target}"
 archive="${package}.tar.gz"
 mkdir -p "$install_dir"
 
+# A missing release or target ends in an HTTP 404; say which one instead of
+# leaving only curl's status line.
+download_failed() {
+  echo "dalo installer: could not download ${1} from release ${tag}" >&2
+  echo "Check that ${tag} exists at ${base_url}/releases and publishes ${archive}." >&2
+  echo "Published targets: x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl, aarch64-apple-darwin." >&2
+  echo "Unset DALO_VERSION for the latest release, or unset DALO_TARGET to detect this platform." >&2
+  exit 1
+}
+
 echo "Installing dalo ${version} for ${target}"
-fetch -fL "${base_url}/releases/download/${tag}/${archive}" -o "${tmp_dir}/${archive}"
-fetch -fL "${base_url}/releases/download/${tag}/${archive}.sha256" -o "${tmp_dir}/${archive}.sha256"
+fetch -fsSL "${base_url}/releases/download/${tag}/${archive}" -o "${tmp_dir}/${archive}" ||
+  download_failed "$archive"
+fetch -fsSL "${base_url}/releases/download/${tag}/${archive}.sha256" -o "${tmp_dir}/${archive}.sha256" ||
+  download_failed "${archive}.sha256"
 
 verify_bundle=0
 if command -v cosign >/dev/null 2>&1; then
-  if fetch -fL "${base_url}/releases/download/${tag}/${archive}.sigstore.json" \
+  if fetch -fsSL "${base_url}/releases/download/${tag}/${archive}.sigstore.json" \
     -o "${tmp_dir}/${archive}.sigstore.json"; then
     verify_bundle=1
   elif [ "$verify_mode" = "required" ]; then
