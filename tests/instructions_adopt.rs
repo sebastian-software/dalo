@@ -309,3 +309,103 @@ fn instructions_adopt_should_block_dirty_source_and_lossy_metadata_conversion() 
         .stderr(predicate::str::contains("without changing content"));
     assert!(!fixture.pack().exists());
 }
+
+#[test]
+fn edited_team_block_guidance_points_at_a_source_qualified_adopt() {
+    let fixture = Fixture::new();
+    let edited = fixture.edit();
+
+    let doctor = fixture
+        .command()
+        .args(["--json", "doctor"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    let finding = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["code"] == "instruction_block_drift")
+        .expect("doctor reports the edited block");
+    let next = finding["next_command"].as_str().unwrap();
+    assert!(
+        next.contains("instructions adopt team:style"),
+        "doctor must keep the edit and name the source: {next}"
+    );
+    assert!(!next.contains("instructions enable"), "{next}");
+    assert_eq!(fs::read_to_string(&fixture.target).unwrap(), edited);
+
+    fixture
+        .command()
+        .arg("status")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("team:style in "))
+        .stdout(predicate::str::contains(
+            "block edited outside Dalo, which stops the next sync",
+        ))
+        .stdout(predicate::str::contains(
+            "keep the edit as a local pack: dalo --store",
+        ));
+    fixture
+        .command()
+        .arg("next")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Instruction pack `team:style`"));
+    fixture
+        .command()
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("changed outside Dalo"))
+        .stderr(predicate::str::contains("instructions adopt team:style"));
+    assert_eq!(fs::read_to_string(&fixture.target).unwrap(), edited);
+
+    let adopt = next.split_once("dalo ").unwrap().1;
+    fixture
+        .command()
+        .args(
+            shell_words(adopt)
+                .iter()
+                .skip_while(|word| *word != "instructions"),
+        )
+        .assert()
+        .success();
+    fixture.command().arg("sync").assert().success();
+    assert!(
+        fs::read_to_string(fixture.pack())
+            .unwrap()
+            .contains("Keep my convention.")
+    );
+}
+
+/// Split a copied command whose only quoting is POSIX single quotes.
+fn shell_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for character in command.chars() {
+        match character {
+            '\'' => {
+                quoted = !quoted;
+                started = true;
+            }
+            ' ' if !quoted => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            _ => {
+                word.push(character);
+                started = true;
+            }
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    words
+}

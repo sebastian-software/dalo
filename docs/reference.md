@@ -2533,6 +2533,18 @@ their top-level `audits[]` arrays. `source add-catalog` returns the resulting
 `CatalogAddOutcome`: adding a pinned catalog does not audit anything until a
 skill is selected.
 
+Each `StatusReport.instruction_block_drifts[]` entry contains `source_id`,
+`pack_id`, `target`, optional `logical_targets[]` (omitted for an explicit file
+binding), `kind` (`InstructionBlockDriftKind`), `refreshable`, and `message`.
+`refreshable` is `true` only for a `stale` block that still matches what Dalo
+rendered while the pack itself changed; the next `dalo sync` refreshes it. Any
+other drift, including a block edited in the instruction file, stops
+`dalo sync` until it is resolved. `status` lists each such block under
+`needs you` with the ways out, and doctor's `next_command` for it never
+discards an edit: it is `dalo instructions adopt <source:pack> <file>` for an
+edited team or catalog block, and absent for an edited local block, whose edit
+you copy into `local/instructions/<pack>.md` yourself.
+
 Each `StatusReport.audit_failures[]` entry contains `source_ref`, `source_id`,
 and the technical `reason`. The failed skill is omitted from the active
 materialization plan, while the owning source is treated as degraded so an
