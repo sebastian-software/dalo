@@ -3,6 +3,7 @@
 Status: Accepted
 Date: 2026-12-10
 Source: [Epic #1063](https://github.com/sebastian-software/dalo/issues/1063)
+Amended: 2026-12-17, see [Amendment: partly irreplaceable store files](#amendment-partly-irreplaceable-store-files)
 
 ## Context
 
@@ -95,3 +96,27 @@ and MCP** — under a single declarative, target-driven store model.
   [#1060](https://github.com/sebastian-software/dalo/issues/1060),
   [#1061](https://github.com/sebastian-software/dalo/issues/1061), and
   [#1062](https://github.com/sebastian-software/dalo/issues/1062).
+
+## Amendment: partly irreplaceable store files
+
+Date: 2026-12-17. Source:
+[#1138](https://github.com/sebastian-software/dalo/issues/1138).
+
+The decision above calls `state.toml` and `lock.toml` a derived
+materialization cache. That is true for most of their content, but not all of
+it, and `source-lock.toml` is in the same position:
+
+- `lock.toml` is the only record of file-specific and target-specific
+  instruction bindings. Without it, `dalo sync` succeeds, the binding is gone,
+  and its managed block stays in the file.
+- `state.toml` is the only record of slots kept with `dalo resolve keep`, and
+  of the linked targets while `config.toml` is below version 3.
+- `source-lock.toml` is the only record of personal catalog pins and
+  selections.
+
+These three files are therefore **partly irreplaceable**. Backups and recovery
+guidance include them next to `config.toml`, `approvals.toml`, `local/`, and
+`mcp/`, and no documentation tells a user to delete them to rebuild a store.
+The "Consequences" claim that derived state rebuilds deterministically from
+`config.toml`, `approvals.toml`, and `local/` applies to the remaining caches:
+`sources/`, `audits/`, `generated/`, `tools/`, `hooks/`, and `plugins/`.

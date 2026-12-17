@@ -118,16 +118,24 @@ This section is for someone who still runs Dalo 0.x and is moving forward. It
 answers four questions: do I have to do anything, what does the first run
 print, which spellings are gone, and what happens if I have to go back.
 
+> **Installing Dalo 2.0 or later?** The steps and transcripts in this section
+> describe a 1.x binary. A 2.0 binary reads the same 0.x store, but `config.toml`
+> no longer migrates on its own: after the first `dalo sync`, follow
+> [Upgrading from 1.x to 2.0](#upgrading-from-1x-to-20) above, starting with
+> `dalo --dry-run migrate-v2`. [With Dalo 2.0 or later](#with-dalo-20-or-later)
+> lists what the first run prints differently.
+
 > **Release notes: [what 1.0 changes, and
 > why](https://github.com/sebastian-software/dalo/releases/tag/dalo-v1.0.0)** —
 > the highlights since 0.6, the breaking changes with their replacements, and
 > the same upgrade summary in short. The identical text opens the 1.0.0 entry in
 > [CHANGELOG.md](../CHANGELOG.md).
 
-**Short answer: install the new binary and run `dalo sync`. There is no
-migration command, nothing is unlinked, and no approval has to be granted
-again.** The rest of this page is what you see while that happens, plus the
-four CLI spellings that were removed before the 1.x line froze.
+**Short answer for a 1.x binary: install it and run `dalo sync`. The 1.x line
+has no migration command, nothing is unlinked, and no approval has to be granted
+again.** With 2.0 or later, run `dalo sync` and then `dalo migrate-v2`, as
+described above. The rest of this section is what you see while that happens,
+plus the four CLI spellings that were removed before the 1.x line froze.
 
 ### Supported upgrade paths
 
@@ -158,10 +166,12 @@ of that, a file no command has written yet keeps its old version on disk, which
 is correct but invisible — so `dalo doctor` prints one `schema_migration_pending`
 line per file that will migrate on its next write.
 
-The transcript below is real. It was produced by building this tree
-(`cargo build`), restoring the 0.9.2 fixture store the way `tests/upgrade.rs`
+The transcript below is real 1.x output. It was produced by building the 1.x
+tree (`cargo build`), restoring the 0.9.2 fixture store the way `tests/upgrade.rs`
 does, and running `doctor`, `sync`, `doctor`. Only the throwaway root is
-shortened, to `…`; every other character is what the binary printed.
+shortened, to `…`; every other character is what the binary printed. A 2.0
+binary prints a few different lines; see
+[With Dalo 2.0 or later](#with-dalo-20-or-later).
 
 Git does not track empty directories, so a restored fixture needs its checkouts'
 empty `refs/` and `objects/` recreated before Git will recognize them. Without
@@ -210,9 +220,27 @@ details: 23 ok findings omitted; use --json for the full report
 ```
 
 `lock.toml` and the instruction block are done. `config.toml` is still on
-version 1 because **`sync` does not write `config.toml`** — it migrates the
-first time you change a setting, add a source, or link a target. Leaving it is
-safe; the line is there so the state is visible rather than silent.
+version 1 because **`sync` does not write `config.toml`**. On 1.x, it migrates
+the first time you change a setting, add a source, or link a target. Leaving it
+is safe; the line is there so the state is visible rather than silent.
+
+#### With Dalo 2.0 or later
+
+The same 0.9.2 store, opened by a 2.0 binary, differs from the 1.x transcript
+above in three ways. Before the first sync, `doctor` prints these two lines in
+place of the 1.x `config.toml` line:
+
+```text
+info    schema_migration_pending: `config.toml` is at schema version 1. Preview the upgrade to version 3 with `dalo --dry-run migrate-v2`
+info    schema_migration_pending: `state.toml` is at schema version 1 and is read as 2; the next state write persists the migration
+```
+
+- The first `sync` clears the `state.toml` line. The `config.toml` line stays
+  after every `sync` and every ordinary config write: only `dalo migrate-v2`
+  moves `config.toml` forward, to version 3. Follow
+  [Migrate a 1.x store](#migrate-a-1x-store).
+- The first `sync` also delivers the bundled `dalo` assistant skill into each
+  linked target.
 
 #### Which file migrates when
 
@@ -221,10 +249,12 @@ safe; the line is there so the state is visible rather than silent.
 | `lock.toml` (1–5 → 6) | the next `dalo sync` | yes |
 | `state.toml` protected slot recorded as a path | the next state write, which `sync` performs | yes |
 | An instruction managed block that still carries pack metadata | the next `dalo sync` | yes |
-| `config.toml` (1 → 2) | the next config write: a setting, a source, a target | yes |
+| `config.toml` (1 → 2) on 1.x | the next config write: a setting, a source, a target | yes |
+| `config.toml` (1 or 2 → 3) on 2.0 or later | only `dalo migrate-v2`; ordinary config writes keep the old schema | yes |
+| `state.toml` (1 → 2) on 2.0 or later | the next state write, which `sync` performs | yes |
 | `source-lock.toml` (1–2 → 3) | the next catalog write: `source select`, `source unselect`, or `source refresh` | yes |
 
-A store carried since 0.6.0 shows all five at once, plus one warning that is
+A store carried since 0.6.0 shows all five 1.x rows at once, plus one warning that is
 **not** automatic, because only a person can decide what the record meant:
 
 ```text

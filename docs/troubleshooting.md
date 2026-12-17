@@ -271,6 +271,7 @@ them. Human output separates two kinds:
 | `unreadable_path` | Dalo could not read a skill path. | Fix filesystem permissions, broken links, or the source checkout. |
 | `skipped_symlink` | Dalo skipped a symlinked directory or an out-of-tree `SKILL.md` metadata symlink to keep source discovery and skill identity inside a bounded checkout. | Replace it with a real in-tree path, or remove the symlink. In project scope, unrelated symlinks are ignored only when the declared skill selection and its required closure were fully inventoried. |
 | `invalid_binary_declaration` | A `binaries` declaration in `SKILL.md` frontmatter is invalid, so the skill was dropped. The message names the binary id and the rule it breaks. | Correct the declaration named in the warning (id, repo, tag, platform key, asset name, or 64-character lowercase SHA-256), then rerun `dalo status`. |
+| `invalid_delivery` | The skill's `DELIVERY.toml` or a provider artifact it names is invalid or unsafe, so the skill was dropped. The message names the problem. | Fix `DELIVERY.toml` as described in [`DELIVERY.toml` Provider Builds](reference.md#deliverytoml-provider-builds), then rerun `dalo status`. |
 
 For a local source, make the repair in its local source path. For Git-backed
 team or catalog sources, do not edit Dalo's managed checkout: fix the upstream
@@ -278,15 +279,31 @@ repository, push the change, then run `dalo sync`.
 
 ### Agent Inventory Warnings
 
-These appear in `status.agent_inventory_warnings`, `dalo agent list`, and make
-`dalo status --check` fail.
+These appear in `status.agent_inventory_warnings` and `dalo agent list`, and
+they make `dalo status --check` fail. The JSON `code` field and the label in
+text output differ: match on the JSON code in scripts.
 
-| Code | What it means | Recovery |
-| --- | --- | --- |
-| `invalid_agent_package` | `AGENT.md` is malformed, misses required frontmatter such as `schema_version: 1`, or exceeds a safety bound. | Fix the frontmatter and package layout, then rerun `dalo status`. |
-| `unsafe_agent_package_entry` | The package contains a symlink or unsupported special filesystem entry. | Replace it with a real in-tree file or directory. |
-| `duplicate_agent_slot_name` | Two packages in one source declare the same canonical agent name. | Rename one package or split the source. |
-| `unreadable_agent_path` | Dalo could not read an agent package or one of its entries. | Restore the checkout or fix permissions, then rerun `dalo status`. |
+| JSON `code` | Text label | What it means | Recovery |
+| --- | --- | --- | --- |
+| `invalid_package` | `invalid_agent_package` | `AGENT.md` is malformed, misses required frontmatter such as `schema_version: 1`, or exceeds a safety bound. | Fix the frontmatter and package layout, then rerun `dalo status`. |
+| `unsafe_package_entry` | `unsafe_agent_package_entry` | The package contains a symlink or unsupported special filesystem entry. | Replace it with a real in-tree file or directory. |
+| `duplicate_slot_name` | `duplicate_agent_slot_name` | Two packages in one source declare the same canonical agent name. | Rename one package or split the source. |
+| `unreadable_path` | `unreadable_agent_path` | Dalo could not read an agent package or one of its entries. | Restore the checkout or fix permissions, then rerun `dalo status`. |
+
+### Plugin Inventory Warnings
+
+These appear in `status.plugin_inventory_warnings` and in the text output of
+`dalo status`, and they make `dalo status --check` fail. The plugin is left out
+of the inventory until the warning is fixed. As with agent warnings, match on
+the JSON code in scripts.
+
+| JSON `code` | Text label | What it means | Recovery |
+| --- | --- | --- | --- |
+| `invalid_package` | `invalid_plugin_package` | `PLUGIN.toml` has an invalid schema, identity, or reference, or the package exceeds a safety bound. | Fix the manifest named in the message, then rerun `dalo status`. |
+| `unsafe_package_entry` | `unsafe_plugin_package_entry` | The package contains a symlink or unsupported special filesystem entry. | Replace it with a real in-tree file or directory. |
+| `duplicate_stable_id` | `duplicate_plugin_stable_id` | Two valid packages declare the same stable plugin identity. | Rename one plugin or split the source. |
+| `unreadable_path` | `unreadable_plugin_path` | Dalo could not read a plugin package or one of its entries. | Restore the checkout or fix permissions, then rerun `dalo status`. |
+| `unsupported_active_component_schema` | `unsupported_active_component_schema` | A tool or hook descriptor uses a schema version this Dalo does not support (only `1` is). | Use descriptor `schema_version = 1`, or upgrade Dalo if the plugin needs a newer descriptor schema. |
 
 ### Target Scan Warnings
 
@@ -357,7 +374,7 @@ Doctor includes `ok` and `info` codes as well as warnings/errors. Codes not list
 | `source_inventory_degraded` | error | For listed inventory warnings, follow the reported repair hint and then run `dalo sync`. If the inventory could not be scanned at all, inspect the reported source path and error, restore its checkout or permissions, and rerun `dalo doctor`; `dalo status` provides detail but is not itself a repair. Existing links are preserved until the source can be scanned safely. |
 | `skill_command_missing` | warning | Install the command named in the finding (the skill's `compatibility` text usually says how), or ignore it if you do not need that part of the skill; rerun `dalo doctor`. |
 | `pending_approval` | warning | Add the needed approval or leave the skill pending. |
-| `required_closure_blocked` | error | Resolve the closure block reason shown in the message. |
+| `required_closure_blocked` | warning | Resolve the closure block reason shown in the message. |
 | `security_audit_blocked` | error | An active skill has an unaccepted high/critical audit finding; `sync` will refuse to link it. Review with `dalo audit <ref>` and accept the risk or remove/replace the skill. |
 | `security_audit_failed` | warning | An active skill's deterministic security audit could not be completed (for example unreadable content). Investigate with `dalo audit <ref>`. |
 | `tool_pending_approval` | warning | Review the exact tool contract, then run the reported `dalo approve tool <source-ref>` command. |
@@ -388,7 +405,7 @@ Doctor includes `ok` and `info` codes as well as warnings/errors. Codes not list
 | `generated_delivery_invalid` | error | Inspect the reported generated cache path. Move a corrupt hash directory out of `generated/sha256`, then rerun `dalo sync` so the approved derivation can be rebuilt. |
 | `generated_delivery_staging_debris` | warning | Inspect and remove the reported `.delivery-stage-*` directory after confirming no sync is running; staging debris was never activated. |
 | `instruction_pack_topic_overlap` | warning | Rename topics or disable one overlapping pack if the overlap is not intended. |
-| `instruction_block_drift` | error | Re-render or disable the pack. |
+| `instruction_block_drift` | warning | Re-render or disable the pack. |
 | `autosync_installed` | ok | The native scheduler is installed and enabled. |
 | `autosync_not_installed` | info | Install it with `dalo autosync install` if recurring synchronization is desired. |
 | `autosync_disabled` | warning | Reinstall with `dalo autosync install`, or remove stale metadata with `dalo autosync uninstall`. |
@@ -401,9 +418,9 @@ Doctor includes `ok` and `info` codes as well as warnings/errors. Codes not list
 | `stale_protected_skill` | warning | Relink the target if it moved, or remove the stale marker with the suggested `dalo resolve unkeep` command. |
 | `protected_skill_kept` | info | The unmanaged slot was intentionally kept; no recovery is required. |
 | `assistant_external` | info | A Dalo skill that another installer or another store owns occupies a known agent slot, so this store keeps its own bundle out of the way. In a custom or project store this is usually the global store's companion, and normal commands do not repeat it. Inspect it with `dalo assistant status`; no recovery is required unless you want this store to deliver its own copy. |
-| `schema_migration_pending` | info | A file written by an older Dalo is read at the current schema and is rewritten the next time that file is written. No recovery is required; see [Upgrade and downgrade](compatibility.md#upgrade-and-downgrade). |
+| `schema_migration_pending` | info | A file written by an older Dalo is read at the current schema. A `config.toml` below schema version 3 keeps its old schema through ordinary config writes until you run `dalo --dry-run migrate-v2` and then `dalo migrate-v2`. Other files are rewritten the next time Dalo writes them. See [the FAQ entry](#i-upgraded-and-doctor-reports-schema_migration_pending) and [Upgrade and downgrade](compatibility.md#upgrade-and-downgrade). |
 | `legacy_approval_record` | warning | An approval record predates source-qualified approvals, so it cannot prove which source was approved and is not honored. Review the skill, then run the reported `dalo approve skill <source-id>:<skill>` command. |
-| `store_exists`, `store_layout_ok`, `config_ok`, `state_ok`, `lock_ok`, `source_lock_ok`, `approvals_ok`, `git_available`, `local_git_ok`, `target_exists`, `duplicate_target_directory`, `owned_symlink_ok`, `source_clean`, `source_provenance_ok` | ok/info | No recovery required. |
+| `store_exists`, `store_layout_ok`, `config_ok`, `state_ok`, `lock_ok`, `source_lock_ok`, `approvals_ok`, `git_available`, `local_git_ok`, `target_exists`, `duplicate_target_directory`, `owned_symlink_ok`, `source_clean`, `source_provenance_ok`, `skill_commands_available` | ok/info | No recovery required. |
 
 ## FAQ
 
@@ -573,9 +590,19 @@ or `source refresh`. These findings are informational and do not fail
 
 ### My script uses a flag Dalo no longer accepts
 
-Dalo removed its pre-1.0 compatibility spellings before the 1.0 line froze
-them. Each removed spelling now produces clap's ordinary unknown-argument
-error. Replace it with the supported form:
+Each removed spelling produces clap's ordinary unknown-argument error, and
+clap's "a similar argument exists" hint can name an unrelated flag. Replace the
+spelling with the supported form below.
+
+Removed in 2.0, without aliases (see [Upgrading Dalo](upgrading.md)):
+
+| Removed spelling | Replacement |
+| --- | --- |
+| `promote <skill> --target <team>` | `promote <skill> --to <team>`. Clap suggests `--store`, which is wrong; `--target` now only names agent targets. |
+| `source add ... --subpath <dir>` | `source add ... --path <dir>` |
+| `team catalog add ... --version <rev>` | `team catalog add ... --ref <rev>` |
+
+Removed before 1.0, when the 1.0 line froze the supported spellings:
 
 | Removed spelling | Replacement |
 | --- | --- |

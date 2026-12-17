@@ -259,9 +259,22 @@ wildcard and no "approve this plugin forever" scope for tools and hooks.
 provider as a stored projection, and a stored projection outlives its approvals.
 Before it runs a handler, Dalo re-reads `approvals.toml` and requires a current
 exact approval for both the hook and its tool, re-verifies the staged closure,
-and recomputes the contract hash. A revoked or drifted hook aborts the dispatch
-with a non-zero exit instead of silently skipping, so revocation disables an
-already-installed sidecar.
+and recomputes the contract hash. The outcome depends on what failed:
+
+- **Revoked.** When the hook or its tool no longer has a current exact
+  approval, the dispatcher skips that hook, shows the user a message naming
+  it, and still runs the other hooks in the same native group. The dispatch
+  exits 0, so revocation disables an already-installed sidecar without
+  blocking the agent.
+- **Drifted.** When the recomputed contract hash or the staged closure no
+  longer matches, the hook fails integrity verification and its declared
+  failure policy applies: a `fail_closed` hook that can allow or deny returns
+  the provider's deny decision, a `fail_closed` workflow hook asks for another
+  workflow pass, and a `fail_open` or `report` hook only reports the failure.
+- **Missing projection.** When the stored projection or its dispatcher group
+  cannot be found or does not match the native event, the dispatch fails
+  closed: it denies a pending tool call and blocks on prompt, post-tool, and
+  stop events.
 
 **Inspection never executes.** `dalo tool list|show|audit` and
 `dalo hook list|show` read contracts, recompute hashes, and report state; they
