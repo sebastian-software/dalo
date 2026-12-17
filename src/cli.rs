@@ -7229,12 +7229,33 @@ pub fn write_error(
         }
         return;
     }
-    let message = store_root.map_or_else(
-        || status::compact_human_text(&message),
-        |store_root| status::compact_store_text(store_root, &message),
-    );
-    let message = terminal_safe_error_message(&message);
+    let message = human_error_message(&message, store_root);
     let _ = writeln!(err, "{}: {}", term::error_label("error"), message);
+}
+
+/// Compact and escape `message` for the terminal, keeping a trusted
+/// `Git said:` paragraph break as a real line break.
+///
+/// Path compaction escapes control characters, so the trusted paragraph is
+/// split off first and each part is compacted (and so escaped) on its own.
+fn human_error_message(message: &str, store_root: Option<&std::path::Path>) -> String {
+    let compact = |text: &str| {
+        store_root.map_or_else(
+            || status::compact_human_text(text),
+            |store_root| status::compact_store_text(store_root, text),
+        )
+    };
+    if let Some((summary, git_stderr)) = message.split_once(GIT_SAID_PARAGRAPH)
+        && is_trusted_git_failure_summary(summary)
+    {
+        return format!(
+            "{}{}{}",
+            compact(summary),
+            GIT_SAID_PARAGRAPH,
+            compact(git_stderr)
+        );
+    }
+    compact(message)
 }
 
 #[derive(serde::Serialize)]
@@ -7297,6 +7318,48 @@ mod tests {
             terminal_safe_error_message(message),
             "command `git\\u{1b}]0;program\\u{7}` failed with status 128: Could not clone repository `team\\u{7}`. Check the URL, network/proxy access, and repository permissions.\n\nGit said: fatal: \\u{1b}[2Jbad\\noutput"
         );
+    }
+
+    #[test]
+    fn write_error_should_print_the_trusted_git_paragraph_on_its_own_line() {
+        let store = std::path::PathBuf::from("/tmp/example-dalo-store");
+        let error = DaloError::CommandFailed {
+            program: "git".to_owned(),
+            args: "clone".to_owned(),
+            cwd: store.join("sources/bad"),
+            status: "128".to_owned(),
+            stderr: "Could not clone repository `file:///nonexistent/x.git`. Check the URL, network/proxy access, and repository permissions.\n\nGit said: fatal: '/tmp/example-dalo-store/x.git' \u{1b}[2Jbad\noutput".to_owned(),
+        };
+        for store_root in [None, Some(store.as_path())] {
+            let mut err = Vec::new();
+            write_error(&error, false, store_root, &mut err);
+            let text = String::from_utf8(err).unwrap();
+            assert!(
+                text.contains("repository permissions.\n\nGit said: fatal: "),
+                "{text}"
+            );
+            assert!(!text.contains("permissions.\\n\\nGit said"), "{text}");
+            assert!(text.contains("\\u{1b}[2Jbad\\noutput"), "{text}");
+            assert_eq!(text.matches('\n').count(), 3, "{text}");
+        }
+        let mut err = Vec::new();
+        write_error(&error, false, Some(&store), &mut err);
+        let text = String::from_utf8(err).unwrap();
+        assert!(text.contains("fatal: 'store:/x.git'"), "{text}");
+
+        // An untrusted summary keeps every line break escaped.
+        let error = DaloError::CommandFailed {
+            program: "git".to_owned(),
+            args: "status".to_owned(),
+            cwd: store.clone(),
+            status: "1".to_owned(),
+            stderr: "fake summary\n\nGit said: injected".to_owned(),
+        };
+        let mut err = Vec::new();
+        write_error(&error, false, None, &mut err);
+        let text = String::from_utf8(err).unwrap();
+        assert!(text.contains("fake summary\\n\\nGit said"), "{text}");
+        assert_eq!(text.matches('\n').count(), 1, "{text}");
     }
 
     #[test]
