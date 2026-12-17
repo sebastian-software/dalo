@@ -1764,9 +1764,12 @@ dalo --json instructions disable team-style ./AGENTS.md
 
 If `<pack-ref>` is globally enabled in `[instructions].global`, `disable --target`
 refuses the operation before mutating any file or lock entry, because the next
-`dalo sync` would restore the block. Run `dalo instructions disable <pack-ref>`
-without `--target` to disable it globally (or disable globally first before
-enabling only specific destinations).
+`dalo sync` would restore the block. `disable <pack-ref> <file>` refuses the
+same way when `<file>` is the native instruction file of a linked target, such
+as `~/.claude/CLAUDE.md`. Run `dalo instructions disable <pack-ref>`
+without a file or `--target` to disable it globally (or disable globally first before
+enabling only specific destinations). An explicit file that no linked target
+uses, such as a project `./AGENTS.md`, can still be disabled on its own.
 
 JSON output shape: `InstructionPackReport` (for an explicit file) or
 `InstructionPackBatchReport` (global or `--target`), with `source_id`,

@@ -2754,6 +2754,37 @@ fn remove_adopted_pack(path: &Path, identity: TargetIdentity, content: &str) -> 
     remove_target_if_unchanged(path, identity, content)
 }
 
+/// The canonical reference of a globally enabled pack when `file` is the
+/// native global instruction file of a linked target.
+///
+/// `dalo sync` re-renders a global pack into every such file, so removing it
+/// from one of them through a file binding would not stick.
+pub fn global_pack_for_linked_file(
+    paths: &StorePaths,
+    selector: &str,
+    file: &Path,
+) -> DaloResult<Option<String>> {
+    if crate::project::is_project_store(&paths.root) {
+        return Ok(None);
+    }
+    let canonical = canonical_pack_ref(selector)?;
+    let config = store::read_config(paths)?;
+    if !globally_enabled_pack_refs(&config).contains(&canonical) {
+        return Ok(None);
+    }
+    let target = normalize_target_path(file)?;
+    let resolved_target = fs::canonicalize(&target).ok();
+    let state = store::read_state(paths)?;
+    let linked = crate::target::resolve_linked_instruction_files(&state.targets)?;
+    let is_linked_destination = linked.destinations.iter().any(|destination| {
+        destination.path == target
+            || resolved_target.as_ref().is_some_and(|resolved| {
+                fs::canonicalize(&destination.path).is_ok_and(|other| other == *resolved)
+            })
+    });
+    Ok(is_linked_destination.then_some(canonical))
+}
+
 /// Disable a pack: remove its managed block from `target` and drop its lock entry.
 pub fn disable_pack(
     paths: &StorePaths,
