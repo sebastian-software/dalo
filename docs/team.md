@@ -91,13 +91,16 @@ next: commit and push dalo.toml
 reproducible choice; a branch name means different teammates can resolve
 different content. Use `--priority <number>` to override the derived default.
 
-When a repository contains unrelated files or history, add `--path <directory>`
-to acquire just the directory containing the selected skills. This requires a
-full lowercase commit ID and sets `schema_version = 2` in the manifest. Sync
-uses a shallow, blob-filtered sparse checkout; the Git server must support
-fetching the exact commit and filtering. Existing clean catalog checkouts are
-replaced after the new content passes audit. If a checkout has local files or
-changes, sync stops so they can be reviewed before retrying.
+For a monorepo, set `--path` to the directory containing the catalog, such as
+`.agents/skills`. Use `--skill +review` to select `review` within that directory.
+Omit the filters to select every skill under that path. A repository that
+publishes a single skill directly in `skill/` can use `--path skill`.
+
+A scoped catalog requires a full lowercase commit ID and manifest schema
+version 2 or later. Sync uses a shallow, blob-filtered sparse checkout.
+The Git server must support fetching the exact commit and filtering.
+Existing clean catalog checkouts are replaced after the new content passes
+audit. Local changes or extra files block replacement until reviewed.
 
 The manifest now reads:
 
@@ -172,8 +175,9 @@ team catalog marketing: de993fb5ea15 -> 28a2eec94f0e (from main)
   result: would update (dalo.toml)
 ```
 
-Dalo resolves the ref in a temporary clone, compares the declared version with
-the candidate inventory, and runs deterministic audits over the selected
+Dalo resolves the ref in a temporary clone and compares the two inventories.
+For a scoped catalog, both revisions must contain the declared directory.
+Dalo applies the skill filters within that directory and audits the selected
 candidate skills. A dry run performs network reads and temporary filesystem
 work; it changes neither the repository nor any personal store.
 

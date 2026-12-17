@@ -743,7 +743,8 @@ pub fn update_team_catalog_pin(
 
     let temp = tempfile::tempdir()?;
     let checkout = temp.path().join("checkout");
-    git::clone_repo(&location, &checkout)?;
+    let scope = declaration.path.as_deref();
+    git::clone_repo_with_scope(&location, &checkout, scope)?;
     git::fetch_upstream(&checkout)?;
     let old_commit = git::resolve_manifest_revision(&checkout, &declaration.version)?;
     let candidate_commit =
@@ -770,14 +771,20 @@ pub fn update_team_catalog_pin(
         ));
     }
 
-    git::checkout_detached(&checkout, &old_commit)?;
-    let old_scan = inventory::scan_source(&source_id, &checkout)?;
+    let scan_revision = |commit: &str| {
+        git::checkout_detached(&checkout, commit)?;
+        if let Some(path) = scope {
+            // A sparse checkout can succeed with no files after a directory move.
+            git::resolve_project_skill_scope(&checkout, Some(path))?;
+        }
+        inventory::scan_source(&source_id, &checkout)
+    };
+    let old_scan = scan_revision(&old_commit)?;
     let selection_before =
         apply_skill_filters(&source_id, &checkout, &old_scan.skills, &declaration.skills)?;
     let old_inventory = catalog::catalog_inventory(&checkout, &selection_before)?;
 
-    git::checkout_detached(&checkout, &candidate_commit)?;
-    let candidate_scan = inventory::scan_source(&source_id, &checkout)?;
+    let candidate_scan = scan_revision(&candidate_commit)?;
     let selection_after = match apply_skill_filters(
         &source_id,
         &checkout,
