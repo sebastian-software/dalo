@@ -5071,6 +5071,10 @@ where
             report.installation_plan = Some(installation_plan);
         }
         let mut output_context = None;
+        // Every checkout HEAD is final once the lock is built, so the lock,
+        // binary, tool, and hook passes below share one `rev-parse HEAD` per
+        // source instead of resolving it again for each listing.
+        let mut source_head_cache = crate::source::SourceHeadCache::default();
         if !options.dry_run {
             let previous = previous
                 .as_ref()
@@ -5085,11 +5089,12 @@ where
                     error,
                 ));
             }
-            let mut lock = lockfile::build_user_lock(
+            let mut lock = lockfile::build_user_lock_with_head_cache(
                 &config.sources,
                 &report.resolution,
                 Some(&report),
                 Some(&live.plugins),
+                &mut source_head_cache,
             );
             lock.active_instruction_packs = instruction_sync.active_instruction_packs;
             // Staged release binaries come from the scans this resolution already used.
@@ -5098,11 +5103,12 @@ where
                 .iter()
                 .filter_map(|scan| scan.inventory.clone())
                 .collect::<Vec<_>>();
-            lock.binaries = binary::lock_records(&binary::list_from_inventories(
+            lock.binaries = binary::lock_records(&binary::list_from_inventories_with_head_cache(
                 &paths,
                 &config.sources,
                 &approvals.approvals,
                 &scanned,
+                &mut source_head_cache,
             ));
             output_context = Some(status::SyncOutputContext::new(
                 previous,
@@ -5158,11 +5164,12 @@ where
             });
         let needs_plan_status = report.installation_plan.is_some();
         let tools = if has_tools || has_hooks || needs_plan_status {
-            crate::tool::list_from_inventories(
+            crate::tool::list_from_inventories_with_head_cache(
                 &paths,
                 &config.sources,
                 &approvals.approvals,
                 &plugin_inventories,
+                &mut source_head_cache,
             )
             .tools
         } else {
@@ -5170,12 +5177,13 @@ where
         };
         run_post_lock_phase(PostLockSyncPhase::ToolListing)?;
         let hooks = if has_hooks || needs_plan_status {
-            crate::hook::list_from_inventories(
+            crate::hook::list_from_inventories_with_head_cache(
                 &paths,
                 &config.sources,
                 &approvals.approvals,
                 &plugin_inventories,
                 &tools,
+                &mut source_head_cache,
             )?
             .hooks
         } else {
