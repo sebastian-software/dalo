@@ -10812,7 +10812,7 @@ fn sync_dry_run_should_not_create_symlink() {
         .success()
         .stdout(predicate::str::contains("planned"))
         .stdout(predicate::str::contains(
-            "would sync: 1 skill across 1 target (1 planned)",
+            "would sync: 1 skill across 1 target (links: 1 planned)",
         ));
 
     assert!(!target.join("review").exists());
@@ -12174,7 +12174,7 @@ fn sync_should_report_existing_on_second_run() {
         .success()
         .stdout(predicate::str::contains("existing"))
         .stdout(predicate::str::contains(
-            "synced: 1 skill across 1 target (1 unchanged)",
+            "synced: 1 skill across 1 target (links: 1 unchanged)",
         ));
 }
 
@@ -12588,7 +12588,7 @@ fn sync_should_print_the_security_preflight_only_for_new_or_changed_content() {
 
     let unchanged = sync();
     assert!(
-        unchanged.contains("synced: 1 skill across 1 target (1 unchanged)"),
+        unchanged.contains("synced: 1 skill across 1 target (links: 1 unchanged)"),
         "{unchanged}"
     );
     assert!(!unchanged.contains("security preflight:"), "{unchanged}");
@@ -17595,6 +17595,111 @@ fn sync_should_fast_forward_tracking_team_source() {
             .expect("materialized skill should be readable"),
         "# Team v2\n"
     );
+}
+
+fn commit_all(repo: &std::path::Path, message: &str) {
+    run_git(repo, &["add", "-A"]);
+    run_git(
+        repo,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "user.name=Test User",
+            "commit",
+            "-m",
+            message,
+            "-q",
+        ],
+    );
+}
+
+#[test]
+fn sync_should_report_which_skills_a_tracking_source_advanced() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    let repo = temp_dir.path().join("team-repo");
+    create_git_skill_repo(&repo);
+    for slot in ["steady", "retired"] {
+        std::fs::create_dir_all(repo.join("skills").join(slot)).unwrap();
+        std::fs::write(repo.join("skills").join(slot).join("SKILL.md"), "# v1\n").unwrap();
+    }
+    commit_all(&repo, "more skills");
+    setup_store_with_target(&store, &target);
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add", "company"])
+        .arg(&repo)
+        .assert()
+        .success();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success();
+    let previous = git_stdout(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    std::fs::write(repo.join("skills/team/SKILL.md"), "# Team v2\n").unwrap();
+    std::fs::remove_dir_all(repo.join("skills/retired")).unwrap();
+    std::fs::create_dir_all(repo.join("skills/oncall")).unwrap();
+    std::fs::write(repo.join("skills/oncall/SKILL.md"), "# Oncall\n").unwrap();
+    std::fs::write(repo.join("README.md"), "# Not a skill\n").unwrap();
+    commit_all(&repo, "update team");
+    let commit = git_stdout(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+
+    let output = dalo_command()
+        .args(["--json", "--store"])
+        .arg(&store)
+        .arg("sync")
+        .output()
+        .expect("sync should run");
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["source_updates"],
+        serde_json::json!([{
+            "source": "company",
+            "previous_commit": previous,
+            "commit": commit,
+            "changed_skills": ["team"],
+            "added": ["oncall"],
+            "removed": ["retired"],
+        }])
+    );
+
+    // Nothing advanced: the field is omitted and the summary names links.
+    let output = dalo_command()
+        .args(["--json", "--store"])
+        .arg(&store)
+        .arg("sync")
+        .output()
+        .expect("sync should run");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report.get("source_updates").is_none(), "{report}");
+
+    std::fs::write(repo.join("skills/steady/SKILL.md"), "# v2\n").unwrap();
+    commit_all(&repo, "touch steady");
+    let next = git_stdout(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    let output = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .output()
+        .expect("sync should run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(&format!(
+            "updated company {} -> {}: 1 skill changed (steady)\n",
+            &commit[..12],
+            &next[..12]
+        )),
+        "{stdout}"
+    );
+    assert!(stdout.contains("(links: 3 unchanged)"), "{stdout}");
 }
 
 #[test]

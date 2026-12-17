@@ -1103,6 +1103,39 @@ pub fn add_detached_worktree(repo: &Path, dest: &Path, commit: &str) -> DaloResu
     .map(|_| ())
 }
 
+/// List the paths that differ between two commits, relative to `path`.
+///
+/// Read-only: the checkout, its index and its refs stay untouched. Renames are
+/// reported as a removal and an addition, so both directories count as changed.
+pub(crate) fn changed_paths_between(path: &Path, from: &str, to: &str) -> DaloResult<Vec<PathBuf>> {
+    for commit in [from, to] {
+        if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(DaloError::StateError {
+                reason: format!("`{commit}` is not a full commit ID"),
+            });
+        }
+    }
+    let output = run_git(
+        path,
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--relative",
+            "-z",
+            from,
+            to,
+            "--",
+        ],
+    )?;
+    Ok(output
+        .split('\0')
+        .filter(|entry| !entry.is_empty())
+        .map(PathBuf::from)
+        .collect())
+}
+
 /// Remove a worktree created with [`add_detached_worktree`].
 pub fn remove_worktree(repo: &Path, dest: &Path) -> DaloResult<()> {
     let dest_arg = dest.to_string_lossy().into_owned();

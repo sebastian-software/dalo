@@ -3346,6 +3346,9 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
     for target in paths.target_roots() {
         println!("{}: {}", target.label, paths.root(&target.path));
     }
+    for update in &report.source_updates {
+        println!("{}", source_update_line(update));
+    }
     let unmanaged_conflicts = report
         .operations
         .iter()
@@ -3637,6 +3640,63 @@ pub(crate) fn git_missing_preserved_link_source<'a>(
         .filter(|source| source.git_missing())
 }
 
+/// One line naming the commits a sync advanced a source between and the
+/// skills that moved, such as
+/// `updated company 3709423 -> 0522f7c: 1 skill changed (incident-review), 1 new (oncall)`.
+fn source_update_line(update: &crate::lockfile::SourceUpdate) -> String {
+    fn names(names: &[String]) -> String {
+        const SHOWN: usize = 5;
+        let mut shown = names
+            .iter()
+            .take(SHOWN)
+            .map(|name| terminal_safe_text(name))
+            .collect::<Vec<_>>();
+        if names.len() > SHOWN {
+            shown.push(format!("+{} more", names.len() - SHOWN));
+        }
+        shown.join(", ")
+    }
+    let mut parts = Vec::new();
+    match &update.changed_skills {
+        Some(changed) if !changed.is_empty() => parts.push(format!(
+            "{} {} changed ({})",
+            changed.len(),
+            if changed.len() == 1 {
+                "skill"
+            } else {
+                "skills"
+            },
+            names(changed)
+        )),
+        Some(_) => {}
+        None => parts.push("changed skills unknown".to_owned()),
+    }
+    if !update.added.is_empty() {
+        parts.push(format!(
+            "{} new ({})",
+            update.added.len(),
+            names(&update.added)
+        ));
+    }
+    if !update.removed.is_empty() {
+        parts.push(format!(
+            "{} removed ({})",
+            update.removed.len(),
+            names(&update.removed)
+        ));
+    }
+    if parts.is_empty() {
+        parts.push("no skill changes".to_owned());
+    }
+    format!(
+        "updated {} {} -> {}: {}",
+        update.source,
+        short_commit(&update.previous_commit),
+        short_commit(&update.commit),
+        parts.join(", ")
+    )
+}
+
 fn print_sync_summary(report: &SyncReport) {
     let mut created = 0;
     let mut relinked = 0;
@@ -3684,9 +3744,11 @@ fn print_sync_summary(report: &SyncReport) {
     if unverified > 0 {
         outcomes.push(format!("{unverified} kept unverified"));
     }
-    if outcomes.is_empty() {
-        outcomes.push("no link changes".to_owned());
-    }
+    let outcomes = if outcomes.is_empty() {
+        "no link changes".to_owned()
+    } else {
+        format!("links: {}", outcomes.join(", "))
+    };
     let verb = if report.dry_run {
         "would sync"
     } else {
@@ -3706,7 +3768,7 @@ fn print_sync_summary(report: &SyncReport) {
         } else {
             "targets"
         },
-        outcomes.join(", ")
+        outcomes
     );
 }
 

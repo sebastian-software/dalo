@@ -19,7 +19,11 @@ the committed definition. Updating that definition is a separate operation.
   resolving and materializing. `--dry-run sync` does not fetch them; inspect
   `unrefreshed_tracking_sources` and explain that the preview omits upstream
   changes. A real sync can apply unrelated safe work while another source stays
-  degraded. Read the report and verify each requested source.
+  degraded. Read the report and verify each requested source. Each source the
+  sync advanced appears in `source_updates[]` with `previous_commit`, `commit`,
+  `changed_skills`, `added` and `removed`; use it to tell the user what changed
+  instead of diffing the checkout. `changed_skills` is `null` when Git could
+  not compare the two commits.
 - **User-managed catalog:** `source refresh <id>` fetches and reports drift but
   does not advance the pin. Add `--check` when an automation needs selected-skill
   drift to produce a nonzero exit status. For an actual update, if supported,
@@ -157,7 +161,7 @@ For a project, use `dalo --project <root> --json install` to restore the current
 definition; project scope does not support `sync` or `autosync`.
 
 Read the JSON report even when the command fails. Runtime errors may be JSON on
-stderr; usage errors remain plain text. Inspect changed sources, pending
+stderr; usage errors remain plain text. Inspect changed sources (`source_updates[]`), pending
 approvals, degraded sources, and blocked operations rather than treating an exit
 code alone as a complete result. Stop for a safety or approval block instead of
 granting trust, accepting audit findings, or discarding local edits in a retry.
