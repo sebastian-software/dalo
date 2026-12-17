@@ -853,13 +853,16 @@ fn audit_source_checkout(
     let audits = inventory
         .skills
         .iter()
-        .map(|skill| {
+        .flat_map(|skill| {
+            audit::staged_audit_artifacts(&skill.source_ref, &skill.path, &skill.delivery)
+        })
+        .map(|(audit_ref, artifact_path)| {
             audit::audit_skill(
                 paths,
-                &skill.source_ref,
-                &skill.path,
+                &audit_ref,
+                &artifact_path,
                 &audit::AuditOptions {
-                    exclude_root_source_metadata: store::comparable_path(&skill.path)
+                    exclude_root_source_metadata: store::comparable_path(&artifact_path)
                         == store::comparable_path(source_root),
                     ..audit::AuditOptions::default()
                 },
@@ -1358,9 +1361,7 @@ fn audit_and_fast_forward_fetched_source(
     fs::create_dir_all(&staging_root)?;
     let staging_path = staging_root.join(format!("{}-{upstream}", source.id));
     cleanup_obsolete_staging_worktrees(source, &staging_root, &staging_path)?;
-    let staging_matches = staging_path.exists()
-        && git::rev_parse_head(&staging_path).is_ok_and(|commit| commit == upstream);
-    if !staging_matches {
+    if !reusable_staging_worktree(&staging_path, &upstream) {
         if staging_path.exists() {
             let _ = git::remove_worktree(&source.path, &staging_path);
             let _ = fs::remove_dir_all(&staging_path);
@@ -1374,18 +1375,25 @@ fn audit_and_fast_forward_fetched_source(
         let inventory = crate::inventory::scan_source(&source.id, &source_root)?;
         let mut blocked = Vec::new();
         for skill in inventory.skills {
-            let report = audit::audit_skill(
-                paths,
-                &skill.source_ref,
-                &skill.path,
-                &audit::AuditOptions {
-                    exclude_root_source_metadata: store::comparable_path(&skill.path)
-                        == store::comparable_path(&source_root),
-                    ..audit::AuditOptions::default()
-                },
-            )?;
-            if report.is_blocking() {
-                blocked.push((skill.source_ref, skill.path, audit_finding_summary(&report)));
+            // Audit what the live gate will link after the fast-forward,
+            // including prebuilt provider artifacts outside the logical
+            // skill directory.
+            for (audit_ref, artifact_path) in
+                audit::staged_audit_artifacts(&skill.source_ref, &skill.path, &skill.delivery)
+            {
+                let report = audit::audit_skill(
+                    paths,
+                    &audit_ref,
+                    &artifact_path,
+                    &audit::AuditOptions {
+                        exclude_root_source_metadata: store::comparable_path(&artifact_path)
+                            == store::comparable_path(&source_root),
+                        ..audit::AuditOptions::default()
+                    },
+                )?;
+                if report.is_blocking() {
+                    blocked.push((audit_ref, artifact_path, audit_finding_summary(&report)));
+                }
             }
         }
         if blocked.is_empty() {
@@ -1422,6 +1430,19 @@ fn audit_and_fast_forward_fetched_source(
     git::remove_worktree(&source.path, &staging_path)?;
     let _ = fs::remove_dir(&staging_root);
     git::fast_forward_to(&source.path, &upstream)
+}
+
+/// Whether a retained staging worktree still holds exactly `commit`.
+///
+/// The staged audit reads working-tree files, but the live checkout later
+/// fast-forwards to the commit's Git objects. A retained worktree is therefore
+/// reused only when its HEAD matches and it has no local content at all
+/// (modified, untracked, or ignored files); anything else is recreated so the
+/// audited bytes are the bytes that will be published.
+pub(crate) fn reusable_staging_worktree(staging_path: &Path, commit: &str) -> bool {
+    staging_path.exists()
+        && git::rev_parse_head(staging_path).is_ok_and(|head| head == commit)
+        && git::has_checkout_local_content(staging_path).is_ok_and(|dirty| !dirty)
 }
 
 fn audit_finding_summary(report: &AuditReport) -> String {

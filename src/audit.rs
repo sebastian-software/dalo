@@ -598,7 +598,7 @@ pub(crate) fn pending_skill_approval_audits(
                 .entry(source.id.as_str())
                 .or_insert_with(|| StagedSourceSkills::scan(paths, &source.id));
             match staged.find(selector) {
-                Some(found) => Some(found),
+                Some(found) => Some((found.source_ref.clone(), found.path.clone())),
                 None if staged.failure.is_some() => continue,
                 None => None,
             }
@@ -746,6 +746,51 @@ pub(crate) fn skill_audit_artifacts(skill: &inventory::SkillRecord) -> Vec<(Stri
         inventory::SkillDelivery::Direct | inventory::SkillDelivery::Generated { .. } => {
             vec![(skill.source_ref.clone(), skill.path.clone())]
         }
+    }
+}
+
+/// Every directory a pre-advance audit must cover for one skill.
+///
+/// Staged and preflight audits run before a checkout moves, so they must see
+/// the same bytes the live gate will later link: the logical skill directory
+/// (kept for compatibility with existing acceptances) plus each provider
+/// artifact a prebuilt delivery selects. Provider refs use the same
+/// `<source_ref>@<provider>` qualification as the live gate, so an accepted
+/// risk applies to exactly one provider artifact.
+pub(crate) fn staged_audit_artifacts(
+    source_ref: &str,
+    skill_path: &Path,
+    delivery: &inventory::SkillDelivery,
+) -> Vec<(String, PathBuf)> {
+    let mut artifacts = vec![(source_ref.to_owned(), skill_path.to_path_buf())];
+    if let inventory::SkillDelivery::Prebuilt { providers, .. } = delivery {
+        let mut seen = vec![store::comparable_path(skill_path)];
+        for (provider, artifact) in providers {
+            let comparable = store::comparable_path(&artifact.path);
+            if seen.contains(&comparable) {
+                continue;
+            }
+            seen.push(comparable);
+            artifacts.push((format!("{source_ref}@{provider}"), artifact.path.clone()));
+        }
+    }
+    artifacts
+}
+
+/// Provider artifact directory selected by a prebuilt delivery.
+fn prebuilt_provider_artifact(skill: &inventory::SkillRecord, provider: &str) -> Option<PathBuf> {
+    match &skill.delivery {
+        inventory::SkillDelivery::Prebuilt {
+            providers,
+            universal_fallback,
+            ..
+        } => providers
+            .get(provider)
+            .map(|artifact| artifact.path.clone())
+            .or_else(|| {
+                (provider == "universal" && *universal_fallback).then(|| skill.path.clone())
+            }),
+        inventory::SkillDelivery::Direct | inventory::SkillDelivery::Generated { .. } => None,
     }
 }
 
@@ -1539,10 +1584,20 @@ fn resolve_target(paths: &StorePaths, target: &str) -> DaloResult<(String, PathB
         && let Some(source) = config.sources.iter().find(|source| source.id == source_id)
     {
         if source.declared_by.is_none()
-            && provider.is_none()
             && let Some(staged_skill) = staged_skill_for_selector(paths, source, selector)?
         {
-            return Ok(staged_skill);
+            match provider {
+                None => return Ok((staged_skill.source_ref, staged_skill.path)),
+                Some(provider) => {
+                    // A blocked staged update keeps its candidate bytes in the
+                    // staging worktree; provider acceptance must bind those
+                    // bytes, not the artifact still linked from the live
+                    // checkout.
+                    if let Some(artifact) = prebuilt_provider_artifact(&staged_skill, provider) {
+                        return Ok((format!("{}@{provider}", staged_skill.source_ref), artifact));
+                    }
+                }
+            }
         }
         let source_root =
             crate::source::scoped_source_root(&source.path, source.subpath.as_deref())?;
@@ -1565,16 +1620,9 @@ fn resolve_target(paths: &StorePaths, target: &str) -> DaloResult<(String, PathB
             })?;
         if let Some(provider) = provider {
             let artifact_path = match &skill.delivery {
-                crate::inventory::SkillDelivery::Prebuilt {
-                    providers,
-                    universal_fallback,
-                    ..
-                } => providers
-                    .get(provider)
-                    .map(|artifact| artifact.path.clone())
-                    .or_else(|| {
-                        (provider == "universal" && *universal_fallback).then(|| skill.path.clone())
-                    }),
+                crate::inventory::SkillDelivery::Prebuilt { .. } => {
+                    prebuilt_provider_artifact(&skill, provider)
+                }
                 crate::inventory::SkillDelivery::Generated {
                     providers,
                     recipe_hash,
@@ -1673,10 +1721,10 @@ fn staged_skill_for_selector(
     paths: &StorePaths,
     source: &crate::source::SourceConfig,
     selector: &str,
-) -> DaloResult<Option<(String, PathBuf)>> {
+) -> DaloResult<Option<inventory::SkillRecord>> {
     let staged = StagedSourceSkills::scan(paths, &source.id);
     match staged.find(selector) {
-        Some(found) => Ok(Some(found)),
+        Some(found) => Ok(Some(found.clone())),
         None => staged.failure.map_or(Ok(None), Err),
     }
 }
@@ -1740,12 +1788,11 @@ impl StagedSourceSkills {
     }
 
     /// The first staged skill whose slot or ID is `selector`.
-    fn find(&self, selector: &str) -> Option<(String, PathBuf)> {
+    fn find(&self, selector: &str) -> Option<&inventory::SkillRecord> {
         self.candidates
             .iter()
             .flatten()
             .find(|skill| skill.slot_name == selector || skill.id.as_deref() == Some(selector))
-            .map(|skill| (skill.source_ref.clone(), skill.path.clone()))
     }
 }
 
@@ -1802,11 +1849,18 @@ fn staged_source_ref(
         return Ok(None);
     }
     let staging_dir = staging_root.join(staging_dir_name.as_ref());
+    // A staged blocked update names either a logical skill directory or one
+    // of its prebuilt provider artifacts; both map back to the ref the staged
+    // audit used, so the acceptance binds the same report key.
     let source_ref = inventory::scan_source(&source.id, &staging_dir)?
         .skills
         .into_iter()
-        .find(|skill| store::comparable_path(&skill.path) == skill_path)
-        .map(|skill| skill.source_ref)
+        .find_map(|skill| {
+            staged_audit_artifacts(&skill.source_ref, &skill.path, &skill.delivery)
+                .into_iter()
+                .find(|(_, artifact)| store::comparable_path(artifact) == skill_path)
+                .map(|(source_ref, _)| source_ref)
+        })
         .ok_or_else(|| {
             DaloError::Io(std::io::Error::other(format!(
                 "staged audit path `{}` is not a discovered skill in source `{}`",
@@ -3953,12 +4007,16 @@ mod tests {
             BTreeSet::from(["marketing:beta".to_owned(), "sales:beta".to_owned()])
         );
         // A selector resolved on its own still sees the same staged candidate.
-        let (staged_ref, staged_path) =
+        let staged =
             staged_skill_for_selector(&paths, &config.sources[config.sources.len() - 1], "beta")
                 .expect("staged lookup should succeed")
                 .expect("staged candidate should be found");
-        assert_eq!(staged_ref, "sales:beta");
-        assert!(staged_path.starts_with(paths.sources_dir.join(".audit-staging")));
+        assert_eq!(staged.source_ref, "sales:beta");
+        assert!(
+            staged
+                .path
+                .starts_with(paths.sources_dir.join(".audit-staging"))
+        );
     }
 
     #[test]
