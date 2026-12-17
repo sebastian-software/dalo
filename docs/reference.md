@@ -2874,6 +2874,13 @@ Fields:
 
 Unknown fields are rejected.
 
+Removing a `[[targets]]` entry by hand works like `dalo target unlink`: the
+next `dalo sync` removes the target's owned skill links and the managed blocks
+of global instruction packs from its native instruction file, unless another
+linked target still uses that file. Prose outside the blocks stays. A block
+with malformed markers is left untouched; Dalo drops only its lock entry and
+reports a warning.
+
 ## Team repository `dalo.toml`
 
 Schema version: `schema_version = 1`, `2`, or `3`. Version 2 or later is
