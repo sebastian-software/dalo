@@ -1,6 +1,6 @@
 ---
 name: dalo
-description: Manage your full agent stack (skills, global instruction packs, canonical agents, hooks, and MCP servers) through Dalo in conversation. Use for setup, inventory, Dalo 1.x to 2.0 store migration (`dalo migrate-v2`), migration from other installers, skill conflicts, sharing local skills, source updates, updating everything, and questions about MCP setup, approvals, sync, or login across Claude Code, Codex, Google Antigravity, OpenCode, Cursor, OpenClaw, and Hermes.
+description: Manage your full agent stack (skills, global instruction packs, canonical agents, hooks, and MCP servers) through Dalo in conversation. Use for setup, inventory, Dalo 1.x to 2.0 store migration (`dalo migrate-v2`), migration from other installers, skill conflicts, sharing local skills, source updates, team catalog dependency reviews and update PRs, updating everything, and questions about MCP setup, approvals, sync, or login across Claude Code, Codex, Google Antigravity, OpenCode, Cursor, OpenClaw, and Hermes.
 ---
 
 # Dalo
@@ -64,6 +64,7 @@ Load only the additional guidance needed:
 | Add repository skills to a project's shared definition | [Setup](references/setup.md) and [project workflow](https://dalo.sh/docs/projects.html) |
 | Update, repair, add or remove skills, share a local skill, or resume an old setup | [Maintenance](references/maintenance.md) |
 | Ask about MCP or manage MCP servers | [MCP requests](#mcp-requests) |
+| Review a team repository’s dependencies, summarize changes, or propose pin updates | [Team catalog updates](references/maintenance.md#team-catalog-updates) |
 | Update everything Dalo manages | [Whole-setup updates](references/maintenance.md#whole-setup-updates) |
 | Prepare updates for an agent or host automation | [Agent-run updates](references/maintenance.md#agent-run-updates) |
 

@@ -45,6 +45,8 @@ syntax, such as `$dalo` in Codex. Ask in your own language:
   <dd><p>“Add our skill repository at this URL and make its skills available here.”</p></dd>
   <dt>Review updates</dt>
   <dd><p>“Update my skills and show me what changed.”</p></dd>
+  <dt>Review a team repository's dependencies</dt>
+  <dd><p>“Check the catalogs in our dalo.toml. Summarize the changes that affect our skills, link the diffs, and flag anything that needs review.”</p></dd>
   <dt>Automate team updates</dt>
   <dd><p>“Update my global team setup each morning and tell me when something changes or needs attention. Keep my personal catalog pins.”</p></dd>
   <dt>Connect another agent</dt>
@@ -66,6 +68,11 @@ A bare invocation starts with a local assessment and a suggested next step. It
 does not install software or change your setup. A concrete request continues
 through the relevant work, asking about choices that cannot be inferred, such
 as two different versions of a skill with the same name.
+
+For a team catalog review, Dalo compares pins and audits the selected skills.
+Your agent reads the upstream changes and explains their impact. Ask for
+pull requests if you want the agent to propose the reviewed commits on
+GitHub. Catalogs configured to track a branch update through `dalo sync`.
 
 ## Automate updates
 
