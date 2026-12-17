@@ -4077,7 +4077,7 @@ pub fn print_catalog_select_report(report: &CatalogSelectReport, store_root: &Pa
             print_spec_notes(&report.audits.iter().collect::<Vec<_>>(), store_root);
         }
         if !report.dry_run {
-            print_sync_next_step(store_root, "to update linked targets");
+            print_catalog_select_next_step(report, store_root);
         }
         return;
     }
@@ -4125,7 +4125,24 @@ pub fn print_catalog_select_report(report: &CatalogSelectReport, store_root: &Pa
         println!("warning: {warning}");
     }
     if mutation.is_some() && !report.dry_run {
+        print_catalog_select_next_step(report, store_root);
+    }
+}
+
+/// Name the audit and approval of every selected skill that still needs one;
+/// `dalo sync` would not link it yet. Otherwise sync is the next step.
+fn print_catalog_select_next_step(report: &CatalogSelectReport, store_root: &Path) {
+    if report.pending_approval.is_empty() {
         print_sync_next_step(store_root, "to update linked targets");
+        return;
+    }
+    for source_ref in &report.pending_approval {
+        let source_ref = crate::error::shell_quote_argument(source_ref);
+        println!(
+            "next: {}, then {}",
+            store::dalo_command(store_root, &format!("audit {source_ref}")),
+            store::dalo_command(store_root, &format!("approve skill {source_ref}"))
+        );
     }
 }
 

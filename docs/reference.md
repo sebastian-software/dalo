@@ -739,7 +739,9 @@ Selection runs the deterministic security preflight, writes
 `config.toml`, and updates `source-lock.toml` with the pinned commit and
 inventory snapshot. A selection whose preflight is clean is one line, such as
 `selected review-helper from public (checked, no findings)`, followed by any
-short specification note and the next step. Otherwise the human output names
+short specification note and the next step. The next step is `dalo sync` once
+every newly selected skill is approved; a skill that still needs approval gets
+`next: dalo audit <ref>, then dalo approve skill <ref>` instead. Otherwise the human output names
 the skills added or removed, reports no-op requests explicitly, shows the
 complete resulting selection as secondary detail, and prints the full audit for
 each result that needs a look.
@@ -2440,7 +2442,7 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `source priority` | `SourcePriorityReport` | `source`, `dry_run` |
 | `source namespace <id> [<prefix>] [--clear]` | `SourceNamespaceReport` | `source`, `changed`, `dry_run` |
 | `source inspect` | `CatalogInspectReport` | `source_id`, `candidates[]` (`id`, `slot_name`, `path`, `description`, `compatibility`, `requires[]`, `selected`) |
-| `source select` | `CatalogSelectReport` | `source_id`, changed user references in `added[]` / `removed[]`, complete resulting `selected[]`, `dry_run`, `audits[]` for skills named by the operation, `migration_warnings[]` for degraded legacy sibling catalogs, and optional `removed_binary_paths[]` and `binary_cleanup_warnings[]` after `source unselect` |
+| `source select` | `CatalogSelectReport` | `source_id`, changed user references in `added[]` / `removed[]`, complete resulting `selected[]`, `dry_run`, `audits[]` for skills named by the operation, `migration_warnings[]` for degraded legacy sibling catalogs, optional `removed_binary_paths[]` and `binary_cleanup_warnings[]` after `source unselect`, and optional `pending_approval[]` with the newly selected source references that still need approval |
 | `source refresh` | `CatalogDrift` | `source_id`, `pinned_commit`, `upstream_commit`, `outcomes[]`, `migration_warnings[]` for degraded legacy sibling catalogs |
 | `source refresh --advance` | `CatalogAdvanceReport` | exact `old_lock`/`new_lock`, selections, `outcomes[]`, `audits[]`, `sync`, `blocking_reasons[]`, `dry_run`, and `advanced` |
 | `source remove` | `SourceRemoveReport` | `source_id`, `checkout_path`, `kept_checkout`, `removed_approvals`, `removed_catalog_lock`, `reconciled_links[]`, `deactivated_skills[]`, `deactivated_instruction_packs[]`, `cascaded_sources[]`, `cascaded_checkout_paths[]`, `cleanup_warnings[]`, `affected_paths[]` (including removed staged-binary paths), `dry_run` |

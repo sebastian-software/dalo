@@ -290,6 +290,10 @@ pub struct CatalogSelectReport {
     /// Binary cleanup warnings raised after an unselect.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub binary_cleanup_warnings: Vec<String>,
+    /// Source references of skills added by this operation that still need
+    /// approval before `dalo sync` links them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_approval: Vec<String>,
 }
 
 /// Report returned after adding a catalog source.
@@ -706,6 +710,7 @@ pub fn select_skills(
         migration_warnings,
         removed_binary_paths: Vec::new(),
         binary_cleanup_warnings: Vec::new(),
+        pending_approval: Vec::new(),
     })
 }
 
