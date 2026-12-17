@@ -2634,6 +2634,14 @@ sources of truth and do not delete them to "reset" a store:
 
 See [ADR 0014](adr/0014-unified-agent-stack-and-declarative-store.md).
 
+You can keep `config.toml`, `approvals.toml`, or another core store TOML file
+in a dotfiles repository and symlink it into the store. Dalo writes through
+such a link: it replaces the file the link points at atomically, in that
+file's directory, and leaves the link in place. A link whose target is missing,
+loops, or is not a regular file fails the write with an error and is never
+replaced by a regular file. Like any file Dalo rewrites, the new file gets mode
+`0600`.
+
 After `dalo init`, the store contains:
 
 | Path | Purpose |
