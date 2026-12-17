@@ -1782,19 +1782,57 @@ where
     if fs::read(path).is_ok_and(|existing| existing == content.as_bytes()) {
         return Ok(());
     }
+    // A store file symlinked into a dotfiles repository is written through
+    // to the file it points at, so the link and the versioned copy survive.
+    let destination = symlinked_store_file_destination(path)?;
     store_io::write_atomic(
-        path,
+        &destination,
         content.as_bytes(),
         None,
         Persist::Replace,
         |_| Ok(()),
         |source| DaloError::IoAt {
             op: "write",
-            path: path.to_path_buf(),
+            path: destination.clone(),
             source,
         },
     )??;
     Ok(())
+}
+
+/// The real file a store write replaces: `path` itself, or the final target
+/// of a symlink at `path`. A dangling or looping link fails instead of being
+/// replaced by a regular file.
+fn symlinked_store_file_destination(path: &Path) -> DaloResult<PathBuf> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            let destination = fs::canonicalize(path).map_err(|error| {
+                DaloError::InvalidStorePath {
+                    path: path.to_path_buf(),
+                    reason: format!(
+                        "store file is a symlink whose target cannot be resolved ({error}); restore the target file or replace the link with a regular file"
+                    ),
+                }
+            })?;
+            if !fs::metadata(&destination).is_ok_and(|metadata| metadata.is_file()) {
+                return Err(DaloError::InvalidStorePath {
+                    path: path.to_path_buf(),
+                    reason: format!(
+                        "store file is a symlink to `{}`, which is not a regular file",
+                        destination.display()
+                    ),
+                });
+            }
+            Ok(destination)
+        }
+        Ok(_) => Ok(path.to_path_buf()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(path.to_path_buf()),
+        Err(error) => Err(DaloError::IoAt {
+            op: "inspect",
+            path: path.to_path_buf(),
+            source: error,
+        }),
+    }
 }
 
 fn validate_store_path(path: &Path) -> DaloResult<()> {
@@ -2780,6 +2818,66 @@ mod tests {
             after.ino(),
             "unchanged state.toml should not be rewritten via a new temp file"
         );
+    }
+
+    #[test]
+    fn write_toml_atomic_should_write_through_a_symlinked_store_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = temp.path().join("store");
+        init_store(store.clone(), false).unwrap();
+        let paths = StorePaths::new(store);
+        let dotfiles = temp.path().join("dotfiles");
+        fs::create_dir(&dotfiles).unwrap();
+        let real = dotfiles.join("config.toml");
+        fs::rename(&paths.config_file, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &paths.config_file).unwrap();
+
+        let mut config = read_config(&paths).unwrap();
+        config.settings.autosync = !config.settings.autosync;
+        write_config(&paths, &config).unwrap();
+
+        assert!(
+            fs::symlink_metadata(&paths.config_file)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the store link must survive the write"
+        );
+        assert_eq!(fs::read_link(&paths.config_file).unwrap(), real);
+        assert_eq!(
+            read_config(&paths).unwrap().settings.autosync,
+            config.settings.autosync
+        );
+        assert!(
+            fs::read_dir(&dotfiles).unwrap().count() == 1,
+            "the temp file must be persisted onto the real file"
+        );
+    }
+
+    #[test]
+    fn write_toml_atomic_should_refuse_a_dangling_store_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = temp.path().join("store");
+        init_store(store.clone(), false).unwrap();
+        let paths = StorePaths::new(store);
+        let config = read_config(&paths).unwrap();
+        fs::remove_file(&paths.approvals_file).unwrap();
+        let missing = temp.path().join("dotfiles/approvals.toml");
+        std::os::unix::fs::symlink(&missing, &paths.approvals_file).unwrap();
+
+        let error = write_toml_atomic(&paths.approvals_file, &config).unwrap_err();
+        assert!(
+            matches!(error, DaloError::InvalidStorePath { .. }),
+            "{error:?}"
+        );
+        assert!(
+            fs::symlink_metadata(&paths.approvals_file)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "a dangling link must not be replaced by a regular file"
+        );
+        assert!(!missing.exists());
     }
 
     #[test]
