@@ -157,9 +157,17 @@ dalo target unlink generic
 <p><code>sync</code> removes Dalo-owned symlinks and stale ownership records. It does not delete unmanaged real directories.</p>
 <p>Run <code>dalo status</code> again and confirm <code>sync</code> no longer reports owned target entries.</p>
 <h2 id="3-disable-instruction-packs"><a class="doc-anchor" href="#3-disable-instruction-packs">3. Disable Instruction Packs</a></h2>
-<p>If you enabled instruction packs, remove their managed blocks:</p>
+<p>If you enabled instruction packs, remove their managed blocks. List them first:</p>
 <pre><code class="language-sh">dalo instructions list
-dalo instructions disable &lt;pack&gt; &lt;instruction-file&gt;
+</code></pre>
+<p>Disable each pack under <code>global instruction packs</code> without a file. This removes
+it from <code>config.toml</code> and removes its block from every linked agent&#39;s
+instruction file, so the next sync does not restore it:</p>
+<pre><code class="language-sh">dalo instructions disable &lt;pack&gt;
+</code></pre>
+<p>Disable each entry under <code>scoped bindings</code> with the file it names, such as a
+project <code>./AGENTS.md</code>:</p>
+<pre><code class="language-sh">dalo instructions disable &lt;pack&gt; &lt;instruction-file&gt;
 </code></pre>
 <p>Dalo only removes the pack&#39;s managed block. Content outside Dalo markers is preserved.</p>
 <h2 id="4-disable-autosync"><a class="doc-anchor" href="#4-disable-autosync">4. Disable Autosync</a></h2>

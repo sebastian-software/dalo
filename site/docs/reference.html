@@ -14,9 +14,6 @@
   <meta property="og:title" content="Dalo User Reference · Dalo documentation" />
   <meta property="og:description" content="Every command, flag, config file, JSON report, and diagnostic code." />
   <meta property="og:image" content="https://dalo.sh/assets/img/og.png" />
-  <meta property="og:image:width" content="1200" />
-  <meta property="og:image:height" content="630" />
-  <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/assets/img/favicon.ico" sizes="any" />
   <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png" />
@@ -554,13 +551,7 @@ with <code>--path</code>. Without <code>--track</code>, symbolic refs retain the
 pin until the declaration changes. See <a href="/docs/team.html#follow-a-first-party-branch-on-each-sync">branch tracking</a>.</p>
 <h3 id="dalo-team-catalog-skills-id-filter"><a class="doc-anchor" href="#dalo-team-catalog-skills-id-filter"><code>dalo team catalog skills &lt;id&gt; [filter]...</code></a></h3>
 <p>Replace the complete filter list. Calling the command without filters sets
-<code>skills = []</code>, which means all skills. Filters are checked against the
-declared version first. A filter that matches no skill prints a warning, which
-lists the known skills when the catalog has at most eight; an ambiguous filter
-prints a warning that lists only the paths it matches. The change is still
-written and the command still exits <code>0</code>. If <code>dalo.toml</code> changes while the check
-runs, the command writes nothing, leaves the file as it was saved, and exits
-<code>1</code>; run it again.</p>
+<code>skills = []</code>, which means all skills.</p>
 <pre><code class="language-sh">dalo team catalog skills marketing +copywriting +launch -seo-audit
 dalo team catalog skills marketing
 </code></pre>
@@ -568,10 +559,7 @@ dalo team catalog skills marketing
 <h3 id="dalo-team-catalog-version-id-revision---track"><a class="doc-anchor" href="#dalo-team-catalog-version-id-revision---track"><code>dalo team catalog version &lt;id&gt; &lt;revision&gt; [--track]</code></a></h3>
 <p>Change the requested commit, tag, or ref. The next <code>dalo sync</code> on each team
 member&#39;s machine stages, audits, and pins the resolved commit before publishing
-it. When the catalog has skill filters, the command reads the new version
-upstream to check them (see
-<a href="#dalo-team-catalog-skills-id-filter"><code>dalo team catalog skills</code></a>); if the
-upstream cannot be read, it warns and still writes the change.</p>
+it.</p>
 <pre><code class="language-sh">dalo team catalog version marketing v2.0.0
 </code></pre>
 <p>Without <code>--track</code>, this disables any existing branch tracking. Add <code>--track</code>
@@ -1662,9 +1650,12 @@ dalo --json instructions disable team-style ./AGENTS.md
 </code></pre>
 <p>If <code>&lt;pack-ref&gt;</code> is globally enabled in <code>[instructions].global</code>, <code>disable --target</code>
 refuses the operation before mutating any file or lock entry, because the next
-<code>dalo sync</code> would restore the block. Run <code>dalo instructions disable &lt;pack-ref&gt;</code>
-without <code>--target</code> to disable it globally (or disable globally first before
-enabling only specific destinations).</p>
+<code>dalo sync</code> would restore the block. <code>disable &lt;pack-ref&gt; &lt;file&gt;</code> refuses the
+same way when <code>&lt;file&gt;</code> is the native instruction file of a linked target, such
+as <code>~/.claude/CLAUDE.md</code>. Run <code>dalo instructions disable &lt;pack-ref&gt;</code>
+without a file or <code>--target</code> to disable it globally (or disable globally first before
+enabling only specific destinations). An explicit file that no linked target
+uses, such as a project <code>./AGENTS.md</code>, can still be disabled on its own.</p>
 <p>JSON output shape: <code>InstructionPackReport</code> (for an explicit file) or
 <code>InstructionPackBatchReport</code> (global or <code>--target</code>), with <code>source_id</code>,
 <code>pack_id</code>, <code>target</code>/<code>operations[]</code>, <code>action</code>, <code>dry_run</code>, and an optional
@@ -1764,7 +1755,7 @@ dalo completions fish &gt; dalo.fish
 </code></pre>
 <p>Release archives include generated completions. This command is also available for Cargo installs and local shell setup.</p>
 <h3 id="dalo-manpage"><a class="doc-anchor" href="#dalo-manpage"><code>dalo manpage</code></a></h3>
-<p>Generate the <code>dalo(1)</code> man page to stdout from the same Clap command definition used for <code>--help</code>. This command generates plain text only; <code>dalo --json manpage</code> exits with a plain-text usage error. Dalo ships this one page: its SUBCOMMANDS section lists each command as <code>dalo &lt;command&gt;</code>, and <code>dalo &lt;command&gt; --help</code> shows that command&#39;s options. There are no <code>dalo-&lt;command&gt;(1)</code> pages.</p>
+<p>Generate the <code>dalo(1)</code> man page to stdout from the same Clap command definition used for <code>--help</code>. This command generates plain text only; <code>dalo --json manpage</code> exits with a plain-text usage error.</p>
 <p>Example:</p>
 <pre><code class="language-sh">dalo manpage &gt; dalo.1
 </code></pre>
@@ -2494,7 +2485,7 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>team catalog update</code></td>
 <td><code>TeamCatalogUpdateReport</code></td>
-<td><code>catalog_id</code>, <code>old_version</code>, <code>old_commit</code>, <code>from_ref</code>, <code>candidate_commit</code>, <code>outcomes[]</code>, <code>audits[]</code>, optional <code>accepted_risk_reason</code>, <code>blocking_reasons[]</code>, optional <code>warnings[]</code>, <code>dry_run</code>, <code>updated</code>, optional <code>branch</code>, optional <code>pull_request_url</code>, resulting <code>manifest</code></td>
+<td><code>catalog_id</code>, <code>old_version</code>, <code>old_commit</code>, <code>from_ref</code>, <code>candidate_commit</code>, <code>outcomes[]</code>, <code>audits[]</code>, optional <code>accepted_risk_reason</code>, <code>blocking_reasons[]</code>, <code>dry_run</code>, <code>updated</code>, optional <code>branch</code>, optional <code>pull_request_url</code>, resulting <code>manifest</code></td>
 </tr>
 <tr>
 <td><code>team catalog remove</code></td>
@@ -2649,12 +2640,12 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>status</code></td>
 <td><code>StatusReport</code></td>
-<td><code>store</code>, <code>assistant</code>, <code>sources[]</code> with <code>skill_count</code>, <code>agent_count</code>, and <code>provenance</code>, <code>targets[]</code>, <code>inventory_warnings[]</code>, <code>agent_inventory_warnings[]</code>, <code>plugin_inventory_warnings[]</code>, <code>resolution</code>, dry-run <code>materialization[]</code>, <code>deliveries[]</code>, <code>plugins</code>, <code>plugin_targets[]</code>, <code>tools[]</code>, <code>hooks[]</code>, <code>hook_targets[]</code>, <code>blocking_audits[]</code>, <code>audit_failures[]</code>, <code>lock</code>, <code>unmanaged_skills[]</code>, <code>target_warnings[]</code>, <code>instruction_packs[]</code>, <code>instruction_pack_overlaps[]</code>, <code>instruction_block_drifts[]</code>, <code>autosync</code>, optional <code>dirty_sources[]</code>, optional <code>dirty_check_failures[]</code>, optional <code>degraded_team_catalogs[]</code> (<code>source_id</code>, <code>team_id</code>, <code>catalog_id</code>, <code>path</code>, <code>configured</code>, <code>reason</code>), optional <code>mcp</code>, optional <code>v2_migration</code></td>
+<td><code>store</code>, <code>assistant</code>, <code>sources[]</code> with <code>skill_count</code>, <code>agent_count</code>, and <code>provenance</code>, <code>targets[]</code>, <code>inventory_warnings[]</code>, <code>agent_inventory_warnings[]</code>, <code>plugin_inventory_warnings[]</code>, <code>resolution</code>, dry-run <code>materialization[]</code>, <code>deliveries[]</code>, <code>plugins</code>, <code>plugin_targets[]</code>, <code>tools[]</code>, <code>hooks[]</code>, <code>hook_targets[]</code>, <code>blocking_audits[]</code>, <code>audit_failures[]</code>, <code>lock</code>, <code>unmanaged_skills[]</code>, <code>target_warnings[]</code>, <code>instruction_packs[]</code>, <code>instruction_pack_overlaps[]</code>, <code>instruction_block_drifts[]</code>, <code>autosync</code>, optional <code>dirty_sources[]</code>, optional <code>dirty_check_failures[]</code>, optional <code>mcp</code>, optional <code>v2_migration</code></td>
 </tr>
 <tr>
 <td><code>sync</code></td>
 <td><code>SyncReport</code></td>
-<td><code>store</code>, optional <code>assistant</code>, <code>dry_run</code>, <code>linked_targets</code>, skill <code>operations[]</code>, optional <code>instruction_operations[]</code> (<code>source_id</code>, <code>pack_id</code>, <code>target</code>, <code>action</code>, <code>previous_commit</code>, <code>commit</code>), optional <code>hook_targets[]</code>, <code>resolution</code>, <code>degraded_sources[]</code> (<code>id</code>, <code>path</code>, <code>reason</code>, optional <code>code</code>: <code>git_missing</code>), <code>degraded_sources[]</code> (<code>id</code>, <code>path</code>, <code>reason</code>), optional <code>degraded_team_catalogs[]</code> (<code>source_id</code>, <code>team_id</code>, <code>catalog_id</code>, <code>path</code>, <code>configured</code>, <code>reason</code>), optional <code>team_catalog_warnings[]</code>, optional <code>inventory_warnings[]</code> (<code>code</code>, <code>path</code>, <code>message</code>), optional <code>missing_commands[]</code> (<code>source_ref</code>, <code>command</code>, optional <code>compatibility</code>), optional <code>unrefreshed_tracking_sources[]</code>, <code>unselected_catalogs[]</code> (<code>source_id</code>, <code>available_skills</code>)</td>
+<td><code>store</code>, optional <code>assistant</code>, <code>dry_run</code>, <code>linked_targets</code>, skill <code>operations[]</code>, optional <code>instruction_operations[]</code> (<code>source_id</code>, <code>pack_id</code>, <code>target</code>, <code>action</code>, <code>previous_commit</code>, <code>commit</code>), optional <code>hook_targets[]</code>, <code>resolution</code>, <code>degraded_sources[]</code> (<code>id</code>, <code>path</code>, <code>reason</code>, optional <code>code</code>: <code>git_missing</code>), optional <code>inventory_warnings[]</code> (<code>code</code>, <code>path</code>, <code>message</code>), optional <code>missing_commands[]</code> (<code>source_ref</code>, <code>command</code>, optional <code>compatibility</code>), optional <code>unrefreshed_tracking_sources[]</code>, <code>unselected_catalogs[]</code> (<code>source_id</code>, <code>available_skills</code>)</td>
 </tr>
 <tr>
 <td><code>audit</code></td>
@@ -2732,16 +2723,6 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <td><code>store</code>, <code>findings[]</code>, <code>summary</code>, optional <code>deliveries[]</code>, optional <code>installation_plan</code></td>
 </tr>
 <tr>
-<td><code>next</code></td>
-<td><code>NextActionReport</code></td>
-<td><code>store</code>, <code>initialized</code>, <code>linked_targets</code>, <code>sources</code>, <code>active_skills</code>, <code>pending_approvals</code>, <code>state</code> (<code>uninitialized</code>, <code>no_target</code>, <code>no_skills</code>, <code>pending_approval</code>, <code>sync_needed</code>, <code>needs_attention</code>, or <code>synced</code>), <code>message</code>, nullable <code>command</code></td>
-</tr>
-<tr>
-<td><code>migrate-v2</code> / <code>instructions reconcile</code></td>
-<td><code>StoreV2MigrationReport</code></td>
-<td><code>applied</code>, <code>dry_run</code>, optional <code>backup_created</code>, <code>plan</code> with <code>needs_migration</code>, <code>config_version_from</code>, <code>config_version_to</code>, <code>targets_to_declare[]</code>, <code>global_instructions_to_promote[]</code>, <code>instruction_deliveries[]</code>, optional <code>skipped_targets[]</code>, optional <code>preserved_project_instructions[]</code>, <code>backup_dir</code></td>
-</tr>
-<tr>
 <td><code>instructions enable</code> / <code>disable</code> with explicit file</td>
 <td><code>InstructionPackReport</code></td>
 <td><code>source_id</code>, <code>pack_id</code>, <code>target</code>, <code>action</code>, <code>dry_run</code>, optional <code>warning</code></td>
@@ -2777,6 +2758,17 @@ behaviors. <code>source add</code> and <code>source select</code> expose securit
 their top-level <code>audits[]</code> arrays. <code>source add-catalog</code> returns the resulting
 <code>CatalogAddOutcome</code>: adding a pinned catalog does not audit anything until a
 skill is selected.</p>
+<p>Each <code>StatusReport.instruction_block_drifts[]</code> entry contains <code>source_id</code>,
+<code>pack_id</code>, <code>target</code>, optional <code>logical_targets[]</code> (omitted for an explicit file
+binding), <code>kind</code> (<code>InstructionBlockDriftKind</code>), <code>refreshable</code>, and <code>message</code>.
+<code>refreshable</code> is <code>true</code> only for a <code>stale</code> block that still matches what Dalo
+rendered while the pack itself changed; the next <code>dalo sync</code> refreshes it. Any
+other drift, including a block edited in the instruction file, stops
+<code>dalo sync</code> until it is resolved. <code>status</code> lists each such block under
+<code>needs you</code> with the ways out, and doctor&#39;s <code>next_command</code> for it never
+discards an edit: it is <code>dalo instructions adopt &lt;source:pack&gt; &lt;file&gt;</code> for an
+edited team or catalog block, and absent for an edited local block, whose edit
+you copy into <code>local/instructions/&lt;pack&gt;.md</code> yourself.</p>
 <p>Each <code>StatusReport.audit_failures[]</code> entry contains <code>source_ref</code>, <code>source_id</code>,
 and the technical <code>reason</code>. The failed skill is omitted from the active
 materialization plan, while the owning source is treated as degraded so an
@@ -2858,72 +2850,22 @@ is preserved in output so drift remains visible.</p>
 <p>Resolution diagnostics use these codes when present in <code>status.resolution.diagnostics</code>: <code>pending_approval</code>, <code>local_override</code>, <code>shadowed</code>, <code>required_expanded</code>, <code>cross_source_require</code>, <code>required_blocked</code>, <code>legacy_bare_approval</code>, <code>audit_failed</code>, <code>blocked_winner_alternate_available</code>, and <code>undeclared_project_skill</code>. Each JSON entry has <code>code</code>, a human-readable <code>message</code>, and optional <code>source_ref</code>. <code>blocked_winner_alternate_available</code> is advisory: its <code>source_ref</code> identifies the approved alternate, while <code>required_blocked</code> identifies the blocked winner and remains the check-blocking diagnostic. <code>undeclared_project_skill</code> appears only for a project store: it names a skill outside the declaration&#39;s selectors and their required closure, which is held back and makes <code>--check</code> fail. For recovery steps, see <a href="/docs/troubleshooting.html">Troubleshooting and FAQ</a>.</p>
 <h2 id="store-layout"><a class="doc-anchor" href="#store-layout">Store Layout</a></h2>
 <p>Dalo 2.0 separates the core store into <strong>three declarative source-of-truth
-entries</strong> (<code>config.toml</code>, <code>approvals.toml</code>, and <code>local/</code>) — plus
+entries</strong> you back up (<code>config.toml</code>, <code>approvals.toml</code>, and <code>local/</code>) — plus
 <strong><code>mcp/</code></strong> (<code>mcp/config.toml</code>, <code>mcp/approvals.toml</code>, <code>mcp/bindings.toml</code>, <code>mcp/local/</code>) if you use
-<code>dalo mcp</code> — and <strong>derived caches</strong> (<code>generated/</code>, <code>tools/</code>, <code>hooks/</code>,
-<code>plugins/</code>) that <code>dalo sync</code> rebuilds from your config and approvals.</p>
-<p><code>audits/</code> holds security reports. When a report is missing, <code>dalo sync</code>
-rebuilds it from the deterministic scan alone, because sync never starts an
-agent reviewer. Two things therefore exist only in the reports:</p>
-<ul>
-<li><strong>Risk acceptances.</strong> A report accepted with <code>--accept-risk</code> is the only
-record of that acceptance: <code>approvals.toml</code> holds no copy. Without the
-report, <code>dalo approve list</code> no longer shows the acceptance.</li>
-<li><strong>Agent reviewer findings.</strong> Findings from <code>dalo audit --reviewer</code> or
-<code>dalo approve skill --reviewer</code> are recorded only in the report, whether or
-not you accepted them.</li>
-</ul>
-<p>What losing a report does to a skill depends on where its blocking findings
-came from. A deterministic high or critical finding blocks the skill again
-until you review and accept it anew. A finding that only the agent reviewer
-raised disappears with the report: the rebuilt report no longer contains it,
-so <code>dalo sync</code> links the skill with neither the finding nor your acceptance on
-record. Back up <code>audits/</code> with the sources of truth whenever you have run an
-agent reviewer or accepted any risk, and after a loss run the reviewer again
-for those skills.</p>
-<p><code>sources/</code> holds the Git checkouts of your sources and is not rebuilt in
-general. How a missing checkout comes back depends on how the source was added:</p>
-<ul>
-<li><strong>A source you added directly</strong> (<code>dalo source add</code>, <code>dalo source add-catalog</code>):
-<code>dalo sync</code> does not re-clone it and reports links to that source&#39;s skills
-as blocked. Restore the checkout from a backup, or re-clone it by removing
-and re-adding the source.</li>
-<li><strong>A catalog declared by a team&#39;s <code>dalo.toml</code></strong>: <code>dalo sync</code> clones it again
-from the location the team declares, which can need network access. <code>dalo source remove</code> refuses it because the team manages it. Its declaration lives in
-the parent team checkout, so restore a missing team checkout <em>before</em> you
-run <code>dalo sync</code>: without the team&#39;s <code>dalo.toml</code>, sync drops the derived
-catalog together with its links and approvals.</li>
-</ul>
-<p>Edits made inside a checkout exist only there, so back them up before you move
-or delete <code>sources/</code>.</p>
-<p>Three files sit in between. <code>dalo sync</code> rewrites most of what they hold, but
-each also holds state that exists nowhere else, so back them up with the
-sources of truth and do not delete them to &quot;reset&quot; a store:</p>
-<div class="doc-table"><table>
-<thead>
-<tr>
-<th>File</th>
-<th>Holds only here</th>
-<th>Lost when deleted</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>lock.toml</code></td>
-<td>File-specific and target-specific instruction bindings, such as <code>./AGENTS.md</code> enabled with an explicit file path.</td>
-<td>On a <code>config.toml</code> at version 3 with a present, valid <code>approvals.toml</code>, <code>sync</code> rebuilds the file without them, and the managed block stays in the file, orphaned. Otherwise <code>sync</code> refuses to rebuild: it exits 1 with an uninitialized-store error or with the parse or schema error of a malformed or unsupported <code>approvals.toml</code>, and exits 4 when <code>approvals.toml</code> exists but cannot be read. A dangling <code>lock.toml</code> symlink counts as present, not missing: <code>sync</code> exits 4 with a read error that names it and neither rebuilds nor replaces it, so restore its target or remove the link yourself. A symlink to a readable lock is read normally, but when <code>sync</code> writes a changed lock, it replaces the symlink with a regular file and the link target keeps the old content. Re-enabling a binding with <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> rewrites its block, so inspect each orphaned block first and save any edits you made inside it.</td>
-</tr>
-<tr>
-<td><code>state.toml</code></td>
-<td>Slots kept with <code>dalo resolve keep</code>, and, while <code>config.toml</code> is below version 3, the linked targets.</td>
-<td>The protection ends silently; on a version 1 or 2 <code>config.toml</code>, the store reads as uninitialized until the file is restored.</td>
-</tr>
-<tr>
-<td><code>source-lock.toml</code></td>
-<td>The authoritative pin and inventory snapshot for each personal catalog source. The selections themselves persist in <code>config.toml</code>; this file keeps a copy.</td>
-<td>The exact pins. <code>sync</code> blocks the links of selected catalog skills whose pin is missing until the file is restored. For a team catalog, <code>sync</code> exits 1 and neither reuses nor removes its checkout, because without the pin Dalo cannot prove it created it; restore the file, or move the checkout aside and sync to clone it again (a <a href="/docs/compatibility.html#a-team-catalog-checkout-without-a-pin-is-not-reused">compatibility exception</a> since 2.1.0).</td>
-</tr>
-</tbody></table></div>
-<p>See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-unified-agent-stack-and-declarative-store.md" rel="noopener">ADR 0014</a>.</p>
+<code>dalo mcp</code> — and <strong>derived caches</strong> (<code>state.toml</code>, <code>lock.toml</code>,
+<code>source-lock.toml</code>, <code>sources/</code>, <code>audits/</code>, <code>generated/</code>, <code>tools/</code>, <code>hooks/</code>,
+<code>plugins/</code>) that <code>dalo sync</code> rebuilds from your config and approvals. Explicit
+file-scoped instruction bindings (such as <code>./AGENTS.md</code> enabled with an explicit
+file path) are tracked in <code>lock.toml</code> rather than <code>[instructions].global</code>;
+re-run <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> after clearing <code>lock.toml</code>.
+See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-unified-agent-stack-and-declarative-store.md" rel="noopener">ADR 0014</a>.</p>
+<p>You can keep <code>config.toml</code>, <code>approvals.toml</code>, or another core store TOML file
+in a dotfiles repository and symlink it into the store. Dalo writes through
+such a link: it replaces the file the link points at atomically, in that
+file&#39;s directory, and leaves the link in place. A link whose target is missing,
+loops, or is not a regular file fails the write with an error and is never
+replaced by a regular file. Like any file Dalo rewrites, the new file gets mode
+<code>0600</code>.</p>
 <p>After <code>dalo init</code>, the store contains:</p>
 <div class="doc-table"><table>
 <thead>
@@ -2938,7 +2880,7 @@ sources of truth and do not delete them to &quot;reset&quot; a store:</p>
 </tr>
 <tr>
 <td><code>approvals.toml</code></td>
-<td>Machine-local trust decisions. Risk acceptances live in the accepted reports under <code>audits/</code>.</td>
+<td>Machine-local trust decisions and risk acceptances.</td>
 </tr>
 <tr>
 <td><code>local/</code></td>
@@ -2961,10 +2903,6 @@ sources of truth and do not delete them to &quot;reset&quot; a store:</p>
 <td>Durable recovery record for an interrupted catalog advance; consumed during recovery.</td>
 </tr>
 <tr>
-<td><code>team-catalog-failures.toml</code></td>
-<td>Team catalog declarations the last committed sync skipped and why (<code>schema_version = 1</code>), keyed by the complete declaration, for <code>doctor</code> and <code>status</code>; removed once every declaration reconciles.</td>
-</tr>
-<tr>
 <td><code>.catalog.lock</code></td>
 <td>Catalog coordination lock while catalog operations run.</td>
 </tr>
@@ -2982,7 +2920,7 @@ sources of truth and do not delete them to &quot;reset&quot; a store:</p>
 </tr>
 <tr>
 <td><code>audits/&lt;content-hash&gt;-&lt;source-ref-hash&gt;.json</code></td>
-<td>Source- and content-bound deterministic and optional agent security reports. A report accepted with <code>--accept-risk</code> is the only record of that acceptance, and agent reviewer findings are recorded only here, so back it up.</td>
+<td>Source- and content-bound deterministic and optional agent security reports.</td>
 </tr>
 <tr>
 <td><code>.lock</code></td>
@@ -3353,6 +3291,12 @@ reason = &quot;Not ready for daily use&quot;
 </tr>
 </tbody></table></div>
 <p>Unknown fields are rejected.</p>
+<p>Removing a <code>[[targets]]</code> entry by hand works like <code>dalo target unlink</code>: the
+next <code>dalo sync</code> removes the target&#39;s owned skill links and the managed blocks
+of global instruction packs from its native instruction file, unless another
+linked target still uses that file. Prose outside the blocks stays. A block
+with malformed markers is left untouched; Dalo drops only its lock entry and
+reports a warning.</p>
 <h2 id="team-repository-dalotoml"><a class="doc-anchor" href="#team-repository-dalotoml">Team repository <code>dalo.toml</code></a></h2>
 <p>Schema version: <code>schema_version = 1</code>, <code>2</code>, or <code>3</code>. Version 2 or later is
 required when a catalog has <code>path</code>; version 3 adds explicit branch tracking.
@@ -3408,7 +3352,7 @@ namespace = &quot;marketing&quot;
 </tr>
 <tr>
 <td><code>skills</code></td>
-<td>Include/exclude filters. Omitted or empty means all. Each filter names a stable ID, slot name, or skill path relative to the repository root or, when <code>path</code> is set, to <code>path</code>.</td>
+<td>Include/exclude filters. Omitted or empty means all.</td>
 </tr>
 <tr>
 <td><code>priority</code></td>
@@ -3426,72 +3370,10 @@ namespace = &quot;marketing&quot;
 <li>any <code>+skill</code> or bare <code>skill</code>: whitelist mode</li>
 <li>exclusions always win over inclusions</li>
 </ul>
-<p><code>team catalog add</code>, <code>team catalog skills</code>, and <code>team catalog version</code> check
-non-empty filters against the declared version, fetching a tracked branch the
-way member sync does. The check is advisory: an unknown reference prints a
-warning that lists the known skills when the catalog has at most eight, and an
-ambiguous reference prints a warning that lists only the paths it matches,
-whatever the catalog&#39;s size. The manifest is still written and the command
-exits <code>0</code>. With <code>--dry-run</code> nothing is written and the warning says so. When
-the upstream cannot be read, the warning says the filters were not verified,
-so team authoring remains usable offline. If <code>dalo.toml</code> changes while the
-check runs, these commands write nothing, leave the file as it was saved, and
-exit <code>1</code>.</p>
-<p>Filters resolve against every skill directory. A filter that matches several
-directories sharing one skill name keeps selecting the first of them, as
-earlier 2.x releases did, and authoring, pin review, and sync print a warning
-(sync text: <code>team catalog warning:</code>, JSON: <code>SyncReport.team_catalog_warnings[]</code>);
-name one path to make the choice explicit. A path matched relative to the
-repository root wins over a different skill matched relative to <code>path</code>, as in
-2.1, with the same warning. Any other filter that matches two
-skills is ambiguous, and so is a selection of two paths that share a skill
-name. The resolved selection keeps the references 2.1 stored (each skill&#39;s
-stable ID, otherwise its path) whenever sync delivers exactly the selected
-skills for them, so the stored selection and its <code>selected_set_hash</code>, and with
-them recorded risk acceptances, stay valid. Only when those references would
-deliver something else does Dalo name each skill by its stable ID, otherwise
-its path, otherwise its name, checked against every directory; a reference that
-matches that skill alone is preferred. A reference may also match other
-directories when sync delivers nothing extra for them: skills the selection
-includes anyway (for example a directory named after another selected skill),
-or a directory sharing the skill&#39;s name whose path sorts later, since sync
-delivers one directory per skill name and prefers the earlier path. When no
-reference names the selected skills exactly and 2.1 resolved the same filters,
-Dalo keeps the 2.1 references and their result, and authoring, pin review, and
-sync warn that they also deliver a skill the filters leave out; rename or move
-one of the skills upstream to make the choice exact. Any other selection that
-cannot be named exactly skips the catalog instead of delivering a second skill.
-Pin review and candidate audit audit exactly the skills sync delivers.</p>
-<p>On a member&#39;s machine, sync skips a catalog whose filters do not resolve and
-reports it in <code>SyncReport.degraded_team_catalogs[]</code> (text: <code>degraded team catalog:</code>): a previously synced catalog keeps its commit and selection, which
-still pass through approval, a new one is not added, and every other source
-still syncs. <code>sync --check</code> exits <code>1</code> while a catalog is skipped. <code>dalo doctor</code>
-reports <code>team_catalog_selector_unresolved</code> or <code>team_catalog_not_synced</code> as
-warnings, so <code>doctor --check</code> keeps its exit code, and
-<code>dalo status</code> lists the skipped catalog in <code>StatusReport.degraded_team_catalogs[]</code>
-and under the items that need you, until a sync reconciles the declaration.
-In <code>status</code> the entry is advisory and does not change <code>status --check</code>. A sync
-records the skipped declarations in <code>team-catalog-failures.toml</code> only when it
-commits, keyed by the complete declaration; a sync that fails later keeps the
-previous record. Dalo reads that file only as a bounded regular file and never
-replaces or removes an entry it cannot read as its own record; doctor reports
-such an entry as <code>team_catalog_record_invalid</code>.</p>
-<p>Sync reuses or replaces a catalog&#39;s managed checkout only when config and the
-source lock record that checkout for the declaring team. Anything else at that
-path, including another Git repository or a directory with a broken <code>.git</code>
-link, stops sync with an error before any catalog checkout moves (tracking team
-sources have already been refreshed at that point) and is never removed. An
-empty directory is used for the clone. A failed or skipped catalog removes only
-the checkout this sync cloned, while it is still that directory. A scoped
-checkout is replaced only while its <code>HEAD</code> is the locked commit and it has no
-local content. Removing a declaration removes only the catalog&#39;s checkout,
-keeping anything else in <code>sources/&lt;id&gt;/</code>, and only while that checkout has a
-real <code>.git</code> directory, its <code>HEAD</code> is the commit the source lock pinned, and it
-has no local content; otherwise sync keeps it and prints a warning with its
-path.
-<code>team catalog add</code> rejects missing or non-Git local paths before writing the
-manifest, warns for absolute paths because they are not portable to another
-checkout, and defers remote access checks without filters to <code>sync</code>. Manifest-derived catalogs
+<p>Unknown or ambiguous filter references block sync. <code>team catalog add</code> rejects
+missing or non-Git local paths before writing the manifest, warns for absolute
+paths because they are not portable to another checkout, and defers remote
+access checks to <code>sync</code> so team authoring remains usable offline. Manifest-derived catalogs
 are untrusted by default, so their newly selected skills remain pending until a
 local approval matches. <code>source select</code>, <code>source priority</code>, <code>source remove</code>, and
 pin advancement reject derived catalogs; edit and review <code>dalo.toml</code> instead.
