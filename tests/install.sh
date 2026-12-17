@@ -231,6 +231,31 @@ run_install "$auto_path" "${test_root}/latest-fallback-bin" "$latest_fallback_ou
 test -x "${test_root}/latest-fallback-bin/dalo"
 grep -q 'Installing dalo 9.8.7' "$latest_fallback_output"
 
+# An unpublished version or target ends in a 404 from the release download.
+# The installer has to name what is missing instead of leaving curl's bare
+# status line, and it must not install anything.
+for missing in "DALO_VERSION=dalo-v0.0.1" "DALO_TARGET=bogus-target"; do
+  missing_output="${test_root}/missing-output"
+  if run_install "$auto_path" "${test_root}/missing-bin" "$missing_output" "$missing"; then
+    echo "expected the installer to fail for $missing" >&2
+    cat "$missing_output" >&2
+    exit 1
+  fi
+  grep -q '^dalo installer: could not download dalo-.*\.tar\.gz from release dalo-v' "$missing_output"
+  grep -q 'Published targets: .*aarch64-apple-darwin' "$missing_output"
+  test ! -e "${test_root}/missing-bin/dalo"
+done
+grep -Fq 'bogus-target' "$missing_output"
+# A published archive without its checksum fails the same way.
+mv "${fixture_dir}/${package}.tar.gz.sha256" "${test_root}/checksum.saved"
+if run_install "$auto_path" "${test_root}/missing-bin" "$missing_output"; then
+  echo "expected the installer to fail without a checksum" >&2
+  exit 1
+fi
+grep -q "^dalo installer: could not download ${package}.tar.gz.sha256 from release dalo-v9.8.7" "$missing_output"
+test ! -e "${test_root}/missing-bin/dalo"
+mv "${test_root}/checksum.saved" "${fixture_dir}/${package}.tar.gz.sha256"
+
 # An Intel Mac has to be told that the build was discontinued and where to go
 # instead. Without this the installer would compose a URL for an archive that
 # no release produces and fail on a bare curl 404.

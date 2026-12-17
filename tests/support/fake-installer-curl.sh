@@ -53,4 +53,9 @@ if [ "${DALO_FAKE_MISSING_BUNDLE:-}" = "1" ]; then
     *.sigstore.json) exit 22 ;;
   esac
 fi
+if [ ! -f "${DALO_INSTALLER_FIXTURES}/${asset}" ]; then
+  # What `curl -f` prints for a missing release asset.
+  echo "curl: (56) The requested URL returned error: 404" >&2
+  exit 22
+fi
 cp "${DALO_INSTALLER_FIXTURES}/${asset}" "$output"

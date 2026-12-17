@@ -141,7 +141,8 @@ it; ask only when the agent or installation scope is ambiguous.
      `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`,
      `aarch64-unknown-linux-musl`, or `aarch64-apple-darwin`. An unset or empty
      value uses detection; an unrecognized value fails when the corresponding
-     release archive is fetched.
+     release archive is fetched, with a `dalo installer:` error that names the
+     published targets.
 
 3. Ensure the install directory is on `PATH` for this session:
 
