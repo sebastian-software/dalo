@@ -15110,9 +15110,17 @@ fn source_remove_dry_run_should_list_affected_team_artifacts_without_writing() {
         .args(["--dry-run", "source", "remove", "company"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("checkout: would remove"))
+        .stdout(predicate::str::contains(
+            "checkout: would remove store:/sources/company/checkout\n",
+        ))
         .stdout(predicate::str::contains("approvals: would remove"))
-        .stdout(predicate::str::contains("catalog lock: would remove"));
+        // A team source has no catalog lock to remove.
+        .stdout(predicate::str::contains("catalog lock").not())
+        .stdout(predicate::str::contains(
+            "remove      target[generic]:/team\n",
+        ))
+        .stdout(predicate::str::contains("    store:/config.toml\n"))
+        .stdout(predicate::str::contains(store.to_string_lossy().as_ref()).not());
 
     dalo_command()
         .args(["--store"])
@@ -15443,9 +15451,18 @@ fn source_remove_should_remove_catalog_lock_and_qualified_approvals() {
     dalo_command()
         .args(["--store"])
         .arg(&store)
+        .args(["--dry-run", "source", "remove", "marketing"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("  catalog lock: would remove\n"))
+        .stdout(predicate::str::contains("true").not());
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
         .args(["source", "remove", "marketing"])
         .assert()
-        .success();
+        .success()
+        .stdout(predicate::str::contains("  catalog lock: removed\n"));
 
     let paths = store::StorePaths::new(store.clone());
     let approvals = store::read_approvals(&paths).expect("approvals should be readable");
@@ -17279,6 +17296,102 @@ fn sync_should_stop_when_git_is_missing_instead_of_degrading_catalogs() {
             .file_type()
             .is_symlink()
     );
+}
+
+#[test]
+fn unqualified_pack_and_skill_ids_should_suggest_the_source_qualified_reference() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    let repo = temp_dir.path().join("team-repo");
+    std::fs::create_dir_all(repo.join("instructions")).expect("instructions should be created");
+    std::fs::write(repo.join("instructions/team-rules.md"), "# Team rules\n")
+        .expect("pack should be written");
+    create_git_skill_repo_with_skill(&repo, "review", "# Review\n");
+    setup_store_with_target(&store, &target);
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add", "company"])
+        .arg(&repo)
+        .assert()
+        .success();
+
+    for args in [
+        &["instructions", "enable", "team-rules"][..],
+        &["instructions", "show", "team-rules"][..],
+    ] {
+        dalo_command()
+            .args(["--store"])
+            .arg(&store)
+            .args(args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(
+                "instruction pack `team-rules` was not found; did you mean `company:team-rules`? Otherwise create `store:/local/instructions/team-rules.md` before enabling it",
+            ));
+    }
+    // A qualified selector or an ID no source offers gets no guess.
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["instructions", "enable", "house-style"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("did you mean").not());
+
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["approve", "skill", "review"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "skill approval values must use `<source>:<slot>`; did you mean `company:review`?",
+        ));
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["approve", "skill", "unknown-skill"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "skill approval values must use `<source>:<slot>`, for example `catalog:review-helper`",
+        ));
+}
+
+#[test]
+fn next_should_name_the_inspect_command_for_one_dirty_team_source() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = store::comparable_path(&temp_dir.path().join("store"));
+    let target = temp_dir.path().join("skills");
+    let repo = temp_dir.path().join("team-repo");
+    create_git_skill_repo(&repo);
+    setup_store_with_target(&store, &target);
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add", "company"])
+        .arg(&repo)
+        .assert()
+        .success();
+    let checkout = store.join("sources/company/checkout");
+    std::fs::write(checkout.join("skills/team/SKILL.md"), "# Changed\n")
+        .expect("checkout should be writable");
+
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("next")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!(
+            "Next: git -C '{}' status\n",
+            checkout.display()
+        )))
+        .stdout(predicate::str::contains(
+            "Source `company` has local changes that will block the next sync",
+        ));
 }
 
 #[test]

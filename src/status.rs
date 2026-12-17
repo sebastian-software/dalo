@@ -628,7 +628,10 @@ pub fn build_next_action_report(store_root: &Path) -> DaloResult<NextActionRepor
         (
             NextActionState::NeedsAttention,
             message,
-            Some(store::dalo_command(store_root, "status")),
+            Some(
+                dirty_source_inspect_command(&report)
+                    .unwrap_or_else(|| store::dalo_command(store_root, "status")),
+            ),
         )
     } else if linked_targets == 0 {
         (
@@ -744,7 +747,7 @@ pub fn build_project_next_action_report(
         (
             NextActionState::NeedsAttention,
             message,
-            Some(scope.command("status")),
+            Some(dirty_source_inspect_command(&report).unwrap_or_else(|| scope.command("status"))),
         )
     } else if linked_targets == 0 {
         (
@@ -845,11 +848,28 @@ fn store_has_user_assets(report: &StatusReport, config: &crate::config::UserConf
     })
 }
 
+/// The command that inspects the one dirty source, so `next` names it
+/// directly instead of the `status` report that prints it. Several dirty
+/// sources still go through `status`.
+fn dirty_source_inspect_command(report: &StatusReport) -> Option<String> {
+    let [source_id] = report.dirty_sources.as_slice() else {
+        return None;
+    };
+    let source = report
+        .sources
+        .iter()
+        .find(|source| &source.id == source_id)?;
+    Some(format!(
+        "git -C {} status",
+        crate::error::shell_quote_path(&source.path)
+    ))
+}
+
 fn next_health_attention_message(report: &StatusReport) -> Option<String> {
     if !report.dirty_sources.is_empty() {
         return Some(if report.dirty_sources.len() == 1 {
             format!(
-                "Source `{}` has local changes that will block the next sync; review its detailed status.",
+                "Source `{}` has local changes that will block the next sync; inspect them, then commit or discard them.",
                 report.dirty_sources[0]
             )
         } else {
@@ -1185,20 +1205,18 @@ impl HumanPathContext {
             grouped.entry(path).or_default().extend(identities);
         }
 
-        let mut fallback = 0usize;
+        // A root without a target ID, such as one a sync cleans up after
+        // `target unlink`, gets no label: its home-compacted path says which
+        // agent folder it is, and an invented `target[path-N]` would not.
         let targets = grouped
             .into_iter()
+            .filter(|(_, identities)| !identities.is_empty())
             .map(|(path, identities)| {
-                let identities = if identities.is_empty() {
-                    fallback += 1;
-                    format!("path-{fallback}")
-                } else {
-                    identities
-                        .iter()
-                        .map(|identity| terminal_safe_text(identity))
-                        .collect::<Vec<_>>()
-                        .join("+")
-                };
+                let identities = identities
+                    .iter()
+                    .map(|identity| terminal_safe_text(identity))
+                    .collect::<Vec<_>>()
+                    .join("+");
                 HumanTargetRoot {
                     path,
                     label: format!("target[{identities}]"),
@@ -1316,11 +1334,15 @@ impl HumanPathContext {
     fn compact_prose(&self, value: &str) -> String {
         let mut rendered = value.to_owned();
         for root in &self.roots {
-            rendered = replace_path_root(
-                &rendered,
-                &terminal_safe_path(&root.path),
-                &format!("{}:", root.label),
-            );
+            let root_path = terminal_safe_path(&root.path);
+            let label = format!("{}:", root.label);
+            // A bare `store:` names nothing, so the store root itself keeps
+            // its (home-compacted) path; paths below it use the label.
+            if root.label == "store" {
+                rendered = replace_path_root_children(&rendered, &root_path, &label);
+            } else {
+                rendered = replace_path_root(&rendered, &root_path, &label);
+            }
         }
         if let Some(home) = &self.home {
             rendered = replace_path_root(&rendered, &terminal_safe_path(home), "~");
@@ -1395,6 +1417,21 @@ fn labeled_path(label: &str, relative: &Path) -> String {
 }
 
 fn replace_path_root(value: &str, root: &str, replacement: &str) -> String {
+    replace_path_root_matching(value, root, replacement, true)
+}
+
+/// Like [`replace_path_root`], but leaves the root itself as it is and only
+/// replaces it as the prefix of a path below it.
+fn replace_path_root_children(value: &str, root: &str, replacement: &str) -> String {
+    replace_path_root_matching(value, root, replacement, false)
+}
+
+fn replace_path_root_matching(
+    value: &str,
+    root: &str,
+    replacement: &str,
+    include_root: bool,
+) -> String {
     if root.is_empty() {
         return value.to_owned();
     }
@@ -1409,7 +1446,7 @@ fn replace_path_root(value: &str, root: &str, replacement: &str) -> String {
                 character.is_whitespace()
                     || matches!(character, '`' | '\'' | '"' | '(' | '[' | '{' | '=' | ':')
             });
-        if starts_at_boundary && (after.is_empty() || after.starts_with('/')) {
+        if starts_at_boundary && ((include_root && after.is_empty()) || after.starts_with('/')) {
             rendered.push_str(replacement);
         } else {
             rendered.push_str(root);
@@ -1529,7 +1566,12 @@ pub fn write_next_action_report(
     writeln!(writer, "  pending approvals: {}", report.pending_approvals)?;
     writeln!(writer)?;
     if let Some(command) = &report.command {
-        writeln!(writer, "{}: {command}", term::next_label("Next"))?;
+        writeln!(
+            writer,
+            "{}: {}",
+            term::next_label("Next"),
+            terminal_safe_text(command)
+        )?;
         writeln!(writer, "  {}", paths.text(&report.message))?;
     } else {
         writeln!(writer, "All synced ✓")?;
@@ -3737,16 +3779,21 @@ pub(crate) fn terminal_safe_text(value: &str) -> String {
 }
 
 /// Print a source removal report.
-pub fn print_source_remove_report(report: &SourceRemoveReport) {
+pub fn print_source_remove_report(report: &SourceRemoveReport, store_root: &Path) {
     let mut stdout = std::io::stdout().lock();
-    let _ = write_source_remove_report(&mut stdout, report);
+    let _ = write_source_remove_report(&mut stdout, report, store_root);
 }
 
 /// Write a source removal report to `writer`.
+///
+/// Paths are compacted like sync and status output: store paths as `store:/`,
+/// linked target paths as `target[<id>]:/`, and the home directory as `~`.
 pub fn write_source_remove_report(
     writer: &mut impl std::io::Write,
     report: &SourceRemoveReport,
+    store_root: &Path,
 ) -> std::io::Result<()> {
+    let paths = HumanPathContext::for_resolve_list(store_root);
     let verb = if report.dry_run {
         "would remove"
     } else {
@@ -3757,7 +3804,7 @@ pub fn write_source_remove_report(
         writeln!(
             writer,
             "  checkout: retained {} (move or remove it before re-adding source `{}`)",
-            report.checkout_path.display(),
+            paths.path(&report.checkout_path),
             report.source_id
         )?;
     } else if report.cleanup_warnings.is_empty() {
@@ -3769,13 +3816,13 @@ pub fn write_source_remove_report(
         writeln!(
             writer,
             "  checkout: {action} {}",
-            report.checkout_path.display()
+            paths.path(&report.checkout_path)
         )?;
     } else {
         writeln!(
             writer,
             "  checkout: cleanup incomplete {}",
-            report.checkout_path.display()
+            paths.path(&report.checkout_path)
         )?;
     }
     if !report.cascaded_sources.is_empty() {
@@ -3791,18 +3838,14 @@ pub fn write_source_remove_report(
             "  approvals: would remove {}",
             report.removed_approvals
         )?;
-        writeln!(
-            writer,
-            "  catalog lock: would remove {}",
-            report.removed_catalog_lock
-        )?;
+        if report.removed_catalog_lock {
+            writeln!(writer, "  catalog lock: would remove")?;
+        }
     } else {
         writeln!(writer, "  approvals removed: {}", report.removed_approvals)?;
-        writeln!(
-            writer,
-            "  catalog lock removed: {}",
-            report.removed_catalog_lock
-        )?;
+        if report.removed_catalog_lock {
+            writeln!(writer, "  catalog lock: removed")?;
+        }
     }
     if !report.deactivated_skills.is_empty() {
         writeln!(writer, "  deactivated skills:")?;
@@ -3823,7 +3866,7 @@ pub fn write_source_remove_report(
                 "    {verb:<12} {}:{} -> {}",
                 operation.source_id,
                 operation.pack_id,
-                operation.target.display()
+                paths.path(&operation.target)
             )?;
             if let Some(warning) = &operation.warning {
                 writeln!(writer, "      warning: {warning}")?;
@@ -3837,7 +3880,7 @@ pub fn write_source_remove_report(
                 writer,
                 "    {:<11} {}",
                 link.kind.as_str(),
-                link.path.display()
+                paths.path(&link.path)
             )?;
         }
     }
@@ -3846,7 +3889,7 @@ pub fn write_source_remove_report(
     }
     writeln!(writer, "  affected artifacts:")?;
     for path in &report.affected_paths {
-        writeln!(writer, "    {}", path.display())?;
+        writeln!(writer, "    {}", paths.path(path))?;
     }
     Ok(())
 }
@@ -5244,6 +5287,61 @@ mod tests {
             )
             .root(&link),
             "~/.claude/skills/review"
+        );
+    }
+
+    #[test]
+    fn human_path_context_should_keep_the_bare_store_root_as_a_path() {
+        let store = PathBuf::from("/home/alice/project/.dalo");
+        let context = HumanPathContext::from_targets_and_home(
+            &store,
+            std::iter::empty::<(PathBuf, Vec<String>)>(),
+            Some(PathBuf::from("/home/alice")),
+        );
+
+        assert_eq!(
+            context.text(
+                "dalo store is not initialized at `/home/alice/project/.dalo`; run `dalo install` first"
+            ),
+            "dalo store is not initialized at `~/project/.dalo`; run `dalo install` first"
+        );
+        assert_eq!(
+            context.text("missing `/home/alice/project/.dalo/config.toml`"),
+            "missing `store:/config.toml`"
+        );
+    }
+
+    #[test]
+    fn human_path_context_should_not_invent_labels_for_unidentified_targets() {
+        let store = PathBuf::from("/home/alice/.dalo");
+        let context = HumanPathContext::from_targets_and_home(
+            &store,
+            [
+                (
+                    PathBuf::from("/home/alice/.agents/skills"),
+                    vec!["codex".to_owned()],
+                ),
+                // A target unlinked before this sync cleaned up its links.
+                (PathBuf::from("/home/alice/.claude/skills"), Vec::new()),
+            ],
+            Some(PathBuf::from("/home/alice")),
+        );
+
+        assert_eq!(
+            context.path(Path::new("/home/alice/.claude/skills/dalo")),
+            "~/.claude/skills/dalo"
+        );
+        assert_eq!(
+            context.path(Path::new("/home/alice/.agents/skills/dalo")),
+            "target[codex]:/dalo"
+        );
+        assert_eq!(
+            context
+                .target_roots()
+                .iter()
+                .map(|target| target.label.as_str())
+                .collect::<Vec<_>>(),
+            ["target[codex]"]
         );
     }
 

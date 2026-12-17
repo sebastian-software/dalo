@@ -192,12 +192,21 @@ pub enum DaloError {
     },
 
     /// A requested local instruction pack could not be found.
-    #[error("instruction pack `{pack_id}` was not found; create `{path}` before enabling it")]
+    #[error(
+        "instruction pack `{pack_id}` was not found; {did_you_mean}create `{path}` before enabling it",
+        did_you_mean = suggestion
+            .as_deref()
+            .map(|pack_ref| format!("did you mean `{pack_ref}`? Otherwise "))
+            .unwrap_or_default()
+    )]
     InstructionPackNotFound {
         /// Requested pack ID.
         pack_id: String,
         /// Expected local pack file.
         path: PathBuf,
+        /// The one source-qualified pack with this ID, for an unqualified
+        /// request that only matched no local pack.
+        suggestion: Option<String>,
     },
 
     /// An instruction target changed after it was read for a mutation.
@@ -852,6 +861,7 @@ mod tests {
         let error = err::<()>(Err(DaloError::InstructionPackNotFound {
             pack_id: "house-style".to_owned(),
             path: PathBuf::from("/tmp/store/local/instructions/house-style.md"),
+            suggestion: None,
         }));
 
         assert_eq!(
@@ -1019,6 +1029,7 @@ mod tests {
             DaloError::InstructionPackNotFound {
                 pack_id: "house-style".to_owned(),
                 path: PathBuf::from("/tmp/store/local/instructions/house-style.md"),
+                suggestion: None,
             },
             DaloError::AdoptionDestinationExists {
                 path: PathBuf::from("/tmp/local/review"),

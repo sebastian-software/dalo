@@ -3732,8 +3732,10 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
             } else {
                 Some(acquire_mutating_lock(&paths)?)
             };
-            if let Some(file) = args.file {
-                let report = instructions::enable_pack(&paths, &args.pack, &file, options.dry_run)?;
+            let suggest = |error| instructions::suggest_qualified_pack(&paths, &args.pack, error);
+            if let Some(file) = &args.file {
+                let report = instructions::enable_pack(&paths, &args.pack, file, options.dry_run)
+                    .map_err(suggest)?;
                 if options.json {
                     print_json(&report)?;
                 } else {
@@ -3746,7 +3748,8 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                     &args.pack,
                     &destinations,
                     options.dry_run,
-                )?;
+                )
+                .map_err(suggest)?;
                 if options.json {
                     print_json(&report)?;
                 } else {
@@ -3754,7 +3757,8 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                 }
             } else {
                 let report =
-                    instructions::enable_pack_globally(&paths, &args.pack, options.dry_run)?;
+                    instructions::enable_pack_globally(&paths, &args.pack, options.dry_run)
+                        .map_err(suggest)?;
                 if options.json {
                     print_json(&report)?;
                 } else {
@@ -3922,7 +3926,8 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
         }
         InstructionsSubcommand::Show(args) => {
             ensure_initialized(&paths)?;
-            let report = instructions::show_pack(&paths, &args.pack)?;
+            let report = instructions::show_pack(&paths, &args.pack)
+                .map_err(|error| instructions::suggest_qualified_pack(&paths, &args.pack, error))?;
             if options.json {
                 print_json(&report)?;
             } else {
@@ -6219,7 +6224,7 @@ fn run_source_remove(
         if options.json {
             print_json(&plan.report)?;
         } else {
-            status::print_source_remove_report(&plan.report);
+            status::print_source_remove_report(&plan.report, &options.store);
         }
         return Ok(());
     }
@@ -6285,7 +6290,7 @@ fn run_source_remove(
     if options.json {
         print_json(&plan.report)?;
     } else {
-        status::print_source_remove_report(&plan.report);
+        status::print_source_remove_report(&plan.report, &options.store);
     }
     Ok(())
 }
