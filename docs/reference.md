@@ -1865,7 +1865,7 @@ Release archives include generated completions. This command is also available f
 
 ### `dalo manpage`
 
-Generate the `dalo(1)` man page to stdout from the same Clap command definition used for `--help`. This command generates plain text only; `dalo --json manpage` exits with a plain-text usage error.
+Generate the `dalo(1)` man page to stdout from the same Clap command definition used for `--help`. This command generates plain text only; `dalo --json manpage` exits with a plain-text usage error. Dalo ships this one page: its SUBCOMMANDS section lists each command as `dalo <command>`, and `dalo <command> --help` shows that command's options. There are no `dalo-<command>(1)` pages.
 
 Example:
 
@@ -2473,6 +2473,8 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `resolve unkeep` | `UnkeepReport` | `selector`, `removed[]`, `dry_run` |
 | `resolve remove-owned` | `RemoveOwnedReport` | `id`, `link_path`, `status` |
 | `doctor` | `DoctorReport` | `store`, `findings[]`, `summary`, optional `deliveries[]`, optional `installation_plan` |
+| `next` | `NextActionReport` | `store`, `initialized`, `linked_targets`, `sources`, `active_skills`, `pending_approvals`, `state` (`uninitialized`, `no_target`, `no_skills`, `pending_approval`, `sync_needed`, `needs_attention`, or `synced`), `message`, nullable `command` |
+| `migrate-v2` / `instructions reconcile` | `StoreV2MigrationReport` | `applied`, `dry_run`, optional `backup_created`, `plan` with `needs_migration`, `config_version_from`, `config_version_to`, `targets_to_declare[]`, `global_instructions_to_promote[]`, `instruction_deliveries[]`, optional `skipped_targets[]`, optional `preserved_project_instructions[]`, `backup_dir` |
 | `instructions enable` / `disable` with explicit file | `InstructionPackReport` | `source_id`, `pack_id`, `target`, `action`, `dry_run`, optional `warning` |
 | `instructions enable` / `disable` with logical targets | `InstructionPackBatchReport` | `source_id`, `pack_id`, `dry_run`, de-duplicated `operations[]` with `logical_targets[]`, effective `target`, `action`, optional `warning` |
 | `instructions adopt` | `InstructionAdoptReport` | `source_ref`, `pack_id`, `target`, `local_path`, `source_commit`, adopted `body`, `dry_run` |
@@ -2540,14 +2542,22 @@ Resolution diagnostics use these codes when present in `status.resolution.diagno
 ## Store Layout
 
 Dalo 2.0 separates the core store into **three declarative source-of-truth
-entries** you back up (`config.toml`, `approvals.toml`, and `local/`) — plus
+entries** (`config.toml`, `approvals.toml`, and `local/`) — plus
 **`mcp/`** (`mcp/config.toml`, `mcp/approvals.toml`, `mcp/bindings.toml`, `mcp/local/`) if you use
-`dalo mcp` — and **derived caches** (`state.toml`, `lock.toml`,
-`source-lock.toml`, `sources/`, `audits/`, `generated/`, `tools/`, `hooks/`,
-`plugins/`) that `dalo sync` rebuilds from your config and approvals. Explicit
-file-scoped instruction bindings (such as `./AGENTS.md` enabled with an explicit
-file path) are tracked in `lock.toml` rather than `[instructions].global`;
-re-run `dalo instructions enable <pack> <file>` after clearing `lock.toml`.
+`dalo mcp` — and **derived caches** (`sources/`, `audits/`, `generated/`,
+`tools/`, `hooks/`, `plugins/`) that `dalo sync` rebuilds from your config and
+approvals.
+
+Three files sit in between. `dalo sync` rewrites most of what they hold, but
+each also holds user intent that exists nowhere else, so back them up with the
+sources of truth and do not delete them to "reset" a store:
+
+| File | Holds only here | Lost when deleted |
+| --- | --- | --- |
+| `lock.toml` | File-specific and target-specific instruction bindings, such as `./AGENTS.md` enabled with an explicit file path. | `sync` succeeds without them, and the managed block stays in the file, orphaned. Re-run `dalo instructions enable <pack> <file>` for each one. |
+| `state.toml` | Slots kept with `dalo resolve keep`, and, while `config.toml` is below version 3, the linked targets. | The protection ends silently; on a version 1 or 2 `config.toml`, the store reads as uninitialized until the file is restored. |
+| `source-lock.toml` | Personal catalog pins and selections. | Selected catalog skills and their exact pins. |
+
 See [ADR 0014](adr/0014-unified-agent-stack-and-declarative-store.md).
 
 After `dalo init`, the store contains:

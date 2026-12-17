@@ -1728,7 +1728,7 @@ dalo completions fish &gt; dalo.fish
 </code></pre>
 <p>Release archives include generated completions. This command is also available for Cargo installs and local shell setup.</p>
 <h3 id="dalo-manpage"><a class="doc-anchor" href="#dalo-manpage"><code>dalo manpage</code></a></h3>
-<p>Generate the <code>dalo(1)</code> man page to stdout from the same Clap command definition used for <code>--help</code>. This command generates plain text only; <code>dalo --json manpage</code> exits with a plain-text usage error.</p>
+<p>Generate the <code>dalo(1)</code> man page to stdout from the same Clap command definition used for <code>--help</code>. This command generates plain text only; <code>dalo --json manpage</code> exits with a plain-text usage error. Dalo ships this one page: its SUBCOMMANDS section lists each command as <code>dalo &lt;command&gt;</code>, and <code>dalo &lt;command&gt; --help</code> shows that command&#39;s options. There are no <code>dalo-&lt;command&gt;(1)</code> pages.</p>
 <p>Example:</p>
 <pre><code class="language-sh">dalo manpage &gt; dalo.1
 </code></pre>
@@ -2696,6 +2696,16 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <td><code>store</code>, <code>findings[]</code>, <code>summary</code>, optional <code>deliveries[]</code>, optional <code>installation_plan</code></td>
 </tr>
 <tr>
+<td><code>next</code></td>
+<td><code>NextActionReport</code></td>
+<td><code>store</code>, <code>initialized</code>, <code>linked_targets</code>, <code>sources</code>, <code>active_skills</code>, <code>pending_approvals</code>, <code>state</code> (<code>uninitialized</code>, <code>no_target</code>, <code>no_skills</code>, <code>pending_approval</code>, <code>sync_needed</code>, <code>needs_attention</code>, or <code>synced</code>), <code>message</code>, nullable <code>command</code></td>
+</tr>
+<tr>
+<td><code>migrate-v2</code> / <code>instructions reconcile</code></td>
+<td><code>StoreV2MigrationReport</code></td>
+<td><code>applied</code>, <code>dry_run</code>, optional <code>backup_created</code>, <code>plan</code> with <code>needs_migration</code>, <code>config_version_from</code>, <code>config_version_to</code>, <code>targets_to_declare[]</code>, <code>global_instructions_to_promote[]</code>, <code>instruction_deliveries[]</code>, optional <code>skipped_targets[]</code>, optional <code>preserved_project_instructions[]</code>, <code>backup_dir</code></td>
+</tr>
+<tr>
 <td><code>instructions enable</code> / <code>disable</code> with explicit file</td>
 <td><code>InstructionPackReport</code></td>
 <td><code>source_id</code>, <code>pack_id</code>, <code>target</code>, <code>action</code>, <code>dry_run</code>, optional <code>warning</code></td>
@@ -2812,15 +2822,39 @@ is preserved in output so drift remains visible.</p>
 <p>Resolution diagnostics use these codes when present in <code>status.resolution.diagnostics</code>: <code>pending_approval</code>, <code>local_override</code>, <code>shadowed</code>, <code>required_expanded</code>, <code>cross_source_require</code>, <code>required_blocked</code>, <code>legacy_bare_approval</code>, <code>audit_failed</code>, <code>blocked_winner_alternate_available</code>, and <code>undeclared_project_skill</code>. Each JSON entry has <code>code</code>, a human-readable <code>message</code>, and optional <code>source_ref</code>. <code>blocked_winner_alternate_available</code> is advisory: its <code>source_ref</code> identifies the approved alternate, while <code>required_blocked</code> identifies the blocked winner and remains the check-blocking diagnostic. <code>undeclared_project_skill</code> appears only for a project store: it names a skill outside the declaration&#39;s selectors and their required closure, which is held back and makes <code>--check</code> fail. For recovery steps, see <a href="/docs/troubleshooting.html">Troubleshooting and FAQ</a>.</p>
 <h2 id="store-layout"><a class="doc-anchor" href="#store-layout">Store Layout</a></h2>
 <p>Dalo 2.0 separates the core store into <strong>three declarative source-of-truth
-entries</strong> you back up (<code>config.toml</code>, <code>approvals.toml</code>, and <code>local/</code>) — plus
+entries</strong> (<code>config.toml</code>, <code>approvals.toml</code>, and <code>local/</code>) — plus
 <strong><code>mcp/</code></strong> (<code>mcp/config.toml</code>, <code>mcp/approvals.toml</code>, <code>mcp/bindings.toml</code>, <code>mcp/local/</code>) if you use
-<code>dalo mcp</code> — and <strong>derived caches</strong> (<code>state.toml</code>, <code>lock.toml</code>,
-<code>source-lock.toml</code>, <code>sources/</code>, <code>audits/</code>, <code>generated/</code>, <code>tools/</code>, <code>hooks/</code>,
-<code>plugins/</code>) that <code>dalo sync</code> rebuilds from your config and approvals. Explicit
-file-scoped instruction bindings (such as <code>./AGENTS.md</code> enabled with an explicit
-file path) are tracked in <code>lock.toml</code> rather than <code>[instructions].global</code>;
-re-run <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> after clearing <code>lock.toml</code>.
-See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-unified-agent-stack-and-declarative-store.md" rel="noopener">ADR 0014</a>.</p>
+<code>dalo mcp</code> — and <strong>derived caches</strong> (<code>sources/</code>, <code>audits/</code>, <code>generated/</code>,
+<code>tools/</code>, <code>hooks/</code>, <code>plugins/</code>) that <code>dalo sync</code> rebuilds from your config and
+approvals.</p>
+<p>Three files sit in between. <code>dalo sync</code> rewrites most of what they hold, but
+each also holds user intent that exists nowhere else, so back them up with the
+sources of truth and do not delete them to &quot;reset&quot; a store:</p>
+<div class="doc-table"><table>
+<thead>
+<tr>
+<th>File</th>
+<th>Holds only here</th>
+<th>Lost when deleted</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>lock.toml</code></td>
+<td>File-specific and target-specific instruction bindings, such as <code>./AGENTS.md</code> enabled with an explicit file path.</td>
+<td><code>sync</code> succeeds without them, and the managed block stays in the file, orphaned. Re-run <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> for each one.</td>
+</tr>
+<tr>
+<td><code>state.toml</code></td>
+<td>Slots kept with <code>dalo resolve keep</code>, and, while <code>config.toml</code> is below version 3, the linked targets.</td>
+<td>The protection ends silently; on a version 1 or 2 <code>config.toml</code>, the store reads as uninitialized until the file is restored.</td>
+</tr>
+<tr>
+<td><code>source-lock.toml</code></td>
+<td>Personal catalog pins and selections.</td>
+<td>Selected catalog skills and their exact pins.</td>
+</tr>
+</tbody></table></div>
+<p>See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-unified-agent-stack-and-declarative-store.md" rel="noopener">ADR 0014</a>.</p>
 <p>After <code>dalo init</code>, the store contains:</p>
 <div class="doc-table"><table>
 <thead>

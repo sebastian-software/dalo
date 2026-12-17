@@ -230,13 +230,13 @@ version it does not support instead of guessing.</p>
 <td><a href="/docs/reference.html#statetoml"><code>state.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>2</code> (derived cache; version <code>1</code> is read and migrated forward; reconstructed from <code>config.toml</code> targets if cleared)</td>
+<td><code>2</code> (version <code>1</code> is read and migrated forward; partly irreplaceable, so back it up: it alone records slots kept with <code>dalo resolve keep</code>, and on a <code>config.toml</code> below version 3 the linked targets)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#locktoml"><code>lock.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>6</code> (derived cache; versions <code>1</code>–<code>5</code> are read and migrated forward; rebuilt by <code>dalo sync</code>)</td>
+<td><code>6</code> (versions <code>1</code>–<code>5</code> are read and migrated forward; partly irreplaceable, so back it up: <code>dalo sync</code> rebuilds the resolution, but file-specific and target-specific instruction bindings exist only here)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#approvalstoml"><code>approvals.toml</code></a></td>
@@ -248,7 +248,7 @@ version it does not support instead of guessing.</p>
 <td><a href="/docs/reference.html#source-locktoml"><code>source-lock.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>3</code> (versions <code>1</code> and <code>2</code> are read and migrated forward)</td>
+<td><code>3</code> (versions <code>1</code> and <code>2</code> are read and migrated forward; holds personal catalog pins and selections, so back it up)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#bundled-assistant-receipt"><code>.dalo-bundle.toml</code></a></td>

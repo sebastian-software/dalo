@@ -477,6 +477,12 @@ grep -Fq '(compatibility.md)' "$upgrading" \
 grep -Fq '(security.md)' "$upgrading" \
   || { echo 'docs/upgrading.md no longer links the security overview' >&2; exit 1; }
 grep -Fq 'schema_migration_pending' "$upgrading"
+# The 0.x section was recorded with 1.x; a reader installing 2.0 is sent on to
+# migrate-v2 instead of being told no migration command exists.
+grep -Fq '#### With Dalo 2.0 or later' "$upgrading"
+grep -Fq '**Installing Dalo 2.0 or later?**' "$upgrading"
+refute 'docs/upgrading.md still says there is no migration command without naming 1.x' \
+  grep -Fq 'run `dalo sync`. There is no' "$upgrading"
 # The upgrading guide opens with the deep link to the 1.0.0 release page. The tag
 # format is `dalo-v<version>`, so the link only resolves once 1.0.0 is published.
 grep -Fq 'https://github.com/sebastian-software/dalo/releases/tag/dalo-v1.0.0' \
@@ -497,6 +503,19 @@ grep -q 'Report a vulnerability' "$root/SECURITY.md"
 grep -q 'security@sebastian-software.de' "$root/SECURITY.md"
 refute 'SECURITY.md still lists the 0.4.x line as supported' \
   grep -q '| `0\.4\.x`' "$root/SECURITY.md"
+# 2.0.0 shipped on 2026-12-16: the policy describes the 2.x line and names the
+# date 1.x security fixes end, and the homepage cites the contract in force.
+grep -Fq 'For the 2.x line this means' "$root/SECURITY.md"
+grep -Fq 'until 2027-06-16' "$root/SECURITY.md"
+refute 'SECURITY.md still describes 2.0 as unreleased' grep -Fq 'When 2.0 ships' "$root/SECURITY.md"
+refute 'the homepage still cites the 1.x compatibility contract' \
+  grep -Fq 'under the 1.x <a href="/docs/compatibility.html">' "$root/site/index.html"
+refute 'llms.txt reads the config schema v3 as a Dalo release' grep -Fq 'On v3,' "$root/site/llms.txt"
+# Links into the installer guide target a heading that exists there.
+grep -Fqx '   ### Installer environment variables' "$root/site/install.md"
+for document in "$root/docs/reference.md" "$root/docs/compatibility.md"; do
+  grep -Fq '../site/install.md#installer-environment-variables' "$document"
+done
 grep -q '__DALO_LASTMOD__' "$root/site/sitemap.xml"
 
 # The documentation published on dalo.sh is rendered from docs/*.md by
@@ -1145,6 +1164,92 @@ test -z "$duplicates" || {
   exit 1
 }
 diff -u "$doctor_expected" "$doctor_documented"
+
+# Keep the skill, agent, and plugin inventory warning tables aligned with their
+# enums. The JSON code is the serde snake_case of each variant; the text label
+# comes from the exhaustive label match, so a new variant cannot go undocumented.
+# Each table row must start with the JSON code; tables with a "Text label"
+# column must name that label next to it.
+inventory_rows() {
+  # $1 = section heading; prints "json label" pairs (label empty without a label column)
+  awk -v heading="$1" '
+    $0 == heading { on = 1; next }
+    on && /^### / { exit }
+    on && /^\| `/ {
+      line = $0
+      sub(/^\| `/, "", line)
+      split(line, fields, /`/)
+      json = fields[1]
+      label = ""
+      rest = substr(line, length(json) + 2)
+      if (rest ~ /^ \| `/) {
+        sub(/^ \| `/, "", rest)
+        split(rest, more, /`/)
+        label = more[1]
+      }
+      print json " " label
+    }
+  ' "$root/docs/troubleshooting.md" | sort
+}
+enum_rows() {
+  # $1 = source file, $2 = enum name, $3 = label-match anchor regex
+  variants="$(awk -v name="$2" '
+    $0 ~ "^pub enum " name " " { on = 1; next }
+    on && /^}/ { exit }
+    on && /^[[:space:]]+[A-Z][A-Za-z0-9_]*,/ {
+      line = $0
+      sub(/^[[:space:]]+/, "", line)
+      sub(/,.*/, "", line)
+      print line
+    }
+  ' "$1")"
+  test -n "$variants" || { echo "no variants found for $2 in $1" >&2; exit 1; }
+  printf '%s\n' "$variants" | while IFS= read -r variant; do
+    json="$(printf '%s' "$variant" | sed 's/\([a-z0-9]\)\([A-Z]\)/\1_\2/g' | tr '[:upper:]' '[:lower:]')"
+    label="$(awk -v anchor="$3" -v variant="$variant" '
+      $0 ~ anchor { on = 1; next }
+      on && /^}/ { exit }
+      on && index($0, "::" variant " =>") {
+        line = $0
+        sub(/.*=> "/, "", line)
+        sub(/".*/, "", line)
+        print line
+        exit
+      }
+    ' "$1")"
+    # An exit here would only leave the pipeline's subshell; a placeholder
+    # makes the comparison below fail instead.
+    printf '%s %s\n' "$json" "${label:-missing-text-label-for-$variant}"
+  done | sort
+}
+# Skill inventory labels equal the JSON codes, so its table has no label column.
+skill_expected="$(enum_rows "$root/src/inventory.rs" InventoryWarningCode '^fn warning_code_name' \
+  | awk '$1 != $2 { print "text label differs from JSON code: " $0; next } { print $1 }')"
+skill_documented="$(inventory_rows '### Inventory Warnings' | cut -d ' ' -f 1)"
+test "$skill_expected" = "$skill_documented" || {
+  echo 'docs/troubleshooting.md "Inventory Warnings" does not match InventoryWarningCode' >&2
+  printf '%s\n' "$skill_expected" > "$test_root/inventory-expected"
+  printf '%s\n' "$skill_documented" > "$test_root/inventory-documented"
+  diff -u "$test_root/inventory-expected" "$test_root/inventory-documented" >&2 || true
+  exit 1
+}
+for inventory in \
+  "src/agent.rs AgentInventoryWarningCode ### Agent Inventory Warnings" \
+  "src/plugin.rs PluginInventoryWarningCode ### Plugin Inventory Warnings"; do
+  source_file="${inventory%% *}"
+  rest="${inventory#* }"
+  enum_name="${rest%% *}"
+  heading="${rest#* }"
+  expected="$(enum_rows "$root/$source_file" "$enum_name" "^impl $enum_name ")"
+  documented="$(inventory_rows "$heading")"
+  test "$expected" = "$documented" || {
+    echo "docs/troubleshooting.md \"${heading#\#\#\# }\" does not match $enum_name (JSON code, text label)" >&2
+    printf '%s\n' "$expected" > "$test_root/inventory-expected"
+    printf '%s\n' "$documented" > "$test_root/inventory-documented"
+    diff -u "$test_root/inventory-expected" "$test_root/inventory-documented" >&2 || true
+    exit 1
+  }
+done
 
 # Keep the lock-drift table aligned with every production LockDriftCode name
 # so new drift categories cannot silently disappear from recovery guidance.

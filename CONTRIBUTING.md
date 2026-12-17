@@ -32,7 +32,7 @@ For update automation, keep Dalo focused on safe CLI operations and structured
 results. Scheduling, retries, and notifications belong to the agent or host
 running those operations. The [assistant guide](docs/assistant.md#automate-updates)
 describes that boundary. Existing autosync commands remain supported under the
-[1.x compatibility contract](docs/compatibility.md).
+[2.x compatibility contract](docs/compatibility.md).
 
 Before you build something sizeable, comment on the issue so the design is
 agreed before the diff exists. If a feature has no issue yet, open one or raise
