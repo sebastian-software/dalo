@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.1.0](https://github.com/sebastian-software/dalo/compare/dalo-v2.0.0...dalo-v2.1.0) (2026-12-17)
+
+
+### Features
+
+* **assistant:** review team catalog dependencies and explain changes ([48792bf](https://github.com/sebastian-software/dalo/commit/48792bf69fe70203ad0e60ea8f03041b1d474eb9))
+
+
+### Bug Fixes
+
+* **team:** honor catalog paths when reviewing pin updates ([0e7c71b](https://github.com/sebastian-software/dalo/commit/0e7c71bd2b7b72ae996ce64146a00807b7ec1ef5))
+
 ## [2.0.0](https://github.com/sebastian-software/dalo/compare/dalo-v1.13.0...dalo-v2.0.0) (2026-12-16)
 
 
