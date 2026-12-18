@@ -596,11 +596,17 @@ replaced a dangling <code>state.toml</code> link.</li>
 cannot write, such as a read-only dotfiles checkout, replaced the link.</li>
 </ul>
 <p>A store file that is a FIFO, or links to one, made the command wait for a
-writer forever.</p>
+writer forever; that includes the backup <code>dalo migrate-v2 --yes</code> and
+<code>dalo instructions reconcile --yes</code> take before they change anything. A store
+file that links to another special file, such as <code>state.toml</code> linked to
+<code>/dev/null</code>, read as empty, so <code>dalo status</code> exited <code>1</code>.</p>
 <p><strong>Now:</strong> Dalo reads and writes through a link to the regular file it points
 at and leaves the link in place. Each case above exits <code>4</code>, the code for a
 filesystem problem, names the store file, and writes nothing. A FIFO fails at
-once with exit code <code>4</code>.</p>
+once with exit code <code>4</code>, and so does any other special file, such as
+<code>/dev/null</code>: <code>dalo status</code> with <code>state.toml</code> linked to <code>/dev/null</code> exits <code>4</code>
+instead of <code>1</code>. When a later step of a command fails, Dalo undoes its earlier
+store writes through the same link instead of replacing the link.</p>
 <p><strong>Why:</strong> replacing the link silently cut the store off from the file the user
 keeps elsewhere on purpose, typically in a dotfiles repository or on a volume
 that was not mounted at the time, and later edits went to a copy no one
@@ -630,6 +636,9 @@ there. <code>dalo sync</code> exited <code>1</code> there, because the block loo
 exact <code>&lt;!-- dalo:start </code> or <code>&lt;!-- dalo:end </code> spelling, such as
 <code>&lt;!--dalo:start other --&gt;</code> or <code>dalo:begin</code>: <code>dalo instructions enable</code> and
 <code>dalo sync</code> rendered it.</li>
+<li>A team or catalog block edited to include such text, such as <code>dalo:begin</code>:
+<code>dalo --dry-run instructions adopt &lt;source:pack&gt; &lt;file&gt;</code> and
+<code>dalo --dry-run source remove &lt;source&gt;</code> accepted it.</li>
 </ul>
 <p><strong>Now:</strong> such a block is <code>malformed</code>. <code>dalo status --check</code> exits <code>1</code>,
 <code>dalo instructions reconcile --yes</code> exits <code>1</code>, and <code>dalo sync</code>,
@@ -638,8 +647,15 @@ state that needs a person. That includes <code>dalo sync</code> in the damaged-m
 case, which exited <code>1</code> before. A block is also <code>malformed</code> when its end marker
 sits inside a code fence that opens within the block and closes after it. A
 pack body with text that looks like a Dalo marker is refused with exit code
-<code>3</code>. <code>dalo instructions disable</code> keeps exit code <code>0</code>, but now drops only the
-lock entry and leaves the file untouched instead of removing the block.</p>
+<code>3</code>, and so is a team or catalog block edited to include it:
+<code>dalo --dry-run instructions adopt</code> and <code>dalo --dry-run source remove</code> exit <code>3</code>
+instead of <code>0</code>. Text counts as marker text only when it spells
+<code>dalo:start</code>, <code>dalo:begin</code>, or <code>dalo:end</code>, or a truncation of one at least two
+letters long, followed by whitespace, <code>--&gt;</code>, or the end of the line, or when an
+HTML comment opens with the word <code>dalo</code>; prose such as <code>dalo:starter-kit</code> or
+<code>dalo:endpoints</code> is still rendered. <code>dalo instructions disable</code> keeps exit code
+<code>0</code>, but now drops only the lock entry and leaves the file untouched instead of
+removing the block.</p>
 <p><strong>Why:</strong> commands replace or remove everything between a block&#39;s markers
 without comparing it to what Dalo rendered. When a marker is ambiguous, that
 span can hold text the user wrote, and rewriting it deleted that text. Dalo
@@ -648,6 +664,40 @@ cannot tell where such a block ends, so it refuses instead of guessing.</p>
 damaged marker by hand, or delete the block by hand, then run <code>dalo sync</code>; see
 <a href="/docs/troubleshooting.html#instruction-block-drift">Instruction Block Drift</a>. Remove text that looks like a
 Dalo marker from a pack body before enabling it.</p>
+<h3 id="edited-instruction-blocks-are-never-removed"><a class="doc-anchor" href="#edited-instruction-blocks-are-never-removed">Edited instruction blocks are never removed</a></h3>
+<p><strong>Before:</strong> through Dalo 2.1.0, commands that remove a managed block removed
+everything between its markers without comparing it to what Dalo rendered.
+An edited block, or a block whose end marker was deleted so that the span ran
+to a quoted end marker further down, lost the text between the markers. These
+commands exited <code>0</code> and deleted that text:</p>
+<ul>
+<li><code>dalo source remove &lt;source&gt;</code> and <code>dalo --dry-run source remove &lt;source&gt;</code>
+with an edited block of one of the source&#39;s packs.</li>
+<li><code>dalo sync</code> that removes a source its team manifest no longer lists, with an
+edited block of one of that source&#39;s packs.</li>
+<li><code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code>, <code>dalo instructions disable &lt;pack&gt;</code>
+for a global pack, and <code>dalo target unlink &lt;target&gt;</code> with an edited block.</li>
+</ul>
+<p><strong>Now:</strong> before Dalo removes a block, it compares the block&#39;s exact bytes,
+markers included, with the render hash recorded in <code>lock.toml</code> for it, and
+accepts a block without a matching hash only when it equals what the pack
+renders now. Anything else is refused for that file, whether or not the pack
+can still be read, and the file stays byte for byte as it was.
+<code>dalo source remove</code> and <code>dalo --dry-run source remove</code> exit <code>3</code> instead of
+<code>0</code> and write nothing, and so does a <code>dalo sync</code> that removes a source.
+<code>dalo instructions disable</code> and <code>dalo target unlink</code> keep exit code <code>0</code>, drop
+only the lock entry, and report the file as left untouched instead of
+removing the block.</p>
+<p><strong>Why:</strong> Dalo owns only the text it rendered. A block that no longer matches
+that rendering holds text the user wrote, either inside the block or after a
+removed end marker, and markers alone cannot tell the two apart. Removing it
+silently deleted that text. A script that relied on exit <code>0</code> here was relying
+on silent data loss.</p>
+<p><strong>Recovery:</strong> <code>dalo status</code> lists the edited block with the ways out. Keep the
+edit with <code>dalo instructions adopt &lt;source:pack&gt; &lt;file&gt;</code>, or copy it into a
+pack of your own, or discard it with <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code>;
+then rerun the command. To remove the block with the edit, delete it from the
+file by hand.</p>
 <h2 id="upgrade-and-downgrade"><a class="doc-anchor" href="#upgrade-and-downgrade">Upgrade and downgrade</a></h2>
 <p>The <a href="/docs/upgrading.html">upgrade guide</a> covers the 1.x to 2.0 migration, removed CLI
 flags, and the backup files to keep. It also records the 0.x to 1.0 transition.</p>

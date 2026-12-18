@@ -100,6 +100,8 @@ dalo instructions disable <pack> <instruction-file>
 ```
 
 Dalo only removes the pack's managed block. Content outside Dalo markers is preserved.
+A block you edited is never removed: the command leaves it in place, says so,
+and you delete it by hand.
 
 Sync never removes the blocks of targets you removed from `config.toml` by
 hand. Run `dalo status` afterwards: any block it still lists as orphaned needs
