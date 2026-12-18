@@ -178,6 +178,11 @@ dalo --json doctor
 <td>Restore the expected checkout first. For an intentional direct-catalog update, review <code>dalo --dry-run source refresh &lt;id&gt; --advance</code>, then apply it without <code>--dry-run</code>. For a manifest catalog, review the declaring team&#39;s <code>dalo.toml</code> and run <code>dalo sync</code>.</td>
 </tr>
 <tr>
+<td><code>InvalidStorePath</code>, error text <code>store file is a symlink</code> or <code>store file is not a regular file</code></td>
+<td>A core store TOML file such as <code>config.toml</code> or <code>lock.toml</code> is a symlink or a special file. Dalo never writes through a link or replaces it, so the command stopped before writing.</td>
+<td>Replace the link with a regular copy of the file it points at, for example <code>cp &quot;$(readlink &lt;file&gt;)&quot; &lt;file&gt;.new &amp;&amp; mv &lt;file&gt;.new &lt;file&gt;</code>, and keep the versioned copy in your dotfiles repository by copying it there.</td>
+</tr>
+<tr>
 <td><code>StoreLocked</code>, error text <code>another dalo operation is running</code></td>
 <td>Another Dalo command currently holds the store lock.</td>
 <td>Wait for the other command and retry. The lock is an advisory lock the operating system releases when that process exits, so the <code>.lock</code> file staying behind is normal and never the cause; do not delete it.</td>
@@ -199,8 +204,8 @@ dalo --json doctor
 </tr>
 <tr>
 <td><code>instruction_block_orphaned</code></td>
-<td>A target was removed from <code>config.toml</code>, and <code>dalo sync</code> left its global instruction block in place because it could not prove the block is exactly what Dalo rendered.</td>
-<td>Sync no longer refreshes the block and never removes it on its own. See <a href="#blocks-of-removed-targets">Blocks of Removed Targets</a>.</td>
+<td>Every target of a global instruction block was removed from <code>config.toml</code>, so <code>dalo sync</code> leaves the block and its lock entry in place and no longer refreshes it.</td>
+<td>Sync never removes it on its own. Keep the text without Dalo, remove the block, or keep it as a file binding; see <a href="#blocks-of-removed-targets">Blocks of Removed Targets</a>.</td>
 </tr>
 <tr>
 <td><code>selected_removed</code> from catalog drift</td>
@@ -826,8 +831,8 @@ one. <code>dalo status</code> and <code>dalo doctor</code> print the exact comma
 </tr>
 <tr>
 <td><code>malformed</code></td>
-<td>Managed block markers are duplicated, reversed, unreadable, or malformed.</td>
-<td>Fix or remove the broken markers by hand, then run <code>dalo sync</code>. To drop the pack instead, run <code>dalo instructions disable &lt;pack&gt;</code> for a global pack or <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> for a binding: Dalo removes the lock entry and leaves the malformed file untouched.</td>
+<td>Managed block markers are duplicated, reversed, unreadable, or ambiguous: a marker shares its line with other text, or the block holds other Dalo marker text, such as a damaged marker.</td>
+<td>Repair the markers by hand so each sits alone on its own line with only the block between them, or delete the block by hand, then run <code>dalo sync</code>. No command rewrites or removes a block whose boundaries are in doubt: <code>dalo instructions enable</code> refuses, and <code>dalo instructions disable</code> drops only the lock entry and leaves the file untouched.</td>
 </tr>
 <tr>
 <td><code>stale</code></td>
@@ -842,26 +847,28 @@ one. <code>dalo status</code> and <code>dalo doctor</code> print the exact comma
 </tbody></table></div>
 <h3 id="blocks-of-removed-targets"><a class="doc-anchor" href="#blocks-of-removed-targets">Blocks of Removed Targets</a></h3>
 <p>When you remove a target from <code>[[targets]]</code> in <code>config.toml</code> by hand, the next
-<code>dalo sync</code> handles the blocks Dalo delivered there for global packs like
-<code>dalo target unlink</code> does, but only when that is provably safe. It removes a
-block only when Dalo recorded delivering it for the global pack, its markers
-sit on lines of their own, and the block is exactly what Dalo last rendered.
-A block of another binding of the same physical file, such as a project
-<code>AGENTS.md</code> the target&#39;s file links to, stays as a file binding.</p>
-<p>Anything else stays as it is: an edited block, damaged or misplaced markers,
-or an entry from a Dalo version that did not record how the block was bound,
-which might be a <code>--target</code> request. Sync then leaves the file untouched,
-stops refreshing the block, and reports <code>instruction left_in_place</code>. <code>status</code>
-lists it under <code>needs you</code>, and <code>doctor</code> reports <code>instruction_block_orphaned</code>.
-Choose one:</p>
+<code>dalo sync</code> removes its skill links but never removes the blocks of global
+instruction packs from its instruction file. The lock cannot always tell a
+block Dalo delivered for a global pack from one you requested with <code>--target</code>
+or for the file itself, so sync leaves each such block and its lock entry in
+place, stops refreshing it, and reports <code>instruction left_in_place</code>. A block
+whose file another linked target still uses stays maintained as before.</p>
+<p><code>status</code> lists an orphaned block under <code>needs you</code>, <code>next</code> points at it, and
+<code>doctor</code> reports <code>instruction_block_orphaned</code> as a warning. An unedited
+orphaned block does not make <code>status --check</code> fail, even after its pack
+changes; an edited, missing, or damaged one still counts as instruction block
+drift there, as before. Only you decide what happens to the block. Choose one:</p>
 <ul>
 <li>Keep the text without Dalo: delete the two Dalo marker lines around it,
 then run <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> to drop the lock entry.</li>
-<li>Remove the block, edits included: <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code>.
-A block with damaged markers is left as it is; only its lock entry goes.</li>
-<li>Keep the block managed as a file binding:
+<li>Remove the block, edits included: <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code>.</li>
+<li>Keep the block managed as a file binding that sync refreshes:
 <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> re-renders it, discarding edits.</li>
 </ul>
+<p>If the block&#39;s markers are damaged or ambiguous, <code>status</code> offers only a manual
+repair: delete the block or fix its markers by hand, then run
+<code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code>. <code>dalo target unlink &lt;id&gt;</code> is the
+command that removes a target together with its global blocks.</p>
 <h2 id="doctor-findings"><a class="doc-anchor" href="#doctor-findings">Doctor Findings</a></h2>
 <p>Doctor includes <code>ok</code> and <code>info</code> codes as well as warnings/errors. Codes not listed as requiring action are informational. Text output prints every error, warning, and info finding; <code>ok</code> findings are counted in the summary line and listed in full with <code>--json</code>.</p>
 <div class="doc-table"><table>
@@ -1170,7 +1177,7 @@ A block with damaged markers is left as it is; only its lock entry goes.</li>
 <tr>
 <td><code>instruction_block_orphaned</code></td>
 <td>warning</td>
-<td>A removed target&#39;s block was left in place; keep its text without Dalo, remove it, or keep it as a file binding. See <a href="#blocks-of-removed-targets">Blocks of Removed Targets</a>.</td>
+<td>Sync leaves a removed target&#39;s block in place and no longer refreshes it; keep its text without Dalo, remove it, or keep it as a file binding. See <a href="#blocks-of-removed-targets">Blocks of Removed Targets</a>.</td>
 </tr>
 <tr>
 <td><code>autosync_installed</code></td>
