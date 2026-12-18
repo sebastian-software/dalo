@@ -544,3 +544,46 @@ fn scoped_source_provider_ref_should_resolve_to_the_staged_candidate() {
         UNSAFE_BODY
     );
 }
+
+/// Moving a linked directory from one provider to another must not let the
+/// new provider's acceptance cover the link the old provider still owns.
+#[test]
+fn provider_acceptance_should_not_transfer_to_a_retained_link() {
+    let fixture = Fixture::new();
+    store_cmd(&fixture.store)
+        .args(["source", "add", "company"])
+        .arg(&fixture.repo)
+        .assert()
+        .success();
+    store_cmd(&fixture.store).arg("sync").assert().success();
+
+    std::fs::write(
+        fixture.repo.join("skills/team/DELIVERY.toml"),
+        "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\nclaude = \"build/generic/team\"\n",
+    )
+    .expect("delivery manifest written");
+    std::fs::write(
+        fixture.repo.join("build/generic/team/SKILL.md"),
+        UNSAFE_BODY,
+    )
+    .expect("artifact should be updated");
+    commit(&fixture.repo, "move artifact to claude");
+    let checkout = fixture.store.join("sources/company/checkout");
+    let accepted_head = head(&checkout);
+    store_cmd(&fixture.store).arg("sync").assert().failure();
+    store_cmd(&fixture.store)
+        .args(["audit", "company:team@claude"])
+        .args(["--accept-risk", "reviewed claude only"])
+        .assert()
+        .success();
+
+    store_cmd(&fixture.store)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "no longer a valid delivery for `generic`",
+        ));
+    assert_eq!(head(&checkout), accepted_head);
+    assert_eq!(fixture.linked_body(), "# Generic team\n");
+}
