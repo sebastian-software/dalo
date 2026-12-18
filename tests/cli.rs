@@ -24238,10 +24238,11 @@ fn a_failed_dirty_check_should_be_reported_without_changing_exit_codes() {
     let next: serde_json::Value = serde_json::from_str(&next).unwrap();
     assert_eq!(next["state"], "needs_attention", "{next}");
     assert!(
-        next["message"]
-            .as_str()
-            .unwrap()
-            .contains("Source `beta` could not be checked for local changes"),
+        next["message"].as_str().unwrap().contains(
+            "Source `beta` could not be checked for local changes, so the next sync may \
+                 skip refreshing it and report it as degraded; run `git status` in its \
+                 checkout to see why."
+        ),
         "{next}"
     );
 
@@ -24250,6 +24251,19 @@ fn a_failed_dirty_check_should_be_reported_without_changing_exit_codes() {
         doctor.contains("source `beta` dirty state could not be checked"),
         "{doctor}"
     );
+
+    // As `next` says, sync reports the source as degraded rather than failing:
+    // only `sync --check` exits non-zero.
+    let (code, sync_check) = run(&["--json", "sync", "--check"], true);
+    assert_eq!(code, Some(1), "{sync_check}");
+    let (code, sync) = run(&["--json", "sync"], true);
+    assert_eq!(code, Some(0), "{sync}");
+    let sync: serde_json::Value = serde_json::from_str(&sync).unwrap();
+    let degraded = sync["degraded_sources"]
+        .as_array()
+        .expect("degraded sources should be listed");
+    assert_eq!(degraded.len(), 1, "{sync}");
+    assert_eq!(degraded[0]["id"], "beta", "{sync}");
 }
 
 /// A Git clean filter that uppercases a file. It holds a lock directory that

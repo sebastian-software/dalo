@@ -890,7 +890,9 @@ next `sync` stops on it, without changing the `status --check` exit code. A
 tracking source whose local-change check fails is not treated as clean: it is
 listed under `needs you`, exposed as `dirty_check_failures[]` entries with
 `source_id` and `error`, and surfaced by `dalo next`, again without changing
-any exit code.
+any exit code. The next `sync` may skip refreshing such a source and lists it
+under `degraded_sources[]`; plain `sync` still exits 0 and `sync --check`
+exits 1.
 
 In global or explicit-store scope (`--store` / `DALO_STORE`), `dalo status`
 also reads the sibling MCP store when it is initialized and renders a compact

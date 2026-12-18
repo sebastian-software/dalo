@@ -872,12 +872,12 @@ fn next_health_attention_message(report: &StatusReport) -> Option<String> {
             .collect::<Vec<_>>();
         return Some(if ids.len() == 1 {
             format!(
-                "Source `{}` could not be checked for local changes, which would block the next sync; review its detailed status.",
+                "Source `{}` could not be checked for local changes, so the next sync may skip refreshing it and report it as degraded; run `git status` in its checkout to see why.",
                 ids[0]
             )
         } else {
             format!(
-                "Sources {} could not be checked for local changes, which would block the next sync; review their detailed status.",
+                "Sources {} could not be checked for local changes, so the next sync may skip refreshing them and report them as degraded; run `git status` in their checkouts to see why.",
                 ids.iter()
                     .map(|source| format!("`{source}`"))
                     .collect::<Vec<_>>()
