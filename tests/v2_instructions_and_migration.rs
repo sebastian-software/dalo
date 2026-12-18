@@ -3028,3 +3028,56 @@ fn clearing_last_declaration_does_not_revive_cached_targets() {
     assert!(dalo::store::read_state(&paths).unwrap().targets.is_empty());
     assert!(dalo::store::read_config(&paths).unwrap().targets.is_empty());
 }
+
+#[test]
+fn global_disable_handles_a_file_two_targets_share_through_a_symlink_once() {
+    // Claude's instruction file links to Codex's, so both targets resolve to
+    // one physical file. Disabling the pack must lock and edit that file
+    // once, not wait on its own lock.
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    let codex = home.join(".codex/AGENTS.md");
+    fs::remove_file(&claude).unwrap();
+    std::os::unix::fs::symlink(&codex, &claude).unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    let before = fs::read_to_string(&codex).unwrap();
+    assert_eq!(before.matches("Original rule.").count(), 1, "{before}");
+
+    let output = dalo_in(&home, &store)
+        .args(["--json", "instructions", "disable", "style"])
+        .timeout(std::time::Duration::from_secs(20))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "disable must not hang: {stderr}"
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let operations = report["operations"].as_array().unwrap();
+    assert_eq!(operations.len(), 1, "{report}");
+
+    let after = fs::read_to_string(&codex).unwrap();
+    assert!(!after.contains("Original rule."), "{after}");
+    assert!(!after.contains("dalo:"), "{after}");
+    assert!(
+        fs::symlink_metadata(&claude)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    let config = fs::read_to_string(store.join("config.toml")).unwrap();
+    assert!(!config.contains("style"), "{config}");
+    assert!(
+        common::read_user_lock(&store)
+            .active_instruction_packs
+            .is_empty()
+    );
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert_eq!(fs::read_to_string(&codex).unwrap(), after);
+}
