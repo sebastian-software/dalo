@@ -25079,7 +25079,6 @@ fn instructions_disable_should_match_legacy_relative_lock_target() {
         commit: None,
         version: Some("1.0".to_owned()),
         rendered_block_hash: None,
-        binding: None,
     });
     store::write_user_lock(&paths, &lock).expect("lock should be writable");
 
@@ -25131,7 +25130,6 @@ fn status_should_report_legacy_relative_instruction_target_independent_of_cwd() 
         commit: None,
         version: Some("1.0".to_owned()),
         rendered_block_hash: None,
-        binding: None,
     });
     store::write_user_lock(&paths, &lock).expect("lock should be writable");
 

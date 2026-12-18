@@ -245,13 +245,6 @@ pub fn registry() -> &'static [TargetRegistryEntry] {
 /// Resolve the verified native user-level instruction file for one built-in provider,
 /// returning `Ok(None)` for targets without a verified single global Markdown file.
 pub fn native_instruction_file_for_provider(provider_id: &str) -> DaloResult<Option<PathBuf>> {
-    native_instruction_path_for_provider(provider_id)?
-        .map(|candidate| Ok(store::comparable_path(&store::absolute_path(&candidate)?)))
-        .transpose()
-}
-
-/// The native instruction file path as configured, before symlinks resolve.
-fn native_instruction_path_for_provider(provider_id: &str) -> DaloResult<Option<PathBuf>> {
     let default_config_dir = |name: &str| {
         env::var_os("HOME")
             .map(PathBuf::from)
@@ -290,33 +283,8 @@ fn native_instruction_path_for_provider(provider_id: &str) -> DaloResult<Option<
         _ => None,
     };
 
-    Ok(path)
-}
-
-/// Whether one target's native global instruction file is itself a symlink,
-/// so its physical file may also be a file outside Dalo's targets, such as a
-/// project `AGENTS.md`.
-pub(crate) fn native_instruction_file_is_symlink(target: &TargetState) -> bool {
-    let provider = target.provider_id();
-    let path = if target.id == provider {
-        native_instruction_path_for_provider(provider)
-    } else {
-        let file_name = match provider {
-            "claude" => "CLAUDE.md",
-            "codex" | "antigravity" | "opencode" => "AGENTS.md",
-            _ => return false,
-        };
-        match target.configured_hook_root() {
-            Some(root) => Ok(Some(root.join(file_name))),
-            None => native_instruction_path_for_provider(provider),
-        }
-    };
-    // `symlink_metadata` on the path as configured: canonicalizing first
-    // would resolve the very link this looks for.
-    path.ok()
-        .flatten()
-        .and_then(|path| std::fs::symlink_metadata(path).ok())
-        .is_some_and(|metadata| metadata.file_type().is_symlink())
+    path.map(|candidate| Ok(store::comparable_path(&store::absolute_path(&candidate)?)))
+        .transpose()
 }
 
 /// Resolve the native global instruction file for one linked target state,
