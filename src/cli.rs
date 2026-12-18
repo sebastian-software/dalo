@@ -940,7 +940,7 @@ pub struct SkillApprovalArgs {
     pub refresh_audit: bool,
 
     /// Accept blocking findings for this exact content hash with a reason.
-    #[arg(long, value_name = "REASON")]
+    #[arg(long, value_name = "REASON", value_parser = parse_risk_reason)]
     pub accept_risk: Option<String>,
 }
 
@@ -1008,7 +1008,7 @@ pub struct AuditCommand {
     pub check: bool,
 
     /// Accept blocking findings for this exact content hash with a reason.
-    #[arg(long, value_name = "REASON")]
+    #[arg(long, value_name = "REASON", value_parser = parse_risk_reason)]
     pub accept_risk: Option<String>,
 }
 
@@ -1323,6 +1323,19 @@ pub struct SourceNamespaceArgs {
     pub clear: bool,
 }
 
+/// Placeholder that Dalo's own hints print in place of a risk-acceptance
+/// reason; pasting a hint unchanged must not record it as the reason.
+const RISK_REASON_PLACEHOLDER: &str = "<reason>";
+
+fn parse_risk_reason(value: &str) -> Result<String, String> {
+    if value.trim() == RISK_REASON_PLACEHOLDER {
+        return Err(format!(
+            "`{RISK_REASON_PLACEHOLDER}` is a placeholder; write your own reason for accepting the risk"
+        ));
+    }
+    Ok(value.to_owned())
+}
+
 fn parse_source_priority(value: &str) -> Result<i32, String> {
     value
         .parse()
@@ -1514,7 +1527,7 @@ pub struct TeamCatalogUpdateArgs {
     pub from_ref: String,
 
     /// Accept blocking security-audit findings for this exact reviewed candidate.
-    #[arg(long, value_name = "REASON")]
+    #[arg(long, value_name = "REASON", value_parser = parse_risk_reason)]
     pub accept_risk: Option<String>,
 
     /// Open a GitHub pull request from an isolated checkout instead of editing locally.
@@ -1548,7 +1561,7 @@ pub struct AdoptCommand {
     pub refresh_audit: bool,
 
     /// Accept blocking findings for this exact content hash with a reason.
-    #[arg(long, value_name = "REASON")]
+    #[arg(long, value_name = "REASON", value_parser = parse_risk_reason)]
     pub accept_risk: Option<String>,
 }
 
@@ -1595,7 +1608,7 @@ pub struct ResolveAdoptArgs {
     pub refresh_audit: bool,
 
     /// Accept blocking findings for this exact content hash with a reason.
-    #[arg(long, value_name = "REASON")]
+    #[arg(long, value_name = "REASON", value_parser = parse_risk_reason)]
     pub accept_risk: Option<String>,
 }
 
