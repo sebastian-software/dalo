@@ -4891,11 +4891,7 @@ where
     // overwrite after a successful materialization pass. In a declarative v3
     // store where derived cache (`lock.toml` / `state.toml`) was cleared while
     // `config.toml` + `approvals.toml` remain intact, rebuild cleanly from empty.
-    let previous = if !paths.lock_file.try_exists()?
-        && paths.config_file.exists()
-        && paths.approvals_file.exists()
-        && store::read_raw_config_version(&paths).ok() == Some(crate::config::CONFIG_VERSION)
-    {
+    let previous = if store::missing_user_lock_is_rebuildable(&paths)? {
         if !options.dry_run && !paths.state_file.exists() {
             let state = store::read_state(&paths)?;
             store::write_state(&paths, &state)?;

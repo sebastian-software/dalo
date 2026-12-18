@@ -871,6 +871,81 @@ fn automatic_setup_does_not_shadow_a_configured_assistant_source() {
 }
 
 #[test]
+fn sync_installs_the_assistant_while_it_rebuilds_a_missing_lock() {
+    let temporary = tempfile::tempdir().unwrap();
+    let store = temporary.path().join("store");
+    let target = temporary.path().join("target");
+    // `dalo_command` opts out of automatic setup, so init leaves no bundle.
+    dalo_command()
+        .arg("--store")
+        .arg(&store)
+        .arg("init")
+        .assert()
+        .success();
+    dalo_command()
+        .arg("--store")
+        .arg(&store)
+        .args(["target", "link", "generic"])
+        .arg(&target)
+        .assert()
+        .success();
+    assert_eq!(assistant_status(&store)["state"], "missing");
+    fs::remove_file(store.join("lock.toml")).unwrap();
+
+    let output = dalo_command()
+        .arg("--store")
+        .arg(&store)
+        .env_remove("DALO_ASSISTANT_CHECK")
+        .env("DALO_OFFLINE", "1")
+        .arg("sync")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let printed = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!printed.contains("not initialized"), "{printed}");
+    assert!(store.join("lock.toml").is_file());
+    assert_eq!(assistant_status(&store)["state"], "current");
+    assert!(target.join("dalo").is_symlink());
+
+    // Ownership checks still run: a configured source that already supplies a
+    // `dalo` skill keeps it, even while the lock is being rebuilt.
+    let temporary = tempfile::tempdir().unwrap();
+    let store = temporary.path().join("store");
+    let foreign = store.join("sources/existing/checkout");
+    dalo_command()
+        .arg("--store")
+        .arg(&store)
+        .arg("init")
+        .assert()
+        .success();
+    fs::create_dir_all(foreign.join("skills/dalo")).unwrap();
+    fs::write(
+        foreign.join("skills/dalo/SKILL.md"),
+        "---\nname: dalo\ndescription: Existing assistant\n---\n# Existing assistant\n",
+    )
+    .unwrap();
+    let paths = dalo::store::StorePaths::new(store.clone());
+    let mut config = dalo::store::read_config(&paths).unwrap();
+    let mut source = config.sources[0].clone();
+    source.id = "existing".to_owned();
+    source.kind = dalo::source::SourceKind::Team;
+    source.path = foreign;
+    source.priority = 1;
+    config.sources.push(source);
+    dalo::store::write_config(&paths, &config).unwrap();
+    fs::remove_file(store.join("lock.toml")).unwrap();
+    let report = automatic_command(&store, &["sync"]);
+    assert_eq!(report["assistant"]["state"], "external", "{report}");
+    assert!(!store.join("local/skills/dalo").exists());
+    assert!(store.join("lock.toml").is_file());
+}
+
+#[test]
 fn corrupt_lock_blocks_automatic_bundle_updates() {
     let temporary = tempfile::tempdir().unwrap();
     let store = temporary.path().join("store");
