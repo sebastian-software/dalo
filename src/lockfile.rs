@@ -840,18 +840,15 @@ pub fn source_updates(
             };
             let changed_skills =
                 changed_paths(source, previous_commit, commit).and_then(|changed| {
-                    // A changed entry on the way to the scoped root (a
-                    // retargeted symlink, or a directory replaced by one)
-                    // moves the whole inventory without touching any skill
-                    // directory, so the change set is unknown.
-                    if let Some(subpath) = &source.subpath {
-                        let entries = scope_entries(&source.path, subpath)?;
-                        if changed
-                            .iter()
-                            .any(|changed| entries.iter().any(|entry| entry.starts_with(changed)))
-                        {
-                            return None;
-                        }
+                    // A symlink on the way to the scoped root can be
+                    // retargeted, anywhere in its chain, without touching any
+                    // skill directory, so the change set is unknown.
+                    // (`changed_paths` checks both commits; this checks the
+                    // checkout.)
+                    if let Some(subpath) = &source.subpath
+                        && scope_has_symlink(&source.path, subpath)
+                    {
+                        return None;
                     }
                     let mut skills = Vec::new();
                     for source_ref in before.intersection(&after) {
@@ -894,22 +891,14 @@ fn checkout_relative(path: &Path, checkout: &Path) -> Option<PathBuf> {
     path.strip_prefix(checkout).ok().map(Path::to_path_buf)
 }
 
-/// Checkout-relative paths of every entry traversed to reach `subpath`,
-/// following symlinks the way the scoped root resolves them. `None` when the
-/// root cannot be resolved inside the checkout.
-fn scope_entries(checkout: &Path, subpath: &Path) -> Option<Vec<PathBuf>> {
-    let checkout = std::fs::canonicalize(checkout).ok()?;
-    let mut resolved = checkout.clone();
-    let mut entries = Vec::new();
-    for component in subpath.components() {
-        let entry = resolved.join(component);
-        entries.push(entry.strip_prefix(&checkout).ok()?.to_path_buf());
-        resolved = std::fs::canonicalize(&entry).ok()?;
-        if !resolved.starts_with(&checkout) {
-            return None;
-        }
-    }
-    Some(entries)
+/// Whether an entry on the way from the checkout to `subpath` is a symlink,
+/// or cannot be inspected.
+fn scope_has_symlink(checkout: &Path, subpath: &Path) -> bool {
+    let mut entry = checkout.to_path_buf();
+    subpath.components().any(|component| {
+        entry.push(component);
+        std::fs::symlink_metadata(&entry).map_or(true, |metadata| metadata.file_type().is_symlink())
+    })
 }
 
 /// Whether every symlink under the skill directory `dir` stays inside it.
@@ -1422,17 +1411,19 @@ mod tests {
         for version in ["v1", "v2"] {
             std::fs::create_dir_all(checkout.join(version).join("kept")).unwrap();
         }
-        // The scoped root `current` is a symlink inside the checkout.
-        std::os::unix::fs::symlink("v2", checkout.join("current")).unwrap();
-        let source = |commit: &str| LockedSource {
+        // The scoped root `current` reaches `v2` through a chain of symlinks
+        // inside the checkout: `current -> stable -> v2`.
+        std::os::unix::fs::symlink("v2", checkout.join("stable")).unwrap();
+        std::os::unix::fs::symlink("stable", checkout.join("current")).unwrap();
+        let source = |commit: &str, subpath: &str| LockedSource {
             id: "team".to_owned(),
             kind: SourceKind::Team,
             path: checkout.clone(),
-            subpath: Some(PathBuf::from("current")),
+            subpath: Some(PathBuf::from(subpath)),
             commit: Some(commit.to_owned()),
         };
-        let lock = |commit: &str| UserLock {
-            sources: vec![source(commit)],
+        let lock = |commit: &str, subpath: &str| UserLock {
+            sources: vec![source(commit, subpath)],
             active_skills: vec![LockedSkill {
                 source_id: "team".to_owned(),
                 ..locked_skill("team:kept")
@@ -1450,24 +1441,44 @@ mod tests {
             diagnostics: Vec::new(),
         };
 
-        // Only the symlink moved: the change set is unknown, not empty.
-        let updates = source_updates(&lock("a"), &lock("b"), &resolution, |_, _, _| {
-            Some(vec![PathBuf::from("current")])
-        });
+        // Only the inner link `stable` moved, which no changed path under
+        // `current` shows: the change set is unknown, not empty.
+        for changed in [vec![PathBuf::from("stable")], Vec::new()] {
+            let updates = source_updates(
+                &lock("a", "current"),
+                &lock("b", "current"),
+                &resolution,
+                |_, _, _| Some(changed.clone()),
+            );
+            assert_eq!(updates[0].changed_skills, None);
+        }
+        // Content behind a symlinked root is not attributed either.
+        let updates = source_updates(
+            &lock("a", "current"),
+            &lock("b", "current"),
+            &resolution,
+            |_, _, _| Some(vec![PathBuf::from("v2/kept/SKILL.md")]),
+        );
         assert_eq!(updates[0].changed_skills, None);
 
-        // Content behind an unchanged symlink is still attributed.
-        let updates = source_updates(&lock("a"), &lock("b"), &resolution, |_, _, _| {
-            Some(vec![PathBuf::from("v2/kept/SKILL.md")])
-        });
+        // A root without a symlink on the way is attributed.
+        let updates = source_updates(
+            &lock("a", "v2"),
+            &lock("b", "v2"),
+            &resolution,
+            |_, _, _| Some(vec![PathBuf::from("v2/kept/SKILL.md")]),
+        );
         assert_eq!(updates[0].changed_skills, Some(vec!["kept".to_owned()]));
 
         // A symlink leading out of the skill directory hides its changes.
         std::fs::create_dir_all(checkout.join("shared")).unwrap();
         std::os::unix::fs::symlink("../../shared", checkout.join("v2/kept/shared")).unwrap();
-        let updates = source_updates(&lock("a"), &lock("b"), &resolution, |_, _, _| {
-            Some(vec![PathBuf::from("shared/notes.md")])
-        });
+        let updates = source_updates(
+            &lock("a", "v2"),
+            &lock("b", "v2"),
+            &resolution,
+            |_, _, _| Some(vec![PathBuf::from("shared/notes.md")]),
+        );
         assert_eq!(updates[0].changed_skills, None);
     }
 
