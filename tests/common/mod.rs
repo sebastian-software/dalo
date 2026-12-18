@@ -545,34 +545,88 @@ pub fn git_invocation_logger(temp_dir: &Path) -> GitInvocationLogger {
     }
 }
 
-/// A `git` wrapper that stalls checkout reads which overlap another one.
+/// A `git` wrapper that injects deterministic checkout read failures.
 ///
-/// `rev-parse HEAD` and `status --porcelain=v2` take a lock directory while
-/// they run. A second such read that starts while the lock is held sleeps far
-/// past a short `DALO_GIT_TIMEOUT_SECS`, so Dalo times it out. Reads that run
-/// alone finish normally, which makes concurrent and serial outcomes differ
-/// deterministically. With `DALO_TEST_FAIL_GIT_STATUS_IN` set to a physical
-/// checkout path, `status` there always fails, as a broken checkout would;
-/// [`GitOverlapStaller::apply_failure_only`] uses that without any stalling.
-pub struct GitOverlapStaller {
+/// With [`GitReadFaults::apply_first_head_read_failure`], the first
+/// `rev-parse HEAD` in each checkout fails at once with a non-zero exit, as a
+/// transient Git failure would, and every later attempt there runs real Git.
+/// Each checkout claims its one failure through a marker directory, and every
+/// attempt is logged, so a test can prove that the failed reads were retried.
+/// With [`GitReadFaults::apply_status_failure`], `status` in one physical
+/// checkout always fails, as a broken checkout would.
+pub struct GitReadFaults {
     pub path_env: OsString,
     pub real_git: String,
-    pub lock: PathBuf,
+    root: PathBuf,
+    runs: std::cell::Cell<usize>,
 }
 
-impl GitOverlapStaller {
-    /// Point `command` at the wrapper with a one-second Git timeout.
-    pub fn apply(&self, command: &mut DaloCommand) {
+/// What the wrapper recorded during one run with first-read failures.
+pub struct FirstHeadReadFailures {
+    failed: PathBuf,
+    attempts: PathBuf,
+}
+
+impl FirstHeadReadFailures {
+    /// Physical checkout paths whose first `rev-parse HEAD` failed.
+    pub fn failed_checkouts(&self) -> Vec<String> {
+        let mut checkouts = std::fs::read_dir(&self.failed)
+            .map(|entries| {
+                entries
+                    .map(|entry| {
+                        let marker = entry.expect("marker should be readable").path();
+                        std::fs::read_to_string(marker.join("checkout"))
+                            .expect("marker should name its checkout")
+                            .trim_end()
+                            .to_owned()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        checkouts.sort();
+        checkouts
+    }
+
+    /// Number of `rev-parse HEAD` attempts in the physical `checkout`.
+    pub fn attempts_in(&self, checkout: &Path) -> usize {
+        let checkout = checkout
+            .canonicalize()
+            .expect("checkout should resolve")
+            .display()
+            .to_string();
+        std::fs::read_to_string(&self.attempts)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| *line == checkout)
+            .count()
+    }
+}
+
+impl GitReadFaults {
+    /// Point `command` at the wrapper so the first `rev-parse HEAD` in each
+    /// checkout fails. Every call starts from fresh markers.
+    pub fn apply_first_head_read_failure(
+        &self,
+        command: &mut DaloCommand,
+    ) -> FirstHeadReadFailures {
+        let run = self.runs.get();
+        self.runs.set(run + 1);
+        let state = self.root.join(format!("run-{run}"));
+        let failed = state.join("failed");
+        std::fs::create_dir_all(&failed).expect("marker directory should be created");
         command
             .env("PATH", &self.path_env)
             .env("DALO_REAL_GIT", &self.real_git)
-            .env("DALO_TEST_GIT_OVERLAP_LOCK", &self.lock)
-            .env("DALO_GIT_TIMEOUT_SECS", "1");
+            .env("DALO_TEST_FAIL_FIRST_HEAD_READ_IN", &state);
+        FirstHeadReadFailures {
+            failed,
+            attempts: state.join("attempts.log"),
+        }
     }
 
-    /// Point `command` at the wrapper without stalling any read, so `status`
-    /// fails only in `checkout`, a physical path.
-    pub fn apply_failure_only(&self, command: &mut DaloCommand, checkout: &Path) {
+    /// Point `command` at the wrapper so `status` fails only in `checkout`, a
+    /// physical path.
+    pub fn apply_status_failure(&self, command: &mut DaloCommand, checkout: &Path) {
         command
             .env("PATH", &self.path_env)
             .env("DALO_REAL_GIT", &self.real_git)
@@ -580,10 +634,10 @@ impl GitOverlapStaller {
     }
 }
 
-pub fn git_overlap_staller(temp_dir: &Path) -> GitOverlapStaller {
+pub fn git_read_faults(temp_dir: &Path) -> GitReadFaults {
     let (path_env, real_git) = install_git_wrapper(
         temp_dir,
-        "git-overlap-bin",
+        "git-read-faults-bin",
         "#!/bin/sh\n\
          case \" $* \" in\n\
          *' status --porcelain=v2 '*)\n\
@@ -591,23 +645,26 @@ pub fn git_overlap_staller(temp_dir: &Path) -> GitOverlapStaller {
          \t\techo 'fatal: simulated unreadable index' >&2\n\
          \t\texit 128\n\
          \tfi ;;\n\
-         *' rev-parse HEAD '*) ;;\n\
-         *) exec \"$DALO_REAL_GIT\" \"$@\" ;;\n\
+         *' rev-parse HEAD '*)\n\
+         \tstate=\"$DALO_TEST_FAIL_FIRST_HEAD_READ_IN\"\n\
+         \tif [ -n \"$state\" ]; then\n\
+         \t\tcheckout=\"$(pwd -P)\"\n\
+         \t\tprintf '%s\\n' \"$checkout\" >> \"$state/attempts.log\"\n\
+         \t\tmarker=\"$state/failed/$(printf '%s' \"$checkout\" | /usr/bin/cksum | /usr/bin/tr ' ' '-')\"\n\
+         \t\tif /bin/mkdir \"$marker\" 2>/dev/null; then\n\
+         \t\t\tprintf '%s\\n' \"$checkout\" > \"$marker/checkout\"\n\
+         \t\t\techo 'fatal: simulated transient failure' >&2\n\
+         \t\t\texit 128\n\
+         \t\tfi\n\
+         \tfi ;;\n\
          esac\n\
-         [ -n \"$DALO_TEST_GIT_OVERLAP_LOCK\" ] || exec \"$DALO_REAL_GIT\" \"$@\"\n\
-         if /bin/mkdir \"$DALO_TEST_GIT_OVERLAP_LOCK\" 2>/dev/null; then\n\
-         \ttrap '/bin/rmdir \"$DALO_TEST_GIT_OVERLAP_LOCK\"' EXIT\n\
-         \t/bin/sleep 0.1\n\
-         \t\"$DALO_REAL_GIT\" \"$@\"\n\
-         \texit $?\n\
-         fi\n\
-         /bin/sleep 5\n\
          exec \"$DALO_REAL_GIT\" \"$@\"\n",
     );
-    GitOverlapStaller {
+    GitReadFaults {
         path_env,
         real_git,
-        lock: temp_dir.join("git-overlap.lock"),
+        root: temp_dir.join("git-read-faults"),
+        runs: std::cell::Cell::new(0),
     }
 }
 

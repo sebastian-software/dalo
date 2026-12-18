@@ -15,7 +15,7 @@ use common::{
     create_git_skill_repo, create_git_skill_repo_with_required_pair,
     create_git_skill_repo_with_skill, create_unmanaged_skill, create_unmanaged_skill_with_body,
     dalo_command, dalo_command_with_git_search_path, dalo_command_with_open_file_limit,
-    git_command_succeeds, git_overlap_staller, git_rev_parse_logger, git_stdout, read_source_lock,
+    git_command_succeeds, git_read_faults, git_rev_parse_logger, git_stdout, read_source_lock,
     read_user_lock, remove_source_update_policy, run_git, set_source_untrusted,
     setup_store_with_skill_and_target, setup_store_with_target, write_local_only_config,
     write_source_lock,
@@ -24048,17 +24048,12 @@ fn store_with_tracking_sources(root: &std::path::Path) -> (std::path::PathBuf, V
     (store, ids)
 }
 
-/// Exit code and stdout of one Dalo run, with Git reads that overlap another
-/// stalled past the Git timeout when `staller` is given.
-fn run_with_optional_git_staller(
+/// Exit code and stdout of one Dalo run.
+fn run_dalo(
+    command: &mut common::DaloCommand,
     store: &std::path::Path,
     args: &[&str],
-    staller: Option<&common::GitOverlapStaller>,
 ) -> (Option<i32>, String) {
-    let mut command = dalo_command();
-    if let Some(staller) = staller {
-        staller.apply(&mut command);
-    }
     let output = command
         .args(["--store"])
         .arg(store)
@@ -24071,32 +24066,66 @@ fn run_with_optional_git_staller(
     )
 }
 
+/// Runs `args` once with real Git and once with the first `rev-parse HEAD` in
+/// every checkout failing, and returns both outcomes. Every failed read must
+/// have been retried, and the checkouts of `reading` must each have failed one.
+fn run_with_and_without_failed_first_head_reads(
+    faults: &common::GitReadFaults,
+    store: &std::path::Path,
+    reading: &[String],
+    args: &[&str],
+) -> ((Option<i32>, String), (Option<i32>, String)) {
+    let expected = run_dalo(&mut dalo_command(), store, args);
+    let mut command = dalo_command();
+    let failures = faults.apply_first_head_read_failure(&mut command);
+    let faulted = run_dalo(&mut command, store, args);
+    let failed = failures.failed_checkouts();
+    for checkout in &failed {
+        assert!(
+            failures.attempts_in(std::path::Path::new(checkout)) >= 2,
+            "dalo {args:?}: the failed HEAD read in {checkout} was not retried"
+        );
+    }
+    for id in reading {
+        let checkout = store
+            .join(format!("sources/{id}/checkout"))
+            .canonicalize()
+            .expect("checkout should resolve")
+            .display()
+            .to_string();
+        assert!(
+            failed.contains(&checkout),
+            "dalo {args:?}: the first HEAD read in `{id}` never failed: {failed:?}"
+        );
+    }
+    (expected, faulted)
+}
+
 #[test]
-fn overlapping_git_reads_that_time_out_should_not_change_any_outcome() {
-    // Every concurrent read that overlaps another one times out under the
-    // staller. HEAD reads must be retried alone and dirty checks never overlap,
-    // so the commands report exactly what they report when nothing stalls: no
-    // lost dirty source, no false `source_commit_changed`, and unchanged exit
-    // codes.
+fn transient_head_read_failures_should_not_change_any_outcome() {
+    // The first `rev-parse HEAD` in every checkout fails at once, as a
+    // transient Git failure would. Each failed read must be retried, so the
+    // commands report exactly what they report with real Git: no lost dirty
+    // source, no false `source_commit_changed`, and unchanged exit codes.
     let temp_dir = tempfile::tempdir().expect("tempdir should be created");
     let (store, ids) = store_with_tracking_sources(temp_dir.path());
-    let staller = git_overlap_staller(temp_dir.path());
+    let faults = git_read_faults(temp_dir.path());
 
-    // Overlapping `rev-parse HEAD` reads must not turn into lock drift.
+    // A failed HEAD read must not turn into lock drift.
     let check = ["--json", "status", "--check"];
-    let expected = run_with_optional_git_staller(&store, &check, None);
-    let stalled = run_with_optional_git_staller(&store, &check, Some(&staller));
+    let (expected, faulted) =
+        run_with_and_without_failed_first_head_reads(&faults, &store, &ids, &check);
     assert_eq!(
-        stalled, expected,
-        "dalo {check:?} changed under stalled Git"
+        faulted, expected,
+        "dalo {check:?} changed under failed reads"
     );
-    assert_eq!(stalled.0, Some(0), "{}", stalled.1);
+    assert_eq!(faulted.0, Some(0), "{}", faulted.1);
     assert!(
-        !stalled.1.contains("source_commit_changed"),
+        !faulted.1.contains("source_commit_changed"),
         "{}",
-        stalled.1
+        faulted.1
     );
-    let status: serde_json::Value = serde_json::from_str(&stalled.1).unwrap();
+    let status: serde_json::Value = serde_json::from_str(&faulted.1).unwrap();
     assert!(status.get("dirty_sources").is_none(), "{status}");
 
     for id in &ids[..2] {
@@ -24106,23 +24135,38 @@ fn overlapping_git_reads_that_time_out_should_not_change_any_outcome() {
         )
         .expect("checkout skill should be edited");
     }
-    // Stalled Git reads must not hide a dirty tracking source.
-    let commands: [&[&str]; 3] = [
-        &["--json", "status", "--check"],
-        &["--json", "doctor", "--check"],
-        &["--json", "next"],
+    // A failed HEAD read must not hide a dirty tracking source.
+    // `doctor` reads no tracking source HEAD here; it still has to report
+    // both dirty sources.
+    let commands: [(&[&str], &[String]); 3] = [
+        (&["--json", "status", "--check"], &ids),
+        (&["--json", "doctor", "--check"], &[]),
+        (&["--json", "next"], &ids),
     ];
-    for args in commands {
-        let expected = run_with_optional_git_staller(&store, args, None);
-        let stalled = run_with_optional_git_staller(&store, args, Some(&staller));
-        assert_eq!(stalled, expected, "dalo {args:?} changed under stalled Git");
-        if args.contains(&"status") && args.contains(&"--json") {
-            let status: serde_json::Value = serde_json::from_str(&stalled.1).unwrap();
+    for (args, reading) in commands {
+        let (expected, faulted) =
+            run_with_and_without_failed_first_head_reads(&faults, &store, reading, args);
+        assert_eq!(
+            faulted, expected,
+            "dalo {args:?} changed under failed reads"
+        );
+        if args.contains(&"status") {
+            let status: serde_json::Value = serde_json::from_str(&faulted.1).unwrap();
             assert_eq!(status["dirty_sources"], serde_json::json!(ids[..2]));
             assert!(status.get("dirty_check_failures").is_none(), "{status}");
         }
+        if args.contains(&"doctor") {
+            assert_eq!(faulted.0, Some(1), "{}", faulted.1);
+            for id in &ids[..2] {
+                assert!(
+                    faulted.1.contains(&format!("source `{id}` at ")),
+                    "{id} should be reported dirty:\n{}",
+                    faulted.1
+                );
+            }
+        }
         if args.contains(&"next") {
-            let next: serde_json::Value = serde_json::from_str(&stalled.1).unwrap();
+            let next: serde_json::Value = serde_json::from_str(&faulted.1).unwrap();
             assert_eq!(next["state"], "needs_attention", "{next}");
         }
     }
@@ -24132,7 +24176,7 @@ fn overlapping_git_reads_that_time_out_should_not_change_any_outcome() {
 fn a_failed_dirty_check_should_be_reported_without_changing_exit_codes() {
     let temp_dir = tempfile::tempdir().expect("tempdir should be created");
     let (store, _ids) = store_with_tracking_sources(temp_dir.path());
-    let staller = git_overlap_staller(temp_dir.path());
+    let faults = git_read_faults(temp_dir.path());
     let broken = store
         .join("sources/beta/checkout")
         .canonicalize()
@@ -24140,7 +24184,7 @@ fn a_failed_dirty_check_should_be_reported_without_changing_exit_codes() {
     let run = |args: &[&str], fail: bool| {
         let mut command = dalo_command();
         if fail {
-            staller.apply_failure_only(&mut command, &broken);
+            faults.apply_status_failure(&mut command, &broken);
         }
         let output = command
             .args(["--store"])
