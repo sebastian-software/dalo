@@ -870,7 +870,7 @@ pub fn disable_pack_for_targets(
             && (prepared
                 .iter()
                 .any(|mutation| targets_match(entry, &mutation.target))
-                || normalize_target_path(&entry.target)
+                || normalize_target_path(&lock_entry_target_path(paths, &entry.target))
                     .is_ok_and(|target| files.contains(&store::comparable_path(&target))))
     };
     let lock_changed = lock.active_instruction_packs.iter().any(&disabled);
