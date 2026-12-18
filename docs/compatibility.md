@@ -265,12 +265,11 @@ it, and its reasoning is recorded here.
 **Before:** through Dalo 2.1.0, `dalo sync` treated a `lock.toml` symlink whose
 target is missing as a missing lock. On a declarative store it exited `0`,
 rebuilt the lock from an empty baseline, and replaced the symlink with a
-regular file. Commands that only read the lock, such as `dalo status`, exited
-`1` with an uninitialized-store error.
+regular file. `dalo status` exited `1` with an uninitialized-store error.
 
 **Now:** `dalo sync` exits `4` with a read error that names the broken
-`lock.toml` and writes nothing. Commands that read the lock report the same
-error and also exit `4`, the code for a filesystem problem.
+`lock.toml` and writes nothing. `dalo status` now reports the same read error
+and exits `4`, the code for a filesystem problem.
 
 **Why:** the lock is the only record of file-specific and target-specific
 instruction bindings. Rebuilding it silently dropped those bindings and
