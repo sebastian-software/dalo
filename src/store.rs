@@ -1337,6 +1337,30 @@ fn validate_source_paths_within_store(paths: &StorePaths, config: &UserConfig) -
     Ok(())
 }
 
+/// Whether `dalo sync` rebuilds a missing `lock.toml` from an empty baseline.
+///
+/// That holds for a declarative store whose `config.toml` is at the current
+/// version and whose `approvals.toml` is still present. Any other store without
+/// a lock is not initialized, and an existing lock is always read as is.
+pub fn missing_user_lock_is_rebuildable(paths: &StorePaths) -> DaloResult<bool> {
+    Ok(!paths
+        .lock_file
+        .try_exists()
+        .io_context("inspect", &paths.lock_file)?
+        && paths.config_file.exists()
+        && paths.approvals_file.exists()
+        && read_raw_config_version(paths).ok() == Some(crate::config::CONFIG_VERSION))
+}
+
+/// Read the user lock, or an empty lock while `dalo sync` rebuilds a missing
+/// one (see [`missing_user_lock_is_rebuildable`]).
+pub fn read_user_lock_or_rebuild_baseline(paths: &StorePaths) -> DaloResult<UserLock> {
+    if missing_user_lock_is_rebuildable(paths)? {
+        return Ok(UserLock::empty());
+    }
+    read_user_lock(paths)
+}
+
 /// Read the resolved user lock and validate its schema version.
 pub fn read_user_lock(paths: &StorePaths) -> DaloResult<UserLock> {
     if !paths.lock_file.exists() {
