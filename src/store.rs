@@ -1420,6 +1420,21 @@ pub fn write_config(paths: &StorePaths, config: &UserConfig) -> DaloResult<()> {
     write_toml_atomic(&paths.config_file, config)
 }
 
+/// Write the user config like [`write_config`] and return how to undo
+/// exactly that write if a later step of the same command fails.
+pub(crate) fn write_config_with_undo(
+    paths: &StorePaths,
+    config: &UserConfig,
+) -> DaloResult<StoreFileUndo> {
+    if !paths.root.exists() {
+        return Err(DaloError::StoreNotInitialized {
+            path: paths.root.clone(),
+        });
+    }
+
+    write_toml_with_undo(&paths.config_file, config)
+}
+
 /// Write the resolved user lock atomically.
 pub fn write_user_lock(paths: &StorePaths, lock: &UserLock) -> DaloResult<()> {
     if !paths.root.exists() {
@@ -1796,6 +1811,78 @@ fn write_store_file(path: &Path, bytes: &[u8], before_recheck: impl FnOnce()) ->
     if destination.existing.as_deref() == Some(bytes) {
         return Ok(());
     }
+    write_resolved_store_file(path, &destination, bytes, before_recheck)
+}
+
+/// Writes a store TOML file like [`write_toml_atomic`] and returns how to
+/// undo exactly that write.
+fn write_toml_with_undo<T>(path: &Path, value: &T) -> DaloResult<StoreFileUndo>
+where
+    T: Serialize,
+{
+    let original = StoreFileDestination::resolve(path)?.existing;
+    let written = toml::to_string_pretty(value)?.into_bytes();
+    write_toml_atomic(path, value)?;
+    Ok(StoreFileUndo {
+        path: path.to_path_buf(),
+        original,
+        written,
+    })
+}
+
+/// Undoes one store file write when a later step of the same command fails.
+#[derive(Debug)]
+pub(crate) struct StoreFileUndo {
+    path: PathBuf,
+    original: Option<Vec<u8>>,
+    written: Vec<u8>,
+}
+
+impl StoreFileUndo {
+    /// Puts the original bytes back, through a symlinked store file to the
+    /// file it resolves to, unless the file changed since it was written.
+    pub(crate) fn restore(self) -> DaloResult<()> {
+        let Some(original) = self.original else {
+            return Err(DaloError::StateError {
+                reason: format!(
+                    "`{}` did not exist before this command; check it by hand",
+                    self.path.display()
+                ),
+            });
+        };
+        restore_store_file(&self.path, &original, &self.written)
+    }
+}
+
+/// Restores a store file to `original` after this command wrote `written`
+/// to it.
+///
+/// The file is read without blocking and, when it is a symlink, written
+/// through to the regular file it resolves to, exactly like a normal store
+/// write: the link itself is never replaced. A file that holds neither
+/// `original` nor `written` changed meanwhile and is left as it is.
+pub(crate) fn restore_store_file(path: &Path, original: &[u8], written: &[u8]) -> DaloResult<()> {
+    let destination = StoreFileDestination::resolve(path)?;
+    match destination.existing.as_deref() {
+        Some(current) if current == original => Ok(()),
+        Some(current) if current == written => {
+            write_resolved_store_file(path, &destination, original, || {})
+        }
+        _ => Err(DaloError::StateError {
+            reason: format!(
+                "`{}` changed while Dalo was undoing its write; it was left as it is",
+                path.display()
+            ),
+        }),
+    }
+}
+
+fn write_resolved_store_file(
+    path: &Path,
+    destination: &StoreFileDestination,
+    bytes: &[u8],
+    before_recheck: impl FnOnce(),
+) -> DaloResult<()> {
     let write_path = destination.write_path(path).to_path_buf();
     store_io::write_atomic(
         &write_path,

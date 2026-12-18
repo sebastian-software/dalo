@@ -469,3 +469,37 @@ fn shell_words(command: &str) -> Vec<String> {
     }
     words
 }
+
+#[test]
+fn source_remove_keeps_an_edited_team_block_and_the_source() {
+    // Removing a source removes only blocks that still hold exactly what
+    // Dalo rendered. An edited block stops the removal before anything is
+    // written, so the edit, the lock and the source stay for recovery.
+    let fixture = Fixture::new();
+    let edited = fixture.edit();
+    let lock_before = fs::read(fixture.store.join("lock.toml")).unwrap();
+    let config_before = fs::read(fixture.store.join("config.toml")).unwrap();
+    for dry_run in [true, false] {
+        let mut command = fixture.command();
+        if dry_run {
+            command.arg("--dry-run");
+        }
+        command
+            .args(["source", "remove", "team"])
+            .assert()
+            .code(3)
+            .stderr(predicate::str::contains(
+                "no longer matches what Dalo rendered",
+            ));
+        assert_eq!(fs::read_to_string(&fixture.target).unwrap(), edited);
+        assert_eq!(
+            fs::read(fixture.store.join("lock.toml")).unwrap(),
+            lock_before
+        );
+        assert_eq!(
+            fs::read(fixture.store.join("config.toml")).unwrap(),
+            config_before
+        );
+    }
+    assert!(fixture.checkout().exists());
+}

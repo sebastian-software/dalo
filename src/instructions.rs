@@ -435,33 +435,56 @@ pub fn enable_pack_globally(
     let state = store::read_state(paths)?;
     let linked = crate::target::resolve_linked_instruction_files(&state.targets)?;
 
-    let mut report = if linked.destinations.is_empty() {
-        InstructionPackBatchReport {
-            pack_id: resolved.pack.id,
-            source_id: resolved.source_id,
-            operations: Vec::new(),
-            skipped_targets: linked.skipped_targets,
-            global: true,
-            dry_run,
-        }
+    let config_undo = if dry_run {
+        None
     } else {
-        let mut batch = enable_pack_for_targets(paths, selector, &linked.destinations, dry_run)?;
-        batch.skipped_targets = linked.skipped_targets;
-        batch.global = true;
-        batch
-    };
-
-    if !dry_run {
         let mut config = store::read_config(paths)?;
-        if !config.instructions.global.contains(&canonical) {
+        if config.instructions.global.contains(&canonical) {
+            None
+        } else {
             config.instructions.global.push(canonical);
             config.instructions.global.sort();
             config.instructions.global.dedup();
-            store::write_config(paths, &config)?;
+            Some(store::write_config_with_undo(paths, &config)?)
         }
-    }
+    };
+    let batch = if linked.destinations.is_empty() {
+        Ok(InstructionPackBatchReport {
+            pack_id: resolved.pack.id,
+            source_id: resolved.source_id,
+            operations: Vec::new(),
+            skipped_targets: Vec::new(),
+            global: true,
+            dry_run,
+        })
+    } else {
+        enable_pack_for_targets(paths, selector, &linked.destinations, dry_run)
+    };
+    let mut report = undo_config_on_error(batch, config_undo)?;
+    report.skipped_targets = linked.skipped_targets;
     report.global = true;
     Ok(report)
+}
+
+/// Undoes the `config.toml` write of a global enable or disable when the
+/// instruction files or `lock.toml` could not be updated after it.
+///
+/// `config.toml` is written first, so a config that cannot be written
+/// stops the command before any instruction file changes; the file and
+/// lock writes after it roll themselves back on failure.
+fn undo_config_on_error<T>(
+    result: DaloResult<T>,
+    config_undo: Option<store::StoreFileUndo>,
+) -> DaloResult<T> {
+    let Err(error) = result else {
+        return result;
+    };
+    match config_undo.map(store::StoreFileUndo::restore) {
+        Some(Err(restore_error)) => Err(DaloError::StateError {
+            reason: format!("{error}; config.toml could not be restored: {restore_error}"),
+        }),
+        _ => Err(error),
+    }
 }
 
 /// Disable one instruction pack globally across all linked targets and any
@@ -509,23 +532,9 @@ pub fn disable_pack_globally(
         })
         .collect::<Vec<_>>();
 
-    let mut report = if destinations.is_empty() {
-        InstructionPackBatchReport {
-            pack_id,
-            source_id,
-            operations: Vec::new(),
-            skipped_targets: linked.skipped_targets,
-            global: true,
-            dry_run,
-        }
+    let config_undo = if dry_run {
+        None
     } else {
-        let mut batch = disable_pack_for_targets(paths, selector, &destinations, dry_run)?;
-        batch.skipped_targets = linked.skipped_targets;
-        batch.global = true;
-        batch
-    };
-
-    if !dry_run {
         let mut config = store::read_config(paths)?;
         let before = config.instructions.global.len();
         config.instructions.global.retain(|entry| {
@@ -536,10 +545,26 @@ pub fn disable_pack_globally(
             };
             entry_canonical != canonical
         });
-        if config.instructions.global.len() != before {
-            store::write_config(paths, &config)?;
+        if config.instructions.global.len() == before {
+            None
+        } else {
+            Some(store::write_config_with_undo(paths, &config)?)
         }
-    }
+    };
+    let batch = if destinations.is_empty() {
+        Ok(InstructionPackBatchReport {
+            pack_id,
+            source_id,
+            operations: Vec::new(),
+            skipped_targets: Vec::new(),
+            global: true,
+            dry_run,
+        })
+    } else {
+        disable_pack_for_targets(paths, selector, &destinations, dry_run)
+    };
+    let mut report = undo_config_on_error(batch, config_undo)?;
+    report.skipped_targets = linked.skipped_targets;
     report.global = true;
     Ok(report)
 }
@@ -593,16 +618,26 @@ pub fn disable_pack_for_targets(
         }
         let snapshot = target_snapshot(&target)?;
         let existing = snapshot.content.clone().unwrap_or_default();
+        let entries = lock
+            .active_instruction_packs
+            .iter()
+            .filter(|entry| {
+                entry.source_id == source_id
+                    && entry.pack_id == pack_id
+                    && targets_match(entry, &target)
+            })
+            .collect::<Vec<_>>();
         let (block, malformed_error) = match find_block(&existing, &marker_id) {
+            Ok(Some(span))
+                if !block_is_dalo_rendered(paths, selector, &entries, &existing, span) =>
+            {
+                (None, Some(unowned_block(&marker_id).to_string()))
+            }
             Ok(block) => (block, None),
             Err(error) => (None, Some(error.to_string())),
         };
         let has_block = block.is_some();
-        let has_lock_entry = lock.active_instruction_packs.iter().any(|entry| {
-            entry.source_id == source_id
-                && entry.pack_id == pack_id
-                && targets_match(entry, &target)
-        });
+        let has_lock_entry = !entries.is_empty();
         let warning = malformed_error.map(|error| {
             let lock_action = if has_lock_entry {
                 if dry_run {
@@ -690,11 +725,27 @@ enum PendingPackRefreshProvenance {
     },
 }
 
+/// Everything one sync does to one physical instruction file.
+///
+/// Lock entries and destinations are grouped by the file they resolve to,
+/// not by their spelling: two paths to the same file, for example through
+/// a symlink, are read, rendered and written once. Each entry keeps its own
+/// path in the lock and in the report.
 #[derive(Debug, Default)]
 struct PendingInstructionTargetSync {
-    deliveries: Vec<(ResolvedInstructionPack, Vec<String>)>,
+    /// Every path of this file that an entry or destination names; each is
+    /// locked before the file is read.
+    paths: BTreeSet<PathBuf>,
+    deliveries: Vec<(ResolvedInstructionPack, Vec<String>, PathBuf)>,
     refreshes: Vec<PendingPackRefresh>,
     removal_entry_indexes: Vec<usize>,
+}
+
+/// The file `path` resolves to, which groups writes to one file reached
+/// through several paths. A path that cannot be resolved, such as a missing
+/// file, stands for itself.
+fn physical_target(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Reconcile source-backed packs and migrate legacy local packs in the user lock.
@@ -749,11 +800,10 @@ fn sync_instruction_changes(
 
     for (entry_index, entry) in active.iter().enumerate() {
         if removed_source_ids.contains(&entry.source_id) {
-            grouped
-                .entry(lock_entry_target_path(paths, &entry.target))
-                .or_default()
-                .removal_entry_indexes
-                .push(entry_index);
+            let target = lock_entry_target_path(paths, &entry.target);
+            let pending = grouped.entry(physical_target(&target)).or_default();
+            pending.removal_entry_indexes.push(entry_index);
+            pending.paths.insert(target);
             continue;
         }
         if orphans.contains(&entry_index) {
@@ -849,16 +899,14 @@ fn sync_instruction_changes(
             )
         };
         let target = lock_entry_target_path(paths, &entry.target);
-        grouped
-            .entry(target)
-            .or_default()
-            .refreshes
-            .push(PendingPackRefresh {
-                entry_index,
-                old_body,
-                pack,
-                provenance,
-            });
+        let pending = grouped.entry(physical_target(&target)).or_default();
+        pending.refreshes.push(PendingPackRefresh {
+            entry_index,
+            old_body,
+            pack,
+            provenance,
+        });
+        pending.paths.insert(target);
     }
 
     let mut resolved = BTreeMap::new();
@@ -870,35 +918,46 @@ fn sync_instruction_changes(
             std::collections::btree_map::Entry::Occupied(slot) => slot.into_mut(),
         };
         let target = normalize_target_path(&delivery.target_file)?;
-        let pending = grouped.entry(target).or_default();
+        let pending = grouped.entry(physical_target(&target)).or_default();
         if !pending
             .deliveries
             .iter()
-            .any(|(other, _)| other.source_id == pack.source_id && other.pack.id == pack.pack.id)
+            .any(|(other, _, _)| other.source_id == pack.source_id && other.pack.id == pack.pack.id)
         {
-            pending
-                .deliveries
-                .push((pack.clone(), delivery.logical_targets.clone()));
+            pending.deliveries.push((
+                pack.clone(),
+                delivery.logical_targets.clone(),
+                target.clone(),
+            ));
         }
+        pending.paths.insert(target);
     }
 
     let mut operations = Vec::new();
     let mut prepared = Vec::with_capacity(grouped.len());
     let mut target_locks = Vec::with_capacity(grouped.len());
-    for (target, pending) in grouped {
+    for (file, pending) in grouped {
         if !dry_run {
-            target_locks.push(acquire_target_lock(paths, &target)?);
+            for path in &pending.paths {
+                target_locks.push(acquire_target_lock(paths, path)?);
+            }
         }
-        let snapshot = target_snapshot(&target)?;
+        // The file itself is read and written once, whichever path led here.
+        let snapshot = target_snapshot(&file)?;
         let existing = snapshot.content.clone().unwrap_or_default();
         let mut rendered = existing.clone();
         let line_ending = line_ending_for(&existing);
 
         for entry_index in pending.removal_entry_indexes {
             let entry = &active[entry_index];
+            let target = lock_entry_target_path(paths, &entry.target);
             let marker = lock_marker_id(entry);
             let (action, warning) = match find_block(&rendered, &marker) {
-                Ok(Some(_)) => {
+                Ok(Some(span)) => {
+                    let selector = pack_ref(&entry.source_id, &entry.pack_id);
+                    if !block_is_dalo_rendered(paths, &selector, &[entry], &rendered, span) {
+                        return Err(unowned_block(&marker));
+                    }
                     rendered = remove_block(&rendered, &marker)?;
                     ("removed".to_owned(), None)
                 }
@@ -911,7 +970,7 @@ fn sync_instruction_changes(
             removal_operations.push(InstructionRemovalOperation {
                 source_id: entry.source_id.clone(),
                 pack_id: entry.pack_id.clone(),
-                target: target.clone(),
+                target,
                 action,
                 warning,
             });
@@ -919,6 +978,7 @@ fn sync_instruction_changes(
 
         for refresh in pending.refreshes {
             let entry = &active[refresh.entry_index];
+            let target = lock_entry_target_path(paths, &entry.target);
             let marker = lock_marker_id(entry);
             let expected = render_pack_managed_block_with_line_ending(
                 &marker,
@@ -1008,7 +1068,7 @@ fn sync_instruction_changes(
                         operations.push(InstructionSyncOperation {
                             source_id: entry.source_id.clone(),
                             pack_id: entry.pack_id.clone(),
-                            target: target.clone(),
+                            target,
                             action: if next_block == actual {
                                 "unchanged".to_owned()
                             } else {
@@ -1027,7 +1087,7 @@ fn sync_instruction_changes(
                         operations.push(InstructionSyncOperation {
                             source_id: entry.source_id.clone(),
                             pack_id: entry.pack_id.clone(),
-                            target: target.clone(),
+                            target,
                             action: if next_block == actual {
                                 "unchanged".to_owned()
                             } else {
@@ -1057,7 +1117,7 @@ fn sync_instruction_changes(
             }
         }
 
-        for (resolved, logical_targets) in pending.deliveries {
+        for (resolved, logical_targets, target) in pending.deliveries {
             let marker = marker_id(&resolved.source_id, &resolved.pack.id);
             let next = render_pack_block(&rendered, &marker, &resolved.pack.body)?;
             // A marker alone cannot prove ownership after losing the lock.
@@ -1088,7 +1148,7 @@ fn sync_instruction_changes(
             operations.push(InstructionSyncOperation {
                 source_id: resolved.source_id,
                 pack_id: resolved.pack.id,
-                target: target.clone(),
+                target,
                 action: if dry_run {
                     "planned".to_owned()
                 } else {
@@ -1100,7 +1160,7 @@ fn sync_instruction_changes(
         }
         prepared.push(PreparedInstructionMutation {
             logical_targets: Vec::new(),
-            target,
+            target: file,
             snapshot,
             rendered: (rendered != existing).then_some(rendered),
             action: "refreshed".to_owned(),
@@ -1179,12 +1239,26 @@ pub fn sync_global_and_active_packs(
             continue;
         }
         for destination in &linked.destinations {
-            if let Some(existing) = entries.iter_mut().find(|entry| {
-                entry.source_id == source_id
-                    && entry.pack_id == pack_id
-                    && targets_match(entry, &destination.path)
-            }) {
-                existing.logical_targets = destination.logical_targets.clone();
+            let same_pack = |entry: &LockedInstructionPack| {
+                entry.source_id == source_id && entry.pack_id == pack_id
+            };
+            // Prefer the entry recorded for this very path. Another entry
+            // that only resolves to the same file, such as a removed
+            // target's file swapped for a link to this one, keeps its own
+            // logical targets instead of being taken over.
+            let existing = entries
+                .iter()
+                .position(|entry| {
+                    same_pack(entry)
+                        && lock_entry_target_path(paths, &entry.target) == destination.path
+                })
+                .or_else(|| {
+                    entries.iter().position(|entry| {
+                        same_pack(entry) && targets_match(entry, &destination.path)
+                    })
+                });
+            if let Some(index) = existing {
+                entries[index].logical_targets = destination.logical_targets.clone();
                 continue;
             }
             deliveries.push(crate::store_migration::PlannedInstructionDelivery {
@@ -1232,6 +1306,11 @@ pub struct OrphanedInstructionBlock {
     /// `target` would act on their block and lock entries too.
     #[serde(skip)]
     pub shared_with: Vec<PathBuf>,
+    /// Whether the block no longer matches the render hash recorded in
+    /// `lock.toml`. Set for an `edited` block, and for a `source_missing`
+    /// one edited while its pack cannot be read; no command removes it.
+    #[serde(skip)]
+    pub edited: bool,
 }
 
 /// What an orphaned block's file holds for it.
@@ -1353,6 +1432,7 @@ pub fn review_instruction_blocks(
                 logical_targets: entry.logical_targets.clone(),
                 block_state: OrphanedBlockState::Current,
                 shared_with,
+                edited: false,
             }
         })
         .collect::<Vec<_>>();
@@ -1367,6 +1447,7 @@ pub fn review_instruction_blocks(
             InstructionBlockDriftKind::Malformed => OrphanedBlockState::Malformed,
             InstructionBlockDriftKind::SourceMissing => OrphanedBlockState::SourceMissing,
         };
+        orphan.edited = drift.edited;
         drift.refreshable = false;
         drift.message = format!(
             "{}; every target of this block left config.toml, so sync leaves it in place and no longer refreshes it",
@@ -1425,6 +1506,11 @@ pub fn orphaned_block_recovery(
     let keep_text = format!(
         "keep the text and stop tracking it: delete the two Dalo marker lines in {quoted_file}, then run: {disable}"
     );
+    // `disable` leaves an edited block as it is, so removing one is a
+    // manual step.
+    let remove_edited = format!(
+        "remove the block, edits included: delete it from {quoted_file} by hand, then run: {disable}"
+    );
     if !orphan.shared_with.is_empty() {
         // The file is also another binding's file. Every command naming it
         // would remove or re-render that binding's block and drop its lock
@@ -1465,11 +1551,15 @@ pub fn orphaned_block_recovery(
             "; the block was edited outside Dalo",
             vec![
                 keep_text,
-                format!("remove the block, edits included: {disable}"),
+                remove_edited,
                 format!(
                     "keep it as a file binding that sync refreshes (discards the edit): {enable}"
                 ),
             ],
+        ),
+        OrphanedBlockState::SourceMissing if orphan.edited => (
+            "; its pack cannot be read, and the block was edited outside Dalo",
+            vec![keep_text, remove_edited],
         ),
         OrphanedBlockState::SourceMissing => (
             "; its pack cannot be read",
@@ -1532,29 +1622,43 @@ pub fn remove_active_packs_for_sources(
         .filter(|entry| !removed_source_ids.contains(&entry.source_id))
         .cloned()
         .collect::<Vec<_>>();
-    let mut grouped = BTreeMap::<PathBuf, Vec<&LockedInstructionPack>>::new();
+    // Grouped by the file each entry resolves to, so a file reached through
+    // several paths is written once.
+    let mut grouped = BTreeMap::<PathBuf, Vec<(PathBuf, &LockedInstructionPack)>>::new();
     for entry in active
         .iter()
         .filter(|entry| removed_source_ids.contains(&entry.source_id))
     {
+        let target = lock_entry_target_path(paths, &entry.target);
         grouped
-            .entry(lock_entry_target_path(paths, &entry.target))
+            .entry(physical_target(&target))
             .or_default()
-            .push(entry);
+            .push((target, entry));
     }
 
     let mut operations = Vec::new();
     let mut prepared = Vec::with_capacity(grouped.len());
     let mut target_locks = Vec::with_capacity(grouped.len());
-    for (target, entries) in grouped {
-        target_locks.push(acquire_target_lock(paths, &target)?);
-        let snapshot = target_snapshot(&target)?;
+    for (file, entries) in grouped {
+        // Each path is locked once, in a stable order: a second lock on the
+        // same lock file would wait for the first.
+        let mut lock_paths = entries.iter().map(|(target, _)| target).collect::<Vec<_>>();
+        lock_paths.sort();
+        lock_paths.dedup();
+        for path in lock_paths {
+            target_locks.push(acquire_target_lock(paths, path)?);
+        }
+        let snapshot = target_snapshot(&file)?;
         let existing = snapshot.content.clone().unwrap_or_default();
         let mut rendered = existing.clone();
-        for entry in entries {
+        for (target, entry) in entries {
             let marker = lock_marker_id(entry);
             let (action, warning) = match find_block(&rendered, &marker) {
-                Ok(Some(_)) => {
+                Ok(Some(span)) => {
+                    let selector = pack_ref(&entry.source_id, &entry.pack_id);
+                    if !block_is_dalo_rendered(paths, &selector, &[entry], &rendered, span) {
+                        return Err(unowned_block(&marker));
+                    }
                     rendered = remove_block(&rendered, &marker)?;
                     ("removed".to_owned(), None)
                 }
@@ -1567,14 +1671,14 @@ pub fn remove_active_packs_for_sources(
             operations.push(InstructionRemovalOperation {
                 source_id: entry.source_id.clone(),
                 pack_id: entry.pack_id.clone(),
-                target: target.clone(),
+                target,
                 action,
                 warning,
             });
         }
         prepared.push(PreparedInstructionMutation {
             logical_targets: Vec::new(),
-            target,
+            target: file,
             snapshot,
             rendered: (rendered != existing).then_some(rendered),
             action: "removed".to_owned(),
@@ -1930,6 +2034,13 @@ pub struct InstructionBlockDrift {
     /// changed while the block still matches what Dalo rendered. A stale block
     /// that is not refreshable was edited outside Dalo and stops sync.
     pub refreshable: bool,
+    /// Whether the block in the file no longer matches the render hash
+    /// recorded in `lock.toml`, so a person edited it. Set for a `stale`
+    /// block that is not refreshable, and for a `source_missing` block
+    /// edited while its pack cannot be read. Dalo never removes or rewrites
+    /// such a block on its own; omitted when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub edited: bool,
     /// Human-readable detail.
     pub message: String,
 }
@@ -2100,34 +2211,112 @@ fn find_block(content: &str, pack_id: &str) -> DaloResult<Option<(usize, usize)>
     }
 }
 
+/// Why Dalo refuses to remove or rewrite a block it cannot prove it rendered.
+const UNOWNED_BLOCK_REASON: &str = "the text between its markers no longer matches what Dalo rendered: it was edited, or a marker was removed so the block now runs into other text, and Dalo removes or rewrites only text it can prove it rendered";
+
+/// Whether the block at `span` in `content` holds exactly what Dalo rendered.
+///
+/// Markers alone never prove where Dalo's text ends: a person may have
+/// edited the block, or deleted its end marker so that the span now runs to
+/// a quoted marker further down and takes in their own text. So before a
+/// block is removed or rewritten, its bytes, markers included, are compared
+/// with the render hash recorded in `lock.toml` for any of `entries`. A block
+/// without a matching hash still counts as Dalo's when it equals what the
+/// pack renders now, current or legacy rendering, because removing it then
+/// loses nothing a person wrote. Whether the pack can be read only matters
+/// for that second check.
+fn block_is_dalo_rendered(
+    paths: &StorePaths,
+    selector: &str,
+    entries: &[&LockedInstructionPack],
+    content: &str,
+    span: (usize, usize),
+) -> bool {
+    let block = &content[span.0..span.1];
+    let hash = block_sha256(block);
+    if entries
+        .iter()
+        .any(|entry| entry.rendered_block_hash.as_deref() == Some(hash.as_str()))
+    {
+        return true;
+    }
+    let Ok((source_id, pack_id)) = parse_pack_selector(selector) else {
+        return false;
+    };
+    let marker = marker_id(&source_id, &pack_id);
+    let line_ending = line_ending_for(content);
+    let renders = |body: &str| {
+        render_pack_managed_block_with_line_ending(&marker, body, line_ending)
+            .is_ok_and(|expected| expected == block)
+            || render_legacy_pack_managed_block_with_line_ending(&marker, body, line_ending)
+                .is_ok_and(|legacy| legacy == block)
+    };
+    if entries.is_empty() {
+        return resolve_pack(paths, selector).is_ok_and(|resolved| renders(&resolved.pack.body));
+    }
+    let sources = store::read_config(paths)
+        .map(|config| config.sources)
+        .unwrap_or_default();
+    entries.iter().any(|entry| {
+        read_pack_for_lock_entry(paths, &sources, entry).is_ok_and(|pack| renders(&pack.body))
+    })
+}
+
+/// The refusal for a block [`block_is_dalo_rendered`] does not accept.
+fn unowned_block(pack_id: &str) -> DaloError {
+    DaloError::MalformedInstructionBlock {
+        pack_id: pack_id.to_owned(),
+        reason: UNOWNED_BLOCK_REASON.to_owned(),
+    }
+}
+
 /// Whether `text` holds anything that looks like a Dalo marker, intact or
-/// damaged, in any letter case: an HTML comment opener followed by `dalo`, or
-/// `dalo:` followed by a spelling or a truncation of `start`, `begin`, or `end`.
+/// damaged, in any letter case: an HTML comment opener followed by the word
+/// `dalo`, or `dalo:` followed by the whole word `start`, `begin`, or `end`,
+/// or a truncation of one of them at least two letters long, and then by
+/// whitespace, `-->`, or the end of the text.
 ///
 /// A rendered body never contains such text, so finding it inside a candidate
 /// block means a person edited the markers and the boundaries are in doubt.
+/// This is only a cheap extra check: what proves a block is Dalo's is its
+/// render hash, see [`block_is_dalo_rendered`]. So it stays narrow enough to
+/// let prose such as `dalo:starter-kit` or `dalo:endpoints` through.
 fn contains_marker_like_text(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     let comment_opener = lower.match_indices("<!--").any(|(index, opener)| {
         lower[index + opener.len()..]
             .trim_start()
-            .starts_with("dalo")
+            .strip_prefix("dalo")
+            .is_some_and(|rest| {
+                !rest
+                    .chars()
+                    .next()
+                    .is_some_and(|character| character.is_ascii_alphanumeric() || character == '_')
+            })
     });
     let marker_word = lower.match_indices("dalo:").any(|(index, prefix)| {
-        let word = lower[index + prefix.len()..]
-            .split(|character: char| !character.is_ascii_alphabetic())
-            .next()
-            .unwrap_or_default();
+        let rest = &lower[index + prefix.len()..];
+        let word_len = rest
+            .find(|character: char| !character.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        let (word, after) = rest.split_at(word_len);
+        let ends_marker_word =
+            after.is_empty() || after.starts_with("-->") || after.starts_with(char::is_whitespace);
         word.len() >= 2
+            && ends_marker_word
             && ["start", "begin", "end"]
                 .iter()
-                .any(|keyword| keyword.starts_with(word) || word.starts_with(keyword))
+                .any(|keyword| keyword.starts_with(word))
     });
     comment_opener || marker_word
 }
 
 /// A Markdown code fence line: up to three spaces of indentation, then at
 /// least three backticks or tildes. Returns the fence character and length.
+///
+/// As in CommonMark, the info string after a backtick fence may not contain
+/// a backtick, so a line such as ```` ```code``` ```` is an inline code span,
+/// not a fence.
 fn code_fence(line: &str) -> Option<(char, usize)> {
     let indent = line.len() - line.trim_start_matches(' ').len();
     if indent > 3 {
@@ -2136,6 +2325,9 @@ fn code_fence(line: &str) -> Option<(char, usize)> {
     let rest = &line[indent..];
     let character = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let length = rest.chars().take_while(|c| *c == character).count();
+    if character == '`' && rest[length..].contains('`') {
+        return None;
+    }
     (length >= 3).then_some((character, length))
 }
 
@@ -2306,16 +2498,35 @@ pub(crate) fn instruction_block_drift(
         logical_targets: entry.logical_targets.clone(),
         kind,
         refreshable: false,
+        edited: false,
         message,
     };
     let target = lock_entry_target_path(paths, &entry.target);
+    let marker_id = lock_marker_id(entry);
+    let matches_recorded_render = |block: &str| {
+        entry
+            .rendered_block_hash
+            .as_ref()
+            .is_some_and(|hash| *hash == block_sha256(block))
+    };
     let pack = match read_pack_for_lock_entry(paths, sources, entry) {
         Ok(pack) => pack,
         Err(error) => {
-            return Some(drift(
-                InstructionBlockDriftKind::SourceMissing,
-                format!("active instruction pack source could not be read: {error}"),
-            ));
+            // An edit is found by the recorded render hash alone, so it is
+            // reported even while the pack cannot be read.
+            let edited = fs::read_to_string(&target).is_ok_and(|content| {
+                matches!(
+                    find_block(&content, &marker_id),
+                    Ok(Some((start, end))) if !matches_recorded_render(&content[start..end])
+                )
+            });
+            return Some(InstructionBlockDrift {
+                edited,
+                ..drift(
+                    InstructionBlockDriftKind::SourceMissing,
+                    format!("active instruction pack source could not be read: {error}"),
+                )
+            });
         }
     };
     let content = match fs::read_to_string(&target) {
@@ -2333,7 +2544,6 @@ pub(crate) fn instruction_block_drift(
             ));
         }
     };
-    let marker_id = lock_marker_id(entry);
     let line_ending = line_ending_for(&content);
     let rendered = render_pack_managed_block_with_line_ending(&marker_id, &pack.body, line_ending)
         .and_then(|expected| {
@@ -2361,11 +2571,8 @@ pub(crate) fn instruction_block_drift(
             // source pack is read at its recorded commit. A block that still
             // matches the recorded rendering is refreshed by the next sync;
             // anything else was edited in the instruction file.
-            let refreshable = entry.source_id == "local"
-                && entry
-                    .rendered_block_hash
-                    .as_ref()
-                    .is_some_and(|hash| *hash == block_sha256(&content[start_idx..end_idx]));
+            let unedited = matches_recorded_render(&content[start_idx..end_idx]);
+            let refreshable = entry.source_id == "local" && unedited;
             let message = if refreshable {
                 "instruction pack changed since the block was rendered; the next sync refreshes it"
             } else {
@@ -2373,6 +2580,7 @@ pub(crate) fn instruction_block_drift(
             };
             Some(InstructionBlockDrift {
                 refreshable,
+                edited: !refreshable,
                 ..drift(InstructionBlockDriftKind::Stale, message.to_owned())
             })
         }
@@ -2447,14 +2655,21 @@ pub fn instruction_drift_recovery(
     let dalo = |arguments: &str| store::dalo_command(&paths.root, arguments);
     let enable_file = dalo(&format!("instructions enable {pack} {quoted_file}"));
     let disable = dalo(&format!("instructions disable {pack}{disable_scope}"));
-    let edited_elsewhere = all_drifts
+    // The edited blocks the disable command reaches. It leaves each of them
+    // as it is, edits included, and only stops tracking it, so the option
+    // says so instead of promising to remove the pack.
+    let mut edited_files = all_drifts
         .iter()
         .filter(|other| {
             other.source_id == drift.source_id
                 && other.pack_id == drift.pack_id
-                && other.target != drift.target
-                && other.kind == InstructionBlockDriftKind::Stale
-                && !other.refreshable
+                && other.edited
+                && (global
+                    || other.target == drift.target
+                    || other
+                        .logical_targets
+                        .iter()
+                        .any(|target| drift.logical_targets.contains(target)))
         })
         .map(|other| {
             crate::error::shell_quote_argument(
@@ -2462,14 +2677,19 @@ pub fn instruction_drift_recovery(
             )
         })
         .collect::<Vec<_>>();
-    let disable_label = if !global {
-        "or remove the pack".to_owned()
-    } else if edited_elsewhere.is_empty() {
-        "or remove the pack everywhere".to_owned()
+    edited_files.sort();
+    edited_files.dedup();
+    let remove = if global {
+        "or remove the pack everywhere"
+    } else {
+        "or remove the pack"
+    };
+    let disable_label = if edited_files.is_empty() {
+        remove.to_owned()
     } else {
         format!(
-            "or remove the pack everywhere, which also deletes the edited block in {}, edits included",
-            edited_elsewhere.join(", ")
+            "{remove}; the edited block in {} stays in place, edits included, and is no longer tracked, so delete it by hand if you want it gone",
+            edited_files.join(", ")
         )
     };
     let sync = dalo("sync");
@@ -3490,15 +3710,25 @@ where
     let _target_lock = acquire_target_lock(paths, &target)?;
     let snapshot = target_snapshot(&target)?;
     let existing = snapshot.content.clone().unwrap_or_default();
+    let entries = lock
+        .active_instruction_packs
+        .iter()
+        .filter(|entry| {
+            entry.source_id == source_id
+                && entry.pack_id == pack_id
+                && targets_match(entry, &target)
+        })
+        .collect::<Vec<_>>();
     let (block, malformed_error) = match find_block(&existing, &marker_id) {
+        Ok(Some(span)) if !block_is_dalo_rendered(paths, selector, &entries, &existing, span) => {
+            (None, Some(unowned_block(&marker_id).to_string()))
+        }
         Ok(block) => (block, None),
         Err(error) => (None, Some(error.to_string())),
     };
     let has_block = block.is_some();
     let before = lock.active_instruction_packs.len();
-    let has_lock_entry = lock.active_instruction_packs.iter().any(|entry| {
-        entry.source_id == source_id && entry.pack_id == pack_id && targets_match(entry, &target)
-    });
+    let has_lock_entry = !entries.is_empty();
     let warning = malformed_error.map(|error| {
         let lock_action = if has_lock_entry {
             if dry_run {
@@ -4661,6 +4891,52 @@ mod tests {
             "Use dalo: the tool. See dalo:entry and <!-- note -->."
         ));
         assert!(validate_body_markers("style", "<!-- dalo:en style -->").is_err());
+    }
+
+    #[test]
+    fn marker_check_should_accept_prose_that_only_resembles_marker_keywords() {
+        // Only a whole marker keyword, or a truncation of one, followed by
+        // whitespace, `-->` or the end of the text counts as marker text.
+        for prose in [
+            "Install `dalo:starter-kit` first.",
+            "See dalo:endpoints for the API.",
+            "dalo:beginner guides and dalo:started notes",
+            "dalo:end-of-life policy",
+            "<!-- dalonius --> is a name",
+        ] {
+            assert!(!contains_marker_like_text(prose), "{prose}");
+            let content = format!(
+                "# Mine\n\n{}\n",
+                render_managed_block("style", prose).expect("prose renders")
+            );
+            assert!(find_block(&content, "style").unwrap().is_some(), "{prose}");
+        }
+        for marker in [
+            "dalo:start",
+            "dalo:sta style",
+            "dalo:end -->",
+            "dalo:begin\n",
+            "<!-- dalo -->",
+        ] {
+            assert!(contains_marker_like_text(marker), "{marker}");
+        }
+    }
+
+    #[test]
+    fn fence_check_should_not_open_a_fence_on_an_inline_code_span() {
+        // A line holding only an inline code span with triple backticks is
+        // not a fence opener: the info string of a backtick fence cannot
+        // contain backticks. Otherwise the balanced example after it would
+        // leave a fence open at the end marker, closed by the later fence.
+        assert_eq!(code_fence("```inline```"), None);
+        assert_eq!(code_fence("```sh"), Some(('`', 3)));
+        assert_eq!(code_fence("~~~ `x`"), Some(('~', 3)));
+        let body = "```inline```\n\n```\ncode\n```";
+        let content = format!(
+            "# Mine\n\n{}\n\nLater example:\n\n```\nmore\n```\n",
+            render_managed_block("style", body).expect("body renders")
+        );
+        assert!(find_block(&content, "style").unwrap().is_some());
     }
 
     #[test]
