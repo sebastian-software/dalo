@@ -261,28 +261,82 @@ These changes break a tier 1 promise within 2.x under rule 5 of the change
 policy. Each one is called out in the release notes of the release that ships
 it, and its reasoning is recorded here.
 
-### A dangling `lock.toml` symlink exits 4
+### Store file links Dalo cannot write through exit 4
 
-**Before:** through Dalo 2.1.0, `dalo sync` treated a `lock.toml` symlink whose
-target is missing as a missing lock. On a declarative store it exited `0`,
-rebuilt the lock from an empty baseline, and replaced the symlink with a
-regular file. `dalo status` exited `1` with an uninitialized-store error.
+**Before:** through Dalo 2.1.0, every write of a core store file
+(`config.toml`, `lock.toml`, `state.toml`, `approvals.toml`) replaced a symlink
+at that path with a regular file. A link whose target is missing counted as a
+missing file. These commands exited `0`:
 
-**Now:** `dalo sync` exits `4` with a read error that names the broken
-`lock.toml` and writes nothing. `dalo status` now reports the same read error
-and exits `4`, the code for a filesystem problem.
+- `dalo init` with a dangling link for any of the four files wrote fresh files
+  in place of the links.
+- `dalo sync` with a dangling `lock.toml` link rebuilt the lock from an empty
+  baseline. `dalo status` exited `1` there with an uninitialized-store error.
+- `dalo sync`, `dalo target link`, and other commands that write `state.toml`
+  replaced a dangling `state.toml` link.
+- Any command that writes a store file whose link points into a directory Dalo
+  cannot write, such as a read-only dotfiles checkout, replaced the link.
 
-**Why:** the lock is the only record of file-specific and target-specific
-instruction bindings. Rebuilding it silently dropped those bindings and
-destroyed a link the user had set up on purpose, typically to a lock kept in a
-dotfiles repository or on a volume that was not mounted at the time. A missing
-link target is more often temporary than a deleted lock, so Dalo now reports
-the broken link and leaves the decision to a person, as it does for other
-ambiguous user state. A script that relied on `sync` exiting `0`
-here was relying on silent data loss.
+A store file that is a FIFO, or links to one, made the command wait for a
+writer forever.
 
-**Recovery:** restore the link target and rerun `dalo sync`. To rebuild the
-lock instead, remove the link first; `sync` then treats the lock as missing.
+**Now:** Dalo reads and writes through a link to the regular file it points
+at and leaves the link in place. Each case above exits `4`, the code for a
+filesystem problem, names the store file, and writes nothing. A FIFO fails at
+once with exit code `4`.
+
+**Why:** replacing the link silently cut the store off from the file the user
+keeps elsewhere on purpose, typically in a dotfiles repository or on a volume
+that was not mounted at the time, and later edits went to a copy no one
+tracks. The lock is also the only record of file-specific and target-specific
+instruction bindings, so rebuilding it dropped them. A missing link target is
+more often temporary than a deleted file, so Dalo reports the broken link and
+leaves the decision to a person. A script that relied on exit `0` here was
+relying on silent data loss.
+
+**Recovery:** restore the link target, or make its directory writable, and
+rerun the command. To use a regular store file instead, remove the link first;
+`dalo init` and `dalo sync` then treat the file as missing.
+
+### Ambiguous instruction block markers stop rewrites
+
+**Before:** through Dalo 2.1.0, Dalo paired a pack's start and end marker
+wherever they appeared in an instruction file. These cases exited `0`:
+
+- A marker that shares its line with other text, such as
+  `Intro <!-- dalo:start style -->`: `dalo status --check`, `dalo sync`,
+  `dalo --dry-run sync`, `dalo instructions enable <pack>` with or without a
+  file, and `dalo instructions reconcile --yes` all treated it as the block's
+  boundary.
+- A damaged end marker, such as `<!-- dalo:en style -->`, followed by the
+  exact end marker later in the file, in prose or in a code fence:
+  `dalo instructions enable <pack> <file>` paired the start marker with that
+  later end marker and replaced everything in between, deleting the text
+  there. `dalo sync` exited `1` there, because the block looked edited.
+- A pack body with text that looks like a Dalo marker without matching the
+  exact `<!-- dalo:start ` or `<!-- dalo:end ` spelling, such as
+  `<!--dalo:start other -->` or `dalo:begin`: `dalo instructions enable` and
+  `dalo sync` rendered it.
+
+**Now:** such a block is `malformed`. `dalo status --check` exits `1`,
+`dalo instructions reconcile --yes` exits `1`, and `dalo sync`,
+`dalo --dry-run sync`, and `dalo instructions enable` exit `3`, the code for
+state that needs a person. That includes `dalo sync` in the damaged-marker
+case, which exited `1` before. A block is also `malformed` when its end marker
+sits inside a code fence that opens within the block and closes after it. A
+pack body with text that looks like a Dalo marker is refused with exit code
+`3`. `dalo instructions disable` keeps exit code `0`, but now drops only the
+lock entry and leaves the file untouched instead of removing the block.
+
+**Why:** commands replace or remove everything between a block's markers
+without comparing it to what Dalo rendered. When a marker is ambiguous, that
+span can hold text the user wrote, and rewriting it deleted that text. Dalo
+cannot tell where such a block ends, so it refuses instead of guessing.
+
+**Recovery:** put each marker alone on its own line and repair or delete a
+damaged marker by hand, or delete the block by hand, then run `dalo sync`; see
+[Instruction Block Drift](troubleshooting.md#instruction-block-drift). Remove text that looks like a
+Dalo marker from a pack body before enabling it.
 
 ### A team catalog checkout without a pin is not reused
 
