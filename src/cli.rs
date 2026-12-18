@@ -4959,16 +4959,15 @@ where
         let (report, rollback) = team_manifest::reconcile_team_manifests(&paths)?;
         (Some(report), Some(rollback))
     };
-    let (config, degraded_team_catalogs) = if options.dry_run {
-        team_manifest::preview_team_manifests_with_degraded(&paths)?
+    let (config, degraded_team_catalogs, mut team_catalog_warnings) = if options.dry_run {
+        let preview = team_manifest::preview_team_manifests_with_degraded(&paths)?;
+        (preview.config, preview.degraded, preview.warnings)
     } else {
-        (
-            store::read_config(&paths)?,
-            manifest_report
-                .as_ref()
-                .map(|report| report.degraded.clone())
-                .unwrap_or_default(),
-        )
+        let (degraded, warnings) = manifest_report
+            .as_ref()
+            .map(|report| (report.degraded.clone(), report.warnings.clone()))
+            .unwrap_or_default();
+        (store::read_config(&paths)?, degraded, warnings)
     };
     let direct_catalog_pin_mismatches =
         catalog::direct_catalog_pin_mismatches(&paths, &config.sources)?;
@@ -5092,6 +5091,7 @@ where
         // checkout resolved normally above, so local approval changes and
         // revocations still apply to it. It is only reported.
         report.degraded_team_catalogs = degraded_team_catalogs;
+        report.team_catalog_warnings = std::mem::take(&mut team_catalog_warnings);
         report.missing_commands = materialize::missing_skill_commands(
             &report.resolution.active_skills,
             live.scans.iter().filter_map(|scan| scan.inventory.as_ref()),
@@ -5205,7 +5205,7 @@ where
             // failures must not delete checkouts that the committed lock now
             // references.
             if let Some(rollback) = manifest_rollback.take() {
-                rollback.commit();
+                report.team_catalog_warnings.extend(rollback.commit(&paths));
             }
         }
         // A dry run builds no lock, so it compares with the lock it read.

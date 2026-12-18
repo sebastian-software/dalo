@@ -804,6 +804,7 @@ mod tests {
             resolution: resolution.clone(),
             degraded_sources: Vec::new(),
             degraded_team_catalogs: Vec::new(),
+            team_catalog_warnings: Vec::new(),
             inventory_warnings: Vec::new(),
             missing_commands: Vec::new(),
             unrefreshed_tracking_sources: Vec::new(),

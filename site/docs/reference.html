@@ -962,13 +962,7 @@ is listed once under <code>needs you</code> with its approve command and under
 state, and the scheduler line while autosync is neither configured nor
 installed. A dirty tracking source is listed under <code>needs you</code>, exposed in
 <code>status --json</code> as <code>dirty_sources[]</code>, and surfaced by <code>dalo next</code> because the
-next <code>sync</code> stops on it, without changing the <code>status --check</code> exit code. A
-tracking source whose local-change check fails is not treated as clean: it is
-listed under <code>needs you</code>, exposed as <code>dirty_check_failures[]</code> entries with
-<code>source_id</code> and <code>error</code>, and surfaced by <code>dalo next</code>, again without changing
-any exit code. The next <code>sync</code> may skip refreshing such a source and lists it
-under <code>degraded_sources[]</code>; plain <code>sync</code> still exits 0 and <code>sync --check</code>
-exits 1.</p>
+next <code>sync</code> stops on it, without changing the <code>status --check</code> exit code.</p>
 <p>In global or explicit-store scope (<code>--store</code> / <code>DALO_STORE</code>), <code>dalo status</code>
 also reads the sibling MCP store when it is initialized and renders a compact
 <code>mcp:</code> summary section (configured sources, selected servers, pending
@@ -2467,7 +2461,7 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>team catalog update</code></td>
 <td><code>TeamCatalogUpdateReport</code></td>
-<td><code>catalog_id</code>, <code>old_version</code>, <code>old_commit</code>, <code>from_ref</code>, <code>candidate_commit</code>, <code>outcomes[]</code>, <code>audits[]</code>, optional <code>accepted_risk_reason</code>, <code>blocking_reasons[]</code>, <code>dry_run</code>, <code>updated</code>, optional <code>branch</code>, optional <code>pull_request_url</code>, resulting <code>manifest</code></td>
+<td><code>catalog_id</code>, <code>old_version</code>, <code>old_commit</code>, <code>from_ref</code>, <code>candidate_commit</code>, <code>outcomes[]</code>, <code>audits[]</code>, optional <code>accepted_risk_reason</code>, <code>blocking_reasons[]</code>, optional <code>warnings[]</code>, <code>dry_run</code>, <code>updated</code>, optional <code>branch</code>, optional <code>pull_request_url</code>, resulting <code>manifest</code></td>
 </tr>
 <tr>
 <td><code>team catalog remove</code></td>
@@ -2622,12 +2616,12 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>status</code></td>
 <td><code>StatusReport</code></td>
-<td><code>store</code>, <code>assistant</code>, <code>sources[]</code> with <code>skill_count</code>, <code>agent_count</code>, and <code>provenance</code>, <code>targets[]</code>, <code>inventory_warnings[]</code>, <code>agent_inventory_warnings[]</code>, <code>plugin_inventory_warnings[]</code>, <code>resolution</code>, dry-run <code>materialization[]</code>, <code>deliveries[]</code>, <code>plugins</code>, <code>plugin_targets[]</code>, <code>tools[]</code>, <code>hooks[]</code>, <code>hook_targets[]</code>, <code>blocking_audits[]</code>, <code>audit_failures[]</code>, <code>lock</code>, <code>unmanaged_skills[]</code>, <code>target_warnings[]</code>, <code>instruction_packs[]</code>, <code>instruction_pack_overlaps[]</code>, <code>instruction_block_drifts[]</code>, <code>autosync</code>, optional <code>dirty_sources[]</code>, optional <code>dirty_check_failures[]</code>, optional <code>mcp</code>, optional <code>v2_migration</code></td>
+<td><code>store</code>, <code>assistant</code>, <code>sources[]</code> with <code>skill_count</code>, <code>agent_count</code>, and <code>provenance</code>, <code>targets[]</code>, <code>inventory_warnings[]</code>, <code>agent_inventory_warnings[]</code>, <code>plugin_inventory_warnings[]</code>, <code>resolution</code>, dry-run <code>materialization[]</code>, <code>deliveries[]</code>, <code>plugins</code>, <code>plugin_targets[]</code>, <code>tools[]</code>, <code>hooks[]</code>, <code>hook_targets[]</code>, <code>blocking_audits[]</code>, <code>audit_failures[]</code>, <code>lock</code>, <code>unmanaged_skills[]</code>, <code>target_warnings[]</code>, <code>instruction_packs[]</code>, <code>instruction_pack_overlaps[]</code>, <code>instruction_block_drifts[]</code>, <code>autosync</code>, optional <code>dirty_sources[]</code>, optional <code>degraded_team_catalogs[]</code> (<code>source_id</code>, <code>team_id</code>, <code>catalog_id</code>, <code>path</code>, <code>configured</code>, <code>reason</code>), optional <code>mcp</code>, optional <code>v2_migration</code></td>
 </tr>
 <tr>
 <td><code>sync</code></td>
 <td><code>SyncReport</code></td>
-<td><code>store</code>, optional <code>assistant</code>, <code>dry_run</code>, <code>linked_targets</code>, skill <code>operations[]</code>, optional <code>instruction_operations[]</code> (<code>source_id</code>, <code>pack_id</code>, <code>target</code>, <code>action</code>, <code>previous_commit</code>, <code>commit</code>), optional <code>hook_targets[]</code>, <code>resolution</code>, <code>degraded_sources[]</code> (<code>id</code>, <code>path</code>, <code>reason</code>), optional <code>degraded_team_catalogs[]</code> (<code>source_id</code>, <code>team_id</code>, <code>catalog_id</code>, <code>path</code>, <code>configured</code>, <code>reason</code>), optional <code>inventory_warnings[]</code> (<code>code</code>, <code>path</code>, <code>message</code>), optional <code>missing_commands[]</code> (<code>source_ref</code>, <code>command</code>, optional <code>compatibility</code>), optional <code>unrefreshed_tracking_sources[]</code>, <code>unselected_catalogs[]</code> (<code>source_id</code>, <code>available_skills</code>)</td>
+<td><code>store</code>, optional <code>assistant</code>, <code>dry_run</code>, <code>linked_targets</code>, skill <code>operations[]</code>, optional <code>instruction_operations[]</code> (<code>source_id</code>, <code>pack_id</code>, <code>target</code>, <code>action</code>, <code>previous_commit</code>, <code>commit</code>), optional <code>hook_targets[]</code>, <code>resolution</code>, <code>degraded_sources[]</code> (<code>id</code>, <code>path</code>, <code>reason</code>), optional <code>degraded_team_catalogs[]</code> (<code>source_id</code>, <code>team_id</code>, <code>catalog_id</code>, <code>path</code>, <code>configured</code>, <code>reason</code>), optional <code>team_catalog_warnings[]</code>, optional <code>inventory_warnings[]</code> (<code>code</code>, <code>path</code>, <code>message</code>), optional <code>missing_commands[]</code> (<code>source_ref</code>, <code>command</code>, optional <code>compatibility</code>), optional <code>unrefreshed_tracking_sources[]</code>, <code>unselected_catalogs[]</code> (<code>source_id</code>, <code>available_skills</code>)</td>
 </tr>
 <tr>
 <td><code>audit</code></td>
@@ -2935,7 +2929,7 @@ sources of truth and do not delete them to &quot;reset&quot; a store:</p>
 </tr>
 <tr>
 <td><code>team-catalog-failures.toml</code></td>
-<td>Team catalog declarations the last sync skipped and why (<code>schema_version = 1</code>), for <code>doctor</code> and <code>status</code>; removed once every declaration reconciles.</td>
+<td>Team catalog declarations the last committed sync skipped and why (<code>schema_version = 1</code>), keyed by the complete declaration, for <code>doctor</code> and <code>status</code>; removed once every declaration reconciles.</td>
 </tr>
 <tr>
 <td><code>.catalog.lock</code></td>
@@ -3403,22 +3397,42 @@ namespace = &quot;marketing&quot;
 non-empty filters against the declared version, fetching a tracked branch the
 way member sync does. The check is advisory: an unknown or ambiguous reference
 prints a warning that lists the known skills, the manifest is still written,
-and the command exits <code>0</code>. When the upstream cannot be read, the warning says
-the filters were not verified, so team authoring remains usable offline. Filters
-resolve against every skill directory, so two directories with the same skill
-name make a name or path selector that matches both ambiguous, and a selection
-of both is refused. The resolved selection names each skill by its stable ID
-only when that ID names no other skill, otherwise by path, so pin review audits
-exactly the skills sync delivers. On a member&#39;s machine, sync skips a catalog
-whose filters do not resolve and reports it in <code>SyncReport.degraded_team_catalogs[]</code>
-(text: <code>degraded team catalog:</code>): a previously synced catalog keeps its commit
-and selection, which still pass through approval, a new one is not added, and
-every other source still syncs. <code>sync --check</code> exits <code>1</code> while a catalog is
-skipped. <code>dalo doctor</code> reports <code>team_catalog_selector_unresolved</code> or
-<code>team_catalog_not_synced</code>, and <code>dalo status</code> flags the source, until a sync
-reconciles the declaration; the last skipped declarations are recorded in
-<code>team-catalog-failures.toml</code>. Sync refuses to clone over content at a catalog&#39;s
-managed checkout path that is not a Dalo checkout, and never removes it.
+and the command exits <code>0</code>. With <code>--dry-run</code> nothing is written and the warning
+says so. When the upstream cannot be read, the warning says the filters were
+not verified, so team authoring remains usable offline.</p>
+<p>Filters resolve against every skill directory. A filter that matches several
+directories sharing one skill name keeps selecting the first of them, as
+earlier 2.x releases did, and authoring, pin review, and sync print a warning
+(sync text: <code>team catalog warning:</code>, JSON: <code>SyncReport.team_catalog_warnings[]</code>);
+name one path to make the choice explicit. Any other filter that matches two
+skills is ambiguous, and so is a selection of two paths that share a skill
+name. The resolved selection names each skill by a reference that selects that
+skill and no other, checked against every directory: its stable ID, otherwise
+its path, otherwise its name. When no reference does, the catalog is skipped
+instead of delivering a second skill. Pin review therefore audits exactly the
+skills sync delivers.</p>
+<p>On a member&#39;s machine, sync skips a catalog whose filters do not resolve and
+reports it in <code>SyncReport.degraded_team_catalogs[]</code> (text: <code>degraded team catalog:</code>): a previously synced catalog keeps its commit and selection, which
+still pass through approval, a new one is not added, and every other source
+still syncs. <code>sync --check</code> exits <code>1</code> while a catalog is skipped. <code>dalo doctor</code>
+reports <code>team_catalog_selector_unresolved</code> or <code>team_catalog_not_synced</code>, and
+<code>dalo status</code> lists the skipped catalog in <code>StatusReport.degraded_team_catalogs[]</code>
+and under the items that need you, until a sync reconciles the declaration.
+In <code>status</code> the entry is advisory and does not change <code>status --check</code>. A sync
+records the skipped declarations in <code>team-catalog-failures.toml</code> only when it
+commits, keyed by the complete declaration; a sync that fails later keeps the
+previous record. Dalo reads that file only as a bounded regular file and never
+replaces or removes an entry it cannot read as its own record; doctor reports
+such an entry as <code>team_catalog_record_invalid</code>.</p>
+<p>Sync reuses or replaces a catalog&#39;s managed checkout only when config and the
+source lock record that checkout for the declaring team. Anything else at that
+path, including another Git repository or a directory with a broken <code>.git</code>
+link, stops sync with an error before any catalog checkout moves (tracking team
+sources have already been refreshed at that point) and is never removed. An
+empty directory is used for the clone. A failed or skipped catalog removes only
+the checkout this sync cloned, while it is still that directory, and removing a
+declaration removes only the catalog&#39;s checkout, keeping anything else in
+<code>sources/&lt;id&gt;/</code>.
 <code>team catalog add</code> rejects missing or non-Git local paths before writing the
 manifest, warns for absolute paths because they are not portable to another
 checkout, and defers remote access checks without filters to <code>sync</code>. Manifest-derived catalogs

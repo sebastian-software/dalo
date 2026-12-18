@@ -173,10 +173,12 @@ different content. Use <code>--priority &lt;number&gt;</code> to override the de
 <p>For a monorepo, set <code>--path</code> to the directory containing the catalog, such as
 <code>.agents/skills</code>. Use <code>--skill +review</code> to select <code>review</code> within that directory.
 A path selector can be relative to that directory (<code>+group/review</code>) or to the
-repository root (<code>+.agents/skills/group/review</code>). A selector that would name two
-different skills, including two directories that share a skill name, is
-ambiguous, and so is selecting two paths that share a skill name. Omit the filters to select every
-skill under that path. A repository that publishes a single skill directly in
+repository root (<code>+.agents/skills/group/review</code>). If a selector matches two
+directories that share a skill name, Dalo keeps selecting the first one, as
+earlier releases did, and warns; name one path to make the choice explicit. A
+selector that names two different skills is ambiguous, and so is selecting two
+paths that share a skill name. Omit the filters to select every skill under
+that path. A repository that publishes a single skill directly in
 <code>skill/</code> can use <code>--path skill</code>.</p>
 <p>A scoped catalog requires a full lowercase commit ID and manifest schema
 version 2 or later. Sync uses a shallow, blob-filtered sparse checkout.
@@ -218,7 +220,8 @@ set-based and independent of order:</p>
 the filters against the declared version (a tracked branch is fetched as a
 branch, like a teammate&#39;s sync does). A filter that matches no skill, or is
 ambiguous, prints a warning that lists the skills that do exist; the change is
-still written and the command still succeeds, so fix the filter before you push.
+still written (unless you pass <code>--dry-run</code>) and the command still succeeds, so
+fix the filter before you push.
 If the upstream cannot be reached, the warning says the filters were not
 verified.</p>
 <p>If a filter stops resolving on a teammate&#39;s machine, their <code>dalo sync</code> skips
@@ -227,7 +230,11 @@ synced before keeps its previous commit and selection, which still go through
 the usual approval check, so revoking an approval still removes the link; a new
 catalog is not added. Everything else, including local skills, still syncs.
 <code>dalo doctor</code> and <code>dalo status</code> keep explaining the skipped catalog, even when
-the old checkout still provides the skill, until a sync reconciles it.</p>
+the old checkout still provides the skill, until a sync reconciles it. In
+<code>status</code> this is advisory and does not change <code>status --check</code>.</p>
+<p>Sync reuses a catalog checkout only when its own config and source lock record
+it. If anything else sits at the catalog&#39;s checkout path in the store, sync
+stops with an error and leaves it alone; move it aside and sync again.</p>
 <p>Check what the manifest says at any time:</p>
 <pre><code class="language-sh">dalo team show
 </code></pre>

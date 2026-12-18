@@ -173,6 +173,8 @@ pub enum DoctorCode {
     TeamCatalogSelectorUnresolved,
     /// A team manifest declares a catalog that no sync has added yet.
     TeamCatalogNotSynced,
+    /// `team-catalog-failures.toml` is not a readable Dalo record.
+    TeamCatalogRecordInvalid,
     /// A skill is pending approval.
     PendingApproval,
     /// A skill is blocked because its required closure is not linkable.
@@ -1736,6 +1738,15 @@ fn check_team_catalog_selection(
     findings: &mut Vec<DoctorFinding>,
 ) {
     let health = crate::team_manifest::team_catalog_selection_health(paths, config);
+    if let Some(problem) = health.record_problem {
+        findings.push(finding_warning(
+            DoctorCode::TeamCatalogRecordInvalid,
+            format!(
+                "{problem}; Dalo neither trusts nor replaces it, so skipped team catalogs are not recorded; move it aside, then run `dalo sync`"
+            ),
+            Some("dalo sync".to_owned()),
+        ));
+    }
     for catalog in health.degraded {
         findings.push(finding_error(
             DoctorCode::TeamCatalogSelectorUnresolved,
@@ -2385,6 +2396,7 @@ fn code_name(code: DoctorCode) -> &'static str {
         DoctorCode::SourceStoreDebris => "source_store_debris",
         DoctorCode::TeamCatalogSelectorUnresolved => "team_catalog_selector_unresolved",
         DoctorCode::TeamCatalogNotSynced => "team_catalog_not_synced",
+        DoctorCode::TeamCatalogRecordInvalid => "team_catalog_record_invalid",
         DoctorCode::PendingApproval => "pending_approval",
         DoctorCode::RequiredClosureBlocked => "required_closure_blocked",
         DoctorCode::SecurityAuditBlocked => "security_audit_blocked",

@@ -153,8 +153,13 @@ dalo --json doctor
 <td>Fix the filters in the team repository with <code>dalo team catalog skills &lt;id&gt; &lt;filter&gt;...</code>, push <code>dalo.toml</code>, then run <code>dalo sync</code>.</td>
 </tr>
 <tr>
-<td>error <code>source checkout already exists at ... not a Git checkout Dalo created</code></td>
-<td>Something other than a Dalo checkout sits at a team catalog&#39;s managed checkout path. Sync neither clones over it nor removes it.</td>
+<td>output <code>team catalog warning:</code></td>
+<td>A team catalog filter matches several directories that share one skill name, so sync keeps selecting the first, as earlier releases did. Or a skipped catalog could not be recorded for <code>doctor</code> and <code>status</code>.</td>
+<td>Name one path in the team&#39;s <code>dalo.toml</code> filters; for a recording warning, follow the message.</td>
+</tr>
+<tr>
+<td>error <code>source checkout already exists at ... Dalo has no record of creating it</code></td>
+<td>Something Dalo did not record, such as another Git repository or a directory with a broken <code>.git</code> link, sits at a team catalog&#39;s managed checkout path. Sync neither reuses, clones over, nor removes it; tracking team sources were refreshed before the check.</td>
 <td>Move the directory aside, then run <code>dalo sync</code>.</td>
 </tr>
 <tr>
@@ -868,7 +873,12 @@ the JSON code in scripts.</p>
 <tr>
 <td><code>team_catalog_selector_unresolved</code></td>
 <td>error</td>
-<td>A team catalog&#39;s <code>skills</code> filters match no skill (or more than one) in its checkout or in the candidate the last sync fetched, so sync skips that catalog and keeps its previous selection. Fix the filters in the team repository with <code>dalo team catalog skills &lt;id&gt; &lt;filter&gt;...</code>, push <code>dalo.toml</code>, then run <code>dalo sync</code>.</td>
+<td>A team catalog&#39;s <code>skills</code> filters match no skill, or name two different skills, in its checkout or in the candidate the last sync fetched, so sync skips that catalog: a synced catalog keeps its previous selection, a new one is not added. Fix the filters in the team repository with <code>dalo team catalog skills &lt;id&gt; &lt;filter&gt;...</code>, push <code>dalo.toml</code>, then run <code>dalo sync</code>.</td>
+</tr>
+<tr>
+<td><code>team_catalog_record_invalid</code></td>
+<td>warning</td>
+<td><code>team-catalog-failures.toml</code> is not a readable Dalo record (for example a symlink, a FIFO, or an unknown schema version), so Dalo neither trusts nor replaces it. Move it aside, then run <code>dalo sync</code>.</td>
 </tr>
 <tr>
 <td><code>team_catalog_not_synced</code></td>

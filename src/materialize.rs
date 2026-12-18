@@ -84,6 +84,11 @@ pub struct SyncReport {
     /// and selection, which still pass through normal resolution and approval.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub degraded_team_catalogs: Vec<crate::team_manifest::DegradedTeamCatalog>,
+    /// Advisory team catalog notes, such as a filter that matches same-name
+    /// alternatives and keeps selecting the first one, or a skipped catalog
+    /// that could not be recorded for `doctor` and `status`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub team_catalog_warnings: Vec<String>,
     /// Non-fatal skill inventory warnings observed during this sync.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inventory_warnings: Vec<crate::inventory::InventoryWarning>,
@@ -539,6 +544,7 @@ pub fn materialize_with_degraded_sources_rollback(
             resolution,
             degraded_sources: degraded_sources.to_vec(),
             degraded_team_catalogs: Vec::new(),
+            team_catalog_warnings: Vec::new(),
             inventory_warnings: Vec::new(),
             missing_commands: Vec::new(),
             unrefreshed_tracking_sources: Vec::new(),

@@ -989,59 +989,19 @@ fn resolve_unselect_reference(
     resolve_candidate_reference(source_id, candidates, reference)
 }
 
-/// The candidate's stable ID, when it names this candidate and nothing else.
-///
-/// An ID that equals another record's ID, slot name, or path, or a candidate
-/// that shares its slot with another path, would select more than one record
-/// downstream, so callers fall back to the path.
-fn unambiguous_stable_id<'a>(
-    candidate: &'a CatalogCandidate,
-    candidates: &[CatalogCandidate],
-) -> Option<&'a String> {
-    candidate.id.as_ref().filter(|id| {
-        candidates.iter().all(|other| {
-            other.path == candidate.path
-                || (other.id.as_ref() != Some(id)
-                    && other.slot_name != **id
-                    && other.path != **id
-                    && other.slot_name != candidate.slot_name)
-        })
-    })
-}
-
-/// Canonical selection reference for each record of a team catalog scan, in
-/// scan order.
-///
-/// Team catalogs share the direct-catalog collision rule: the stable ID is
-/// used only when it names exactly one record, otherwise the path relative to
-/// `checkout`. Every reference therefore selects exactly one record in
-/// [`skill_is_selected`], so audit and delivery see the same skills.
-pub(crate) fn team_catalog_canonical_refs(checkout: &Path, skills: &[SkillRecord]) -> Vec<String> {
-    let candidates = skills
-        .iter()
-        .map(|skill| CatalogCandidate {
-            id: skill.id.clone(),
-            slot_name: skill.slot_name.clone(),
-            path: relative_path(checkout, &skill.path),
-            description: None,
-            compatibility: None,
-            requires: Vec::new(),
-            selected: false,
-        })
-        .collect::<Vec<_>>();
-    candidates
-        .iter()
-        .map(|candidate| {
-            unambiguous_stable_id(candidate, &candidates)
-                .cloned()
-                .unwrap_or_else(|| candidate.path.clone())
-        })
-        .collect()
-}
-
 fn canonical_selection(candidate: &CatalogCandidate, candidates: &[CatalogCandidate]) -> String {
-    unambiguous_stable_id(candidate, candidates)
-        .cloned()
+    candidate
+        .id
+        .clone()
+        .filter(|id| {
+            candidates.iter().all(|other| {
+                other.path == candidate.path
+                    || (other.id.as_ref() != Some(id)
+                        && other.slot_name != *id
+                        && other.path != *id
+                        && other.slot_name != candidate.slot_name)
+            })
+        })
         .unwrap_or_else(|| {
             if candidate.path.is_empty() || candidate.path == "." {
                 candidate.slot_name.clone()
