@@ -538,7 +538,8 @@ codes instead. Scraping text output is the single most common way to build a
 brittle integration.</li>
 <li><strong>Store-internal layout.</strong> Everything under the store that is not a persisted
 file named in tier 1: <code>sources/</code>, <code>local/</code>, <code>tools/</code>, <code>generated/</code>,
-<code>audits/</code>, <code>hooks/</code>, <code>plugins/</code>, <code>catalog-advance.toml</code>, <code>autosync.toml</code>,
+<code>audits/</code>, <code>hooks/</code>, <code>plugins/</code>, <code>catalog-advance.toml</code>,
+<code>team-catalog-failures.toml</code>, <code>autosync.toml</code>,
 <code>autosync-run.toml</code>, the log files, and the lock files <code>.lock</code> and
 <code>.catalog.lock</code>. Read them with <code>dalo</code> commands, not directly.</li>
 <li><strong>The Rust library API.</strong> The Rust library API is not a semver contract; the

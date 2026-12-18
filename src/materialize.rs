@@ -79,6 +79,11 @@ pub struct SyncReport {
     pub resolution: Resolution,
     /// Sources whose scan was incomplete, so stale links were preserved.
     pub degraded_sources: Vec<DegradedSource>,
+    /// Team catalogs whose declared skill selectors did not resolve, so sync
+    /// skipped their declaration. A catalog synced before keeps its checkout
+    /// and selection, which still pass through normal resolution and approval.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub degraded_team_catalogs: Vec<crate::team_manifest::DegradedTeamCatalog>,
     /// Non-fatal skill inventory warnings observed during this sync.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inventory_warnings: Vec<crate::inventory::InventoryWarning>,
@@ -533,6 +538,7 @@ pub fn materialize_with_degraded_sources_rollback(
             deliveries,
             resolution,
             degraded_sources: degraded_sources.to_vec(),
+            degraded_team_catalogs: Vec::new(),
             inventory_warnings: Vec::new(),
             missing_commands: Vec::new(),
             unrefreshed_tracking_sources: Vec::new(),

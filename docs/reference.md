@@ -394,9 +394,10 @@ pin until the declaration changes. See [branch tracking](team.md#follow-a-first-
 ### `dalo team catalog skills <id> [filter]...`
 
 Replace the complete filter list. Calling the command without filters sets
-`skills = []`, which means all skills. Filters are resolved against the
-declared version first; one that matches no skill is refused with the list of
-known skills.
+`skills = []`, which means all skills. Filters are checked against the
+declared version first; one that matches no skill, or is ambiguous, prints a
+warning with the list of known skills. The change is still written and the
+command still exits `0`.
 
 ```sh
 dalo team catalog skills marketing +copywriting +launch -seo-audit
@@ -2488,7 +2489,7 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `autosync status` | `AutosyncStatusReport` | `configured`, `installed`, `enabled`, backend, schedule, executable, store, artifacts, optional `scheduler_error`, optional `disabled_reason`, and optional `last_run` |
 | `autosync run` | `SyncReport` or `AutosyncRunState` | `SyncReport` when synchronization starts; `AutosyncRunState` with `outcome: "skipped"` and `reason` when another process holds the store lock. Catalog-drift and blocked failures keep the JSON sync report on stdout and emit the standard JSON error on stderr. |
 | `status` | `StatusReport` | `store`, `assistant`, `sources[]` with `skill_count`, `agent_count`, and `provenance`, `targets[]`, `inventory_warnings[]`, `agent_inventory_warnings[]`, `plugin_inventory_warnings[]`, `resolution`, dry-run `materialization[]`, `deliveries[]`, `plugins`, `plugin_targets[]`, `tools[]`, `hooks[]`, `hook_targets[]`, `blocking_audits[]`, `audit_failures[]`, `lock`, `unmanaged_skills[]`, `target_warnings[]`, `instruction_packs[]`, `instruction_pack_overlaps[]`, `instruction_block_drifts[]`, `autosync`, optional `dirty_sources[]`, optional `dirty_check_failures[]`, optional `mcp`, optional `v2_migration` |
-| `sync` | `SyncReport` | `store`, optional `assistant`, `dry_run`, `linked_targets`, skill `operations[]`, optional `instruction_operations[]` (`source_id`, `pack_id`, `target`, `action`, `previous_commit`, `commit`), optional `hook_targets[]`, `resolution`, `degraded_sources[]` (`id`, `path`, `reason`, optional `code`: `git_missing`), optional `inventory_warnings[]` (`code`, `path`, `message`), optional `missing_commands[]` (`source_ref`, `command`, optional `compatibility`), optional `unrefreshed_tracking_sources[]`, `unselected_catalogs[]` (`source_id`, `available_skills`) |
+| `sync` | `SyncReport` | `store`, optional `assistant`, `dry_run`, `linked_targets`, skill `operations[]`, optional `instruction_operations[]` (`source_id`, `pack_id`, `target`, `action`, `previous_commit`, `commit`), optional `hook_targets[]`, `resolution`, `degraded_sources[]` (`id`, `path`, `reason`), optional `degraded_team_catalogs[]` (`source_id`, `team_id`, `catalog_id`, `path`, `configured`, `reason`), `degraded_sources[]` (`id`, `path`, `reason`, optional `code`: `git_missing`), optional `inventory_warnings[]` (`code`, `path`, `message`), optional `missing_commands[]` (`source_ref`, `command`, optional `compatibility`), optional `unrefreshed_tracking_sources[]`, `unselected_catalogs[]` (`source_id`, `available_skills`) |
 | `audit` | `AuditReport` | `schema_version`, `source_ref`, `skill_path`, `content_hash`, `static_engine_version`, `scanned_at_unix`, `coverage`, `status`, optional `max_severity`, `static_findings[]`, optional `spec_findings[]`, `static_scan_excludes_root_source_metadata`, optional `binaries[]` (`identity`, `repo`, `tag`, `platforms[]`, `contract_hash`), optional `agent_review`, optional `risk_acceptance`; `--candidate` adds `candidate` provenance |
 | `approve list` | `ApprovalListReport` | `schema_version`, `approvals[]` (optional `granted_at_unix`), `accepted_risks[]` (`source_ref`, `content_hash`, `reason`, `accepted_at_unix`, `scope_hash`, `active`, `audit_command`, optional `candidate` provenance) |
 | `approve skill` | audited approval outcome | `audit` (`AuditReport`), `approval` (`ApprovalReport`), optional `compatibility`, optional `binaries[]` (`BinaryStatusReport`, omitted when the skill declares none) |
@@ -2638,6 +2639,7 @@ After `dalo init`, the store contains:
 | `state.toml` | Delivery and protection state. In v3, removing the last `[[targets]]` entry leaves no linked targets, even if the cache still lists them. Use `target unlink` for cleanup. |
 | `source-lock.toml` | Catalog source pins, selections, and inventory snapshots. |
 | `catalog-advance.toml` | Durable recovery record for an interrupted catalog advance; consumed during recovery. |
+| `team-catalog-failures.toml` | Team catalog declarations the last sync skipped and why (`schema_version = 1`), for `doctor` and `status`; removed once every declaration reconciles. |
 | `.catalog.lock` | Catalog coordination lock while catalog operations run. |
 | `autosync.toml` | Installed scheduler backend, schedule, exact paths, identifier, and artifacts. |
 | `autosync-run.toml` | Last attempted/successful scheduled run and its durable outcome/reason. |
@@ -2905,18 +2907,29 @@ Filter evaluation is set-based and independent of list order:
 - any `+skill` or bare `skill`: whitelist mode
 - exclusions always win over inclusions
 
-`team catalog add`, `team catalog skills`, and `team catalog version` resolve
-non-empty filters against the declared version and refuse unknown or ambiguous
-references before writing the manifest. When the upstream cannot be read, they
-write the change and warn that the filters were not verified, so team authoring
-remains usable offline. On a member's machine, sync skips a catalog whose
-filters do not resolve and reports it as a degraded source: a previously synced
-catalog keeps its commit and selection, a new one is not added, and every other
-source still syncs. `dalo doctor` reports `team_catalog_selector_unresolved`
-or `team_catalog_not_synced` until the declaration is fixed. `team catalog add`
-rejects missing or non-Git local paths before writing the manifest, warns for
-absolute paths because they are not portable to another checkout, and defers
-remote access checks without filters to `sync`. Manifest-derived catalogs
+`team catalog add`, `team catalog skills`, and `team catalog version` check
+non-empty filters against the declared version, fetching a tracked branch the
+way member sync does. The check is advisory: an unknown or ambiguous reference
+prints a warning that lists the known skills, the manifest is still written,
+and the command exits `0`. When the upstream cannot be read, the warning says
+the filters were not verified, so team authoring remains usable offline. Filters
+resolve against every skill directory, so two directories with the same skill
+name make a name or path selector that matches both ambiguous, and a selection
+of both is refused. The resolved selection names each skill by its stable ID
+only when that ID names no other skill, otherwise by path, so pin review audits
+exactly the skills sync delivers. On a member's machine, sync skips a catalog
+whose filters do not resolve and reports it in `SyncReport.degraded_team_catalogs[]`
+(text: `degraded team catalog:`): a previously synced catalog keeps its commit
+and selection, which still pass through approval, a new one is not added, and
+every other source still syncs. `sync --check` exits `1` while a catalog is
+skipped. `dalo doctor` reports `team_catalog_selector_unresolved` or
+`team_catalog_not_synced`, and `dalo status` flags the source, until a sync
+reconciles the declaration; the last skipped declarations are recorded in
+`team-catalog-failures.toml`. Sync refuses to clone over content at a catalog's
+managed checkout path that is not a Dalo checkout, and never removes it.
+`team catalog add` rejects missing or non-Git local paths before writing the
+manifest, warns for absolute paths because they are not portable to another
+checkout, and defers remote access checks without filters to `sync`. Manifest-derived catalogs
 are untrusted by default, so their newly selected skills remain pending until a
 local approval matches. `source select`, `source priority`, `source remove`, and
 pin advancement reject derived catalogs; edit and review `dalo.toml` instead.

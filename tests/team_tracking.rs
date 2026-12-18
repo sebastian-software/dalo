@@ -390,3 +390,84 @@ fn tracking_catalog_schema_and_branch_validation_fail_before_installation() {
             .stderr(predicate::str::contains(expected));
     }
 }
+
+#[test]
+fn tracking_catalog_selector_failure_stays_visible_until_it_reconciles() {
+    let temp = tempfile::tempdir().unwrap();
+    let upstream = temp.path().join("upstream");
+    let team = temp.path().join("team");
+    let store = temp.path().join("store");
+    let target = temp.path().join("target");
+    create_git_skill_repo_with_skill(&upstream, "review", "# Review\n");
+    run_git(&upstream, &["branch", "-M", "main"]);
+    let initial = head(&upstream);
+    create_git_repo_without_skills(&team);
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "init", "company"])
+        .assert()
+        .success();
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "catalog", "add", "floating"])
+        .arg(&upstream)
+        .args(["--ref", "main", "--track", "--skill", "+review"])
+        .assert()
+        .success();
+    commit(&team);
+    setup_store_with_target(&store, &target);
+    add_source(&store, "company", &team);
+    let store_command = || {
+        let mut command = dalo_command();
+        command.arg("--store").arg(&store);
+        command
+    };
+    store_command().arg("sync").assert().success();
+    store_command()
+        .args(["approve", "skill", "company.floating:review"])
+        .assert()
+        .success();
+    store_command().arg("sync").assert().success();
+    assert!(target.join("review").is_symlink());
+
+    // Upstream renames the selected skill on the tracked branch: sync skips the
+    // catalog and keeps the old checkout, which still provides `review`.
+    run_git(&upstream, &["mv", "skills/review", "skills/reviewer"]);
+    commit(&upstream);
+    store_command()
+        .arg("sync")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "degraded team catalog: company.floating",
+        ));
+    let checkout = store.join("sources/company.floating/checkout");
+    assert_eq!(head(&checkout), initial);
+    assert!(target.join("review").is_symlink());
+
+    // The local checkout alone looks healthy; the recorded failure does not.
+    store_command()
+        .args(["doctor", "--check"])
+        .assert()
+        .failure()
+        .stdout(predicate::str::contains("team_catalog_selector_unresolved"));
+    store_command()
+        .args(["status", "--all"])
+        .assert()
+        .stdout(predicate::str::contains("skill selectors do not resolve"));
+
+    // Once the branch reconciles again, the record is cleared.
+    run_git(&upstream, &["mv", "skills/reviewer", "skills/review"]);
+    commit(&upstream);
+    store_command()
+        .arg("sync")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("degraded team catalog").not());
+    assert_eq!(head(&checkout), head(&upstream));
+    assert!(!store.join("team-catalog-failures.toml").exists());
+    store_command()
+        .args(["status", "--all"])
+        .assert()
+        .stdout(predicate::str::contains("skill selectors do not resolve").not());
+}

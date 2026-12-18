@@ -213,7 +213,8 @@ These may change in any release without notice.
   brittle integration.
 - **Store-internal layout.** Everything under the store that is not a persisted
   file named in tier 1: `sources/`, `local/`, `tools/`, `generated/`,
-  `audits/`, `hooks/`, `plugins/`, `catalog-advance.toml`, `autosync.toml`,
+  `audits/`, `hooks/`, `plugins/`, `catalog-advance.toml`,
+  `team-catalog-failures.toml`, `autosync.toml`,
   `autosync-run.toml`, the log files, and the lock files `.lock` and
   `.catalog.lock`. Read them with `dalo` commands, not directly.
 - **The Rust library API.** The Rust library API is not a semver contract; the

@@ -4740,7 +4740,7 @@ fn team_catalog_path_selectors_should_resolve_relative_to_the_declared_root() {
 }
 
 #[test]
-fn team_catalog_mutations_should_refuse_selectors_that_match_nothing_at_the_pin() {
+fn team_catalog_mutations_should_warn_about_selectors_that_match_nothing_at_the_pin() {
     let temp = tempfile::tempdir().unwrap();
     let upstream = temp.path().join("upstream");
     let team = temp.path().join("team");
@@ -4752,21 +4752,23 @@ fn team_catalog_mutations_should_refuse_selectors_that_match_nothing_at_the_pin(
         .args(["team", "init", "company"])
         .assert()
         .success();
+    // Verification is advisory: a command that succeeded in 2.0 still exits
+    // 0 and writes the declaration, but names the problem and the known skills.
     dalo_command()
         .current_dir(&team)
         .args(["team", "catalog", "add", "typo"])
         .arg(&upstream)
         .args(["--ref", &pin, "--skill", "+reviw"])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains(
+        .success()
+        .stdout(predicate::str::contains(
             "catalog `typo` skill selectors do not resolve",
         ))
-        .stderr(predicate::str::contains("skills/review"));
-    assert!(
-        read_team_manifest(&team.join("dalo.toml"))
-            .catalogs
-            .is_empty()
+        .stdout(predicate::str::contains("skills/review"))
+        .stdout(predicate::str::contains("was not contacted").not());
+    assert_eq!(
+        read_team_manifest(&team.join("dalo.toml")).catalogs[0].skills,
+        ["+reviw"]
     );
 
     dalo_command()
@@ -4775,27 +4777,58 @@ fn team_catalog_mutations_should_refuse_selectors_that_match_nothing_at_the_pin(
         .arg(&upstream)
         .args(["--ref", &pin, "--skill", "+review"])
         .assert()
-        .success();
+        .success()
+        .stdout(predicate::str::contains("do not resolve").not())
+        .stdout(predicate::str::contains("not verified").not());
     let manifest_path = team.join("dalo.toml");
     let before = std::fs::read(&manifest_path).unwrap();
-    for dry_run in [true, false] {
-        let mut command = dalo_command();
-        command.current_dir(&team);
-        if dry_run {
-            command.arg("--dry-run");
-        }
-        command
-            .args(["team", "catalog", "skills", "external", "+review", "-reviw"])
-            .assert()
-            .failure()
-            .stderr(predicate::str::contains(
-                "catalog `external` skill selectors do not resolve",
-            ))
-            .stderr(predicate::str::contains(
-                "`company.external:reviw` was not found",
-            ));
-        assert_eq!(std::fs::read(&manifest_path).unwrap(), before);
-    }
+    let mut command = dalo_command();
+    command
+        .current_dir(&team)
+        .args([
+            "--dry-run",
+            "team",
+            "catalog",
+            "skills",
+            "external",
+            "+review",
+            "-reviw",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "catalog `external` skill selectors do not resolve",
+        ))
+        .stdout(predicate::str::contains(
+            "`company.external:reviw` was not found",
+        ));
+    assert_eq!(std::fs::read(&manifest_path).unwrap(), before);
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "catalog", "skills", "external", "missing"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "`company.external:missing` was not found",
+        ));
+    assert_eq!(
+        read_team_manifest(&manifest_path).catalogs[0].skills,
+        ["missing"]
+    );
+
+    // A tracking declaration is checked with the branch fetch members use, so
+    // a tag with the branch's name does not pass for the branch.
+    run_git(&upstream, &["tag", "release"]);
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "catalog", "add", "floating"])
+        .arg(&upstream)
+        .args(["--ref", "release", "--track", "--skill", "+review"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "skill selectors for catalog `floating` were not verified against branch `release`",
+        ));
 
     // An unreachable upstream cannot be checked, so the change is written with a warning.
     std::fs::remove_dir_all(&upstream).unwrap();
@@ -4890,7 +4923,7 @@ fn member_sync_should_skip_only_the_team_catalog_whose_selector_does_not_resolve
     for dry_run in [false, true] {
         let stdout = sync_output(dry_run);
         assert!(
-            stdout.contains("degraded source: company.external")
+            stdout.contains("degraded team catalog: company.external")
                 && stdout.contains("skill selectors do not resolve")
                 && stdout.contains("the previous selection stays active"),
             "sync should name the skipped catalog\n{stdout}"
@@ -4915,7 +4948,7 @@ fn member_sync_should_skip_only_the_team_catalog_whose_selector_does_not_resolve
     commit_test_repo(&team, "add a catalog with a typo");
     let stdout = sync_output(false);
     assert!(
-        stdout.contains("degraded source: company.fresh")
+        stdout.contains("degraded team catalog: company.fresh")
             && stdout.contains("the catalog is not added"),
         "{stdout}"
     );
@@ -4930,22 +4963,34 @@ fn member_sync_should_skip_only_the_team_catalog_whose_selector_does_not_resolve
         .unwrap();
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let findings = report["findings"].as_array().unwrap();
-    let unresolved = findings
-        .iter()
-        .find(|finding| finding["code"] == "team_catalog_selector_unresolved")
-        .expect("doctor should explain the skipped catalog");
-    assert_eq!(unresolved["severity"], "error");
-    let message = unresolved["message"].as_str().unwrap();
+    let unresolved = |catalog: &str| {
+        findings
+            .iter()
+            .find(|finding| {
+                finding["code"] == "team_catalog_selector_unresolved"
+                    && finding["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains(&format!("catalog `{catalog}`"))
+            })
+            .unwrap_or_else(|| panic!("doctor should explain skipped `{catalog}`: {findings:?}"))
+    };
+    let external = unresolved("external");
+    assert_eq!(external["severity"], "error");
+    let message = external["message"].as_str().unwrap();
     assert!(message.contains("company.external:reviw"), "{message}");
     assert!(
         message.contains("team catalog skills external"),
         "{message}"
     );
-    let unsynced = findings
-        .iter()
-        .find(|finding| finding["code"] == "team_catalog_not_synced")
-        .expect("doctor should report the catalog that was never added");
-    assert!(unsynced["message"].as_str().unwrap().contains("`fresh`"));
+    // The last sync recorded why the new catalog was not added.
+    let fresh = unresolved("fresh");
+    assert!(
+        fresh["message"]
+            .as_str()
+            .unwrap()
+            .contains("the catalog is not added")
+    );
 
     dalo_command()
         .args(["--store"])
@@ -4953,6 +4998,286 @@ fn member_sync_should_skip_only_the_team_catalog_whose_selector_does_not_resolve
         .args(["status", "--all"])
         .assert()
         .stdout(predicate::str::contains("skill selectors do not resolve"));
+
+    // The retained checkout still goes through approval: revoking the skill
+    // removes its link even while the declaration is skipped.
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["approve", "revoke", "skill", "company.external:review"])
+        .assert()
+        .success();
+    sync_output(false);
+    assert!(!target.join("review").exists());
+    assert!(target.join("mine").is_symlink());
+
+    // Fixing and pushing the declaration clears the recorded failure.
+    let catalogs = manifest["catalog"].as_array_mut().unwrap();
+    catalogs.truncate(1);
+    catalogs[0]["skills"] = toml::Value::Array(vec!["+review".into()]);
+    std::fs::write(&manifest_path, toml::to_string(&manifest).unwrap()).unwrap();
+    run_git(&team, &["add", "dalo.toml"]);
+    commit_test_repo(&team, "fix the selector");
+    let stdout = sync_output(false);
+    assert!(!stdout.contains("degraded team catalog"), "{stdout}");
+    assert!(!store.join("team-catalog-failures.toml").exists());
+    let output = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "doctor"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| finding["code"] != "team_catalog_selector_unresolved"),
+        "{report}"
+    );
+}
+
+/// A team whose `dalo.toml` declares one catalog from `upstream`, scoped to
+/// `skills` at the upstream's current commit with `filters`, plus a fresh
+/// member store with one linked target.
+struct ScopedTeamCatalog {
+    _temp: tempfile::TempDir,
+    team: std::path::PathBuf,
+    store: std::path::PathBuf,
+    target: std::path::PathBuf,
+}
+
+impl ScopedTeamCatalog {
+    /// `skills` maps upstream directories to `SKILL.md` content.
+    fn new(skills: &[(&str, &str)], filters: &[&str]) -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let upstream = temp.path().join("upstream");
+        let team = temp.path().join("team");
+        let store = temp.path().join("store");
+        let target = temp.path().join("target");
+        std::fs::create_dir_all(&upstream).unwrap();
+        for (path, content) in skills {
+            let dir = upstream.join(path);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("SKILL.md"), content).unwrap();
+        }
+        run_git(&upstream, &["init", "-q"]);
+        run_git(&upstream, &["add", "."]);
+        commit_test_repo(&upstream, "catalog");
+        run_git(&upstream, &["branch", "-M", "main"]);
+        run_git(&upstream, &["config", "uploadpack.allowFilter", "true"]);
+        let pin = test_git_head(&upstream);
+        create_git_repo_without_skills(&team);
+        dalo_command()
+            .current_dir(&team)
+            .args(["team", "init", "company"])
+            .assert()
+            .success();
+        let mut add = dalo_command();
+        add.current_dir(&team)
+            .args(["team", "catalog", "add", "external"])
+            .arg(&upstream)
+            .args(["--ref", &pin, "--path", "skills"]);
+        for filter in filters {
+            add.args(["--skill", filter]);
+        }
+        add.assert().success();
+        run_git(&team, &["add", "dalo.toml"]);
+        commit_test_repo(&team, "declare a scoped catalog");
+        setup_store_with_target(&store, &target);
+        add_source(&store, "company", &team);
+        Self {
+            _temp: temp,
+            team,
+            store,
+            target,
+        }
+    }
+
+    fn store_command(&self) -> common::DaloCommand {
+        let mut command = dalo_command();
+        command.arg("--store").arg(&self.store);
+        command
+    }
+
+    fn sync_stdout(&self) -> String {
+        let output = self.store_command().arg("sync").output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(
+            output.status.success(),
+            "sync should succeed\nstdout:\n{stdout}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        stdout
+    }
+
+    fn pin_review(&self) -> std::process::Output {
+        dalo_command()
+            .current_dir(&self.team)
+            .args([
+                "--json",
+                "--dry-run",
+                "team",
+                "catalog",
+                "update",
+                "external",
+                "--from",
+                "main",
+            ])
+            .output()
+            .unwrap()
+    }
+}
+
+#[test]
+fn member_sync_should_never_remove_content_it_did_not_create_at_a_catalog_path() {
+    let fixture = ScopedTeamCatalog::new(&[("skills/review", "# Review\n")], &["+reviw"]);
+    let checkout = fixture.store.join("sources/company.external/checkout");
+    std::fs::create_dir_all(&checkout).unwrap();
+    std::fs::write(checkout.join("notes"), "mine").unwrap();
+
+    // Content at the managed checkout path that is not a Dalo checkout blocks
+    // sync instead of being cloned over or cleaned up.
+    fixture
+        .store_command()
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("not a Git checkout Dalo created"));
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("notes")).unwrap(),
+        "mine"
+    );
+
+    // Next to a checkout Dalo would create, existing content survives the
+    // cleanup of the skipped catalog.
+    std::fs::remove_dir_all(&checkout).unwrap();
+    let source_dir = fixture.store.join("sources/company.external");
+    std::fs::write(source_dir.join("notes"), "mine").unwrap();
+    let stdout = fixture.sync_stdout();
+    assert!(
+        stdout.contains("degraded team catalog: company.external"),
+        "{stdout}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(source_dir.join("notes")).unwrap(),
+        "mine"
+    );
+    assert!(!checkout.exists());
+}
+
+#[test]
+fn a_path_selector_should_select_and_audit_only_the_named_record() {
+    // `group/review` declares the stable ID `extra`, which is also another
+    // skill's slot name; selecting by that ID would deliver both.
+    let fixture = ScopedTeamCatalog::new(
+        &[
+            (
+                "skills/group/review",
+                "---\nid: extra\nname: review\n---\n# Review\n",
+            ),
+            ("skills/extra", "# Extra\n"),
+        ],
+        &["+group/review"],
+    );
+    let output = fixture.pin_review();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let review: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(review["blocking_reasons"], serde_json::json!([]));
+    let audited = review["audits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|audit| audit["source_ref"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(audited, ["company.external:review"]);
+
+    fixture.sync_stdout();
+    fixture
+        .store_command()
+        .args(["approve", "source", "company.external"])
+        .assert()
+        .success();
+    fixture.sync_stdout();
+    assert_eq!(
+        read_source_lock(&fixture.store).catalogs[0].selected,
+        ["skills/group/review"]
+    );
+    assert!(fixture.target.join("review").is_symlink());
+    assert!(!fixture.target.join("extra").exists());
+}
+
+#[test]
+fn a_path_selector_matching_two_same_slot_records_should_be_ambiguous_everywhere() {
+    let fixture = ScopedTeamCatalog::new(
+        &[
+            ("skills/group/review", "# Review\n"),
+            ("skills/skills/group/review", "# Nested review\n"),
+        ],
+        &["+skills/group/review"],
+    );
+    // Authoring already warned (advisory); review and sync see the same records.
+    let manifest = read_team_manifest(&fixture.team.join("dalo.toml"));
+    assert_eq!(manifest.catalogs[0].skills, ["+skills/group/review"]);
+    let output = fixture.pin_review();
+    let reasons = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "pin review must block");
+    assert!(reasons.contains("is ambiguous"), "{reasons}");
+    assert!(reasons.contains("skills/skills/group/review"), "{reasons}");
+
+    // Member sync sees the same ambiguity: the new catalog is not added.
+    let stdout = fixture.sync_stdout();
+    assert!(
+        stdout.contains("degraded team catalog: company.external"),
+        "{stdout}"
+    );
+    assert!(!fixture.target.join("review").exists());
+    assert!(!fixture.store.join("sources/company.external").exists());
+}
+
+#[test]
+fn team_catalog_authoring_should_warn_when_a_path_selector_names_two_same_slot_records() {
+    let temp = tempfile::tempdir().unwrap();
+    let upstream = temp.path().join("upstream");
+    let team = temp.path().join("team");
+    for path in ["skills/group/review", "skills/skills/group/review"] {
+        std::fs::create_dir_all(upstream.join(path)).unwrap();
+        std::fs::write(upstream.join(path).join("SKILL.md"), "# Review\n").unwrap();
+    }
+    run_git(&upstream, &["init", "-q"]);
+    run_git(&upstream, &["add", "."]);
+    commit_test_repo(&upstream, "catalog");
+    run_git(&upstream, &["config", "uploadpack.allowFilter", "true"]);
+    let pin = test_git_head(&upstream);
+    create_git_repo_without_skills(&team);
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "init", "company"])
+        .assert()
+        .success();
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "catalog", "add", "external"])
+        .arg(&upstream)
+        .args([
+            "--ref",
+            &pin,
+            "--path",
+            "skills",
+            "--skill",
+            "+skills/group/review",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "catalog `external` skill selectors do not resolve",
+        ))
+        .stdout(predicate::str::contains("skills/skills/group/review"));
 }
 
 #[test]

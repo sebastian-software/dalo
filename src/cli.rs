@@ -5074,20 +5074,6 @@ where
                 });
             }
         }
-        for catalog in degraded_team_catalogs {
-            if let Some(existing) = degraded_sources
-                .iter_mut()
-                .find(|source| source.id == catalog.source_id)
-            {
-                existing.reason = format!("{}; {}", existing.reason, catalog.reason);
-            } else {
-                degraded_sources.push(materialize::DegradedSource {
-                    id: catalog.source_id,
-                    path: catalog.path,
-                    reason: catalog.reason,
-                });
-            }
-        }
         degraded_sources.sort_by(|left, right| left.id.cmp(&right.id));
         let inventory_warnings = live
             .scans
@@ -5102,6 +5088,10 @@ where
             &degraded_sources,
         )?;
         report.inventory_warnings = inventory_warnings;
+        // A skipped team catalog is not a degraded inventory: its retained
+        // checkout resolved normally above, so local approval changes and
+        // revocations still apply to it. It is only reported.
+        report.degraded_team_catalogs = degraded_team_catalogs;
         report.missing_commands = materialize::missing_skill_commands(
             &report.resolution.active_skills,
             live.scans.iter().filter_map(|scan| scan.inventory.as_ref()),
@@ -5735,6 +5725,24 @@ fn sync_review_reason(report: &materialize::SyncReport) -> Option<String> {
             degraded_sources
                 .iter()
                 .map(|source| source.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+
+    if !report.degraded_team_catalogs.is_empty() {
+        reasons.push(format!(
+            "{} degraded team catalog{} ({})",
+            report.degraded_team_catalogs.len(),
+            if report.degraded_team_catalogs.len() == 1 {
+                ""
+            } else {
+                "s"
+            },
+            report
+                .degraded_team_catalogs
+                .iter()
+                .map(|catalog| catalog.source_id.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
