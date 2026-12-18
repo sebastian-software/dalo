@@ -1712,11 +1712,17 @@ pub fn write_next_action_report(
     writeln!(writer, "  pending approvals: {}", report.pending_approvals)?;
     writeln!(writer)?;
     if let Some(command) = &report.command {
+        // A store path with a newline or an escape sequence cannot forge
+        // lines: such a command is left out, while the JSON keeps it.
+        let command = term::printable_command(command).unwrap_or(term::UNPRINTABLE_COMMAND);
+        writeln!(writer, "{}: {command}", term::next_label("Next"))?;
+        writeln!(writer, "  {}", paths.text(&report.message))?;
+    } else if report.state != NextActionState::Synced {
         writeln!(
             writer,
             "{}: {}",
             term::next_label("Next"),
-            terminal_safe_text(command)
+            term::UNPRINTABLE_COMMAND
         )?;
         writeln!(writer, "  {}", paths.text(&report.message))?;
     } else {
@@ -3032,7 +3038,15 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
                 if offer.definitions == 1 { "" } else { "s" }
             );
         }
-        println!("  next: {}", store::dalo_command(&report.store, "mcp init"));
+        // `dalo mcp` takes no `--project`; a store path that cannot be
+        // printed as itself on one line gets no command.
+        let env = crate::mcp::store::Environment::from_process();
+        if let Some(command) = crate::mcp::next::core_command(&report.store, &env, "init")
+            .as_deref()
+            .and_then(term::printable_command)
+        {
+            println!("  next: {command}");
+        }
     }
 }
 
@@ -3090,8 +3104,12 @@ fn print_compact_mcp_summary(mcp: &CompactMcpSummary) {
             details.join(", ")
         );
     }
-    if let Some(next_command) = &mcp.next_command {
-        println!("  next: {}", terminal_safe_text(next_command));
+    if let Some(next_command) = mcp
+        .next_command
+        .as_deref()
+        .and_then(term::printable_command)
+    {
+        println!("  next: {next_command}");
     }
 }
 

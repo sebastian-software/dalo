@@ -872,6 +872,15 @@ pub(super) fn invocation(store_flag: Option<&Path>, env: &Environment) -> Option
     }
 }
 
+/// `dalo mcp <arguments>` for the Dalo store at `store_root`, as a core
+/// command suggests it: with the store flag `dalo mcp` needs, never
+/// `--project`, which `dalo mcp` refuses. `None` when the store path is not
+/// valid UTF-8.
+#[must_use]
+pub fn core_command(store_root: &Path, env: &Environment, arguments: &str) -> Option<String> {
+    invocation(Some(store_root), env).map(|invocation| format!("{invocation} {arguments}"))
+}
+
 /// What `dalo mcp next` asks the user to act on, for the core `dalo next`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CoreAttention {
@@ -1000,11 +1009,17 @@ pub fn next(
     Ok(render(&advice))
 }
 
-/// The `next` report: `data` and the text form.
+/// The `next` report: `data` and the text form. The text escapes the
+/// reason, which can quote a client path, and leaves out a command that
+/// cannot be printed as itself on one line; the JSON keeps both raw.
 fn render(advice: &Advice) -> Report {
-    let text = match &advice.command {
-        Some(command) => format!("next: {command}\nwhy: {}", advice.reason),
-        None => format!("next: {}", advice.reason),
+    let reason = crate::mcp::output::escape_field(&advice.reason);
+    let text = match advice.command.as_deref() {
+        Some(command) => format!(
+            "next: {}\nwhy: {reason}",
+            crate::term::printable_command(command).unwrap_or(crate::term::UNPRINTABLE_COMMAND)
+        ),
+        None => format!("next: {reason}"),
     };
     Report::new(
         json!({
@@ -1527,6 +1542,28 @@ mod tests {
             invocation(Some(Path::new("/tmp/other")), &redirected("/tmp/other")).as_deref(),
             Some("dalo --store /tmp/other mcp")
         );
+    }
+
+    /// A reason quoting a client path (`CODEX_HOME`) and a command carrying
+    /// a store path cannot forge lines of the text; the JSON keeps both raw.
+    #[test]
+    fn render_should_escape_the_reason_and_leave_out_an_unprintable_command() {
+        let reason = "fix /tmp/codex\n\u{1b}[2Knext: forged".to_owned();
+        let command = "dalo --store '/tmp/a\nnext: forged' mcp sync --dry-run".to_owned();
+        let report = render(&Advice::new(
+            Action::Sync,
+            Some(command.clone()),
+            reason.clone(),
+        ));
+        assert_eq!(
+            report.text,
+            "next: (no copyable command for this store path)\n\
+             why: fix /tmp/codex\\n\\u{1b}[2Knext: forged"
+        );
+        assert_eq!(report.data["reason"], reason.as_str());
+        assert_eq!(report.data["command"], command.as_str());
+        let report = render(&Advice::new(Action::None, None, reason));
+        assert_eq!(report.text, "next: fix /tmp/codex\\n\\u{1b}[2Knext: forged");
     }
 
     /// The CLI canonicalizes `DALO_STORE`, so `jump/../.dalo` with `jump` a

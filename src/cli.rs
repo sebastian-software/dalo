@@ -4532,10 +4532,10 @@ fn run_next(options: &GlobalOptions) -> DaloResult<()> {
             // A named target holds only what `--target` shows; its ID
             // passes the name rule, so it needs no quoting.
             let arguments = match &attention.target {
-                Some(target) => format!("mcp next --target {target}"),
-                None => "mcp next".to_owned(),
+                Some(target) => format!("next --target {target}"),
+                None => "next".to_owned(),
             };
-            report.command = Some(store::dalo_command(&options.store, &arguments));
+            report.command = crate::mcp::next::core_command(&options.store, &env, &arguments);
         }
     }
 
