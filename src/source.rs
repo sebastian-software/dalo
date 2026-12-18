@@ -1478,10 +1478,11 @@ pub(crate) fn recreate_staging_worktree(
 /// Inventory only reports skills it can still deliver, but sync preserves an
 /// owned link whose delivery became invalid. After a fast-forward that link
 /// would expose the candidate's bytes at the same relative path, so each one
-/// must be either covered by the candidate audit under the decision for the
-/// link's own logical targets, absent, or audited here. `audited` lists the
-/// comparable path and audit reference of every candidate artifact audit.
-/// Returns one human reason per link that blocks the advance.
+/// must be either covered by a candidate audit under the link's own recorded
+/// decision (skill reference and provider), absent, or audited here under that
+/// decision. `audited` lists the comparable path and audit reference of every
+/// candidate artifact audit. Returns one human reason per link that blocks the
+/// advance.
 pub(crate) fn linked_paths_blocked_in_candidate(
     paths: &StorePaths,
     source_id: &str,
@@ -1494,33 +1495,31 @@ pub(crate) fn linked_paths_blocked_in_candidate(
     let mut reasons = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for owned in &state.owned_skills {
-        // Prefer the recorded lexical path so an intermediate symlink in the
-        // checkout stays visible to the candidate walk below; canonicalizing
-        // first would already have resolved it.
-        let Ok(relative) = owned
-            .store_path
-            .strip_prefix(live_root)
-            .map(Path::to_path_buf)
-            .or_else(|_| {
-                store::comparable_path(&owned.store_path)
-                    .strip_prefix(&comparable_live_root)
-                    .map(Path::to_path_buf)
-            })
-        else {
+        let Some(relative) = linked_relative_path(owned, live_root, &comparable_live_root) else {
             continue;
         };
-        let logical_targets = link_logical_targets(&state, owned);
-        if !seen.insert((relative.clone(), logical_targets.clone())) {
+        let audit_ref = owned_link_audit_ref(source_id, owned);
+        if !seen.insert((relative.clone(), audit_ref.clone())) {
+            continue;
+        }
+        let candidate = candidate_root.join(&relative);
+        let comparable_candidate = store::comparable_path(&candidate);
+        if audited
+            .iter()
+            .any(|(path, reference)| path == &comparable_candidate && reference == &audit_ref)
+        {
+            // The candidate audit already decided exactly these bytes for
+            // exactly this link's skill and provider.
             continue;
         }
         // Walk the candidate path one component at a time so a symlink that
         // redirects the linked directory is refused rather than followed.
-        let mut candidate = candidate_root.to_path_buf();
+        let mut walked = candidate_root.to_path_buf();
         let mut redirected = false;
         let mut missing = false;
         for component in relative.components() {
-            candidate.push(component);
-            match fs::symlink_metadata(&candidate) {
+            walked.push(component);
+            match fs::symlink_metadata(&walked) {
                 Ok(metadata) if metadata.file_type().is_symlink() => {
                     redirected = true;
                     break;
@@ -1535,82 +1534,138 @@ pub(crate) fn linked_paths_blocked_in_candidate(
         }
         if redirected {
             reasons.push(format!(
-                "linked `{}` would resolve through a symbolic link at `{}`; the upstream delivery must point at a real directory",
+                "linked `{}` would resolve through a symbolic link at `{}` that the candidate audit does not cover for `{}`; fix the upstream delivery before advancing",
                 crate::term::terminal_safe_text(&owned.slot_name),
-                crate::term::terminal_safe_text(&relative.display().to_string())
+                crate::term::terminal_safe_text(&relative.display().to_string()),
+                crate::term::terminal_safe_text(&audit_ref)
             ));
             continue;
         }
         if missing || !candidate.is_dir() {
             continue;
         }
-        let comparable_candidate = store::comparable_path(&candidate);
-        for target in &logical_targets {
-            if candidate_covers_target(audited, &comparable_candidate, target) {
-                continue;
-            }
-            // Audit under this link's own provider decision, so an acceptance
-            // recorded for another provider never covers these bytes.
-            let audit_ref = format!("{source_id}:{}@{target}", owned.slot_name);
-            let report = audit::audit_skill(
-                paths,
-                &audit_ref,
-                &candidate,
-                &audit::AuditOptions {
-                    persist: false,
-                    ..audit::AuditOptions::default()
-                },
-            )?;
-            if report.is_blocking() {
-                reasons.push(format!(
-                    "linked `{}` at `{}` is no longer a valid delivery for `{}` in this commit and its content is blocked ({}); fix the upstream delivery before advancing",
-                    crate::term::terminal_safe_text(&owned.slot_name),
-                    crate::term::terminal_safe_text(&relative.display().to_string()),
-                    crate::term::terminal_safe_text(target),
-                    audit_finding_summary(&report)
-                ));
-                break;
-            }
+        // Audit under this link's own decision, so an acceptance recorded for
+        // another skill or provider never covers these bytes.
+        let report = audit::audit_skill(
+            paths,
+            &audit_ref,
+            &candidate,
+            &audit::AuditOptions {
+                persist: false,
+                ..audit::AuditOptions::default()
+            },
+        )?;
+        if report.is_blocking() {
+            reasons.push(format!(
+                "linked `{}` at `{}` is no longer a valid delivery for `{}` in this commit and its content is blocked ({}); fix the upstream delivery before advancing",
+                crate::term::terminal_safe_text(&owned.slot_name),
+                crate::term::terminal_safe_text(&relative.display().to_string()),
+                crate::term::terminal_safe_text(&audit_ref),
+                audit_finding_summary(&report)
+            ));
         }
     }
     Ok(reasons)
 }
 
-/// Logical targets served by the materialization directory holding `owned`.
-fn link_logical_targets(state: &store::StateFile, owned: &store::OwnedSkillState) -> Vec<String> {
-    let link_dir = owned.link_path.parent().map(store::comparable_path);
-    let mut targets = state
-        .materialization_dirs
-        .iter()
-        .find(|dir| link_dir.as_ref() == Some(&store::comparable_path(&dir.path)))
-        .map(|dir| dir.logical_targets.clone())
-        .unwrap_or_default();
-    if !targets.contains(&owned.target_id) {
-        targets.push(owned.target_id.clone());
-    }
-    targets.sort();
-    targets.dedup();
-    targets
+/// Checkout-relative path an owned link actually resolves through.
+///
+/// The link's own lexical destination wins over the recorded store path,
+/// because state may hold a canonicalized path that no longer shows an
+/// intermediate symlink the link still passes through.
+fn linked_relative_path(
+    owned: &store::OwnedSkillState,
+    live_root: &Path,
+    comparable_live_root: &Path,
+) -> Option<PathBuf> {
+    let destination = fs::read_link(&owned.link_path).ok().map(|target| {
+        if target.is_absolute() {
+            target
+        } else {
+            owned
+                .link_path
+                .parent()
+                .map_or_else(|| target.clone(), |parent| parent.join(&target))
+        }
+    });
+    let lexical = |path: &Path| {
+        let normalized = lexically_normalized(path);
+        normalized
+            .strip_prefix(lexically_normalized(live_root))
+            .ok()
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                // Store and link paths can differ from the configured root
+                // only above it (for example `/var` and `/private/var`).
+                normalized
+                    .parent()
+                    .map(store::comparable_path)
+                    .and_then(|parent| {
+                        parent
+                            .join(normalized.file_name()?)
+                            .strip_prefix(comparable_live_root)
+                            .ok()
+                            .map(Path::to_path_buf)
+                    })
+            })
+    };
+    destination
+        .as_deref()
+        .and_then(|destination| {
+            lexical(destination).or_else(|| {
+                // Resolve every ancestor above the checkout without resolving
+                // components inside it.
+                let mut prefix = destination.to_path_buf();
+                let mut suffix = Vec::new();
+                while !prefix.as_os_str().is_empty() {
+                    if store::comparable_path(&prefix) == *comparable_live_root {
+                        return Some(suffix.iter().rev().collect());
+                    }
+                    suffix.push(prefix.file_name()?.to_owned());
+                    prefix = prefix.parent()?.to_path_buf();
+                }
+                None
+            })
+        })
+        .or_else(|| lexical(&owned.store_path))
+        .or_else(|| {
+            store::comparable_path(&owned.store_path)
+                .strip_prefix(comparable_live_root)
+                .ok()
+                .map(Path::to_path_buf)
+        })
 }
 
-/// Whether the candidate audit already decided `path` for `target`.
-///
-/// A provider-qualified audit covers only its own provider; the universal
-/// fallback covers a target only when that skill maps no provider artifact for
-/// it; an unqualified audit covers only a direct skill with no provider audits.
-fn candidate_covers_target(audited: &[(PathBuf, String)], path: &Path, target: &str) -> bool {
-    let has_ref = |wanted: &str| audited.iter().any(|(_, audit_ref)| audit_ref == wanted);
-    audited
-        .iter()
-        .filter(|(audited_path, _)| audited_path == path)
-        .any(|(_, audit_ref)| match audit_ref.rsplit_once('@') {
-            Some((_, provider)) if provider == target => true,
-            Some((base, "universal")) => !has_ref(&format!("{base}@{target}")),
-            Some(_) => false,
-            None => !audited
-                .iter()
-                .any(|(_, other)| other.starts_with(&format!("{audit_ref}@"))),
-        })
+fn lexically_normalized(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other),
+        }
+    }
+    normalized
+}
+
+/// The audit decision an owned link was created under: its recorded skill
+/// reference, qualified by the recorded provider for prebuilt deliveries.
+fn owned_link_audit_ref(source_id: &str, owned: &store::OwnedSkillState) -> String {
+    let base = owned
+        .extra
+        .get("source_ref")
+        .and_then(toml::Value::as_str)
+        .map_or_else(|| format!("{source_id}:{}", owned.slot_name), str::to_owned);
+    match owned
+        .extra
+        .get("delivery_provider")
+        .and_then(toml::Value::as_str)
+    {
+        Some(provider) => format!("{base}@{provider}"),
+        None => base,
+    }
 }
 
 fn audit_finding_summary(report: &AuditReport) -> String {

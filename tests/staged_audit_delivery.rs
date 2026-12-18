@@ -582,8 +582,132 @@ fn provider_acceptance_should_not_transfer_to_a_retained_link() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "no longer a valid delivery for `generic`",
+            "no longer a valid delivery for `company:team@generic`",
         ));
     assert_eq!(head(&checkout), accepted_head);
     assert_eq!(fixture.linked_body(), "# Generic team\n");
+}
+
+/// A link installed through an intermediate symlink must be checked through
+/// that symlink, even when upstream retargets it and drops the mapping.
+#[test]
+fn retargeted_intermediate_symlink_should_not_expose_unaudited_content() {
+    let fixture = Fixture::new();
+    std::fs::remove_dir_all(fixture.repo.join("build")).expect("default artifact removed");
+    let v1 = fixture.repo.join("zbuild/v1/team");
+    std::fs::create_dir_all(&v1).expect("v1 dir");
+    std::fs::write(v1.join("SKILL.md"), "# Generic team\n").expect("v1 artifact");
+    std::os::unix::fs::symlink("v1", fixture.repo.join("zbuild/current")).expect("current link");
+    std::fs::write(
+        fixture.repo.join("skills/team/DELIVERY.toml"),
+        "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\ngeneric = \"zbuild/current/team\"\n",
+    )
+    .expect("delivery manifest written");
+    commit(&fixture.repo, "deliver through current");
+    store_cmd(&fixture.store)
+        .args(["source", "add", "company"])
+        .arg(&fixture.repo)
+        .assert()
+        .success();
+    store_cmd(&fixture.store).arg("sync").assert().success();
+    assert_eq!(fixture.linked_body(), "# Generic team\n");
+
+    std::fs::write(
+        fixture.repo.join("skills/team/DELIVERY.toml"),
+        "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\nclaude = \"zbuild/v1/team\"\n",
+    )
+    .expect("delivery manifest written");
+    let v2 = fixture.repo.join("zbuild/v2/team");
+    std::fs::create_dir_all(&v2).expect("v2 dir");
+    std::fs::write(v2.join("SKILL.md"), UNSAFE_BODY).expect("v2 artifact");
+    std::fs::remove_file(fixture.repo.join("zbuild/current")).expect("current removed");
+    std::os::unix::fs::symlink("v2", fixture.repo.join("zbuild/current")).expect("current link");
+    commit(&fixture.repo, "retarget current and drop generic");
+    let checkout = fixture.store.join("sources/company/checkout");
+    let accepted_head = head(&checkout);
+
+    for _ in 0..2 {
+        store_cmd(&fixture.store)
+            .arg("sync")
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("symbolic link"));
+        assert_eq!(head(&checkout), accepted_head);
+        assert_eq!(fixture.linked_body(), "# Generic team\n");
+    }
+}
+
+/// Moving a linked artifact directory to another skill must not let that
+/// skill's acceptance cover the link the first skill still owns.
+#[test]
+fn acceptance_should_not_transfer_between_skills_sharing_a_retained_directory() {
+    let fixture = Fixture::new();
+    store_cmd(&fixture.store)
+        .args(["source", "add", "company"])
+        .arg(&fixture.repo)
+        .assert()
+        .success();
+    store_cmd(&fixture.store).arg("sync").assert().success();
+
+    std::fs::remove_file(fixture.repo.join("skills/team/DELIVERY.toml"))
+        .expect("team delivery removed");
+    let other = fixture.repo.join("skills/other");
+    std::fs::create_dir_all(&other).expect("other skill dir");
+    std::fs::write(other.join("SKILL.md"), "# Other\n").expect("other skill");
+    std::fs::write(other.join("DELIVERY.toml"), DELIVERY).expect("other delivery");
+    std::fs::write(
+        fixture.repo.join("build/generic/team/SKILL.md"),
+        UNSAFE_BODY,
+    )
+    .expect("artifact should be updated");
+    commit(&fixture.repo, "hand the artifact to other");
+    let checkout = fixture.store.join("sources/company/checkout");
+    let accepted_head = head(&checkout);
+    store_cmd(&fixture.store).arg("sync").assert().failure();
+    store_cmd(&fixture.store)
+        .args(["audit", "company:other@generic"])
+        .args(["--accept-risk", "reviewed other only"])
+        .assert()
+        .success();
+
+    store_cmd(&fixture.store)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("company:team@generic"));
+    assert_eq!(head(&checkout), accepted_head);
+    assert_eq!(fixture.linked_body(), "# Generic team\n");
+}
+
+/// A delivery that keeps reaching its artifact through the same symlinked
+/// directory is audited there and advances normally.
+#[test]
+fn unchanged_delivery_through_a_symlinked_directory_should_advance() {
+    let fixture = Fixture::new();
+    std::fs::remove_dir_all(fixture.repo.join("build")).expect("default artifact removed");
+    let v1 = fixture.repo.join("zbuild/v1/team");
+    std::fs::create_dir_all(&v1).expect("v1 dir");
+    std::fs::write(v1.join("SKILL.md"), "# Generic team\n").expect("v1 artifact");
+    std::os::unix::fs::symlink("v1", fixture.repo.join("zbuild/current")).expect("current link");
+    std::fs::write(
+        fixture.repo.join("skills/team/DELIVERY.toml"),
+        "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\ngeneric = \"zbuild/current/team\"\n",
+    )
+    .expect("delivery manifest written");
+    commit(&fixture.repo, "deliver through current");
+    store_cmd(&fixture.store)
+        .args(["source", "add", "company"])
+        .arg(&fixture.repo)
+        .assert()
+        .success();
+    store_cmd(&fixture.store).arg("sync").assert().success();
+
+    std::fs::write(v1.join("SKILL.md"), "# Generic team v2\n").expect("v1 updated");
+    commit(&fixture.repo, "update artifact");
+    store_cmd(&fixture.store).arg("sync").assert().success();
+    assert_eq!(
+        head(&fixture.store.join("sources/company/checkout")),
+        head(&fixture.repo)
+    );
+    assert_eq!(fixture.linked_body(), "# Generic team v2\n");
 }
