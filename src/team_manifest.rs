@@ -1355,11 +1355,22 @@ fn mutate_team_manifest_checked(
 ) -> DaloResult<TeamManifestMutationReport> {
     let path = team_manifest_path(repo)?;
     reject_symlinked_manifest(&path)?;
+    let original = read_manifest_bytes(&path)?;
     let mut manifest = read_managed_manifest(&path)?;
     mutation(&mut manifest)?;
     validate_managed_manifest(&path, &manifest)?;
+    // `check` may clone the catalog upstream, which takes a while; an edit
+    // saved meanwhile must never be overwritten with the stale result.
     let warnings = check(&path, &manifest)?;
     if !dry_run {
+        if read_manifest_bytes(&path)? != original {
+            return Err(DaloError::StateError {
+                reason: format!(
+                    "team manifest `{}` changed while Dalo prepared this change, so Dalo left it as it is now and wrote nothing; re-run the command",
+                    path.display()
+                ),
+            });
+        }
         write_manifest_atomic(&path, &manifest)?;
     }
     Ok(TeamManifestMutationReport {
@@ -1524,6 +1535,21 @@ fn deduplicate_filters(filters: &[String]) -> Vec<String> {
         .filter(|filter| seen.insert((*filter).clone()))
         .cloned()
         .collect()
+}
+
+/// The manifest's bytes as read now (bounded like [`read_manifest`]), or
+/// `None` when it does not exist.
+fn read_manifest_bytes(path: &Path) -> DaloResult<Option<Vec<u8>>> {
+    match fs::File::open(path) {
+        Ok(file) => {
+            let mut content = Vec::new();
+            file.take(MAX_MANIFEST_BYTES + 1)
+                .read_to_end(&mut content)?;
+            Ok(Some(content))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn reject_symlinked_manifest(path: &Path) -> DaloResult<()> {
