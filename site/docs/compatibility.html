@@ -14,9 +14,6 @@
   <meta property="og:title" content="Compatibility and Stability · Dalo documentation" />
   <meta property="og:description" content="What is stable in 2.x, what is experimental, and how breaking changes are announced." />
   <meta property="og:image" content="https://dalo.sh/assets/img/og.png" />
-  <meta property="og:image:width" content="1200" />
-  <meta property="og:image:height" content="630" />
-  <meta name="twitter:card" content="summary_large_image" />
   <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml" />
   <link rel="icon" href="/assets/img/favicon.ico" sizes="any" />
   <link rel="apple-touch-icon" href="/assets/img/apple-touch-icon.png" />
@@ -233,13 +230,13 @@ version it does not support instead of guessing.</p>
 <td><a href="/docs/reference.html#statetoml"><code>state.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>2</code> (version <code>1</code> is read and migrated forward; partly irreplaceable, so back it up: it alone records slots kept with <code>dalo resolve keep</code>, and on a <code>config.toml</code> below version 3 the linked targets)</td>
+<td><code>2</code> (derived cache; version <code>1</code> is read and migrated forward; reconstructed from <code>config.toml</code> targets if cleared)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#locktoml"><code>lock.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>6</code> (versions <code>1</code>–<code>5</code> are read and migrated forward; partly irreplaceable, so back it up: file-specific and target-specific instruction bindings exist only here. When the file is missing, <code>dalo sync</code> rebuilds it only on a version 3 <code>config.toml</code> with a present, valid <code>approvals.toml</code>; otherwise it refuses and exits 1, or 4 when <code>approvals.toml</code> exists but cannot be read. A dangling <code>lock.toml</code> symlink is not missing: <code>sync</code> exits 4 instead of replacing it, see <a href="#compatibility-exceptions">Compatibility exceptions</a>)</td>
+<td><code>6</code> (derived cache; versions <code>1</code>–<code>5</code> are read and migrated forward; rebuilt by <code>dalo sync</code>)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#approvalstoml"><code>approvals.toml</code></a></td>
@@ -251,7 +248,7 @@ version it does not support instead of guessing.</p>
 <td><a href="/docs/reference.html#source-locktoml"><code>source-lock.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>3</code> (versions <code>1</code> and <code>2</code> are read and migrated forward; holds the authoritative personal catalog pins and inventory snapshots, so back it up; selections persist in <code>config.toml</code>. Without its pin, a team catalog checkout is not reused: <code>sync</code> exits 1, see <a href="#compatibility-exceptions">Compatibility exceptions</a>)</td>
+<td><code>3</code> (versions <code>1</code> and <code>2</code> are read and migrated forward)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#bundled-assistant-receipt"><code>.dalo-bundle.toml</code></a></td>
@@ -538,8 +535,7 @@ codes instead. Scraping text output is the single most common way to build a
 brittle integration.</li>
 <li><strong>Store-internal layout.</strong> Everything under the store that is not a persisted
 file named in tier 1: <code>sources/</code>, <code>local/</code>, <code>tools/</code>, <code>generated/</code>,
-<code>audits/</code>, <code>hooks/</code>, <code>plugins/</code>, <code>catalog-advance.toml</code>,
-<code>team-catalog-failures.toml</code>, <code>autosync.toml</code>,
+<code>audits/</code>, <code>hooks/</code>, <code>plugins/</code>, <code>catalog-advance.toml</code>, <code>autosync.toml</code>,
 <code>autosync-run.toml</code>, the log files, and the lock files <code>.lock</code> and
 <code>.catalog.lock</code>. Read them with <code>dalo</code> commands, not directly.</li>
 <li><strong>The Rust library API.</strong> The Rust library API is not a semver contract; the
@@ -584,74 +580,74 @@ called out in the release notes, and the reasoning is recorded.</li>
 <p>These changes break a tier 1 promise within 2.x under rule 5 of the change
 policy. Each one is called out in the release notes of the release that ships
 it, and its reasoning is recorded here.</p>
-<h3 id="a-dangling-locktoml-symlink-exits-4"><a class="doc-anchor" href="#a-dangling-locktoml-symlink-exits-4">A dangling <code>lock.toml</code> symlink exits 4</a></h3>
-<p><strong>Before:</strong> through Dalo 2.1.0, <code>dalo sync</code> treated a <code>lock.toml</code> symlink whose
-target is missing as a missing lock. On a declarative store it exited <code>0</code>,
-rebuilt the lock from an empty baseline, and replaced the symlink with a
-regular file. <code>dalo status</code> exited <code>1</code> with an uninitialized-store error.</p>
-<p><strong>Now:</strong> <code>dalo sync</code> exits <code>4</code> with a read error that names the broken
-<code>lock.toml</code> and writes nothing. <code>dalo status</code> now reports the same read error
-and exits <code>4</code>, the code for a filesystem problem.</p>
-<p><strong>Why:</strong> the lock is the only record of file-specific and target-specific
-instruction bindings. Rebuilding it silently dropped those bindings and
-destroyed a link the user had set up on purpose, typically to a lock kept in a
-dotfiles repository or on a volume that was not mounted at the time. A missing
-link target is more often temporary than a deleted lock, so Dalo now reports
-the broken link and leaves the decision to a person, as it does for other
-ambiguous user state. A script that relied on <code>sync</code> exiting <code>0</code>
-here was relying on silent data loss.</p>
-<p><strong>Recovery:</strong> restore the link target and rerun <code>dalo sync</code>. To rebuild the
-lock instead, remove the link first; <code>sync</code> then treats the lock as missing.</p>
-<h3 id="a-team-catalog-checkout-without-a-pin-is-not-reused"><a class="doc-anchor" href="#a-team-catalog-checkout-without-a-pin-is-not-reused">A team catalog checkout without a pin is not reused</a></h3>
-<p><strong>Before:</strong> through Dalo 2.1.0, when <code>source-lock.toml</code> held no pin for a team
-catalog, for example after the file was deleted, <code>dalo sync</code> reused whatever
-Git checkout sat at the catalog&#39;s managed path in the store
-(<code>sources/&lt;id&gt;/checkout</code>), moved it to the declared version, and exited <code>0</code>.</p>
-<p><strong>Now:</strong> <code>dalo sync</code> exits <code>1</code> with <code>source checkout already exists at ... Dalo has no record of creating it</code> and leaves that checkout and its links as
-they are. This holds even when the checkout is Dalo&#39;s own, intact, clean, and
-at the declared commit.</p>
-<p><strong>Why:</strong> the pin in <code>source-lock.toml</code> is how Dalo proves that the directory
-at that path is the checkout it cloned. Without it, the directory could be
-another repository, a restored backup, or local work, and reusing it means
-fetching into it, moving its <code>HEAD</code>, and later deleting it when the
-declaration goes away. Dalo does not reuse or remove content it cannot prove
-it created, so it stops and leaves the decision to a person.</p>
-<p><strong>Recovery:</strong> restore <code>source-lock.toml</code> from a backup and rerun <code>dalo sync</code>.
-Without a backup, move <code>sources/&lt;id&gt;/checkout</code> aside, run <code>dalo sync</code> to clone
-the declared version again, and delete the moved copy once it holds nothing
-you need.</p>
-<h3 id="a-scoped-team-catalog-checkout-with-local-work-is-not-replaced"><a class="doc-anchor" href="#a-scoped-team-catalog-checkout-with-local-work-is-not-replaced">A scoped team catalog checkout with local work is not replaced</a></h3>
-<p><strong>Before:</strong> through Dalo 2.1.0, when the declared version of a scoped team
-catalog (one declared with <code>path</code>) changed, <code>dalo sync</code> replaced the
-checkout at the catalog&#39;s managed path with a fresh scoped clone and exited
-<code>0</code> whenever its working tree was clean. That also happened when the checkout
-held a stash, a local commit on a branch, or was another repository put at
-that path.</p>
-<p><strong>Now:</strong> <code>dalo sync</code> exits <code>1</code> with <code>source checkout already exists at ...</code>
-and leaves the checkout as it is when it holds a stash, a local branch or tag
-with commits that are not upstream, or is not the scoped clone Dalo created
-at the previously pinned commit.</p>
-<p><strong>Why:</strong> replacing the checkout deleted that work for good. A clean working
-tree does not prove that a repository holds nothing of the user&#39;s, so Dalo
-keeps it and leaves the decision to a person.</p>
-<p><strong>Recovery:</strong> move what you need out of the checkout (push the branch, apply
-or drop the stash), or move <code>sources/&lt;id&gt;/checkout</code> aside, then rerun
-<code>dalo sync</code>.</p>
-<h3 id="a-narrowed-team-catalog-selection-needs-its-accepted-risk-again"><a class="doc-anchor" href="#a-narrowed-team-catalog-selection-needs-its-accepted-risk-again">A narrowed team catalog selection needs its accepted risk again</a></h3>
-<p><strong>Before:</strong> through Dalo 2.1.0, some selections in catalogs whose directory
-and skill names overlap, such as <code>+primary</code> where <code>extra/</code> declares skill
-<code>primary</code> and <code>other/</code> declares skill <code>extra</code>, also delivered a directory that
-was never selected. A risk accepted for such an update covered that wider
-selection.</p>
-<p><strong>Now:</strong> Dalo delivers only the selected skills. The narrower selection has a
-different selection hash, so a risk acceptance recorded for the wider one no
-longer applies, and <code>dalo sync --check</code> exits <code>1</code> until the update is reviewed
-again.</p>
-<p><strong>Why:</strong> delivering a skill nobody selected is a correctness and safety bug,
-and an acceptance must match exactly what it was given for. Carrying the old
-acceptance over to a different set of skills would weaken the audit boundary.</p>
-<p><strong>Recovery:</strong> review the update again with the audit command <code>dalo sync</code>
-names, accept the risk if it is still acceptable, and rerun <code>dalo sync</code>.</p>
+<h3 id="store-file-links-dalo-cannot-write-through-exit-4"><a class="doc-anchor" href="#store-file-links-dalo-cannot-write-through-exit-4">Store file links Dalo cannot write through exit 4</a></h3>
+<p><strong>Before:</strong> through Dalo 2.1.0, every write of a core store file
+(<code>config.toml</code>, <code>lock.toml</code>, <code>state.toml</code>, <code>approvals.toml</code>) replaced a symlink
+at that path with a regular file. A link whose target is missing counted as a
+missing file. These commands exited <code>0</code>:</p>
+<ul>
+<li><code>dalo init</code> with a dangling link for any of the four files wrote fresh files
+in place of the links.</li>
+<li><code>dalo sync</code> with a dangling <code>lock.toml</code> link rebuilt the lock from an empty
+baseline.</li>
+<li><code>dalo sync</code>, <code>dalo target link</code>, and other commands that write <code>state.toml</code>
+replaced a dangling <code>state.toml</code> link.</li>
+<li>Any command that writes a store file whose link points into a directory Dalo
+cannot write, such as a read-only dotfiles checkout, replaced the link.</li>
+</ul>
+<p>A store file that is a FIFO, or links to one, made the command wait for a
+writer forever.</p>
+<p><strong>Now:</strong> Dalo reads and writes through a link to the regular file it points
+at and leaves the link in place. Each case above exits <code>4</code>, the code for a
+filesystem problem, names the store file, and writes nothing. A FIFO fails at
+once with exit code <code>4</code>.</p>
+<p><strong>Why:</strong> replacing the link silently cut the store off from the file the user
+keeps elsewhere on purpose, typically in a dotfiles repository or on a volume
+that was not mounted at the time, and later edits went to a copy no one
+tracks. The lock is also the only record of file-specific and target-specific
+instruction bindings, so rebuilding it dropped them. A missing link target is
+more often temporary than a deleted file, so Dalo reports the broken link and
+leaves the decision to a person. A script that relied on exit <code>0</code> here was
+relying on silent data loss.</p>
+<p><strong>Recovery:</strong> restore the link target, or make its directory writable, and
+rerun the command. To use a regular store file instead, remove the link first;
+<code>dalo init</code> and <code>dalo sync</code> then treat the file as missing.</p>
+<h3 id="ambiguous-instruction-block-markers-stop-rewrites"><a class="doc-anchor" href="#ambiguous-instruction-block-markers-stop-rewrites">Ambiguous instruction block markers stop rewrites</a></h3>
+<p><strong>Before:</strong> through Dalo 2.1.0, Dalo paired a pack&#39;s start and end marker
+wherever they appeared in an instruction file. These cases exited <code>0</code>:</p>
+<ul>
+<li>A marker that shares its line with other text, such as
+<code>Intro &lt;!-- dalo:start style --&gt;</code>: <code>dalo status --check</code>, <code>dalo sync</code>,
+<code>dalo --dry-run sync</code>, <code>dalo instructions enable &lt;pack&gt;</code> with or without a
+file, and <code>dalo instructions reconcile --yes</code> all treated it as the block&#39;s
+boundary.</li>
+<li>A damaged end marker, such as <code>&lt;!-- dalo:en style --&gt;</code>, followed by the
+exact end marker later in the file, in prose or in a code fence:
+<code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> paired the start marker with that
+later end marker and replaced everything in between, deleting the text
+there. <code>dalo sync</code> exited <code>1</code> there, because the block looked edited.</li>
+<li>A pack body with text that looks like a Dalo marker without matching the
+exact <code>&lt;!-- dalo:start </code> or <code>&lt;!-- dalo:end </code> spelling, such as
+<code>&lt;!--dalo:start other --&gt;</code> or <code>dalo:begin</code>: <code>dalo instructions enable</code> and
+<code>dalo sync</code> rendered it.</li>
+</ul>
+<p><strong>Now:</strong> such a block is <code>malformed</code>. <code>dalo status --check</code> exits <code>1</code>,
+<code>dalo instructions reconcile --yes</code> exits <code>1</code>, and <code>dalo sync</code>,
+<code>dalo --dry-run sync</code>, and <code>dalo instructions enable</code> exit <code>3</code>, the code for
+state that needs a person. That includes <code>dalo sync</code> in the damaged-marker
+case, which exited <code>1</code> before. A block is also <code>malformed</code> when its end marker
+sits inside a code fence that opens within the block and closes after it. A
+pack body with text that looks like a Dalo marker is refused with exit code
+<code>3</code>. <code>dalo instructions disable</code> keeps exit code <code>0</code>, but now drops only the
+lock entry and leaves the file untouched instead of removing the block.</p>
+<p><strong>Why:</strong> commands replace or remove everything between a block&#39;s markers
+without comparing it to what Dalo rendered. When a marker is ambiguous, that
+span can hold text the user wrote, and rewriting it deleted that text. Dalo
+cannot tell where such a block ends, so it refuses instead of guessing.</p>
+<p><strong>Recovery:</strong> put each marker alone on its own line and repair or delete a
+damaged marker by hand, or delete the block by hand, then run <code>dalo sync</code>; see
+<a href="/docs/troubleshooting.html#instruction-block-drift">Instruction Block Drift</a>. Remove text that looks like a
+Dalo marker from a pack body before enabling it.</p>
 <h2 id="upgrade-and-downgrade"><a class="doc-anchor" href="#upgrade-and-downgrade">Upgrade and downgrade</a></h2>
 <p>The <a href="/docs/upgrading.html">upgrade guide</a> covers the 1.x to 2.0 migration, removed CLI
 flags, and the backup files to keep. It also records the 0.x to 1.0 transition.</p>
