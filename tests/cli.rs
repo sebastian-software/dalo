@@ -5618,6 +5618,55 @@ fn an_all_skills_catalog_with_a_nested_same_name_skill_keeps_its_2_1_result() {
 }
 
 #[test]
+fn team_catalog_skills_should_not_overwrite_a_manifest_saved_during_verification() {
+    let fixture = ScopedTeamCatalog::new(
+        &[("skills/review", "# Review\n"), ("skills/lint", "# Lint\n")],
+        &["+review"],
+    );
+    let manifest = fixture.team.join("dalo.toml");
+    let wrapper_bin = fixture.team.parent().unwrap().join("wrapper-bin");
+    let marker = fixture.team.parent().unwrap().join("edited");
+    std::fs::create_dir_all(&wrapper_bin).unwrap();
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|directory| directory.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("git should be available");
+    // The selector check clones the upstream; a teammate saves an edit to the
+    // manifest while that clone runs.
+    let wrapper = wrapper_bin.join("git");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = clone ] && [ ! -e '{marker}' ]; then\n    : > '{marker}'\n    printf '# saved during the check\\n' >> '{manifest}'\n  fi\ndone\nexec '{git}' \"$@\"\n",
+            marker = marker.display(),
+            manifest = manifest.display(),
+            git = real_git.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let before = std::fs::read_to_string(&manifest).unwrap();
+
+    let output = dalo_command_with_git_search_path(wrapper_bin.as_os_str())
+        .current_dir(&fixture.team)
+        .args(["team", "catalog", "skills", "external", "+lint"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(marker.exists(), "the selector check should clone: {stderr}");
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("changed while Dalo prepared this change"),
+        "{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&manifest).unwrap(),
+        format!("{before}# saved during the check\n"),
+        "the teammate's edit is kept as saved"
+    );
+}
+
+#[test]
 fn team_catalog_selection_should_name_exactly_the_intended_skill() {
     // `review/` (ID `wanted`) and `a/review/` (ID `other`) share a name; the
     // unique ID selects `review/` even though the slot is shared.
