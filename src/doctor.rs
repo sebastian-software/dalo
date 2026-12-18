@@ -241,8 +241,8 @@ pub enum DoctorCode {
     InstructionPackTopicOverlap,
     /// An active instruction pack's rendered block is missing, malformed, or stale.
     InstructionBlockDrift,
-    /// A global instruction block of a target removed from `config.toml` was
-    /// left in place because sync could not prove it is unedited and Dalo's.
+    /// Every target of a global instruction block left `config.toml`; sync
+    /// leaves the block in place and no longer refreshes it.
     InstructionBlockOrphaned,
     /// Target path looks cloud-synced.
     CloudSyncedTarget,
@@ -2184,27 +2184,33 @@ fn check_resolution(
         ));
     }
     let global_instruction_refs = instructions::globally_enabled_pack_refs(config);
-    let state_targets = store::read_state(paths)
-        .map(|state| state.targets)
-        .unwrap_or_default();
-    let (drifts, orphans) = instructions::review_instruction_blocks(
-        paths,
-        &config.sources,
-        &config.instructions.global,
-        &state_targets,
-        &lock.active_instruction_packs,
-    );
-    for orphan in orphans
-        .iter()
-        .filter(|orphan| orphan.action == instructions::OrphanedInstructionAction::Keep)
-    {
+    // Without readable state no target is known, so nothing is called
+    // orphaned; the state problem is reported on its own.
+    let (drifts, orphans) = match store::read_state(paths) {
+        Ok(state) => instructions::review_instruction_blocks(
+            paths,
+            &config.sources,
+            &config.instructions.global,
+            &state.targets,
+            &lock.active_instruction_packs,
+        ),
+        Err(_) => (
+            instructions::instruction_block_drifts(
+                paths,
+                &config.sources,
+                &lock.active_instruction_packs,
+            ),
+            Vec::new(),
+        ),
+    };
+    for orphan in &orphans {
         // Every way out is a decision about the person's text, so there is
-        // no `next` command.
+        // no `next` command. The orphan's drift, if any, is part of it.
         let recovery = instructions::orphaned_block_recovery(paths, orphan);
         findings.push(finding_warning(
             DoctorCode::InstructionBlockOrphaned,
             format!(
-                "instruction pack `{}:{}` at `{}` was {}; {}",
+                "instruction pack `{}:{}` at `{}` is {}; {}",
                 orphan.source_id,
                 orphan.pack_id,
                 orphan.target.display(),
@@ -2214,12 +2220,12 @@ fn check_resolution(
             None,
         ));
     }
-    for drift in drifts {
+    for drift in instructions::maintained_block_drifts(&drifts, &orphans) {
         // `next` never discards an edit: an edited team block is adopted,
         // and an edited local block has no command because only the person
         // can merge it into the pack file.
         let recovery =
-            instructions::instruction_drift_recovery(paths, &drift, &global_instruction_refs);
+            instructions::instruction_drift_recovery(paths, drift, &global_instruction_refs, None);
         findings.push(finding_warning(
             DoctorCode::InstructionBlockDrift,
             format!(

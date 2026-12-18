@@ -114,9 +114,10 @@ pub struct StatusReport {
     /// the same order. JSON already carries the drift itself.
     #[serde(skip)]
     pub instruction_drift_recoveries: Vec<instructions::InstructionDriftRecovery>,
-    /// Global instruction blocks of targets removed from `config.toml`, with
-    /// what the next sync does about each. Their drift is not repeated in
-    /// `instruction_block_drifts`, because sync no longer refreshes them.
+    /// Global instruction blocks whose targets were all removed from
+    /// `config.toml`. Sync leaves them and their lock entries in place and no
+    /// longer refreshes them; their drift, if any, stays in
+    /// `instruction_block_drifts`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub orphaned_instruction_blocks: Vec<instructions::OrphanedInstructionBlock>,
     /// Advisory Dalo 1.x -> 2.0 store migration / global instruction reconciliation plan,
@@ -563,7 +564,15 @@ fn build_status_report_with(
     let instruction_drift_recoveries = instruction_block_drifts
         .iter()
         .map(|drift| {
-            instructions::instruction_drift_recovery(&paths, drift, &global_instruction_refs)
+            let orphan = orphaned_instruction_blocks
+                .iter()
+                .find(|orphan| orphan.matches_drift(drift));
+            instructions::instruction_drift_recovery(
+                &paths,
+                drift,
+                &global_instruction_refs,
+                orphan,
+            )
         })
         .collect();
     let autosync = crate::autosync::status(&paths).unwrap_or_else(|error| AutosyncStatusReport {
@@ -751,21 +760,10 @@ pub fn build_next_action_report(store_root: &Path) -> DaloResult<NextActionRepor
             "The live skill set changed since the last synchronization.".to_owned(),
             Some(store::dalo_command(store_root, "sync")),
         )
-    } else if !report.instruction_block_drifts.is_empty() {
+    } else if refreshable_instruction_drift(&report) {
         (
             NextActionState::SyncNeeded,
             "An instruction pack changed since its blocks were rendered.".to_owned(),
-            Some(store::dalo_command(store_root, "sync")),
-        )
-    } else if report
-        .orphaned_instruction_blocks
-        .iter()
-        .any(|orphan| orphan.action != instructions::OrphanedInstructionAction::Keep)
-    {
-        (
-            NextActionState::SyncNeeded,
-            "Instruction blocks of targets removed from config.toml wait for sync to remove them."
-                .to_owned(),
             Some(store::dalo_command(store_root, "sync")),
         )
     } else {
@@ -873,7 +871,7 @@ pub fn build_project_next_action_report(
             "The declared project skill set changed since the last install.".to_owned(),
             Some(scope.command("install")),
         )
-    } else if !report.instruction_block_drifts.is_empty() {
+    } else if refreshable_instruction_drift(&report) {
         (
             NextActionState::SyncNeeded,
             "An instruction pack changed since its blocks were rendered.".to_owned(),
@@ -949,6 +947,17 @@ fn dirty_source_inspect_command(report: &StatusReport) -> Option<String> {
         "git -C {} status",
         crate::error::shell_quote_path(&source.path)
     ))
+}
+
+/// Whether a maintained block only waits for sync to pick up a changed pack.
+fn refreshable_instruction_drift(report: &StatusReport) -> bool {
+    report.instruction_block_drifts.iter().any(|drift| {
+        drift.refreshable
+            && !report
+                .orphaned_instruction_blocks
+                .iter()
+                .any(|orphan| orphan.matches_drift(drift))
+    })
 }
 
 fn next_health_attention_message(report: &StatusReport) -> Option<String> {
@@ -1087,25 +1096,19 @@ fn next_health_attention_message(report: &StatusReport) -> Option<String> {
             ));
         }
     }
-    let kept_orphans = report
-        .orphaned_instruction_blocks
-        .iter()
-        .filter(|orphan| orphan.action == instructions::OrphanedInstructionAction::Keep)
-        .collect::<Vec<_>>();
-    match kept_orphans.as_slice() {
+    match report.orphaned_instruction_blocks.as_slice() {
         [] => {}
         [orphan] => {
             return Some(format!(
-                "Instruction pack `{}:{}` in {} was left in place after its target left config.toml: {}; review detailed status.",
+                "Instruction pack `{}:{}` in {} is orphaned: its target left config.toml, so sync leaves the block in place and no longer refreshes it; review detailed status.",
                 orphan.source_id,
                 orphan.pack_id,
-                compact_human_path(&orphan.target),
-                orphan.reason
+                compact_human_path(&orphan.target)
             ));
         }
         orphans => {
             return Some(format!(
-                "{} instruction blocks were left in place after their targets left config.toml ({}); review detailed status.",
+                "{} instruction blocks are orphaned: their targets left config.toml, so sync leaves them in place and no longer refreshes them ({}); review detailed status.",
                 orphans.len(),
                 orphans
                     .iter()
@@ -2454,6 +2457,14 @@ fn needs_you_items(report: &StatusReport, paths: &HumanPathContext) -> Vec<Needs
         .iter()
         .zip(&report.instruction_drift_recoveries)
     {
+        // An orphan's drift is part of its recovery, listed once below.
+        if report
+            .orphaned_instruction_blocks
+            .iter()
+            .any(|orphan| orphan.matches_drift(drift))
+        {
+            continue;
+        }
         items.push(NeedsYouItem {
             summary: format!(
                 "{}:{} in {}: {}",
@@ -2465,11 +2476,7 @@ fn needs_you_items(report: &StatusReport, paths: &HumanPathContext) -> Vec<Needs
             commands: recovery.options.clone(),
         });
     }
-    for orphan in report
-        .orphaned_instruction_blocks
-        .iter()
-        .filter(|orphan| orphan.action == instructions::OrphanedInstructionAction::Keep)
-    {
+    for orphan in &report.orphaned_instruction_blocks {
         let recovery =
             instructions::orphaned_block_recovery(&StorePaths::new(store.clone()), orphan);
         items.push(NeedsYouItem {

@@ -415,6 +415,17 @@ fn edited_team_block_guidance_skips_adopt_when_the_local_pack_already_exists() {
         .success()
         .stdout(predicate::str::contains("adoption is unavailable"))
         .stdout(predicate::str::contains("keep the edit as a local pack").not());
+    // Sync's error makes the same dry-run decision as status and doctor.
+    fixture
+        .command()
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("changed outside Dalo"))
+        .stderr(predicate::str::contains("adoption is unavailable"))
+        .stderr(predicate::str::contains("already exists"))
+        .stderr(predicate::str::contains("instructions adopt").not());
+    assert_eq!(fs::read_to_string(&fixture.target).unwrap(), edited);
     fixture
         .command()
         .args(["instructions", "adopt", "team:style"])

@@ -101,6 +101,10 @@ dalo instructions disable <pack> <instruction-file>
 
 Dalo only removes the pack's managed block. Content outside Dalo markers is preserved.
 
+Sync never removes the blocks of targets you removed from `config.toml` by
+hand. Run `dalo status` afterwards: any block it still lists as orphaned needs
+`dalo instructions disable <pack> <instruction-file>` with the file it names.
+
 ## 4. Disable Autosync
 
 Before removing the Dalo binary or store, inspect and remove any installed
