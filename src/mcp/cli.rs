@@ -958,14 +958,17 @@ fn source_list(paths: &StorePaths) -> Result<Report> {
                 .unwrap_or_default(),
         ));
         if let Some(registration) = source["provenance"]["registration"].as_str() {
-            // The team source ID is an alias unless an MCP source has it or
-            // it is no valid alias (a hand edit can put any text there).
-            let alias = if config.source(registration).is_none()
-                && crate::mcp::source::inherited::is_alias(registration)
+            // The team source ID is advertised only where `--source`
+            // expands it to this source: not when an MCP source has it,
+            // it is `local` (the built-in directory) or no valid alias (a
+            // hand edit can put any text there). Otherwise the inherited ID
+            // is the form that names it.
+            let id = source["id"].as_str().unwrap_or_default();
+            let alias = if crate::mcp::source::inherited::resolve_alias(&config, registration) == id
             {
                 format!("; `{}` also names it", source_flag(registration))
             } else {
-                String::new()
+                format!("; `{}` names it", source_flag(id))
             };
             let subpath = source["provenance"]["subpath"].as_str().unwrap_or_default();
             text.push_str(&format!(
