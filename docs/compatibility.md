@@ -500,6 +500,39 @@ acceptance over to a different set of skills would weaken the audit boundary.
 **Recovery:** review the update again with the audit command `dalo sync`
 names, accept the risk if it is still acceptable, and rerun `dalo sync`.
 
+### Staged updates audit every artifact they deliver
+
+**Before:** through Dalo 2.1.0, the staged security audit that runs before a
+tracking source, a catalog, or a team-declared catalog advances checked only
+each skill's logical directory. `dalo sync` and
+`dalo source refresh --advance` advanced and exited `0` when the blocking
+findings sat only in a prebuilt provider artifact, or in a directory that an
+existing link keeps reaching after the advance.
+`dalo audit <source>:<skill>@<provider> --check` checked the installed
+artifact even while a blocked update was staged, and
+`dalo audit <source>:<selector>` picked the first skill when the selector
+matched more than one.
+
+**Now:** the staged audit covers every directory the update would deliver,
+including each prebuilt provider artifact under its own
+`<source>:<skill>@<provider>` decision, and every directory existing links
+would still reach. `dalo sync` and `dalo source refresh --advance` exit `1`
+with `staged security audit blocked upstream commit ...` and keep the live
+checkout at the last accepted commit when any of them blocks.
+`dalo audit <source>:<skill>@<provider> --check` audits the staged candidate
+and exits `1` when it blocks. An ambiguous selector exits `1` with
+`audit target ... is ambiguous; use one of: ...`.
+
+**Why:** content that never passed the audit could reach agent folders, and an
+acceptance could bind bytes other than the ones it was given for. Dalo
+audits exactly what it delivers and records each decision for exactly what was
+reviewed.
+
+**Recovery:** inspect each blocked artifact with the `dalo audit` command the
+error names, accept the risk with `--accept-risk` if it is acceptable, then
+rerun `dalo sync`. For an ambiguous selector, use one of the listed
+references.
+
 ## Upgrade and downgrade
 
 The [upgrade guide](upgrading.md) covers the 1.x to 2.0 migration, removed CLI

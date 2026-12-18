@@ -112,7 +112,8 @@ that resolves into the checkout but cannot be mapped onto it blocks the advance.
 Catalog and team-declared catalog advances apply the same checks. Each
 sync recreates the staging worktree from its commit instead of reusing local
 content. The live checkout fast-forwards only after the audit passes, so target
-links keep exposing the last accepted commit while an update is blocked. Accept a reviewed provider artifact with
+links keep exposing the last accepted commit while an update is blocked. Accept
+a reviewed provider artifact with
 `dalo audit <source>:<skill>@<provider> --accept-risk <reason>`.
 
 For a team-derived catalog whose pending pin is blocked, a consumer can review
