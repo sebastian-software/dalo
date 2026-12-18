@@ -5253,7 +5253,11 @@ where
                 previous,
                 &lock,
                 &report.resolution,
-                |source, from, to| git::changed_paths_between(&source.path, from, to).ok(),
+                |source, from, to| {
+                    git::changed_paths_between(&source.path, from, to, source.subpath.as_deref())
+                        .ok()
+                        .flatten()
+                },
             );
             output_context = Some(status::SyncOutputContext::new(
                 previous,

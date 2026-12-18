@@ -1107,7 +1107,18 @@ pub fn add_detached_worktree(repo: &Path, dest: &Path, commit: &str) -> DaloResu
 ///
 /// Read-only: the checkout, its index and its refs stay untouched. Renames are
 /// reported as a removal and an addition, so both directories count as changed.
-pub(crate) fn changed_paths_between(path: &Path, from: &str, to: &str) -> DaloResult<Vec<PathBuf>> {
+///
+/// `Ok(None)` when the paths cannot say which content changed: a changed
+/// path is a symlink in either commit, or an entry on the way to the scoped
+/// root `subpath` is one in either commit. A retargeted symlink moves
+/// content without changing any path behind it.
+pub(crate) fn changed_paths_between(
+    path: &Path,
+    from: &str,
+    to: &str,
+    subpath: Option<&Path>,
+) -> DaloResult<Option<Vec<PathBuf>>> {
+    const SYMLINK: &str = "120000";
     for commit in [from, to] {
         if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
@@ -1120,7 +1131,7 @@ pub(crate) fn changed_paths_between(path: &Path, from: &str, to: &str) -> DaloRe
         path,
         &[
             "diff",
-            "--name-only",
+            "--raw",
             "--no-renames",
             "--relative",
             "-z",
@@ -1129,11 +1140,42 @@ pub(crate) fn changed_paths_between(path: &Path, from: &str, to: &str) -> DaloRe
             "--",
         ],
     )?;
-    Ok(output
-        .split('\0')
-        .filter(|entry| !entry.is_empty())
-        .map(PathBuf::from)
-        .collect())
+    // `:<old mode> <new mode> <old id> <new id> <status>` NUL `<path>` NUL.
+    let mut paths = Vec::new();
+    let mut fields = output.split('\0').filter(|field| !field.is_empty());
+    while let Some(header) = fields.next() {
+        let mut modes = header.trim_start_matches(':').split(' ').take(2);
+        if modes.any(|mode| mode == SYMLINK) {
+            return Ok(None);
+        }
+        let Some(changed) = fields.next() else {
+            return Ok(None);
+        };
+        paths.push(PathBuf::from(changed));
+    }
+    if let Some(subpath) = subpath {
+        let mut prefixes = Vec::new();
+        let mut prefix = PathBuf::new();
+        for component in subpath.components() {
+            prefix.push(component);
+            let Some(text) = prefix.to_str() else {
+                return Ok(None);
+            };
+            prefixes.push(text.to_owned());
+        }
+        for commit in [from, to] {
+            let mut args = vec!["ls-tree", "-z", commit, "--"];
+            args.extend(prefixes.iter().map(String::as_str));
+            let listing = run_git(path, &args)?;
+            if listing
+                .split('\0')
+                .any(|entry| entry.split(' ').next() == Some(SYMLINK))
+            {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(paths))
 }
 
 /// Remove a worktree created with [`add_detached_worktree`].
@@ -1690,6 +1732,74 @@ mod tests {
             .expect("share commit should succeed");
 
         assert_eq!(fs::read(path.join("hook-marker")).unwrap(), b"ran");
+    }
+
+    #[test]
+    fn changed_paths_between_should_give_up_on_symlinks_in_either_commit() {
+        let repo = tempfile::tempdir().expect("tempdir should be created");
+        let path = repo.path();
+        init_repo(path).expect("fixture repository should initialize");
+        let commit = |message: &str| {
+            run_git(path, &["add", "-A"]).expect("files should be staged");
+            run_git(
+                path,
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "--quiet",
+                    "--no-verify",
+                    "-m",
+                    message,
+                ],
+            )
+            .expect("fixture should commit");
+            run_git(path, &["rev-parse", "HEAD"])
+                .expect("head should resolve")
+                .trim()
+                .to_owned()
+        };
+        for version in ["v1", "v2"] {
+            fs::create_dir_all(path.join(version).join("kept")).unwrap();
+            fs::write(path.join(version).join("kept/SKILL.md"), version).unwrap();
+        }
+        fs::create_dir_all(path.join("plain/kept")).unwrap();
+        fs::write(path.join("plain/kept/SKILL.md"), "one").unwrap();
+        std::os::unix::fs::symlink("v1", path.join("stable")).unwrap();
+        std::os::unix::fs::symlink("stable", path.join("current")).unwrap();
+        let first = commit("one");
+
+        // Only the inner link of `current -> stable -> v1` is retargeted.
+        fs::remove_file(path.join("stable")).unwrap();
+        std::os::unix::fs::symlink("v2", path.join("stable")).unwrap();
+        let second = commit("two");
+        let changed = |from: &str, to: &str, subpath: Option<&str>| {
+            changed_paths_between(path, from, to, subpath.map(Path::new))
+                .expect("git should compare the commits")
+        };
+        assert_eq!(changed(&first, &second, Some("current")), None);
+        assert_eq!(changed(&first, &second, None), None);
+
+        // A plain directory root with plain changed paths is attributed,
+        // unless the root is a symlink in either commit.
+        fs::write(path.join("plain/kept/SKILL.md"), "two").unwrap();
+        let third = commit("three");
+        assert_eq!(
+            changed(&second, &third, Some("plain")),
+            Some(vec![PathBuf::from("plain/kept/SKILL.md")])
+        );
+        assert_eq!(changed(&second, &third, Some("current/kept")), None);
+        fs::write(path.join("plain/kept/SKILL.md"), "three").unwrap();
+        fs::remove_file(path.join("current")).unwrap();
+        fs::create_dir_all(path.join("current")).unwrap();
+        fs::write(path.join("current/SKILL.md"), "now a directory").unwrap();
+        let fourth = commit("four");
+        assert_eq!(changed(&third, &fourth, Some("plain")), None);
+        assert_eq!(changed(&first, &second, Some("plain")), None);
     }
 
     #[test]
