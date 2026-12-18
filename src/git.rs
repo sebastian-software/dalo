@@ -2019,9 +2019,10 @@ mod tests {
         let failed = |stderr: &str| DaloError::CommandFailed {
             program: "git".to_owned(),
             args: "status".to_owned(),
-            cwd: PathBuf::from("/checkout"),
+            cwd: Path::new("/checkout").into(),
             status: "128".to_owned(),
             stderr: stderr.to_owned(),
+            git_said_at: None,
         };
         let attempts = (0..5).map(|_| AtomicUsize::new(0)).collect::<Vec<_>>();
         let items = (0..5_usize).collect::<Vec<_>>();
@@ -2036,9 +2037,10 @@ mod tests {
                 (1, 0) => Err(DaloError::CommandFailed {
                     program: "git".to_owned(),
                     args: "status".to_owned(),
-                    cwd: PathBuf::from("/checkout"),
+                    cwd: Path::new("/checkout").into(),
                     status: "timed out after 1s".to_owned(),
                     stderr: String::new(),
+                    git_said_at: None,
                 }),
                 // Any other Git failure is retried as well.
                 (2, 0) => Err(failed("fatal: unable to read index")),
