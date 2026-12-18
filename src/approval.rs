@@ -221,7 +221,13 @@ fn unqualified_skill_suggestion(sources: &[SourceConfig], value: &str) -> Option
     let mut matches = sources
         .iter()
         .filter(|source| source.enabled)
-        .filter_map(|source| inventory::scan_configured_source(source, &source.path).ok())
+        .filter_map(|source| {
+            // Scan only the directory a `--path` source is scoped to, so the
+            // suggestion never names a skill outside it.
+            let root =
+                crate::source::scoped_source_root(&source.path, source.subpath.as_deref()).ok()?;
+            inventory::scan_configured_source(source, &root).ok()
+        })
         .flat_map(|inventory| inventory.skills)
         .filter(|skill| skill.slot_name == value || skill.id.as_deref() == Some(value))
         .map(|skill| skill.source_ref)

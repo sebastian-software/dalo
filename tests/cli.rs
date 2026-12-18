@@ -13803,6 +13803,21 @@ fn source_add_scoped_should_pin_ref_and_resolve_only_subpath_skills() {
 
     assert!(target.join("inside").is_symlink());
     assert!(!target.join("outside").exists());
+    // The unqualified-ID suggestion stays inside the `--path` scope.
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["approve", "skill", "inside"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("did you mean `external:inside`?"));
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["approve", "skill", "outside"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("did you mean").not());
     let lock = read_user_lock(&store);
     let pinned = lock
         .sources
