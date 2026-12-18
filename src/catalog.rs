@@ -331,6 +331,12 @@ pub struct CatalogSelectReport {
     /// newly selected; `added` keeps the user's spelling.
     #[serde(skip)]
     pub(crate) added_source_refs: Vec<String>,
+    /// Whether the audit `dalo approve skill` runs for each pending reference
+    /// blocks, where that could be settled. It follows a staged catalog
+    /// candidate, so it can differ from the selection's own audit of the
+    /// installed checkout. Only human next steps read it.
+    #[serde(skip)]
+    pub(crate) pending_approval_audits: BTreeMap<String, bool>,
 }
 
 /// Report returned after adding a catalog source.
@@ -755,6 +761,7 @@ pub fn select_skills(
         binary_cleanup_warnings: Vec::new(),
         pending_approval: Vec::new(),
         added_source_refs,
+        pending_approval_audits: BTreeMap::new(),
     })
 }
 

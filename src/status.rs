@@ -4368,6 +4368,8 @@ fn print_catalog_select_next_step(report: &CatalogSelectReport, store_root: &Pat
 ///
 /// A skill whose audit blocks gets a review of its findings, and an approval
 /// only with an explicit risk acceptance: a plain approval would be refused.
+/// That audit is the one `dalo approve skill` runs, so a staged catalog
+/// candidate decides over the installed copy this selection checked.
 /// A required skill this selection did not audit gets only the audit, whose
 /// findings decide how it can be approved. Each complete command is escaped
 /// for the terminal, and `--` keeps a reference that starts with `-` from
@@ -4392,7 +4394,14 @@ fn catalog_select_approval_steps(report: &CatalogSelectReport, store_root: &Path
                     terminal_safe_text(source_ref)
                 );
             };
-            if checked.is_blocking() {
+            // `approve skill` audits a staged catalog candidate when one
+            // exists, not the installed checkout this selection audited.
+            let blocking = report
+                .pending_approval_audits
+                .get(source_ref)
+                .copied()
+                .unwrap_or_else(|| checked.is_blocking());
+            if blocking {
                 let approve = terminal_safe_text(&store::dalo_command(
                     store_root,
                     &format!("approve skill --accept-risk '' -- {quoted}"),
@@ -6148,7 +6157,12 @@ matcher = { tool_names = ["Write"] }
             removed: Vec::new(),
             selected: Vec::new(),
             dry_run: false,
-            audits: vec![blocked, accepted, clean_audit("-test:copy-editing")],
+            audits: vec![
+                blocked,
+                accepted,
+                clean_audit("-test:copy-editing"),
+                clean_audit("-test:staged"),
+            ],
             migration_warnings: Vec::new(),
             removed_binary_paths: Vec::new(),
             binary_cleanup_warnings: Vec::new(),
@@ -6158,13 +6172,19 @@ matcher = { tool_names = ["Write"] }
                 "-test:installer".to_owned(),
                 // A required skill this selection did not audit.
                 "-test:required\u{202e}".to_owned(),
+                // Installed copy clean, staged catalog candidate blocks.
+                "-test:staged".to_owned(),
             ],
             added_source_refs: Vec::new(),
+            pending_approval_audits: BTreeMap::from([
+                ("-test:copy-editing".to_owned(), false),
+                ("-test:staged".to_owned(), true),
+            ]),
         };
 
         let steps = catalog_select_approval_steps(&report, &store_root);
 
-        assert_eq!(steps.len(), 4, "{steps:?}");
+        assert_eq!(steps.len(), 5, "{steps:?}");
         for step in &steps {
             assert!(
                 !step.contains('\n') && !step.contains('\u{1b}') && !step.contains('\u{202e}'),
@@ -6201,6 +6221,16 @@ matcher = { tool_names = ["Write"] }
                 && !steps[3].contains("approve skill"),
             "{}",
             steps[3]
+        );
+        // The installed copy passed, but `approve skill` checks the staged
+        // candidate, which blocks.
+        assert!(
+            steps[4].starts_with("next: review the blocking findings with `dalo --store ")
+                && steps[4].ends_with(
+                    " approve skill --accept-risk '' -- -test:staged` with your reason between the quotes"
+                ),
+            "{}",
+            steps[4]
         );
     }
 
