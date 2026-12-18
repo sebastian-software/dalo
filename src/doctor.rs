@@ -1747,8 +1747,10 @@ fn check_team_catalog_selection(
             Some("dalo sync".to_owned()),
         ));
     }
+    // A warning, not an error: sync keeps working around the skipped catalog,
+    // and `doctor --check` keeps the exit code it had before this check.
     for catalog in health.degraded {
-        findings.push(finding_error(
+        findings.push(finding_warning(
             DoctorCode::TeamCatalogSelectorUnresolved,
             catalog.reason,
             None,

@@ -328,6 +328,11 @@ pub(crate) fn scoped_catalog_checkout_path(checkout: &Path) -> DaloResult<Option
     }
 }
 
+/// Whether the checkout is a shallow clone, as Dalo's scoped checkouts are.
+pub(crate) fn is_shallow_repository(checkout: &Path) -> DaloResult<bool> {
+    Ok(run_git(checkout, &["rev-parse", "--is-shallow-repository"])?.trim() == "true")
+}
+
 /// A matching marker alone is insufficient if Git's shallow or sparse state
 /// was changed after Dalo acquired the checkout.
 pub(crate) fn scoped_catalog_checkout_matches(

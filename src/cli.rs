@@ -5316,7 +5316,7 @@ where
             .unwrap_or_default();
         let cleanup_warnings = team_manifest::cleanup_removed_checkouts_checked(
             &paths,
-            &manifest_report.removed,
+            &manifest_report.removed_checkouts,
             &remaining_ids,
         );
         if !options.json {

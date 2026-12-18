@@ -94,7 +94,10 @@ different content. Use `--priority <number>` to override the derived default.
 For a monorepo, set `--path` to the directory containing the catalog, such as
 `.agents/skills`. Use `--skill +review` to select `review` within that directory.
 A path selector can be relative to that directory (`+group/review`) or to the
-repository root (`+.agents/skills/group/review`). If a selector matches two
+repository root (`+.agents/skills/group/review`). When a selector names one
+skill relative to the repository root and another relative to `path`, the
+repository-relative match wins, as in earlier releases, and Dalo warns about
+the other. If a selector matches two
 directories that share a skill name, Dalo keeps selecting the first one, as
 earlier releases did, and warns; name one path to make the choice explicit. A
 selector that names two different skills is ambiguous, and so is selecting two
@@ -106,7 +109,8 @@ A scoped catalog requires a full lowercase commit ID and manifest schema
 version 2 or later. Sync uses a shallow, blob-filtered sparse checkout.
 The Git server must support fetching the exact commit and filtering.
 Existing clean catalog checkouts are replaced after the new content passes
-audit. Local changes or extra files block replacement until reviewed.
+audit. Local changes, extra files, local commits, or a checkout that is no
+longer at its locked commit block replacement until reviewed; Dalo keeps them.
 
 The manifest now reads:
 
@@ -226,7 +230,10 @@ candidate only; it does not override the structural blockers.
 To set a version without consulting upstream, use
 `dalo team catalog version marketing v2.0.0`. To drop a catalog entirely, use
 `dalo team catalog remove marketing`; the next teammate sync removes that
-catalog's generated source state, approvals, owned links, and checkout.
+catalog's generated source state, approvals, owned links, and checkout. The
+checkout is deleted only while it is still the unchanged checkout Dalo cloned,
+at its locked commit; anything else at that path is kept, and sync prints a
+warning with its path.
 
 Changing a catalog's URL is a deliberate two-step replacement: remove the
 declaration and sync, then add the reviewed replacement URL and sync again.
