@@ -114,6 +114,11 @@ pub struct StatusReport {
     /// the same order. JSON already carries the drift itself.
     #[serde(skip)]
     pub instruction_drift_recoveries: Vec<instructions::InstructionDriftRecovery>,
+    /// Global instruction blocks of targets removed from `config.toml`, with
+    /// what the next sync does about each. Their drift is not repeated in
+    /// `instruction_block_drifts`, because sync no longer refreshes them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub orphaned_instruction_blocks: Vec<instructions::OrphanedInstructionBlock>,
     /// Advisory Dalo 1.x -> 2.0 store migration / global instruction reconciliation plan,
     /// populated only when the store has pending declarative v2 migration or partial global packs.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -546,11 +551,14 @@ fn build_status_report_with(
         .cloned()
         .collect::<Vec<_>>();
     let instruction_pack_overlaps = instructions::topic_overlaps(&active_packs);
-    let instruction_block_drifts = instructions::instruction_block_drifts(
-        &paths,
-        &config.sources,
-        &previous_lock.active_instruction_packs,
-    );
+    let (instruction_block_drifts, orphaned_instruction_blocks) =
+        instructions::review_instruction_blocks(
+            &paths,
+            &config.sources,
+            &config.instructions.global,
+            &state.targets,
+            &previous_lock.active_instruction_packs,
+        );
     let global_instruction_refs = instructions::globally_enabled_pack_refs(&config);
     let instruction_drift_recoveries = instruction_block_drifts
         .iter()
@@ -607,6 +615,7 @@ fn build_status_report_with(
         instruction_pack_overlaps,
         instruction_block_drifts,
         instruction_drift_recoveries,
+        orphaned_instruction_blocks,
         v2_migration,
         autosync,
         dirty_sources,
@@ -746,6 +755,17 @@ pub fn build_next_action_report(store_root: &Path) -> DaloResult<NextActionRepor
         (
             NextActionState::SyncNeeded,
             "An instruction pack changed since its blocks were rendered.".to_owned(),
+            Some(store::dalo_command(store_root, "sync")),
+        )
+    } else if report
+        .orphaned_instruction_blocks
+        .iter()
+        .any(|orphan| orphan.action != instructions::OrphanedInstructionAction::Keep)
+    {
+        (
+            NextActionState::SyncNeeded,
+            "Instruction blocks of targets removed from config.toml wait for sync to remove them."
+                .to_owned(),
             Some(store::dalo_command(store_root, "sync")),
         )
     } else {
@@ -1062,6 +1082,34 @@ fn next_health_attention_message(report: &StatusReport) -> Option<String> {
                 drifts
                     .iter()
                     .map(|(drift, _)| format!("`{}:{}`", drift.source_id, drift.pack_id))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
+    let kept_orphans = report
+        .orphaned_instruction_blocks
+        .iter()
+        .filter(|orphan| orphan.action == instructions::OrphanedInstructionAction::Keep)
+        .collect::<Vec<_>>();
+    match kept_orphans.as_slice() {
+        [] => {}
+        [orphan] => {
+            return Some(format!(
+                "Instruction pack `{}:{}` in {} was left in place after its target left config.toml: {}; review detailed status.",
+                orphan.source_id,
+                orphan.pack_id,
+                compact_human_path(&orphan.target),
+                orphan.reason
+            ));
+        }
+        orphans => {
+            return Some(format!(
+                "{} instruction blocks were left in place after their targets left config.toml ({}); review detailed status.",
+                orphans.len(),
+                orphans
+                    .iter()
+                    .map(|orphan| format!("`{}:{}`", orphan.source_id, orphan.pack_id))
                     .collect::<Vec<_>>()
                     .join(", ")
             ));
@@ -2415,6 +2463,24 @@ fn needs_you_items(report: &StatusReport, paths: &HumanPathContext) -> Vec<Needs
                 recovery.problem
             ),
             commands: recovery.options.clone(),
+        });
+    }
+    for orphan in report
+        .orphaned_instruction_blocks
+        .iter()
+        .filter(|orphan| orphan.action == instructions::OrphanedInstructionAction::Keep)
+    {
+        let recovery =
+            instructions::orphaned_block_recovery(&StorePaths::new(store.clone()), orphan);
+        items.push(NeedsYouItem {
+            summary: format!(
+                "{}:{} in {}: {}",
+                terminal_safe_text(&orphan.source_id),
+                terminal_safe_text(&orphan.pack_id),
+                paths.path(&orphan.target),
+                recovery.problem
+            ),
+            commands: recovery.options,
         });
     }
 

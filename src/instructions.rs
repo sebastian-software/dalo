@@ -23,7 +23,7 @@ use tempfile::NamedTempFile;
 
 use crate::error::{DaloError, DaloResult};
 use crate::git;
-use crate::lockfile::LockedInstructionPack;
+use crate::lockfile::{InstructionBinding, LockedInstructionPack};
 use crate::source::{SourceConfig, SourceKind};
 use crate::store::{self, ApprovalRecord, StorePaths};
 
@@ -157,7 +157,9 @@ pub struct InstructionRemovalOperation {
     pub pack_id: String,
     /// Effective physical instruction-file path.
     pub target: PathBuf,
-    /// What happened: `removed` or `lock_removed`.
+    /// What happened: `removed`, `lock_removed`, `detached` (the block stays
+    /// as a file binding), or `left_in_place` (sync stopped refreshing the
+    /// block of a removed target but kept it and its lock entry).
     pub action: String,
     /// Recovery detail when the managed block could not be removed safely.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -346,10 +348,17 @@ fn deterministic_instruction_destination_display(
 }
 
 /// Enable one pack across de-duplicated logical target destinations.
+///
+/// `binding` records why the logical targets were bound: `Global` for a
+/// delivery of `config.instructions.global`, `Target` for an explicit
+/// `--target` request. A more explicit existing binding of the same file
+/// wins: a file binding becomes `File` and a `--target` entry stays one, so
+/// the explicit request outlives the logical targets.
 pub fn enable_pack_for_targets(
     paths: &StorePaths,
     selector: &str,
     destinations: &[crate::target::InstructionFileDestination],
+    binding: InstructionBinding,
     dry_run: bool,
 ) -> DaloResult<InstructionPackBatchReport> {
     if destinations.is_empty() {
@@ -385,6 +394,25 @@ pub fn enable_pack_for_targets(
         "\n",
     )?));
     for mutation in &prepared {
+        let previous = lock
+            .active_instruction_packs
+            .iter()
+            .filter(|entry| {
+                entry.source_id == resolved.source_id
+                    && entry.pack_id == resolved.pack.id
+                    && targets_match(entry, &mutation.target)
+            })
+            .collect::<Vec<_>>();
+        let binding = if previous.iter().any(|entry| is_file_bound(entry)) {
+            InstructionBinding::File
+        } else if previous
+            .iter()
+            .any(|entry| entry.binding == Some(InstructionBinding::Target))
+        {
+            InstructionBinding::Target
+        } else {
+            binding
+        };
         lock.active_instruction_packs.retain(|entry| {
             !(entry.source_id == resolved.source_id
                 && entry.pack_id == resolved.pack.id
@@ -398,6 +426,7 @@ pub fn enable_pack_for_targets(
             commit: resolved.commit.clone(),
             version: resolved.pack.version.clone(),
             rendered_block_hash: rendered_block_hash.clone(),
+            binding: Some(binding),
         });
     }
     sort_instruction_lock_entries(&mut lock.active_instruction_packs);
@@ -443,7 +472,13 @@ pub fn enable_pack_globally(
             dry_run,
         }
     } else {
-        let mut batch = enable_pack_for_targets(paths, selector, &linked.destinations, dry_run)?;
+        let mut batch = enable_pack_for_targets(
+            paths,
+            selector,
+            &linked.destinations,
+            InstructionBinding::Global,
+            dry_run,
+        )?;
         batch.skipped_targets = linked.skipped_targets;
         batch.global = true;
         batch
@@ -718,7 +753,7 @@ pub fn refresh_active_packs(
         approvals,
         active,
         removed_source_ids,
-        &BTreeSet::new(),
+        &BTreeMap::new(),
         &[],
         dry_run,
     )
@@ -733,12 +768,24 @@ fn sync_instruction_changes(
     approvals: &[ApprovalRecord],
     active: &[LockedInstructionPack],
     removed_source_ids: &BTreeSet<String>,
-    orphaned_entries: &BTreeSet<usize>,
+    orphans: &BTreeMap<usize, OrphanPlan>,
     deliveries: &[crate::store_migration::PlannedInstructionDelivery],
     dry_run: bool,
 ) -> DaloResult<InstructionSyncResult> {
+    let orphan_action = |index: usize, entry: &LockedInstructionPack| {
+        if removed_source_ids.contains(&entry.source_id) {
+            None
+        } else {
+            orphans.get(&index).map(|plan| plan.action)
+        }
+    };
+    // Kept orphans stay in the lock but are no longer refreshed.
     let is_removed = |index: usize, entry: &LockedInstructionPack| {
-        removed_source_ids.contains(&entry.source_id) || orphaned_entries.contains(&index)
+        removed_source_ids.contains(&entry.source_id)
+            || matches!(
+                orphan_action(index, entry),
+                Some(OrphanedInstructionAction::Remove | OrphanedInstructionAction::Forget)
+            )
     };
     let mut updated = active
         .iter()
@@ -747,8 +794,33 @@ fn sync_instruction_changes(
         .map(|(_, entry)| entry.clone())
         .collect::<Vec<_>>();
     let mut grouped = BTreeMap::<PathBuf, PendingInstructionTargetSync>::new();
+    let mut removal_operations = Vec::new();
 
     for (entry_index, entry) in active.iter().enumerate() {
+        match orphan_action(entry_index, entry) {
+            Some(OrphanedInstructionAction::Keep) => {
+                removal_operations.push(InstructionRemovalOperation {
+                    source_id: entry.source_id.clone(),
+                    pack_id: entry.pack_id.clone(),
+                    target: lock_entry_target_path(paths, &entry.target),
+                    action: "left_in_place".to_owned(),
+                    warning: Some(orphan_left_in_place_warning(&orphans[&entry_index].reason)),
+                });
+                continue;
+            }
+            Some(OrphanedInstructionAction::Forget) => {
+                removal_operations.push(InstructionRemovalOperation {
+                    source_id: entry.source_id.clone(),
+                    pack_id: entry.pack_id.clone(),
+                    target: lock_entry_target_path(paths, &entry.target),
+                    action: "lock_removed".to_owned(),
+                    warning: Some(orphans[&entry_index].reason.clone()),
+                });
+                continue;
+            }
+            // Detached entries are turned into file bindings by the caller.
+            Some(OrphanedInstructionAction::Remove | OrphanedInstructionAction::Detach) | None => {}
+        }
         if is_removed(entry_index, entry) {
             grouped
                 .entry(lock_entry_target_path(paths, &entry.target))
@@ -872,7 +944,6 @@ fn sync_instruction_changes(
     }
 
     let mut operations = Vec::new();
-    let mut removal_operations = Vec::new();
     let mut prepared = Vec::with_capacity(grouped.len());
     let mut target_locks = Vec::with_capacity(grouped.len());
     for (target, pending) in grouped {
@@ -887,25 +958,48 @@ fn sync_instruction_changes(
         for entry_index in pending.removal_entry_indexes {
             let entry = &active[entry_index];
             let marker = lock_marker_id(entry);
-            let (action, warning) = match find_block(&rendered, &marker) {
-                Ok(Some(_)) => {
-                    rendered = remove_block(&rendered, &marker)?;
-                    ("removed".to_owned(), None)
+            let (action, warning) = if orphan_action(entry_index, entry).is_some() {
+                // A block of a target removed from config.toml goes only when
+                // it is exactly what Dalo rendered, checked again under the
+                // file lock. Anything else stays, and so does its lock entry,
+                // so status can keep pointing at it.
+                match unedited_orphan_block(
+                    snapshot.content.is_some().then_some(rendered.as_str()),
+                    &marker,
+                    entry.rendered_block_hash.as_deref(),
+                ) {
+                    Ok(Some(_)) => {
+                        rendered = remove_block(&rendered, &marker)?;
+                        ("removed".to_owned(), None)
+                    }
+                    Ok(None) => (
+                        "lock_removed".to_owned(),
+                        Some(
+                            "managed block was already missing; removed its lock entry".to_owned(),
+                        ),
+                    ),
+                    Err(reason) => {
+                        updated.push(entry.clone());
+                        (
+                            "left_in_place".to_owned(),
+                            Some(orphan_left_in_place_warning(&reason)),
+                        )
+                    }
                 }
-                Ok(None) => (
-                    "lock_removed".to_owned(),
-                    Some("managed block was already missing; removed its lock entry".to_owned()),
-                ),
-                // A target removed from config.toml is no longer Dalo's to
-                // repair: like `dalo target unlink`, leave a malformed file
-                // untouched and drop only the lock entry.
-                Err(error) if orphaned_entries.contains(&entry_index) => (
-                    "lock_removed".to_owned(),
-                    Some(format!(
-                        "{error}; target left untouched and the lock entry was removed"
-                    )),
-                ),
-                Err(error) => return Err(error),
+            } else {
+                match find_block(&rendered, &marker) {
+                    Ok(Some(_)) => {
+                        rendered = remove_block(&rendered, &marker)?;
+                        ("removed".to_owned(), None)
+                    }
+                    Ok(None) => (
+                        "lock_removed".to_owned(),
+                        Some(
+                            "managed block was already missing; removed its lock entry".to_owned(),
+                        ),
+                    ),
+                    Err(error) => return Err(error),
+                }
             };
             removal_operations.push(InstructionRemovalOperation {
                 source_id: entry.source_id.clone(),
@@ -925,11 +1019,12 @@ fn sync_instruction_changes(
                 line_ending,
             )?;
             let Some((start, end)) = find_block(&existing, &marker)? else {
+                let pack = pack_ref(&entry.source_id, &entry.pack_id);
                 return Err(DaloError::StateError {
                     reason: format!(
-                        "managed block for `{}` is missing from `{}`; run `dalo status` and review or re-enable the pack",
-                        pack_ref(&entry.source_id, &entry.pack_id),
-                        target.display()
+                        "managed block for `{pack}` is missing from `{}`; restore it in that file with `dalo instructions enable {pack} {}`, or run `dalo status` for other options",
+                        target.display(),
+                        crate::error::shell_quote_argument(&target.to_string_lossy())
                     ),
                 });
             };
@@ -966,8 +1061,9 @@ fn sync_instruction_changes(
                 };
                 return Err(DaloError::StateError {
                     reason: format!(
-                        "managed block for `{pack}` in `{}` changed outside Dalo, so sync stopped; {keep}, or re-enable the pack to discard the edit. `dalo status` lists the exact commands",
-                        target.display()
+                        "managed block for `{pack}` in `{}` changed outside Dalo, so sync stopped; {keep}, or discard the edit in this file only with `dalo instructions enable {pack} {}`. `dalo status` lists the exact commands",
+                        target.display(),
+                        crate::error::shell_quote_argument(&target.to_string_lossy())
                     ),
                 });
             }
@@ -1070,6 +1166,8 @@ fn sync_instruction_changes(
                 &render_pack_managed_block_with_line_ending(&marker, &resolved.pack.body, "\n")?,
             ));
             let commit_label = resolved.commit.clone().unwrap_or_default();
+            // Planned deliveries come from `config.instructions.global`.
+            let binding = (!logical_targets.is_empty()).then_some(InstructionBinding::Global);
             updated.push(LockedInstructionPack {
                 pack_id: resolved.pack.id.clone(),
                 target: target.clone(),
@@ -1078,6 +1176,7 @@ fn sync_instruction_changes(
                 commit: resolved.commit.clone(),
                 version: resolved.pack.version.clone(),
                 rendered_block_hash,
+                binding,
             });
             operations.push(InstructionSyncOperation {
                 source_id: resolved.source_id,
@@ -1158,7 +1257,7 @@ pub fn sync_global_and_active_packs(
         );
     }
     let linked = crate::target::resolve_linked_instruction_files(linked_targets)?;
-    let orphaned_entries = orphaned_global_entries(
+    let mut orphans = plan_orphaned_entries(
         paths,
         active,
         global_packs,
@@ -1166,6 +1265,23 @@ pub fn sync_global_and_active_packs(
         &linked.destinations,
     );
     let mut entries = active.to_vec();
+    let mut detached = Vec::new();
+    orphans.retain(|&index, plan| {
+        if plan.action != OrphanedInstructionAction::Detach {
+            return true;
+        }
+        let entry = &mut entries[index];
+        entry.logical_targets.clear();
+        entry.binding = None;
+        detached.push(InstructionRemovalOperation {
+            source_id: entry.source_id.clone(),
+            pack_id: entry.pack_id.clone(),
+            target: lock_entry_target_path(paths, &entry.target),
+            action: "detached".to_owned(),
+            warning: Some(plan.reason.clone()),
+        });
+        false
+    });
     let mut deliveries = Vec::new();
     for selector in global_packs {
         let (source_id, pack_id) = parse_pack_selector(selector)?;
@@ -1178,6 +1294,14 @@ pub fn sync_global_and_active_packs(
                     && entry.pack_id == pack_id
                     && targets_match(entry, &destination.path)
             }) {
+                // A file binding reached by a linked target stays bound to the
+                // file. An entry from before bindings were recorded that sits
+                // at a linked destination of a global pack is that delivery.
+                if is_file_bound(existing) {
+                    existing.binding = Some(InstructionBinding::File);
+                } else {
+                    existing.binding.get_or_insert(InstructionBinding::Global);
+                }
                 existing.logical_targets = destination.logical_targets.clone();
                 continue;
             }
@@ -1194,53 +1318,312 @@ pub fn sync_global_and_active_packs(
         approvals,
         &entries,
         removed_source_ids,
-        &orphaned_entries,
+        &orphans,
         &deliveries,
         dry_run,
     )?;
+    result.removal_operations.extend(detached);
+    result.removal_operations.sort_by(|left, right| {
+        left.target
+            .cmp(&right.target)
+            .then_with(|| left.source_id.cmp(&right.source_id))
+            .then_with(|| left.pack_id.cmp(&right.pack_id))
+    });
     result.skipped_targets = linked.skipped_targets;
     Ok(result)
 }
 
-/// Indexes of global lock entries whose targets were all removed from
+/// What sync does with a global block whose targets left `config.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrphanedInstructionAction {
+    /// Sync removes the unedited block and its lock entry.
+    Remove,
+    /// Sync drops only the lock entry and leaves the file as it is.
+    Forget,
+    /// The file was bound explicitly too: sync keeps the block as a file
+    /// binding and drops only the removed logical targets.
+    Detach,
+    /// Sync leaves the block and its lock entry alone and stops refreshing
+    /// it; a person decides what happens to it.
+    Keep,
+}
+
+/// A global instruction block whose logical targets were all removed from
 /// `config.toml` without `dalo target unlink`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OrphanedInstructionBlock {
+    /// Source that owns the pack.
+    pub source_id: String,
+    /// Pack ID.
+    pub pack_id: String,
+    /// Instruction file that holds the block.
+    pub target: PathBuf,
+    /// Logical targets the block was rendered for, none of them configured.
+    pub logical_targets: Vec<String>,
+    /// What the next sync does with it.
+    pub action: OrphanedInstructionAction,
+    /// Why, for `forget` and `keep`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+}
+
+#[derive(Debug, Clone)]
+struct OrphanPlan {
+    action: OrphanedInstructionAction,
+    reason: String,
+}
+
+fn orphan_left_in_place_warning(reason: &str) -> String {
+    format!(
+        "{reason}; left the file untouched and stopped refreshing the block. `dalo status` lists how to resolve it"
+    )
+}
+
+/// Lock entries of global packs whose logical targets are all gone from
+/// state, keyed by index into `active`.
 ///
-/// Only blocks rendered for a declared global pack into a known native global
-/// instruction file qualify. A file still shared with a linked target, or a
-/// logical target still present in state (even disabled), keeps its block,
-/// matching the conditional cleanup of `dalo target unlink`.
-fn orphaned_global_entries(
+/// A logical target still present in state (even disabled), or a file still
+/// used by a linked target, keeps its block, matching the conditional
+/// cleanup of `dalo target unlink`. Removal additionally needs proof that
+/// Dalo delivered the block for the global pack (`binding = "global"`) and
+/// that no other binding of the same pack resolves to the same physical
+/// file. `Remove` here is provisional: sync re-checks the block under the
+/// file lock with [`unedited_orphan_block`].
+fn plan_orphaned_entries(
     paths: &StorePaths,
     active: &[LockedInstructionPack],
     global_packs: &[String],
-    linked_targets: &[crate::store::TargetState],
+    targets: &[crate::store::TargetState],
     destinations: &[crate::target::InstructionFileDestination],
-) -> BTreeSet<usize> {
+) -> BTreeMap<usize, OrphanPlan> {
     let global_refs = global_packs
         .iter()
         .filter_map(|selector| canonical_pack_ref(selector).ok())
         .collect::<BTreeSet<_>>();
-    active
+    let candidates = active
         .iter()
         .enumerate()
         .filter(|(_, entry)| {
-            !entry.logical_targets.is_empty()
+            entry.binding != Some(InstructionBinding::Target)
+                && !entry.logical_targets.is_empty()
                 && global_refs.contains(&pack_ref(&entry.source_id, &entry.pack_id))
-                && entry.logical_targets.iter().all(|target_id| {
-                    !linked_targets
-                        .iter()
-                        .any(|linked_target| &linked_target.id == target_id)
-                })
-                && crate::target::is_known_native_instruction_file(&lock_entry_target_path(
-                    paths,
-                    &entry.target,
-                ))
+                && entry
+                    .logical_targets
+                    .iter()
+                    .all(|target_id| !targets.iter().any(|target| &target.id == target_id))
                 && !destinations
                     .iter()
                     .any(|destination| targets_match(entry, &destination.path))
         })
         .map(|(index, _)| index)
+        .collect::<BTreeSet<_>>();
+    let physical = |entry: &LockedInstructionPack| {
+        store::comparable_path(&lock_entry_target_path(paths, &entry.target))
+    };
+    candidates
+        .iter()
+        .map(|&index| {
+            let entry = &active[index];
+            let plan = if entry.binding == Some(InstructionBinding::File) {
+                OrphanPlan {
+                    action: OrphanedInstructionAction::Detach,
+                    reason: "the file is bound explicitly too, so the block stays as a file binding"
+                        .to_owned(),
+                }
+            } else if entry.binding != Some(InstructionBinding::Global) {
+                OrphanPlan {
+                    action: OrphanedInstructionAction::Keep,
+                    reason: "the lock does not record whether Dalo delivered this block for the global pack or it was requested with `--target`".to_owned(),
+                }
+            } else if let Some(survivor) = active.iter().enumerate().find(|(other, candidate)| {
+                *other != index
+                    && (!candidates.contains(other)
+                        || candidate.binding != Some(InstructionBinding::Global))
+                    && candidate.source_id == entry.source_id
+                    && candidate.pack_id == entry.pack_id
+                    && physical(candidate) == physical(entry)
+            }) {
+                OrphanPlan {
+                    action: OrphanedInstructionAction::Forget,
+                    reason: format!(
+                        "kept the block because the same file is still bound through `{}`; removed only the lock entry",
+                        lock_entry_target_path(paths, &survivor.1.target).display()
+                    ),
+                }
+            } else {
+                OrphanPlan {
+                    action: OrphanedInstructionAction::Remove,
+                    reason: String::new(),
+                }
+            };
+            (index, plan)
+        })
         .collect()
+}
+
+/// The span of an orphaned block that sync may remove, `Ok(None)` when the
+/// block is gone, or why it must stay.
+///
+/// Both markers must sit on lines of their own and the block must hash to
+/// what Dalo last rendered, so an edit, a damaged marker, or marker text
+/// quoted elsewhere in the file never lets removal reach past the block.
+fn unedited_orphan_block(
+    content: Option<&str>,
+    marker: &str,
+    recorded_hash: Option<&str>,
+) -> Result<Option<(usize, usize)>, String> {
+    let Some(content) = content else {
+        return Ok(None);
+    };
+    let (start, end) = match find_block(content, marker) {
+        Ok(Some(span)) => span,
+        Ok(None) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let standalone = (start == 0 || content[..start].ends_with('\n'))
+        && (end == content.len()
+            || content[end..].starts_with('\n')
+            || content[end..].starts_with("\r\n"));
+    if !standalone {
+        return Err("the Dalo markers of the block are not on lines of their own".to_owned());
+    }
+    match recorded_hash {
+        None => Err(
+            "Dalo has no record of the block it rendered, so it cannot tell whether the block was edited"
+                .to_owned(),
+        ),
+        Some(hash) if block_sha256(&content[start..end]) != hash => {
+            Err("the block was edited outside Dalo".to_owned())
+        }
+        Some(_) => Ok(Some((start, end))),
+    }
+}
+
+/// Global instruction blocks whose targets were removed from `config.toml`,
+/// with what the next sync does about each one. Reads files but never writes.
+#[must_use]
+pub fn orphaned_instruction_blocks(
+    paths: &StorePaths,
+    active: &[LockedInstructionPack],
+    global_packs: &[String],
+    targets: &[crate::store::TargetState],
+) -> Vec<OrphanedInstructionBlock> {
+    if global_packs.is_empty() || crate::project::is_project_store(&paths.root) {
+        return Vec::new();
+    }
+    let Ok(linked) = crate::target::resolve_linked_instruction_files(targets) else {
+        return Vec::new();
+    };
+    let mut orphans =
+        plan_orphaned_entries(paths, active, global_packs, targets, &linked.destinations)
+            .into_iter()
+            .map(|(index, mut plan)| {
+                let entry = &active[index];
+                let target = lock_entry_target_path(paths, &entry.target);
+                if plan.action == OrphanedInstructionAction::Remove {
+                    let content = match fs::read_to_string(&target) {
+                        Ok(content) => Ok(Some(content)),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                        Err(error) => Err(format!("the file could not be read: {error}")),
+                    };
+                    let check = content.and_then(|content| {
+                        unedited_orphan_block(
+                            content.as_deref(),
+                            &lock_marker_id(entry),
+                            entry.rendered_block_hash.as_deref(),
+                        )
+                    });
+                    plan = match check {
+                        Ok(Some(_)) => plan,
+                        Ok(None) => OrphanPlan {
+                            action: OrphanedInstructionAction::Forget,
+                            reason: "managed block was already missing; removed its lock entry"
+                                .to_owned(),
+                        },
+                        Err(reason) => OrphanPlan {
+                            action: OrphanedInstructionAction::Keep,
+                            reason,
+                        },
+                    };
+                }
+                OrphanedInstructionBlock {
+                    source_id: entry.source_id.clone(),
+                    pack_id: entry.pack_id.clone(),
+                    target,
+                    logical_targets: entry.logical_targets.clone(),
+                    action: plan.action,
+                    reason: plan.reason,
+                }
+            })
+            .collect::<Vec<_>>();
+    orphans.sort_by(|left, right| {
+        left.target
+            .cmp(&right.target)
+            .then_with(|| left.source_id.cmp(&right.source_id))
+            .then_with(|| left.pack_id.cmp(&right.pack_id))
+    });
+    orphans
+}
+
+/// Drift of the blocks sync still maintains, and the orphaned global blocks
+/// of targets removed from `config.toml`.
+///
+/// Sync no longer refreshes an orphaned block, so its drift never stops a
+/// sync and is reported only as the orphan. Reads files but never writes.
+#[must_use]
+pub fn review_instruction_blocks(
+    paths: &StorePaths,
+    sources: &[SourceConfig],
+    global_packs: &[String],
+    targets: &[crate::store::TargetState],
+    active: &[LockedInstructionPack],
+) -> (Vec<InstructionBlockDrift>, Vec<OrphanedInstructionBlock>) {
+    let orphans = orphaned_instruction_blocks(paths, active, global_packs, targets);
+    let mut drifts = instruction_block_drifts(paths, sources, active);
+    drifts.retain(|drift| {
+        let target = lock_entry_target_path(paths, &drift.target);
+        !orphans.iter().any(|orphan| {
+            orphan.source_id == drift.source_id
+                && orphan.pack_id == drift.pack_id
+                && orphan.target == target
+        })
+    });
+    (drifts, orphans)
+}
+
+/// How a person resolves an orphaned block that sync left in place.
+#[must_use]
+pub fn orphaned_block_recovery(
+    paths: &StorePaths,
+    orphan: &OrphanedInstructionBlock,
+) -> InstructionDriftRecovery {
+    let pack = pack_ref(&orphan.source_id, &orphan.pack_id);
+    let quoted_file = crate::error::shell_quote_argument(&orphan.target.to_string_lossy());
+    let dalo = |arguments: &str| store::dalo_command(&paths.root, arguments);
+    let disable = dalo(&format!("instructions disable {pack} {quoted_file}"));
+    let enable = dalo(&format!("instructions enable {pack} {quoted_file}"));
+    let targets = orphan
+        .logical_targets
+        .iter()
+        .map(|target| format!("`{target}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    InstructionDriftRecovery {
+        problem: format!(
+            "left in place after {targets} left config.toml: {}; sync no longer refreshes it",
+            orphan.reason
+        ),
+        blocks_sync: false,
+        command: None,
+        options: vec![
+            format!(
+                "keep the text and stop tracking it: delete the two Dalo marker lines in {quoted_file}, then run: {disable}"
+            ),
+            format!("remove the block, edits included: {disable}"),
+            format!("keep it as a file binding that sync refreshes (rewrites the block): {enable}"),
+        ],
+    }
 }
 
 pub(crate) fn deliver_missing_blocks(
@@ -1254,7 +1637,7 @@ pub(crate) fn deliver_missing_blocks(
         &[],
         &[],
         &BTreeSet::new(),
-        &BTreeSet::new(),
+        &BTreeMap::new(),
         deliveries,
         dry_run,
     )
@@ -2036,10 +2419,12 @@ pub struct InstructionDriftRecovery {
 /// Recovery guidance for one drifted block.
 ///
 /// Commands are unscoped `dalo ...` strings, always source-qualified;
-/// callers add the store or project scope. A global pack (declared in
-/// `config.instructions.global` and rendered for logical targets) is
-/// re-rendered or removed through the commands without a file, because the
-/// next sync would undo a file-specific change.
+/// callers add the store or project scope. Commands that restore or
+/// discard a block name its file, so they touch only that block and keep
+/// the binding's logical targets: a pack-wide command would re-render the
+/// pack's other files too and overwrite edits there. Removing a global pack
+/// (declared in `config.instructions.global`) uses the command without a
+/// file, because the next sync would restore a file-specific removal.
 #[must_use]
 pub fn instruction_drift_recovery(
     paths: &StorePaths,
@@ -2050,7 +2435,7 @@ pub fn instruction_drift_recovery(
     let file = lock_entry_target_path(paths, &drift.target);
     let quoted_file = crate::error::shell_quote_argument(&file.to_string_lossy());
     let global = !drift.logical_targets.is_empty() && global_refs.contains(&pack);
-    let scope = if global {
+    let disable_scope = if global {
         String::new()
     } else if drift.logical_targets.is_empty() {
         format!(" {quoted_file}")
@@ -2062,8 +2447,13 @@ pub fn instruction_drift_recovery(
             .collect()
     };
     let dalo = |arguments: &str| store::dalo_command(&paths.root, arguments);
-    let enable = dalo(&format!("instructions enable {pack}{scope}"));
-    let disable = dalo(&format!("instructions disable {pack}{scope}"));
+    let enable_file = dalo(&format!("instructions enable {pack} {quoted_file}"));
+    let disable = dalo(&format!("instructions disable {pack}{disable_scope}"));
+    let disable_label = if global {
+        "or remove the pack everywhere"
+    } else {
+        "or remove the pack"
+    };
     let sync = dalo("sync");
     match drift.kind {
         InstructionBlockDriftKind::Stale if drift.refreshable => InstructionDriftRecovery {
@@ -2085,45 +2475,56 @@ pub fn instruction_drift_recovery(
                         "keep the edit: copy it into {}, then run: {sync}",
                         crate::error::shell_quote_argument(&pack_file.to_string_lossy())
                     ),
-                    format!("discard the edit: {enable}"),
+                    format!("discard the edit in this file only: {enable_file}"),
                 ],
             }
         }
         InstructionBlockDriftKind::Stale => {
-            let adopt = dalo(&format!("instructions adopt {pack} {quoted_file}"));
-            InstructionDriftRecovery {
-                problem: "block edited outside Dalo, which stops the next sync".to_owned(),
-                blocks_sync: true,
-                command: Some(adopt.clone()),
-                options: vec![
-                    format!("keep the edit as a local pack: {adopt}"),
-                    format!("discard the edit: {enable}"),
-                ],
+            // Offer adoption only when `adopt` would accept it; it refuses,
+            // for example, when the local pack already exists.
+            match adopt_pack(paths, &pack, Some(&file), true) {
+                Ok(_) => {
+                    let adopt = dalo(&format!("instructions adopt {pack} {quoted_file}"));
+                    InstructionDriftRecovery {
+                        problem: "block edited outside Dalo, which stops the next sync".to_owned(),
+                        blocks_sync: true,
+                        command: Some(adopt.clone()),
+                        options: vec![
+                            format!("keep the edit as a local pack: {adopt}"),
+                            format!("discard the edit in this file only: {enable_file}"),
+                        ],
+                    }
+                }
+                Err(error) => InstructionDriftRecovery {
+                    problem: "block edited outside Dalo, which stops the next sync".to_owned(),
+                    blocks_sync: true,
+                    command: None,
+                    options: vec![
+                        format!(
+                            "keep the edit: adoption is unavailable ({}); copy the edited text out of {quoted_file} into a pack of your own, then discard it here",
+                            adopt_refusal_reason(&error)
+                        ),
+                        format!("discard the edit in this file only: {enable_file}"),
+                    ],
+                },
             }
         }
-        InstructionBlockDriftKind::Missing => {
-            let restore = if global {
-                dalo(&format!("instructions reconcile {pack}"))
-            } else {
-                enable
-            };
-            InstructionDriftRecovery {
-                problem: "managed block is missing, which stops the next sync".to_owned(),
-                blocks_sync: true,
-                command: Some(restore.clone()),
-                options: vec![
-                    format!("restore it: {restore}"),
-                    format!("or remove the pack: {disable}"),
-                ],
-            }
-        }
+        InstructionBlockDriftKind::Missing => InstructionDriftRecovery {
+            problem: "managed block is missing, which stops the next sync".to_owned(),
+            blocks_sync: true,
+            command: Some(enable_file.clone()),
+            options: vec![
+                format!("restore it in this file: {enable_file}"),
+                format!("{disable_label}: {disable}"),
+            ],
+        },
         InstructionBlockDriftKind::Malformed => InstructionDriftRecovery {
             problem: "managed block markers are malformed, which stops the next sync".to_owned(),
             blocks_sync: true,
             command: None,
             options: vec![
                 format!("repair: fix the Dalo markers in {quoted_file}, then run: {sync}"),
-                format!("or remove the pack and keep the file as it is: {disable}"),
+                format!("{disable_label} and keep the file as it is: {disable}"),
             ],
         },
         InstructionBlockDriftKind::SourceMissing => InstructionDriftRecovery {
@@ -2132,9 +2533,16 @@ pub fn instruction_drift_recovery(
             command: None,
             options: vec![
                 format!("restore the pack file or its source, then run: {sync}"),
-                format!("or remove the pack: {disable}"),
+                format!("{disable_label}: {disable}"),
             ],
         },
+    }
+}
+
+fn adopt_refusal_reason(error: &DaloError) -> String {
+    match error {
+        DaloError::StateError { reason } => reason.clone(),
+        other => other.to_string(),
     }
 }
 
@@ -2667,6 +3075,9 @@ fn enable_pack_with_lock_writer<F>(
 where
     F: FnOnce(&StorePaths, &crate::lockfile::UserLock) -> DaloResult<()>,
 {
+    // Checked before normalizing, which resolves the link.
+    let named_symlink =
+        fs::symlink_metadata(target).is_ok_and(|metadata| metadata.file_type().is_symlink());
     let target = normalize_target_path(target)?;
     let resolved = resolve_pack(paths, selector)?;
     let pack = resolved.pack;
@@ -2678,8 +3089,18 @@ where
     let rendered = render_pack_block(&existing, &marker_id, &pack.body)?;
     if !dry_run {
         // Re-enabling an active global or target binding for its own file
-        // keeps the logical targets, so it stays that kind of binding.
-        let logical_targets = if logical_targets.is_empty() {
+        // keeps the logical targets, so it stays that kind of binding. A
+        // global entry whose targets all left config.toml becomes a plain
+        // file binding: the file is what the person asked for now.
+        //
+        // When the file is shared through a symlink (the named file or a
+        // target's instruction file links elsewhere), naming it may be a new
+        // binding of the other file, such as a project `AGENTS.md`, so the
+        // entry also becomes a file binding that outlives its targets.
+        let (logical_targets, binding) = if logical_targets.is_empty() {
+            let configured = store::read_state(paths)
+                .map(|state| state.targets)
+                .unwrap_or_default();
             lock.active_instruction_packs
                 .iter()
                 .find(|entry| {
@@ -2687,10 +3108,28 @@ where
                         && entry.pack_id == pack.id
                         && targets_match(entry, &target)
                 })
-                .map(|entry| entry.logical_targets.clone())
+                .and_then(|entry| {
+                    let targets = configured
+                        .iter()
+                        .filter(|state| entry.logical_targets.contains(&state.id))
+                        .collect::<Vec<_>>();
+                    if entry.binding != Some(InstructionBinding::Target) && targets.is_empty() {
+                        return None;
+                    }
+                    let shared = named_symlink
+                        || targets
+                            .iter()
+                            .any(|state| crate::target::native_instruction_file_is_symlink(state));
+                    let binding = if shared && !entry.logical_targets.is_empty() {
+                        Some(InstructionBinding::File)
+                    } else {
+                        entry.binding
+                    };
+                    Some((entry.logical_targets.clone(), binding))
+                })
                 .unwrap_or_default()
         } else {
-            logical_targets.to_vec()
+            (logical_targets.to_vec(), None)
         };
         lock.active_instruction_packs.retain(|entry| {
             !(entry.source_id == resolved.source_id
@@ -2708,6 +3147,7 @@ where
             commit: resolved.commit,
             version: pack.version,
             rendered_block_hash,
+            binding,
         });
         sort_instruction_lock_entries(&mut lock.active_instruction_packs);
         let written_identity = write_target_if_unchanged(&snapshot, &rendered)?;
@@ -2929,6 +3369,7 @@ where
         commit: None,
         version: Some("1".to_owned()),
         rendered_block_hash: Some(block_sha256(&local_block)),
+        binding: lock.active_instruction_packs[entry_index].binding,
     };
     sort_instruction_lock_entries(&mut lock.active_instruction_packs);
     let result = match sync_target_parent(&paths.local_instructions_dir)
@@ -3112,6 +3553,12 @@ pub(crate) fn targets_match(entry: &LockedInstructionPack, target: &Path) -> boo
                 .ok()
                 .zip(fs::canonicalize(target).ok())
                 .is_some_and(|(left, right)| left == right))
+}
+
+/// Whether the file of `entry` was bound explicitly: a plain file binding,
+/// or a target binding that also carries one.
+fn is_file_bound(entry: &LockedInstructionPack) -> bool {
+    entry.logical_targets.is_empty() || entry.binding == Some(InstructionBinding::File)
 }
 
 fn lexically_normalize(path: &Path) -> PathBuf {
@@ -4111,6 +4558,46 @@ mod tests {
     }
 
     #[test]
+    fn unedited_orphan_block_should_require_standalone_markers_and_the_recorded_rendering() {
+        let block = render_managed_block_with_line_ending("style", "Rule.", "\r\n").unwrap();
+        let hash = block_sha256(&block);
+        let content = format!("# Mine\r\n\r\n{block}\r\nAfter.\r\n");
+        let span = unedited_orphan_block(Some(&content), "style", Some(&hash))
+            .expect("an unedited block may be removed")
+            .expect("the block is present");
+        assert_eq!(&content[span.0..span.1], block);
+
+        assert_eq!(unedited_orphan_block(None, "style", Some(&hash)), Ok(None));
+        assert_eq!(
+            unedited_orphan_block(Some("# Mine\r\n"), "style", Some(&hash)),
+            Ok(None)
+        );
+        let edited = content.replace("Rule.", "Mine.");
+        assert!(
+            unedited_orphan_block(Some(&edited), "style", Some(&hash))
+                .unwrap_err()
+                .contains("edited")
+        );
+        assert!(
+            unedited_orphan_block(Some(&content), "style", None)
+                .unwrap_err()
+                .contains("no record")
+        );
+        // A damaged end marker pairs the start with marker text quoted later.
+        let damaged = format!(
+            "{}Notes.\r\nUse `<!-- dalo:end style -->` to close.\r\n",
+            content.replace("<!-- dalo:end style -->", "<!-- dalo:end sty -->")
+        );
+        assert!(
+            unedited_orphan_block(Some(&damaged), "style", Some(&hash))
+                .unwrap_err()
+                .contains("not on lines of their own")
+        );
+        let unterminated = content.replace("<!-- dalo:end style -->", "");
+        assert!(unedited_orphan_block(Some(&unterminated), "style", Some(&hash)).is_err());
+    }
+
+    #[test]
     fn remove_block_should_preserve_surrounding_content() {
         let original = "# Header\n\nIntro.\n";
         let rendered = render_block(original, PACK, "Body.").expect("render should succeed");
@@ -5064,6 +5551,7 @@ mod tests {
             commit: None,
             version: None,
             rendered_block_hash: None,
+            binding: None,
         }];
 
         let packs = discover_packs(&paths, &[], &active);

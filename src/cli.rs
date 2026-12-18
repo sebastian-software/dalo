@@ -3747,6 +3747,7 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                     &paths,
                     &args.pack,
                     &destinations,
+                    lockfile::InstructionBinding::Target,
                     options.dry_run,
                 )
                 .map_err(suggest)?;
@@ -4820,6 +4821,26 @@ fn status_review_reason(report: &status::StatusReport) -> Option<String> {
         ));
     }
 
+    let kept_orphans = report
+        .orphaned_instruction_blocks
+        .iter()
+        .filter(|orphan| orphan.action == instructions::OrphanedInstructionAction::Keep)
+        .map(|orphan| format!("{}:{}", orphan.source_id, orphan.pack_id))
+        .collect::<Vec<_>>();
+    if !kept_orphans.is_empty() {
+        reasons.push(format!(
+            "{} instruction block{} left in place after {} target left config.toml ({})",
+            kept_orphans.len(),
+            if kept_orphans.len() == 1 { "" } else { "s" },
+            if kept_orphans.len() == 1 {
+                "its"
+            } else {
+                "their"
+            },
+            kept_orphans.join(", ")
+        ));
+    }
+
     if report.autosync.scheduler_error.is_some() {
         reasons.push("autosync scheduler inspection failed".to_owned());
     }
@@ -5481,9 +5502,13 @@ fn run_scheduled_sync(options: &GlobalOptions, paths: &store::StorePaths) -> Dal
 fn scheduled_sync_postflight(options: &GlobalOptions, paths: &store::StorePaths) -> DaloResult<()> {
     let config = store::read_config(paths)?;
     let lock = store::read_user_lock(paths)?;
-    let instruction_drifts = instructions::instruction_block_drifts(
+    let state = store::read_state(paths)?;
+    // Orphaned blocks were left alone on purpose and are reported by status.
+    let (instruction_drifts, _) = instructions::review_instruction_blocks(
         paths,
         &config.sources,
+        &config.instructions.global,
+        &state.targets,
         &lock.active_instruction_packs,
     );
     if !instruction_drifts.is_empty() {
@@ -7699,6 +7724,7 @@ mod tests {
                 commit: None,
                 version: Some("1".to_owned()),
                 rendered_block_hash: None,
+                binding: None,
             }],
             ..lockfile::UserLock::default()
         };
