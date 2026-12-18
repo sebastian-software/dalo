@@ -853,8 +853,9 @@ approved. A skill that still needs approval gets
 <code>next: dalo audit -- &lt;ref&gt;, then dalo approve skill -- &lt;ref&gt;</code> instead. When its
 preflight blocks, the step asks you to review the findings with
 <code>dalo audit -- &lt;ref&gt;</code> and to approve with
-<code>dalo approve skill --accept-risk &#39;&lt;reason&gt;&#39; -- &lt;ref&gt;</code>, your reason in place of
-<code>&lt;reason&gt;</code>, only if you accept the risk. A required skill the selection did not
+<code>dalo approve skill --accept-risk &#39;&#39; -- &lt;ref&gt;</code>, your reason between the quotes,
+only if you accept the risk. Pasted unchanged, the empty reason is rejected and
+records nothing. A required skill the selection did not
 audit gets only <code>dalo audit -- &lt;ref&gt;</code>, whose findings decide how to approve it.
 Otherwise the human output names
 the skills added or removed, reports no-op requests explicitly, shows the
@@ -962,7 +963,9 @@ the next sync records, status prints <code>waiting for sync:</code> with each su
 what changes instead of <code>lock drift:</code>; see
 <a href="/docs/troubleshooting.html#lock-drift">Lock Drift</a>. A skill that waits for approval
 is listed once under <code>needs you</code> with its approve command and under
-<code>pending approval</code>, not as waiting for sync. Source lines show <code>agents=</code> and
+<code>pending approval</code>, not as waiting for sync. When its deterministic preflight
+blocks, a plain approval would fail, so <code>status</code>, <code>sync</code>, and <code>dalo next</code> name
+<code>dalo audit -- &lt;ref&gt;</code> to review the findings first instead. Source lines show <code>agents=</code> and
 <code>plugins=</code> only when they are not zero and mark only disabled sources.
 <code>--all</code> adds each source&#39;s provenance line, the zero counts, the <code>enabled</code>
 state, and the scheduler line while autosync is neither configured nor
@@ -1572,10 +1575,7 @@ output on the next sync. The revoke scope is one of <code>skill</code>, <code>ag
 <code>binary</code>, <code>delivery</code>, <code>hook</code>, <code>source</code>, <code>author</code>, or <code>org</code>; Clap validates this
 value and exposes the choices to shell completion.
 Skill approval always runs the deterministic preflight first and refuses a
-blocking result unless a reason is supplied with <code>--accept-risk</code>. Every
-command that records an <code>--accept-risk</code> reason rejects the literal hint
-placeholder <code>&lt;reason&gt;</code> as a usage error (exit code <code>2</code>), so a hint pasted
-unchanged records nothing. <code>--reviewer</code>
+blocking result unless a reason is supplied with <code>--accept-risk</code>. <code>--reviewer</code>
 adds the same isolated semantic review as <code>dalo audit</code>. When the preflight is
 clean and complete, the human output is
 <code>approved public:review-helper (checked, no findings)</code> followed by the next

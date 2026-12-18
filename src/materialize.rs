@@ -108,6 +108,10 @@ pub struct SyncReport {
     /// Independently owned provider-native plugin package projections.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plugin_targets: Vec<crate::plugin_projection::PluginTargetReport>,
+    /// Pending-approval skills whose deterministic preflight blocks, so the
+    /// human hint names a review with `dalo audit` instead of an approval.
+    #[serde(skip)]
+    pub pending_blocking_audits: std::collections::BTreeSet<String>,
 }
 
 /// Delivery selection for one materialized physical slot.
@@ -539,6 +543,7 @@ pub fn materialize_with_degraded_sources_rollback(
             installation_plan: None,
             hook_targets: Vec::new(),
             plugin_targets: Vec::new(),
+            pending_blocking_audits: std::collections::BTreeSet::new(),
         },
         rollback,
     ))

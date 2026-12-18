@@ -87,6 +87,12 @@ pub struct StatusReport {
     pub deliveries: Vec<SkillDeliveryReport>,
     /// Active skills whose deterministic security audit blocks sync.
     pub blocking_audits: Vec<String>,
+    /// Pending-approval skills whose deterministic preflight blocks, so their
+    /// next step is a review with `dalo audit` rather than a plain approval.
+    ///
+    /// Human hints only; JSON already reports pending skills.
+    #[serde(skip)]
+    pub pending_blocking_audits: BTreeSet<String>,
     /// Active skills whose security audit could not be completed.
     pub audit_failures: Vec<ActiveAuditFailure>,
     /// Previous-lock comparison against the live resolution.
@@ -372,6 +378,7 @@ pub fn build_status_report(store_root: &Path) -> DaloResult<StatusReport> {
     targets.sort_by(|left, right| left.id.cmp(&right.id));
 
     let audits = audit::audit_active_skills_with_config(&paths, &live.resolution, false, &config);
+    let pending_blocking_audits = audit::blocking_pending_skills(&paths, &live.resolution, &config);
     let audit_degraded_sources = live.degraded_sources(&audits.failures);
     let mut plugins = live.plugins;
     let mut live_resolution = live.resolution;
@@ -543,6 +550,7 @@ pub fn build_status_report(store_root: &Path) -> DaloResult<StatusReport> {
         materialization: materialization.operations,
         deliveries,
         blocking_audits: audits.blocking,
+        pending_blocking_audits,
         audit_failures: audits.failures,
         lock,
         source_lock_error,
@@ -657,16 +665,11 @@ pub fn build_next_action_report(store_root: &Path) -> DaloResult<NextActionRepor
             )),
         )
     } else if let Some(skill) = report.resolution.pending_approval_skills.first() {
+        let (message, command) = pending_approval_step(&report, &skill.source_ref, "");
         (
             NextActionState::PendingApproval,
-            format!("Approve {} before it can be linked.", skill.source_ref),
-            Some(store::dalo_command(
-                store_root,
-                &format!(
-                    "approve skill -- {}",
-                    crate::error::shell_quote_argument(&skill.source_ref)
-                ),
-            )),
+            message,
+            Some(store::dalo_command(store_root, &command)),
         )
     } else if let Some(message) = next_blocker_attention_message(&report) {
         (
@@ -759,16 +762,12 @@ pub fn build_project_next_action_report(
             Some(scope.command("install")),
         )
     } else if let Some(skill) = report.resolution.pending_approval_skills.first() {
+        let (message, command) =
+            pending_approval_step(&report, &skill.source_ref, " in this project");
         (
             NextActionState::PendingApproval,
-            format!(
-                "Approve {} before it can be linked in this project.",
-                skill.source_ref
-            ),
-            Some(scope.command(&format!(
-                "approve skill -- {}",
-                crate::error::shell_quote_argument(&skill.source_ref)
-            ))),
+            message,
+            Some(scope.command(&command)),
         )
     } else if let Some(message) = next_blocker_attention_message(&report) {
         (
@@ -2077,6 +2076,36 @@ pub fn waiting_for_sync_phrase(drift: &[LockDrift]) -> String {
     format!("{subjects} {noun} waiting for sync")
 }
 
+/// The command, without the `dalo` prefix, that moves a pending skill forward.
+///
+/// A plain approval fails while the skill's preflight blocks, so a known
+/// blocking finding sends people to review it with `audit` first, as the
+/// `source select` hint does.
+fn pending_approval_command(blocking: &BTreeSet<String>, source_ref: &str) -> String {
+    let quoted = crate::error::shell_quote_argument(source_ref);
+    if blocking.contains(source_ref) {
+        format!("audit -- {quoted}")
+    } else {
+        format!("approve skill -- {quoted}")
+    }
+}
+
+/// The `next` message and command for a pending skill; `scope` qualifies
+/// where it would be linked.
+fn pending_approval_step(report: &StatusReport, source_ref: &str, scope: &str) -> (String, String) {
+    let message = if report.pending_blocking_audits.contains(source_ref) {
+        format!(
+            "Review the blocking security findings of {source_ref} before deciding whether to approve it{scope}."
+        )
+    } else {
+        format!("Approve {source_ref} before it can be linked{scope}.")
+    };
+    (
+        message,
+        pending_approval_command(&report.pending_blocking_audits, source_ref),
+    )
+}
+
 /// Everything that blocks or waits, in the order a person would handle it.
 fn needs_you_items(report: &StatusReport, paths: &HumanPathContext) -> Vec<NeedsYouItem> {
     let store = &report.store;
@@ -2097,17 +2126,20 @@ fn needs_you_items(report: &StatusReport, paths: &HumanPathContext) -> Vec<Needs
     }
 
     for skill in &report.resolution.pending_approval_skills {
+        let blocked = report.pending_blocking_audits.contains(&skill.source_ref);
         items.push(NeedsYouItem::run(
             format!(
-                "{}: waiting for approval",
-                source_ref_label(&skill.source_ref)
+                "{}: waiting for approval{}",
+                source_ref_label(&skill.source_ref),
+                if blocked {
+                    "; review its blocking security findings first"
+                } else {
+                    ""
+                }
             ),
             store::dalo_command(
                 store,
-                &format!(
-                    "approve skill -- {}",
-                    crate::error::shell_quote_argument(&skill.source_ref)
-                ),
+                &pending_approval_command(&report.pending_blocking_audits, &skill.source_ref),
             ),
         ));
     }
@@ -2194,7 +2226,13 @@ fn needs_you_items(report: &StatusReport, paths: &HumanPathContext) -> Vec<Needs
                 "{}: blocked by a security finding",
                 source_ref_label(source_ref)
             ),
-            store::dalo_command(store, &format!("audit {source_ref}")),
+            store::dalo_command(
+                store,
+                &format!(
+                    "audit -- {}",
+                    crate::error::shell_quote_argument(source_ref)
+                ),
+            ),
         ));
     }
     for failure in &report.audit_failures {
@@ -2203,7 +2241,13 @@ fn needs_you_items(report: &StatusReport, paths: &HumanPathContext) -> Vec<Needs
                 "{}: security audit could not finish",
                 source_ref_label(&failure.source_ref)
             ),
-            store::dalo_command(store, &format!("audit {}", failure.source_ref)),
+            store::dalo_command(
+                store,
+                &format!(
+                    "audit -- {}",
+                    crate::error::shell_quote_argument(&failure.source_ref)
+                ),
+            ),
         ));
     }
 
@@ -3252,14 +3296,16 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
     }
     for skill in &report.resolution.pending_approval_skills {
         println!(
-            "{prefix}pending approval: {} (run: {})",
+            "{prefix}pending approval: {} ({}: {})",
             skill.source_ref,
+            if report.pending_blocking_audits.contains(&skill.source_ref) {
+                "blocking security findings; review first"
+            } else {
+                "run"
+            },
             store::dalo_command(
                 &report.store,
-                &format!(
-                    "approve skill -- {}",
-                    crate::error::shell_quote_argument(&skill.source_ref)
-                )
+                &pending_approval_command(&report.pending_blocking_audits, &skill.source_ref)
             )
         );
         if let Some(compatibility) = &skill.compatibility {
@@ -4074,6 +4120,28 @@ pub fn print_source_namespace_report(report: &SourceNamespaceReport, store_root:
     }
 }
 
+/// `source inspect` for a new catalog; `--` keeps a dash-prefixed ID an operand.
+fn catalog_inspect_command(store_root: &Path, source_id: &str) -> String {
+    store::dalo_command(
+        store_root,
+        &format!(
+            "source inspect -- {}",
+            crate::error::shell_quote_argument(source_id)
+        ),
+    )
+}
+
+/// `source select` for a new catalog, with a `<skill>` placeholder to fill in.
+fn catalog_select_command(store_root: &Path, source_id: &str) -> String {
+    store::dalo_command(
+        store_root,
+        &format!(
+            "source select -- {} <skill>",
+            crate::error::shell_quote_argument(source_id)
+        ),
+    )
+}
+
 /// Print a human-readable catalog add report.
 pub fn print_catalog_add_report(
     source: &SourceConfig,
@@ -4098,14 +4166,14 @@ pub fn print_catalog_add_report(
             } else {
                 "skills"
             },
-            store::dalo_command(store_root, &format!("source inspect {}", source.id)),
-            store::dalo_command(store_root, &format!("source select {} <skill>", source.id))
+            catalog_inspect_command(store_root, &source.id),
+            catalog_select_command(store_root, &source.id)
         );
     } else {
         println!(
             "next: {}, then {}",
-            store::dalo_command(store_root, &format!("source inspect {}", source.id)),
-            store::dalo_command(store_root, &format!("source select {} <skill>", source.id))
+            catalog_inspect_command(store_root, &source.id),
+            catalog_select_command(store_root, &source.id)
         );
     }
     if !inventory_warnings.is_empty() {
@@ -4307,10 +4375,10 @@ fn catalog_select_approval_steps(report: &CatalogSelectReport, store_root: &Path
             if checked.is_blocking() {
                 let approve = terminal_safe_text(&store::dalo_command(
                     store_root,
-                    &format!("approve skill --accept-risk '<reason>' -- {quoted}"),
+                    &format!("approve skill --accept-risk '' -- {quoted}"),
                 ));
                 format!(
-                    "next: review the blocking findings with `{audit}`; only if you accept the risk, run `{approve}` with your reason in place of `<reason>`"
+                    "next: review the blocking findings with `{audit}`; only if you accept the risk, run `{approve}` with your reason between the quotes"
                 )
             } else {
                 let approve = terminal_safe_text(&store::dalo_command(
@@ -6100,7 +6168,7 @@ matcher = { tool_names = ["Write"] }
                 && steps[2]
                     .contains(" audit -- -test:installer`; only if you accept the risk, run `")
                 && steps[2].ends_with(
-                    " approve skill --accept-risk '<reason>' -- -test:installer` with your reason in place of `<reason>`"
+                    " approve skill --accept-risk '' -- -test:installer` with your reason between the quotes"
                 ),
             "{}",
             steps[2]
