@@ -280,7 +280,15 @@ mod tests {
             assert!(!text.contains(c), "{name} in {text}");
         }
         assert_eq!(text.matches(ESCAPED).count(), 9, "{text}");
-        assert!(text.contains("claude (user): /h/"), "{text}");
+        // The file prints escaped; `display_home_field` may abbreviate its
+        // `/h` prefix to `~/h` (with `HOME=/`), so only the escaped segment
+        // is compared.
+        let file_line = text.lines().next().unwrap();
+        assert!(file_line.starts_with("claude (user): "), "{text}");
+        assert!(
+            file_line.ends_with(&format!("/h/{ESCAPED}: read")),
+            "{text}"
+        );
         assert!(
             text.contains(&format!("  notice: \\u{{308}}{ESCAPED}")),
             "{text}"
