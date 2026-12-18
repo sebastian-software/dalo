@@ -277,17 +277,59 @@ fn backup_v1_metadata(paths: &StorePaths, backup_dir: &Path) -> DaloResult<()> {
             ),
         });
     }
-    crate::store_io::create_private_dir(backup_dir)?;
+    // Read every store file first, without blocking on a FIFO, so a store
+    // file that is not a regular file stops the command before it changes
+    // anything.
+    let mut files = Vec::new();
     for (src, name) in [
         (&paths.config_file, "config.toml"),
         (&paths.state_file, "state.toml"),
         (&paths.lock_file, "lock.toml"),
         (&paths.approvals_file, "approvals.toml"),
     ] {
-        if src.exists() {
-            fs::copy(src, backup_dir.join(name))?;
+        if let Some(bytes) = read_backup_source(src)? {
+            files.push((name, bytes));
         }
     }
+    crate::store_io::create_private_dir(backup_dir)?;
+    for (name, bytes) in files {
+        write_backup(&backup_dir.join(name), &bytes)?;
+    }
+    Ok(())
+}
+
+/// Reads a file to back up, following a symlink but never blocking on a
+/// FIFO or another special file. A missing file has nothing to back up.
+fn read_backup_source(path: &Path) -> DaloResult<Option<Vec<u8>>> {
+    match crate::store_io::read_regular_bytes(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(DaloError::IoAt {
+            op: "read",
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+/// Writes a new backup file readable only by its owner; an existing file
+/// is never overwritten.
+fn write_backup(path: &Path, bytes: &[u8]) -> DaloResult<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|source| DaloError::IoAt {
+            op: "write",
+            path: path.to_path_buf(),
+            source,
+        })?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
     Ok(())
 }
 
@@ -364,13 +406,13 @@ fn commit_plan(
     if !target_files_to_backup.is_empty() {
         let targets_backup_dir = plan.backup_dir.join("targets");
         for (idx, file) in target_files_to_backup.iter().enumerate() {
-            if file.is_file() {
+            if let Some(bytes) = read_backup_source(file)? {
                 fs::create_dir_all(&targets_backup_dir)?;
                 let name = file
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "instructions.md".to_owned());
-                fs::copy(file, targets_backup_dir.join(format!("{idx:02}-{name}")))?;
+                write_backup(&targets_backup_dir.join(format!("{idx:02}-{name}")), &bytes)?;
             }
         }
     }
@@ -437,27 +479,14 @@ fn commit_plan(
 }
 
 // A directory sync can fail after the atomic rename. Only undo our own
-// rendering, never replace a newer external edit with the backup.
+// rendering, never replace a newer external edit with the backup. A store
+// file symlinked elsewhere is restored through the verified write-through
+// path, so the link stays and the file it resolves to gets the backup.
 fn restore_metadata(file: &Path, backup: &Path, written: &impl Serialize) -> DaloResult<()> {
-    let original = fs::read(backup)?;
-    let current = fs::read(file)?;
-    if current == original {
-        return Ok(());
-    }
-    if current != toml::to_string_pretty(written)?.as_bytes() {
-        return Err(DaloError::StateError {
-            reason: format!("{} changed during migration", file.display()),
-        });
-    }
-    crate::store_io::write_atomic(
-        file,
-        &original,
-        None,
-        crate::store_io::Persist::Replace,
-        |_| Ok(()),
-        DaloError::Io,
-    )??;
-    Ok(())
+    let original = read_backup_source(backup)?.ok_or_else(|| DaloError::StateError {
+        reason: format!("backup `{}` is missing", backup.display()),
+    })?;
+    store::restore_store_file(file, &original, toml::to_string_pretty(written)?.as_bytes())
 }
 
 #[cfg(test)]
@@ -505,5 +534,72 @@ mod tests {
         assert_eq!(fs::read_to_string(file).unwrap(), "Personal notes");
         assert!(backup_v1_metadata(&paths, &backup).is_err());
         assert_eq!(fs::read(backup.join("config.toml")).unwrap(), before);
+    }
+
+    #[test]
+    fn rollback_restores_symlinked_store_files_through_their_links() {
+        // lock.toml links into a writable dotfiles directory, config.toml
+        // into a read-only one: the lock is written, the config write
+        // fails, and the rollback must restore the file the lock link
+        // resolves to instead of replacing the link.
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().join("store"));
+        store::init_store(paths.root.clone(), false).unwrap();
+        fs::create_dir_all(&paths.local_instructions_dir).unwrap();
+        fs::write(paths.local_instructions_dir.join("rules.md"), "Rule").unwrap();
+        let mut config = store::read_config(&paths).unwrap();
+        config.version = 2;
+        store::write_config(&paths, &config).unwrap();
+        let dotfiles = temp.path().join("dotfiles");
+        let read_only = temp.path().join("read-only");
+        fs::create_dir_all(&dotfiles).unwrap();
+        fs::create_dir_all(&read_only).unwrap();
+        fs::rename(&paths.lock_file, dotfiles.join("lock.toml")).unwrap();
+        std::os::unix::fs::symlink(dotfiles.join("lock.toml"), &paths.lock_file).unwrap();
+        fs::rename(&paths.config_file, read_only.join("config.toml")).unwrap();
+        std::os::unix::fs::symlink(read_only.join("config.toml"), &paths.config_file).unwrap();
+        let lock = fs::read(dotfiles.join("lock.toml")).unwrap();
+        let config_before = fs::read(read_only.join("config.toml")).unwrap();
+        let file = temp.path().join("AGENTS.md");
+        fs::write(&file, "Personal notes").unwrap();
+        let mut plan = plan_v2_migration(&paths, None).unwrap();
+        plan.instruction_deliveries
+            .push(PlannedInstructionDelivery {
+                pack_ref: "local:rules".into(),
+                target_file: file.clone(),
+                logical_targets: vec!["codex".into()],
+            });
+        fs::set_permissions(&read_only, fs::Permissions::from_mode(0o555)).unwrap();
+        if fs::write(read_only.join(".probe"), "").is_ok() {
+            // Running as root: a read-only directory does not stop writes.
+            fs::set_permissions(&read_only, fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+
+        let result = commit_plan(&paths, plan, |paths, config| {
+            assert_ne!(fs::read(dotfiles.join("lock.toml")).unwrap(), lock);
+            store::write_config(paths, config)
+        });
+        fs::set_permissions(&read_only, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let error = result.unwrap_err();
+        assert!(!error.to_string().contains("rollback failed"), "{error}");
+        assert_eq!(
+            fs::read_link(&paths.lock_file).unwrap(),
+            dotfiles.join("lock.toml")
+        );
+        assert_eq!(fs::read(dotfiles.join("lock.toml")).unwrap(), lock);
+        assert_eq!(
+            fs::read_link(&paths.config_file).unwrap(),
+            read_only.join("config.toml")
+        );
+        assert_eq!(
+            fs::read(read_only.join("config.toml")).unwrap(),
+            config_before
+        );
+        assert_eq!(fs::read_to_string(file).unwrap(), "Personal notes");
+        assert_eq!(fs::read_dir(&dotfiles).unwrap().count(), 1);
     }
 }

@@ -706,6 +706,134 @@ fn store_files_symlinked_to_a_fifo_fail_without_hanging() {
     }
 }
 
+/// Replaces a store file with a link to a FIFO. Reading a FIFO blocks until
+/// a writer opens it, so any blocking read hangs the command.
+fn link_store_file_to_fifo(temp: &Path, store: &Path, name: &str) {
+    let fifo = temp.join("fifo").join(name);
+    fs::create_dir_all(fifo.parent().unwrap()).unwrap();
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    fs::remove_file(store.join(name)).unwrap();
+    std::os::unix::fs::symlink(&fifo, store.join(name)).unwrap();
+}
+
+#[test]
+fn migration_and_reconcile_backups_fail_without_hanging_on_a_fifo() {
+    // Both commands back up the store files before changing anything; the
+    // backup reads them nonblocking, so a FIFO stops the command at once.
+    let (temp, home, store) = instruction_store();
+    let claude = home.join(".claude/CLAUDE.md");
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", claude.to_str().unwrap()])
+        .assert()
+        .success();
+    let paths = dalo::store::StorePaths::new(store.clone());
+    let mut legacy = dalo::store::read_config(&paths).unwrap();
+    legacy.version = 2;
+    legacy.targets.clear();
+    legacy.instructions.global.clear();
+    dalo::store::write_config(&paths, &legacy).unwrap();
+    let config_before = fs::read(store.join("config.toml")).unwrap();
+    let lock_before = fs::read(store.join("lock.toml")).unwrap();
+    link_store_file_to_fifo(temp.path(), &store, "approvals.toml");
+
+    let output = dalo_in(&home, &store)
+        .args(["migrate-v2", "--yes"])
+        .timeout(std::time::Duration::from_secs(20))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(4), "{stderr}");
+    assert!(stderr.contains("not a regular file"), "{stderr}");
+    assert_eq!(fs::read(store.join("config.toml")).unwrap(), config_before);
+    assert_eq!(fs::read(store.join("lock.toml")).unwrap(), lock_before);
+    assert!(!home.join(".codex/AGENTS.md").exists());
+
+    let (temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let codex = home.join(".codex/AGENTS.md");
+    fs::write(&codex, "Personal notes\n").unwrap();
+    let lock_before = fs::read(store.join("lock.toml")).unwrap();
+    link_store_file_to_fifo(temp.path(), &store, "approvals.toml");
+
+    let output = dalo_in(&home, &store)
+        .args(["instructions", "reconcile", "--yes"])
+        .timeout(std::time::Duration::from_secs(20))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(4), "{stderr}");
+    assert!(stderr.contains("not a regular file"), "{stderr}");
+    assert_eq!(fs::read_to_string(&codex).unwrap(), "Personal notes\n");
+    assert_eq!(fs::read(store.join("lock.toml")).unwrap(), lock_before);
+}
+
+/// Makes `dir` read-only and reports whether that stops new files there;
+/// it does not when the tests run as root.
+fn make_read_only(dir: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let probe = dir.join(".probe");
+    if fs::write(&probe, "").is_ok() {
+        fs::remove_file(&probe).unwrap();
+        return false;
+    }
+    true
+}
+
+#[test]
+fn global_disable_with_an_unwritable_config_changes_nothing() {
+    // config.toml is written before any instruction file, so a config that
+    // cannot be written stops the command with every file as it was.
+    use std::os::unix::fs::PermissionsExt;
+
+    let (temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let dotfiles = temp.path().join("dotfiles");
+    fs::create_dir_all(&dotfiles).unwrap();
+    fs::rename(store.join("config.toml"), dotfiles.join("config.toml")).unwrap();
+    std::os::unix::fs::symlink(dotfiles.join("config.toml"), store.join("config.toml")).unwrap();
+    let files = [
+        home.join(".claude/CLAUDE.md"),
+        home.join(".codex/AGENTS.md"),
+        store.join("lock.toml"),
+        dotfiles.join("config.toml"),
+    ];
+    let before = files
+        .iter()
+        .map(|file| fs::read(file).unwrap())
+        .collect::<Vec<_>>();
+    if !make_read_only(&dotfiles) {
+        fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+
+    let output = dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .output()
+        .unwrap();
+    fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o755)).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(4), "{stderr}");
+    for (file, before) in files.iter().zip(&before) {
+        assert_eq!(&fs::read(file).unwrap(), before, "{}", file.display());
+    }
+    assert_eq!(
+        fs::read_link(store.join("config.toml")).unwrap(),
+        dotfiles.join("config.toml")
+    );
+}
+
 #[test]
 fn scoped_packs_stay_scoped_and_reconcile_repairs_missing_global_blocks() {
     let (_temp, home, store) = instruction_store();
@@ -1361,7 +1489,7 @@ fn removing_a_global_pack_everywhere_warns_about_edits_in_other_files() {
         .unwrap_or_else(|| panic!("{status}"));
     assert!(
         everywhere.contains(&format!(
-            "also deletes the edited block in {}, edits included",
+            "the edited block in {} stays in place, edits included",
             shell_quote(&codex)
         )),
         "{everywhere}"
@@ -1387,6 +1515,139 @@ fn removing_a_global_pack_everywhere_warns_about_edits_in_other_files() {
                 .contains("edits included")),
         "{doctor}"
     );
+
+    // Removing the pack everywhere keeps the edited block byte for byte.
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("target left untouched"));
+    assert_eq!(fs::read_to_string(&codex).unwrap(), edited);
+    assert_eq!(fs::read_to_string(&claude).unwrap(), "# Claude rules\n");
+}
+
+#[test]
+fn an_edit_is_found_by_its_render_hash_while_the_pack_cannot_be_read() {
+    // The pack file is gone, so no rendering can be compared. The recorded
+    // render hash still tells the edited block from the untouched one, and
+    // removing the pack everywhere keeps the edit.
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    let codex = home.join(".codex/AGENTS.md");
+    let untouched = fs::read_to_string(&claude).unwrap();
+    let edited = fs::read_to_string(&codex)
+        .unwrap()
+        .replace("Original rule.", "My codex edit.");
+    fs::write(&codex, &edited).unwrap();
+    fs::remove_file(store.join("local/instructions/style.md")).unwrap();
+
+    let status = dalo_in(&home, &store)
+        .args(["--json", "status"])
+        .output()
+        .unwrap();
+    let status: Value = serde_json::from_slice(&status.stdout).unwrap();
+    let drifts = status["instruction_block_drifts"].as_array().unwrap();
+    assert_eq!(drifts.len(), 2, "{drifts:?}");
+    for drift in drifts {
+        assert_eq!(drift["kind"], "source_missing", "{drift}");
+        let edited_file = drift["target"].as_str().unwrap().ends_with("AGENTS.md");
+        assert_eq!(
+            drift["edited"].as_bool().unwrap_or(false),
+            edited_file,
+            "{drift}"
+        );
+    }
+    let human = String::from_utf8(
+        dalo_in(&home, &store)
+            .arg("status")
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let everywhere = human
+        .lines()
+        .filter(|line| line.contains("remove the pack everywhere"))
+        .collect::<Vec<_>>();
+    assert_eq!(everywhere.len(), 2, "{human}");
+    for line in everywhere {
+        assert!(
+            line.contains(&format!(
+                "the edited block in {} stays in place, edits included",
+                shell_quote(&codex)
+            )),
+            "{line}"
+        );
+    }
+
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("target left untouched"));
+    assert_eq!(fs::read_to_string(&codex).unwrap(), edited);
+    assert!(!fs::read_to_string(&claude).unwrap().contains("dalo:"));
+    assert_ne!(fs::read_to_string(&claude).unwrap(), untouched);
+}
+
+#[test]
+fn removing_a_block_whose_end_marker_was_moved_into_a_list_fence_keeps_the_file() {
+    // The real end marker is deleted, personal notes follow, and the end
+    // marker is quoted inside a fenced code block of a list item. The span
+    // from the start marker to that quote is not what Dalo rendered, so no
+    // command removes it, whether or not the pack can still be read.
+    for pack_missing in [false, true] {
+        let (temp, home, store) = instruction_store();
+        let file = temp.path().join("project/AGENTS.md");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "# Project rules\n").unwrap();
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style", file.to_str().unwrap()])
+            .assert()
+            .success();
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style"])
+            .assert()
+            .success();
+        let mut damaged = Vec::new();
+        for path in [&file, &home.join(".codex/AGENTS.md")] {
+            let content = fs::read_to_string(path).unwrap().replace(
+                "<!-- dalo:end style -->\n",
+                "My personal notes.\n\n- ```md\n  <!-- dalo:end style -->\n  ```\n\nMore notes.\n",
+            );
+            fs::write(path, &content).unwrap();
+            damaged.push((path.clone(), content));
+        }
+        if pack_missing {
+            fs::remove_file(store.join("local/instructions/style.md")).unwrap();
+        }
+
+        dalo_in(&home, &store)
+            .args(["instructions", "disable", "style", file.to_str().unwrap()])
+            .assert()
+            .success()
+            .stdout(predicates::str::contains(
+                "no longer matches what Dalo rendered",
+            ))
+            .stdout(predicates::str::contains("target left untouched"));
+        dalo_in(&home, &store)
+            .args(["instructions", "disable", "style"])
+            .assert()
+            .success()
+            .stdout(predicates::str::contains("target left untouched"));
+        for (path, content) in &damaged {
+            assert_eq!(
+                &fs::read_to_string(path).unwrap(),
+                content,
+                "{} pack_missing={pack_missing}",
+                path.display()
+            );
+        }
+    }
 }
 
 #[test]
@@ -1415,12 +1676,42 @@ fn a_removed_target_swapped_for_a_link_to_an_active_file_never_empties_it() {
             .file_type()
             .is_symlink()
     );
-    assert_eq!(
+    let logical_targets = || {
         common::read_user_lock(&store)
             .active_instruction_packs
-            .len(),
-        2
+            .iter()
+            .map(|entry| entry.logical_targets.clone())
+            .collect::<Vec<_>>()
+    };
+    // The removed target's entry stays its own; Codex's entry stays Codex's.
+    assert_eq!(
+        logical_targets(),
+        vec![vec!["claude".to_owned()], vec!["codex".to_owned()]]
     );
+
+    // A changed pack refreshes the shared file once, through either path.
+    fs::write(store.join("local/instructions/style.md"), "Changed rule.\n").unwrap();
+    for _ in 0..2 {
+        dalo_in(&home, &store).arg("sync").assert().success();
+    }
+    assert_eq!(
+        fs::read_to_string(&codex).unwrap(),
+        codex_before.replace("Original rule.", "Changed rule.")
+    );
+    assert!(
+        fs::symlink_metadata(&claude)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        logical_targets(),
+        vec![vec!["claude".to_owned()], vec!["codex".to_owned()]]
+    );
+    dalo_in(&home, &store)
+        .arg("status")
+        .assert()
+        .stdout(predicates::str::contains("edited").not());
 }
 
 #[test]
