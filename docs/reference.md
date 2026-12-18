@@ -396,8 +396,8 @@ pin until the declaration changes. See [branch tracking](team.md#follow-a-first-
 Replace the complete filter list. Calling the command without filters sets
 `skills = []`, which means all skills. Filters are checked against the
 declared version first; one that matches no skill, or is ambiguous, prints a
-warning with the list of known skills. The change is still written and the
-command still exits `0`.
+warning, which lists the known skills when the catalog has at most eight. The
+change is still written and the command still exits `0`.
 
 ```sh
 dalo team catalog skills marketing +copywriting +launch -seo-audit
@@ -410,7 +410,10 @@ JSON output shape: `TeamManifestMutationReport`.
 
 Change the requested commit, tag, or ref. The next `dalo sync` on each team
 member's machine stages, audits, and pins the resolved commit before publishing
-it.
+it. When the catalog has skill filters, the command reads the new version
+upstream to check them (see
+[`dalo team catalog skills`](#dalo-team-catalog-skills-id-filter)); if the
+upstream cannot be read, it warns and still writes the change.
 
 ```sh
 dalo team catalog version marketing v2.0.0
@@ -2910,7 +2913,8 @@ Filter evaluation is set-based and independent of list order:
 `team catalog add`, `team catalog skills`, and `team catalog version` check
 non-empty filters against the declared version, fetching a tracked branch the
 way member sync does. The check is advisory: an unknown or ambiguous reference
-prints a warning that lists the known skills, the manifest is still written,
+prints a warning (listing the known skills when the catalog has at most
+eight), the manifest is still written,
 and the command exits `0`. With `--dry-run` nothing is written and the warning
 says so. When the upstream cannot be read, the warning says the filters were
 not verified, so team authoring remains usable offline.

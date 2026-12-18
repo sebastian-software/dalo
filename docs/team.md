@@ -153,9 +153,9 @@ set-based and independent of order:
 `team catalog add`, `team catalog skills`, and `team catalog version` check
 the filters against the declared version (a tracked branch is fetched as a
 branch, like a teammate's sync does). A filter that matches no skill, or is
-ambiguous, prints a warning that lists the skills that do exist; the change is
-still written (unless you pass `--dry-run`) and the command still succeeds, so
-fix the filter before you push.
+ambiguous, prints a warning; for a catalog with at most eight skills it lists
+the skills that do exist. The change is still written (unless you pass
+`--dry-run`) and the command still succeeds, so fix the filter before you push.
 If the upstream cannot be reached, the warning says the filters were not
 verified.
 
@@ -227,8 +227,10 @@ upstream, an invalid selection, or a blocking audit finding prevents the write.
 `--accept-risk "<reason>"` accepts blocking security findings from that exact
 candidate only; it does not override the structural blockers.
 
-To set a version without consulting upstream, use
-`dalo team catalog version marketing v2.0.0`. To drop a catalog entirely, use
+To set a version without the candidate comparison and audit, use
+`dalo team catalog version marketing v2.0.0`. If the catalog has skill
+filters, this still reads that version upstream to check them, and only warns
+when it cannot. To drop a catalog entirely, use
 `dalo team catalog remove marketing`; the next teammate sync removes that
 catalog's generated source state, approvals, owned links, and checkout. The
 checkout is deleted only while it is still the unchanged checkout Dalo cloned,

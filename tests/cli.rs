@@ -4806,6 +4806,24 @@ fn team_catalog_mutations_should_warn_about_selectors_that_match_nothing_at_the_
         .stdout(predicate::str::contains("nothing was written (dry run)"))
         .stdout(predicate::str::contains("the change was written").not());
     assert_eq!(std::fs::read(&manifest_path).unwrap(), before);
+    // Without a usable temporary directory the check only warns, as in 2.1.
+    dalo_command()
+        .current_dir(&team)
+        .env("TMPDIR", temp.path().join("missing-tmp"))
+        .args([
+            "--dry-run",
+            "team",
+            "catalog",
+            "skills",
+            "external",
+            "+review",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "skill selectors for catalog `external` were not verified",
+        ));
+    assert_eq!(std::fs::read(&manifest_path).unwrap(), before);
     dalo_command()
         .current_dir(&team)
         .args(["team", "catalog", "skills", "external", "missing"])
@@ -5683,7 +5701,14 @@ fn team_catalog_failure_record_should_never_trust_or_replace_a_foreign_entry() {
 #[test]
 fn removing_a_catalog_declaration_should_keep_a_checkout_dalo_cannot_prove_is_its_own() {
     for scope in [Some("skills"), None] {
-        for replacement in ["plain", "dangling-git", "unrelated-repo", "local-commit"] {
+        for replacement in [
+            "plain",
+            "dangling-git",
+            "unrelated-repo",
+            "local-commit",
+            "local-branch",
+            "stash",
+        ] {
             let fixture = ScopedTeamCatalog::with_scope(
                 &[("skills/review", "# Review\n")],
                 &["+review"],
@@ -5692,6 +5717,27 @@ fn removing_a_catalog_declaration_should_keep_a_checkout_dalo_cannot_prove_is_it
             fixture.sync_stdout();
             let checkout = fixture.store.join("sources/company.external/checkout");
             assert!(checkout.join(".git").is_dir());
+            if matches!(replacement, "local-branch" | "stash") {
+                // `HEAD` stays at the pin and the working tree stays clean, but
+                // the repository holds work of the user's own.
+                keep_user_ref(&checkout, replacement);
+                dalo_command()
+                    .current_dir(&fixture.team)
+                    .args(["team", "catalog", "remove", "external"])
+                    .assert()
+                    .success();
+                run_git(&fixture.team, &["add", "dalo.toml"]);
+                commit_test_repo(&fixture.team, "drop the catalog");
+                fixture
+                    .store_command()
+                    .arg("sync")
+                    .assert()
+                    .success()
+                    .stderr(predicate::str::contains("kept removed catalog checkout"))
+                    .stderr(predicate::str::contains("because it holds"));
+                assert_user_ref_kept(&checkout, replacement);
+                continue;
+            }
             if replacement == "local-commit" {
                 std::fs::write(checkout.join("skills/review/notes"), "mine").unwrap();
                 run_git(&checkout, &["add", "skills/review/notes"]);
@@ -5745,12 +5791,64 @@ fn removing_a_catalog_declaration_should_keep_a_checkout_dalo_cannot_prove_is_it
 }
 
 #[test]
+fn removing_a_catalog_declaration_should_not_follow_a_symlink_to_another_catalog() {
+    let fixture = ScopedTeamCatalog::new(&[("skills/review", "# Review\n")], &["+review"]);
+    let upstream = fixture.team.parent().unwrap().join("upstream");
+    let pin = test_git_head(&upstream);
+    dalo_command()
+        .current_dir(&fixture.team)
+        .args(["team", "catalog", "add", "other"])
+        .arg(&upstream)
+        .args(["--ref", &pin, "--path", "skills", "--skill", "+review"])
+        .assert()
+        .success();
+    run_git(&fixture.team, &["add", "dalo.toml"]);
+    commit_test_repo(&fixture.team, "declare a second catalog");
+    fixture.sync_stdout();
+
+    // Both catalogs are at the same commit, so the other checkout passes for
+    // the removed one once its source directory points there.
+    let sources = fixture.store.join("sources");
+    let other = sources.join("company.other/checkout");
+    assert!(other.join(".git").is_dir());
+    std::fs::remove_dir_all(sources.join("company.external")).unwrap();
+    std::os::unix::fs::symlink(
+        sources.join("company.other"),
+        sources.join("company.external"),
+    )
+    .unwrap();
+    dalo_command()
+        .current_dir(&fixture.team)
+        .args(["team", "catalog", "remove", "external"])
+        .assert()
+        .success();
+    run_git(&fixture.team, &["add", "dalo.toml"]);
+    commit_test_repo(&fixture.team, "drop the first catalog");
+    fixture
+        .store_command()
+        .arg("sync")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "company.external` of removed catalog",
+        ))
+        .stderr(predicate::str::contains("symlink"));
+    assert!(other.join(".git").is_dir());
+    assert!(other.join("skills/review/SKILL.md").is_file());
+    assert!(sources.join("company.external").is_symlink());
+}
+
+#[test]
 fn scoped_catalog_replacement_should_keep_a_checkout_that_moved_off_its_pin() {
-    for replacement in ["local-commit", "unrelated-repo"] {
+    for replacement in ["local-commit", "unrelated-repo", "local-branch", "stash"] {
         let fixture = ScopedTeamCatalog::new(&[("skills/review", "# Review\n")], &["+review"]);
         fixture.sync_stdout();
         let checkout = fixture.store.join("sources/company.external/checkout");
-        let notes = if replacement == "local-commit" {
+        let user_ref = matches!(replacement, "local-branch" | "stash");
+        let notes = if user_ref {
+            keep_user_ref(&checkout, replacement);
+            checkout.join("skills/review/SKILL.md")
+        } else if replacement == "local-commit" {
             std::fs::write(checkout.join("skills/review/notes"), "mine").unwrap();
             run_git(&checkout, &["add", "skills/review/notes"]);
             commit_test_repo(&checkout, "my work");
@@ -5784,14 +5882,59 @@ fn scoped_catalog_replacement_should_keep_a_checkout_that_moved_off_its_pin() {
             .arg("sync")
             .assert()
             .failure()
-            .stderr(predicate::str::contains("not the locked commit"));
+            .stderr(predicate::str::contains(if user_ref {
+                "it holds"
+            } else {
+                "not the locked commit"
+            }));
         assert_eq!(test_git_head(&checkout), head, "{replacement}");
+        if user_ref {
+            assert_user_ref_kept(&checkout, replacement);
+            continue;
+        }
         assert_eq!(
             std::fs::read_to_string(&notes).unwrap(),
             "mine",
             "{replacement}"
         );
     }
+}
+
+/// Leave work only a ref holds: a commit on a local branch, or a stash, with
+/// `HEAD` back at the pin and a clean working tree.
+fn keep_user_ref(checkout: &std::path::Path, kind: &str) {
+    let pin = test_git_head(checkout);
+    let skill = checkout.join("skills/review/SKILL.md");
+    std::fs::write(&skill, "# Mine\n").unwrap();
+    if kind == "stash" {
+        run_git(
+            checkout,
+            &[
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "user.name=Test User",
+                "stash",
+                "push",
+                "-q",
+            ],
+        );
+    } else {
+        run_git(checkout, &["checkout", "-q", "-b", "work"]);
+        run_git(checkout, &["add", "skills/review/SKILL.md"]);
+        commit_test_repo(checkout, "my work");
+        run_git(checkout, &["checkout", "-q", "--detach", &pin]);
+    }
+    assert_eq!(test_git_head(checkout), pin);
+}
+
+fn assert_user_ref_kept(checkout: &std::path::Path, kind: &str) {
+    let reference = if kind == "stash" {
+        "refs/stash"
+    } else {
+        "refs/heads/work"
+    };
+    git_stdout(checkout, &["rev-parse", "--verify", "-q", reference]);
 }
 
 #[test]
@@ -5837,6 +5980,40 @@ fn a_repository_relative_selector_keeps_its_match_over_a_scoped_one() {
     );
     assert!(fixture.target.join("review").is_symlink());
     assert!(!fixture.target.join("nested").exists());
+}
+
+#[test]
+fn an_all_skills_catalog_with_swapped_directory_names_delivers_both_skills() {
+    // `alpha/` is the skill `beta` and `beta/` is the skill `alpha`, as 2.1
+    // delivered them.
+    let fixture = ScopedTeamCatalog::with_scope(
+        &[
+            ("alpha", "---\nname: beta\n---\n# Beta\n"),
+            ("beta", "---\nname: alpha\n---\n# Alpha\n"),
+        ],
+        &[],
+        None,
+    );
+    let stdout = fixture.sync_stdout();
+    assert!(!stdout.contains("degraded team catalog"), "{stdout}");
+    fixture
+        .store_command()
+        .args(["approve", "source", "company.external"])
+        .assert()
+        .success();
+    let output = fixture
+        .store_command()
+        .args(["sync", "--check"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(fixture.target.join("alpha").is_symlink());
+    assert!(fixture.target.join("beta").is_symlink());
 }
 
 #[test]
