@@ -123,14 +123,20 @@ These three files are therefore **partly irreplaceable**. Backups and recovery
 guidance include them next to `config.toml`, `approvals.toml`, `local/`, and
 `mcp/`, and no documentation tells a user to delete them to rebuild a store.
 
-`audits/` is in the same position for risk acceptances. A report accepted with
-`--accept-risk` is the only record of that acceptance; `approvals.toml` holds
-no copy. Without the report, the acceptance disappears from
-`dalo approve list` and the skill is blocked again, so backup guidance
-includes `audits/` too. The "Consequences" claim that derived state rebuilds
-deterministically from `config.toml`, `approvals.toml`, and `local/` applies to
-the remaining caches: `generated/`, `tools/`, `hooks/`, and `plugins/`, and to
-audit reports without a risk acceptance.
+`audits/` is in the same position for risk acceptances and agent reviewer
+findings. A report accepted with `--accept-risk` is the only record of that
+acceptance; `approvals.toml` holds no copy. Findings from an agent reviewer
+exist only in the report too, because `dalo sync` never starts a reviewer and
+rebuilds a missing report from the deterministic scan alone. Without the
+report, the acceptance disappears from `dalo approve list`. A skill blocked by
+a deterministic finding is blocked again, but a skill whose blocking findings
+came only from the reviewer is linked by the next sync, with neither the
+findings nor the acceptance on record. Backup guidance therefore includes
+`audits/` whenever a reviewer ran or a risk was accepted. The "Consequences"
+claim that derived state rebuilds deterministically from `config.toml`,
+`approvals.toml`, and `local/` applies to the remaining caches: `generated/`,
+`tools/`, `hooks/`, and `plugins/`, and to audit reports with neither a risk
+acceptance nor reviewer findings.
 
 `sources/` is not rebuilt in general. For a directly added team or catalog
 source, `dalo sync` does not re-clone a missing checkout; it reports the

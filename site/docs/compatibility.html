@@ -158,7 +158,10 @@ flags are additive and may arrive in any minor release.</p>
 </tbody></table></div>
 <p>A command that exits <code>0</code> today does not start exiting non-zero for the same
 input within 2.x, and no existing code is reassigned to a different meaning.
-New codes above <code>4</code> would be a breaking change and are reserved for a major.</p>
+New codes above <code>4</code> would be a breaking change and are reserved for a major.
+The only exceptions are fixes made under rule 5 of the
+<a href="#change-policy">change policy</a>; each is listed under
+<a href="#compatibility-exceptions">Compatibility exceptions</a>.</p>
 <h3 id="--json-output"><a class="doc-anchor" href="#--json-output"><code>--json</code> output</a></h3>
 <p>The top-level shape of every report listed in
 <a href="/docs/reference.html#json-output-shapes">JSON Output Shapes</a> is stable, including the
@@ -236,7 +239,7 @@ version it does not support instead of guessing.</p>
 <td><a href="/docs/reference.html#locktoml"><code>lock.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>6</code> (versions <code>1</code>–<code>5</code> are read and migrated forward; partly irreplaceable, so back it up: file-specific and target-specific instruction bindings exist only here. When the file is missing, <code>dalo sync</code> rebuilds it only on a version 3 <code>config.toml</code> with a present, valid <code>approvals.toml</code>; otherwise it exits 1 instead of rebuilding)</td>
+<td><code>6</code> (versions <code>1</code>–<code>5</code> are read and migrated forward; partly irreplaceable, so back it up: file-specific and target-specific instruction bindings exist only here. When the file is missing, <code>dalo sync</code> rebuilds it only on a version 3 <code>config.toml</code> with a present, valid <code>approvals.toml</code>; otherwise it refuses and exits 1, or 4 when <code>approvals.toml</code> exists but cannot be read. A dangling <code>lock.toml</code> symlink is not missing: <code>sync</code> exits 4 instead of replacing it, see <a href="#compatibility-exceptions">Compatibility exceptions</a>)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#approvalstoml"><code>approvals.toml</code></a></td>
@@ -576,6 +579,29 @@ actually does.</li>
 vulnerability is a breaking change, it ships as soon as it is ready, is
 called out in the release notes, and the reasoning is recorded.</li>
 </ol>
+<h2 id="compatibility-exceptions"><a class="doc-anchor" href="#compatibility-exceptions">Compatibility exceptions</a></h2>
+<p>These changes break a tier 1 promise within 2.x under rule 5 of the change
+policy. Each one is called out in the release notes of the release that ships
+it, and its reasoning is recorded here.</p>
+<h3 id="a-dangling-locktoml-symlink-exits-4"><a class="doc-anchor" href="#a-dangling-locktoml-symlink-exits-4">A dangling <code>lock.toml</code> symlink exits 4</a></h3>
+<p><strong>Before:</strong> through Dalo 2.1.0, <code>dalo sync</code> treated a <code>lock.toml</code> symlink whose
+target is missing as a missing lock. On a declarative store it exited <code>0</code>,
+rebuilt the lock from an empty baseline, and replaced the symlink with a
+regular file. Commands that only read the lock, such as <code>dalo status</code>, exited
+<code>1</code> with an uninitialized-store error.</p>
+<p><strong>Now:</strong> <code>dalo sync</code> exits <code>4</code> with a read error that names the broken
+<code>lock.toml</code> and writes nothing. Commands that read the lock report the same
+error and also exit <code>4</code>, the code for a filesystem problem.</p>
+<p><strong>Why:</strong> the lock is the only record of file-specific and target-specific
+instruction bindings. Rebuilding it silently dropped those bindings and
+destroyed a link the user had set up on purpose, typically to a lock kept in a
+dotfiles repository or on a volume that was not mounted at the time. A missing
+link target is more often temporary than a deleted lock, so Dalo now reports
+the broken link and leaves the decision to a person, as it does for other
+ambiguous user state. A script that relied on <code>sync</code> exiting <code>0</code>
+here was relying on silent data loss.</p>
+<p><strong>Recovery:</strong> restore the link target and rerun <code>dalo sync</code>. To rebuild the
+lock instead, remove the link first; <code>sync</code> then treats the lock as missing.</p>
 <h2 id="upgrade-and-downgrade"><a class="doc-anchor" href="#upgrade-and-downgrade">Upgrade and downgrade</a></h2>
 <p>The <a href="/docs/upgrading.html">upgrade guide</a> covers the 1.x to 2.0 migration, removed CLI
 flags, and the backup files to keep. It also records the 0.x to 1.0 transition.</p>
@@ -812,6 +838,7 @@ every teammate, CI job, and automation runs a version that supports it. Later
       <li><a href="#tier-2-experimental">Tier 2: Experimental</a></li>
       <li><a href="#tier-3-not-covered">Tier 3: Not covered</a></li>
       <li><a href="#change-policy">Change policy</a></li>
+      <li><a href="#compatibility-exceptions">Compatibility exceptions</a></li>
       <li><a href="#upgrade-and-downgrade">Upgrade and downgrade</a></li>
       <li><a href="#designed-scale-and-performance-envelope">Designed scale and performance envelope</a></li>
       <li><a href="#supported-platforms">Supported platforms</a></li>

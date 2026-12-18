@@ -2547,12 +2547,25 @@ entries** (`config.toml`, `approvals.toml`, and `local/`) — plus
 `dalo mcp` — and **derived caches** (`generated/`, `tools/`, `hooks/`,
 `plugins/`) that `dalo sync` rebuilds from your config and approvals.
 
-`audits/` is a cache of security reports, except for risk acceptances. A
-report accepted with `--accept-risk` is the only record of that acceptance:
-`approvals.toml` holds no copy. Without the report, `dalo approve list` no
-longer shows the acceptance, and `dalo sync` treats the skill as blocked again
-until you review and accept it anew. Back up `audits/` with the sources of truth when you
-have accepted any risk.
+`audits/` holds security reports. When a report is missing, `dalo sync`
+rebuilds it from the deterministic scan alone, because sync never starts an
+agent reviewer. Two things therefore exist only in the reports:
+
+- **Risk acceptances.** A report accepted with `--accept-risk` is the only
+  record of that acceptance: `approvals.toml` holds no copy. Without the
+  report, `dalo approve list` no longer shows the acceptance.
+- **Agent reviewer findings.** Findings from `dalo audit --reviewer` or
+  `dalo approve skill --reviewer` are recorded only in the report, whether or
+  not you accepted them.
+
+What losing a report does to a skill depends on where its blocking findings
+came from. A deterministic high or critical finding blocks the skill again
+until you review and accept it anew. A finding that only the agent reviewer
+raised disappears with the report: the rebuilt report no longer contains it,
+so `dalo sync` links the skill with neither the finding nor your acceptance on
+record. Back up `audits/` with the sources of truth whenever you have run an
+agent reviewer or accepted any risk, and after a loss run the reviewer again
+for those skills.
 
 `sources/` holds the Git checkouts of your sources and is not rebuilt in
 general. How a missing checkout comes back depends on how the source was added:
@@ -2577,7 +2590,7 @@ sources of truth and do not delete them to "reset" a store:
 
 | File | Holds only here | Lost when deleted |
 | --- | --- | --- |
-| `lock.toml` | File-specific and target-specific instruction bindings, such as `./AGENTS.md` enabled with an explicit file path. | On a `config.toml` at version 3 with a present, valid `approvals.toml`, `sync` rebuilds the file without them, and the managed block stays in the file, orphaned. Otherwise `sync` exits 1 instead of rebuilding: with an uninitialized-store error, or with the parse or schema error of a malformed or unsupported `approvals.toml`. A `lock.toml` symlink is never rebuilt, even when its target is missing. Re-enabling a binding with `dalo instructions enable <pack> <file>` rewrites its block, so inspect each orphaned block first and save any edits you made inside it. |
+| `lock.toml` | File-specific and target-specific instruction bindings, such as `./AGENTS.md` enabled with an explicit file path. | On a `config.toml` at version 3 with a present, valid `approvals.toml`, `sync` rebuilds the file without them, and the managed block stays in the file, orphaned. Otherwise `sync` refuses to rebuild: it exits 1 with an uninitialized-store error or with the parse or schema error of a malformed or unsupported `approvals.toml`, and exits 4 when `approvals.toml` exists but cannot be read. A dangling `lock.toml` symlink counts as present, not missing: `sync` exits 4 with a read error that names it and neither rebuilds nor replaces it, so restore its target or remove the link yourself. A symlink to a readable lock is read normally, but when `sync` writes a changed lock, it replaces the symlink with a regular file and the link target keeps the old content. Re-enabling a binding with `dalo instructions enable <pack> <file>` rewrites its block, so inspect each orphaned block first and save any edits you made inside it. |
 | `state.toml` | Slots kept with `dalo resolve keep`, and, while `config.toml` is below version 3, the linked targets. | The protection ends silently; on a version 1 or 2 `config.toml`, the store reads as uninitialized until the file is restored. |
 | `source-lock.toml` | The authoritative pin and inventory snapshot for each personal catalog source. The selections themselves persist in `config.toml`; this file keeps a copy. | The exact pins. `sync` blocks the links of selected catalog skills whose pin is missing until the file is restored. |
 
@@ -2598,7 +2611,7 @@ After `dalo init`, the store contains:
 | `autosync.toml` | Installed scheduler backend, schedule, exact paths, identifier, and artifacts. |
 | `autosync-run.toml` | Last attempted/successful scheduled run and its durable outcome/reason. |
 | `autosync.log`, `autosync-error.log` | Native scheduler stdout and stderr. |
-| `audits/<content-hash>-<source-ref-hash>.json` | Source- and content-bound deterministic and optional agent security reports. A report accepted with `--accept-risk` is the only record of that acceptance, so back it up. |
+| `audits/<content-hash>-<source-ref-hash>.json` | Source- and content-bound deterministic and optional agent security reports. A report accepted with `--accept-risk` is the only record of that acceptance, and agent reviewer findings are recorded only here, so back it up. |
 | `.lock` | Temporary coarse lock file while mutating commands run. |
 | `mcp/bindings.toml` | Machine-local credential bindings of `dalo mcp bind` (`schema_version = 1`): the absolute path and arguments of a header helper per server and target, never a header value. Mode `0600`, written atomically under the MCP store lock, parsed strictly (`bindings_corrupt`). Never part of a source or a team repository. Plain `dalo mcp uninstall` keeps it; `--purge` removes it. See [`dalo mcp bind`](#dalo-mcp-bind-and-dalo-mcp-unbind). |
 | `mcp/logins/` | State of `dalo mcp login`: one `<sha256>.json` record and one `<sha256>.lock` per server and target, mode `0600` in a `0700` directory. A record holds the pending authorization URL and expiry, never a token or a callback code. Removed with the MCP store by `dalo mcp uninstall --purge`, which ends running logins first. |
