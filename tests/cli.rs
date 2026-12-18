@@ -5566,6 +5566,58 @@ fn an_approved_catalog_with_a_shared_skill_name_keeps_syncing_its_first_match() 
 }
 
 #[test]
+fn an_all_skills_catalog_with_a_nested_same_name_skill_keeps_its_2_1_result() {
+    // `review/` and `z/review/` share the name `review`. 2.1 selected
+    // `review`, delivered `review/`, and exited 0 for `sync --check` and the
+    // pin review; the alternative `z/review/` never wins the slot.
+    let fixture = ScopedTeamCatalog::with_scope(
+        &[
+            ("review", "---\nname: review\n---\n# Review\n"),
+            ("z/review", "---\nname: review\n---\n# Nested\n"),
+        ],
+        &[],
+        None,
+    );
+    fixture.sync_stdout();
+    fixture
+        .store_command()
+        .args(["approve", "source", "company.external"])
+        .assert()
+        .success();
+    fixture.sync_stdout();
+    let output = fixture
+        .store_command()
+        .args(["sync", "--check"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "sync --check keeps its 2.1 exit code\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let review = fixture.pin_review();
+    assert!(
+        review.status.success(),
+        "the pin review keeps its 2.1 exit code\n{}\n{}",
+        String::from_utf8_lossy(&review.stdout),
+        String::from_utf8_lossy(&review.stderr)
+    );
+    assert_eq!(
+        read_source_lock(&fixture.store).catalogs[0].selected,
+        ["review"]
+    );
+    let link = std::fs::read_link(fixture.target.join("review")).unwrap();
+    assert!(
+        link.ends_with("checkout/review"),
+        "only `review/` is delivered: {}",
+        link.display()
+    );
+    let delivered = std::fs::read_dir(&fixture.target).unwrap().count();
+    assert_eq!(delivered, 1);
+}
+
+#[test]
 fn team_catalog_selection_should_name_exactly_the_intended_skill() {
     // `review/` (ID `wanted`) and `a/review/` (ID `other`) share a name; the
     // unique ID selects `review/` even though the slot is shared.

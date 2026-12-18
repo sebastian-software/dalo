@@ -520,21 +520,52 @@ pub(crate) fn scan_configured_source_with_plugin_inventory(
         scan_source_candidates_with_plugin_inventory(&source.id, source_root, plugins)?;
     if source.kind == crate::source::SourceKind::Catalog {
         inventory.skills.sort_by(|left, right| {
-            left.slot_name
-                .cmp(&right.slot_name)
-                .then_with(|| {
-                    let selected = |skill: &SkillRecord| {
-                        crate::catalog::skill_is_selected(skill, &source.selection, source_root)
-                    };
-                    selected(right).cmp(&selected(left))
-                })
-                .then_with(|| left.path.cmp(&right.path))
+            catalog_delivery_order(left, right, &source.selection, source_root)
         });
     }
     inventory
         .skills
         .dedup_by(|left, right| left.slot_name == right.slot_name);
     Ok(inventory)
+}
+
+/// The order delivery keeps a catalog's records in before it keeps the first
+/// of each slot: by slot, then records the selection matches, then by path.
+fn catalog_delivery_order(
+    left: &SkillRecord,
+    right: &SkillRecord,
+    selection: &[String],
+    source_root: &Path,
+) -> std::cmp::Ordering {
+    let selected =
+        |skill: &SkillRecord| crate::catalog::skill_is_selected(skill, selection, source_root);
+    left.slot_name
+        .cmp(&right.slot_name)
+        .then_with(|| selected(right).cmp(&selected(left)))
+        .then_with(|| left.path.cmp(&right.path))
+}
+
+/// Indices into a full catalog scan ([`scan_catalog_source`]) of the records
+/// sync delivers for `selection`, in scan order.
+///
+/// Delivery keeps one record per slot, preferring a record the selection
+/// matches and then the first path, so a selection that also matches a
+/// same-name alternative still delivers one record. Review and audit use this
+/// to look at exactly the records sync links.
+pub(crate) fn delivered_catalog_records(
+    skills: &[SkillRecord],
+    selection: &[String],
+    source_root: &Path,
+) -> Vec<usize> {
+    let mut order = (0..skills.len()).collect::<Vec<_>>();
+    order.sort_by(|left, right| {
+        catalog_delivery_order(&skills[*left], &skills[*right], selection, source_root)
+    });
+    order.dedup_by(|later, kept| skills[*later].slot_name == skills[*kept].slot_name);
+    order
+        .retain(|index| crate::catalog::skill_is_selected(&skills[*index], selection, source_root));
+    order.sort_unstable();
+    order
 }
 
 fn scan_source_candidates_with_plugin_inventory(

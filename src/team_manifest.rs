@@ -2996,9 +2996,17 @@ pub(crate) fn audit_consumer_candidate(
         });
     }
     // A slot may have unselected alternatives; review the record sync delivers.
+    let delivered = inventory::delivered_catalog_records(&scanned.skills, &selection, &checkout)
+        .into_iter()
+        .map(|index| &scanned.skills[index])
+        .collect::<Vec<_>>();
     let selected = matches
         .iter()
-        .filter(|skill| catalog::skill_is_selected(skill, &selection, &checkout))
+        .filter(|skill| {
+            delivered
+                .iter()
+                .any(|record| std::ptr::eq(*record, **skill))
+        })
         .collect::<Vec<_>>();
     let skill = match selected.as_slice() {
         [skill] => **skill,
@@ -3492,7 +3500,9 @@ fn ensure_replaceable_checkout(checkout: &Path, pin: Option<&str>) -> DaloResult
 /// Selection resolved from a catalog declaration's filters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct SkillFilterSelection {
-    /// Canonical references, each selecting exactly one scanned record.
+    /// Canonical references that make sync deliver exactly the chosen
+    /// records. A reference may also match records sync never delivers for
+    /// it, such as a same-name alternative that loses its slot.
     selection: Vec<String>,
     /// Advisory notes, such as a filter that matched same-name alternatives
     /// and kept the first one, as earlier releases did.
@@ -3515,7 +3525,9 @@ struct SkillFilterSelection {
 /// Each returned reference is verified with [`catalog::skill_is_selected`]
 /// against every scanned record: the stable ID is preferred, then the path,
 /// then the slot name, whichever selects the intended record and no record
-/// outside the selection.
+/// sync would deliver outside the selection. Sync keeps one record per slot
+/// ([`inventory::delivered_catalog_records`]), so a reference may also match a
+/// same-name alternative that loses its slot to the intended record.
 /// When none does, the selection is refused instead of delivering a second
 /// skill, so audit and delivery always see the same records.
 fn apply_skill_filters(
@@ -3682,18 +3694,28 @@ fn apply_skill_filters(
             })
         };
         // A reference that names this record alone is preferred. Otherwise
-        // one may also name other records the selection includes anyway (for
-        // example a directory named after another selected skill), but never
-        // a record it leaves out.
+        // one may also name records sync never delivers for it: records the
+        // selection includes anyway (for example a directory named after
+        // another selected skill), and same-name alternatives that lose their
+        // slot to a selected record with an earlier path, as in 2.x. It never
+        // names a record that would be delivered in place of, or next to, the
+        // selection.
+        let shadowed = |other: usize| {
+            selected.iter().any(|kept| {
+                candidates[*kept].0.slot_name == candidates[other].0.slot_name
+                    && candidates[*kept].0.path < candidates[other].0.path
+            })
+        };
         let reference = references
             .into_iter()
             .flatten()
             .find(|reference| names_only(reference, &|_| false))
             .or_else(|| {
-                references
-                    .into_iter()
-                    .flatten()
-                    .find(|reference| names_only(reference, &|other| selected.contains(&other)))
+                references.into_iter().flatten().find(|reference| {
+                    names_only(reference, &|other| {
+                        selected.contains(&other) || shadowed(other)
+                    })
+                })
             })
             .ok_or_else(|| DaloError::StateError {
                 reason: format!(
@@ -3702,8 +3724,20 @@ fn apply_skill_filters(
             })?;
         selection.insert(reference.to_owned());
     }
+    let selection = selection.into_iter().collect::<Vec<_>>();
+    // Sync delivers exactly the records the filters chose; anything else
+    // would let audit and delivery disagree.
+    if inventory::delivered_catalog_records(skills, &selection, checkout)
+        != selected.iter().copied().collect::<Vec<_>>()
+    {
+        return Err(DaloError::StateError {
+            reason: format!(
+                "catalog `{source_id}` selection cannot be written so that sync delivers exactly the chosen skills; name one path per skill in {TEAM_MANIFEST_FILE}"
+            ),
+        });
+    }
     Ok(SkillFilterSelection {
-        selection: selection.into_iter().collect(),
+        selection,
         warnings,
     })
 }
@@ -3740,12 +3774,9 @@ fn audit_candidate_selection(
     accept_risk: Option<&str>,
 ) -> DaloResult<Vec<AuditReport>> {
     let mut reports = Vec::new();
-    // Delivery matches records with `skill_is_selected`; review must audit the
-    // very same records.
-    for skill in skills {
-        if !catalog::skill_is_selected(skill, selection, checkout) {
-            continue;
-        }
+    // Review must audit the very records sync delivers.
+    for index in inventory::delivered_catalog_records(skills, selection, checkout) {
+        let skill = &skills[index];
         let path = skill
             .path
             .strip_prefix(checkout)
@@ -3782,11 +3813,11 @@ fn audit_selected(
     provenance: &audit::CandidateProvenance,
 ) -> DaloResult<()> {
     let mut blocked = Vec::new();
-    // Audit exactly the records delivery will link: every record the
-    // selection matches, same-slot alternatives included.
-    for skill in skills
-        .iter()
-        .filter(|skill| catalog::skill_is_selected(skill, selection, checkout))
+    // Audit exactly the records delivery will link: one per slot, as sync
+    // keeps them.
+    for skill in inventory::delivered_catalog_records(skills, selection, checkout)
+        .into_iter()
+        .map(|index| &skills[index])
     {
         for (audit_ref, artifact_path) in audit::skill_audit_artifacts(skill) {
             let report = audit::audit_candidate_skill(
@@ -4187,13 +4218,12 @@ mod tests {
         );
     }
 
-    /// Every record `selection` delivers, by path.
+    /// Every record sync delivers for `selection`, by path.
     fn delivered(skills: &[SkillRecord], selection: &[String]) -> Vec<String> {
-        skills
-            .iter()
-            .filter(|skill| catalog::skill_is_selected(skill, selection, Path::new("/catalog")))
-            .map(|skill| {
-                skill
+        inventory::delivered_catalog_records(skills, selection, Path::new("/catalog"))
+            .into_iter()
+            .map(|index| {
+                skills[index]
                     .path
                     .strip_prefix("/catalog")
                     .unwrap()
@@ -4201,6 +4231,21 @@ mod tests {
                     .to_string()
             })
             .collect()
+    }
+
+    #[test]
+    fn all_skills_keeps_a_shared_name_whose_alternative_loses_its_slot() {
+        // `review/` and `z/review/` share the name `review`. 2.1 selected
+        // `review` and delivered `review/`; the reference also matches
+        // `z/review/`, which never wins the slot.
+        let skills = vec![
+            skill("team.ext", "review", None, "review"),
+            skill("team.ext", "review", None, "z/review"),
+        ];
+        let all = apply_skill_filters("team.ext", Path::new("/catalog"), &skills, &[], None)
+            .expect("the first record of the slot is kept, as in 2.1");
+        assert_eq!(all.selection, ["review"]);
+        assert_eq!(delivered(&skills, &all.selection), ["review"]);
     }
 
     #[test]
@@ -4249,12 +4294,30 @@ mod tests {
             skill("team.ext", "s", None, "w/s"),
             skill("team.ext", "t", Some("foo"), "y"),
         ];
-        let error = apply_skill_filters(
+        // W's later path loses the slot to X, so the name `s` delivers X.
+        let selected = apply_skill_filters(
             "team.ext",
             Path::new("/catalog"),
             &skills,
             &["-t".to_owned()],
             None,
+        )
+        .expect("the shared name delivers X");
+        assert_eq!(selected.selection, ["s"]);
+        assert_eq!(delivered(&skills, &selected.selection), ["foo"]);
+
+        // When W's path comes first, the name would deliver W instead.
+        let skills = vec![
+            skill("team.ext", "s", None, "a/s"),
+            skill("team.ext", "s", None, "dir/foo"),
+            skill("team.ext", "t", Some("dir/foo"), "y"),
+        ];
+        let error = apply_skill_filters(
+            "team.ext",
+            Path::new("/catalog"),
+            &skills,
+            &["+foo".to_owned()],
+            Some("dir"),
         )
         .expect_err("no reference selects X alone");
         assert!(
