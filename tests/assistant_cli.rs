@@ -945,6 +945,72 @@ fn sync_installs_the_assistant_while_it_rebuilds_a_missing_lock() {
     assert!(store.join("lock.toml").is_file());
 }
 
+/// A global store whose `lock.toml` is gone, with automatic setup skipped at
+/// init and an existing Claude skills directory ready for companion delivery.
+fn global_store_without_lock() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let home = tempfile::tempdir().unwrap();
+    let claude = home.path().join(".claude/skills");
+    fs::create_dir_all(&claude).unwrap();
+    dalo_command()
+        .env("HOME", home.path())
+        .args(["--global", "init"])
+        .assert()
+        .success();
+    let store = home.path().join(".dalo");
+    assert!(!store.join("local/skills/dalo").exists());
+    fs::remove_file(store.join("lock.toml")).unwrap();
+    (home, store, claude)
+}
+
+fn failed_automatic_global_sync(home: &std::path::Path, code: i32) -> String {
+    let output = dalo_command()
+        .env("HOME", home)
+        .env_remove("DALO_ASSISTANT_CHECK")
+        .env("DALO_OFFLINE", "1")
+        .args(["--global", "sync"])
+        .assert()
+        .code(code)
+        .get_output()
+        .clone();
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn sync_does_not_rebuild_a_missing_lock_against_unsupported_approvals() {
+    let (home, store, claude) = global_store_without_lock();
+    let approvals = store.join("approvals.toml");
+    let content = fs::read_to_string(&approvals)
+        .unwrap()
+        .replace("schema_version = 1", "schema_version = 99");
+    fs::write(&approvals, &content).unwrap();
+
+    let stderr = failed_automatic_global_sync(home.path(), 1);
+    assert!(stderr.contains("approvals.toml"), "{stderr}");
+    assert!(!store.join("lock.toml").exists());
+    assert!(!store.join("local/skills/dalo").exists());
+    assert!(fs::symlink_metadata(claude.join("dalo")).is_err());
+    assert!(!store.join("assistant-links.toml").exists());
+    assert_eq!(fs::read_to_string(&approvals).unwrap(), content);
+}
+
+#[test]
+fn sync_refuses_a_dangling_lock_symlink_instead_of_replacing_it() {
+    let (home, store, claude) = global_store_without_lock();
+    let missing = home.path().join("elsewhere/lock.toml");
+    symlink(&missing, store.join("lock.toml")).unwrap();
+
+    // The read error names the broken entry instead of "not initialized".
+    let stderr = failed_automatic_global_sync(home.path(), 4);
+    assert!(
+        stderr.contains("could not read `store:/lock.toml`"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_link(store.join("lock.toml")).unwrap(), missing);
+    assert!(!missing.exists());
+    assert!(!store.join("local/skills/dalo").exists());
+    assert!(fs::symlink_metadata(claude.join("dalo")).is_err());
+}
+
 #[test]
 fn corrupt_lock_blocks_automatic_bundle_updates() {
     let temporary = tempfile::tempdir().unwrap();
