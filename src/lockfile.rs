@@ -813,6 +813,7 @@ mod tests {
             installation_plan: None,
             hook_targets: Vec::new(),
             plugin_targets: Vec::new(),
+            pending_blocking_audits: std::collections::BTreeSet::new(),
         };
 
         let lock = build_user_lock(&[], &resolution, Some(&report), None);

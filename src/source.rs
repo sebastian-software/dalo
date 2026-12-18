@@ -1362,7 +1362,7 @@ fn audit_and_fast_forward_fetched_source(
                     blocked
                         .iter()
                         .map(|(source_ref, path, finding_summary)| format!(
-                            "{source_ref} ({finding_summary}); inspect with `dalo audit {}`; then, only if the risk is accepted, add `--accept-risk <reason>`",
+                            "{source_ref} ({finding_summary}); inspect with `dalo audit {}`; then, only if the risk is accepted, add `--accept-risk ''` with your reason between the quotes",
                             crate::error::shell_quote_path(path)
                         ))
                         .collect::<Vec<_>>()

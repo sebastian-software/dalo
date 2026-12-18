@@ -940,7 +940,7 @@ pub struct SkillApprovalArgs {
     pub refresh_audit: bool,
 
     /// Accept blocking findings for this exact content hash with a reason.
-    #[arg(long, value_name = "REASON", value_parser = parse_risk_reason)]
+    #[arg(long, value_name = "REASON")]
     pub accept_risk: Option<String>,
 }
 
@@ -1008,7 +1008,7 @@ pub struct AuditCommand {
     pub check: bool,
 
     /// Accept blocking findings for this exact content hash with a reason.
-    #[arg(long, value_name = "REASON", value_parser = parse_risk_reason)]
+    #[arg(long, value_name = "REASON")]
     pub accept_risk: Option<String>,
 }
 
@@ -1323,19 +1323,6 @@ pub struct SourceNamespaceArgs {
     pub clear: bool,
 }
 
-/// Placeholder that Dalo's own hints print in place of a risk-acceptance
-/// reason; pasting a hint unchanged must not record it as the reason.
-const RISK_REASON_PLACEHOLDER: &str = "<reason>";
-
-fn parse_risk_reason(value: &str) -> Result<String, String> {
-    if value.trim() == RISK_REASON_PLACEHOLDER {
-        return Err(format!(
-            "`{RISK_REASON_PLACEHOLDER}` is a placeholder; write your own reason for accepting the risk"
-        ));
-    }
-    Ok(value.to_owned())
-}
-
 fn parse_source_priority(value: &str) -> Result<i32, String> {
     value
         .parse()
@@ -1527,7 +1514,7 @@ pub struct TeamCatalogUpdateArgs {
     pub from_ref: String,
 
     /// Accept blocking security-audit findings for this exact reviewed candidate.
-    #[arg(long, value_name = "REASON", value_parser = parse_risk_reason)]
+    #[arg(long, value_name = "REASON")]
     pub accept_risk: Option<String>,
 
     /// Open a GitHub pull request from an isolated checkout instead of editing locally.
@@ -1561,7 +1548,7 @@ pub struct AdoptCommand {
     pub refresh_audit: bool,
 
     /// Accept blocking findings for this exact content hash with a reason.
-    #[arg(long, value_name = "REASON", value_parser = parse_risk_reason)]
+    #[arg(long, value_name = "REASON")]
     pub accept_risk: Option<String>,
 }
 
@@ -1608,7 +1595,7 @@ pub struct ResolveAdoptArgs {
     pub refresh_audit: bool,
 
     /// Accept blocking findings for this exact content hash with a reason.
-    #[arg(long, value_name = "REASON", value_parser = parse_risk_reason)]
+    #[arg(long, value_name = "REASON")]
     pub accept_risk: Option<String>,
 }
 
@@ -5089,6 +5076,8 @@ where
             &report.resolution.active_skills,
             live.scans.iter().filter_map(|scan| scan.inventory.as_ref()),
         );
+        report.pending_blocking_audits =
+            audit::blocking_pending_skills(&paths, &report.resolution, &config);
         let sync_state = store::read_state(&paths)?;
         let instruction_sync = match instructions::sync_global_and_active_packs(
             &paths,
@@ -6838,7 +6827,7 @@ fn run_approve(options: &GlobalOptions, command: ApproveCommand) -> DaloResult<(
                 }
                 return Err(DaloError::AuditBlocked {
                     reason: format!(
-                        "refusing to approve `{}` until its findings are reviewed or accepted with `--accept-risk <reason>`",
+                        "refusing to approve `{}` until its findings are reviewed or accepted with `--accept-risk ''`, your reason between the quotes",
                         audit_report.source_ref
                     ),
                 });
@@ -7122,7 +7111,7 @@ fn run_adopt_with_audit(
         }
         return Err(DaloError::AuditBlocked {
             reason: format!(
-                "refusing to adopt `{selector}` until its findings are reviewed or accepted with `--accept-risk <reason>`"
+                "refusing to adopt `{selector}` until its findings are reviewed or accepted with `--accept-risk ''`, your reason between the quotes"
             ),
         });
     }

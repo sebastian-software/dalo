@@ -745,8 +745,9 @@ approved. A skill that still needs approval gets
 `next: dalo audit -- <ref>, then dalo approve skill -- <ref>` instead. When its
 preflight blocks, the step asks you to review the findings with
 `dalo audit -- <ref>` and to approve with
-`dalo approve skill --accept-risk '<reason>' -- <ref>`, your reason in place of
-`<reason>`, only if you accept the risk. A required skill the selection did not
+`dalo approve skill --accept-risk '' -- <ref>`, your reason between the quotes,
+only if you accept the risk. Pasted unchanged, the empty reason is rejected and
+records nothing. A required skill the selection did not
 audit gets only `dalo audit -- <ref>`, whose findings decide how to approve it.
 Otherwise the human output names
 the skills added or removed, reports no-op requests explicitly, shows the
@@ -889,7 +890,9 @@ the next sync records, status prints `waiting for sync:` with each subject and
 what changes instead of `lock drift:`; see
 [Lock Drift](troubleshooting.md#lock-drift). A skill that waits for approval
 is listed once under `needs you` with its approve command and under
-`pending approval`, not as waiting for sync. Source lines show `agents=` and
+`pending approval`, not as waiting for sync. When its deterministic preflight
+blocks, a plain approval would fail, so `status`, `sync`, and `dalo next` name
+`dalo audit -- <ref>` to review the findings first instead. Source lines show `agents=` and
 `plugins=` only when they are not zero and mark only disabled sources.
 `--all` adds each source's provenance line, the zero counts, the `enabled`
 state, and the scheduler line while autosync is neither configured nor
@@ -1659,10 +1662,7 @@ output on the next sync. The revoke scope is one of `skill`, `agent`, `tool`,
 `binary`, `delivery`, `hook`, `source`, `author`, or `org`; Clap validates this
 value and exposes the choices to shell completion.
 Skill approval always runs the deterministic preflight first and refuses a
-blocking result unless a reason is supplied with `--accept-risk`. Every
-command that records an `--accept-risk` reason rejects the literal hint
-placeholder `<reason>` as a usage error (exit code `2`), so a hint pasted
-unchanged records nothing. `--reviewer`
+blocking result unless a reason is supplied with `--accept-risk`. `--reviewer`
 adds the same isolated semantic review as `dalo audit`. When the preflight is
 clean and complete, the human output is
 `approved public:review-helper (checked, no findings)` followed by the next

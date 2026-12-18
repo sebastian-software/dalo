@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::io::{Read, Write};
@@ -524,14 +524,61 @@ pub(crate) fn audit_active_skills_with_config(
     audit_active_skills_with_source_roots(paths, resolution, persist, &configured_source_roots)
 }
 
+/// Pending-approval skills whose deterministic preflight blocks without an
+/// accepted risk.
+///
+/// Approving such a skill without `--accept-risk` fails, so next-step hints
+/// send people to `dalo audit` first. Nothing is persisted; a skill whose
+/// audit cannot finish is left out because its blocking state is unknown.
+pub(crate) fn blocking_pending_skills(
+    paths: &StorePaths,
+    resolution: &Resolution,
+    config: &UserConfig,
+) -> BTreeSet<String> {
+    let configured_source_roots = ConfiguredSourceRoots::from_config(config);
+    let outcome = audit_skills_with_source_roots(
+        paths,
+        &resolution.pending_approval_skills,
+        false,
+        &configured_source_roots,
+    );
+    resolution
+        .pending_approval_skills
+        .iter()
+        .filter(|skill| {
+            outcome.blocking.iter().any(|audit_ref| {
+                audit_ref == &skill.source_ref
+                    || audit_ref
+                        .strip_prefix(skill.source_ref.as_str())
+                        .is_some_and(|provider| provider.starts_with('@'))
+            })
+        })
+        .map(|skill| skill.source_ref.clone())
+        .collect()
+}
+
 fn audit_active_skills_with_source_roots(
     paths: &StorePaths,
     resolution: &Resolution,
     persist: bool,
     configured_source_roots: &ConfiguredSourceRoots,
 ) -> ActiveAuditOutcome {
+    audit_skills_with_source_roots(
+        paths,
+        &resolution.active_skills,
+        persist,
+        configured_source_roots,
+    )
+}
+
+fn audit_skills_with_source_roots(
+    paths: &StorePaths,
+    skills: &[resolver::ResolvedSkill],
+    persist: bool,
+    configured_source_roots: &ConfiguredSourceRoots,
+) -> ActiveAuditOutcome {
     let mut outcome = ActiveAuditOutcome::default();
-    for skill in &resolution.active_skills {
+    for skill in skills {
         let artifacts = match &skill.delivery {
             crate::inventory::SkillDelivery::Direct => {
                 vec![(None, skill.path.clone())]
