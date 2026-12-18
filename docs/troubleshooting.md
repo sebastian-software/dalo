@@ -395,8 +395,9 @@ project file you bound with `dalo instructions enable <pack> <file>`, `status`
 offers no command: any command that names the file would also remove or
 re-render the other binding's block and drop its lock entry. Leave it, since it
 never stops sync, or make the removed target's file a file of its own, for
-example by removing the link, then run `dalo instructions disable <pack>
-<file>` with the file `status` names. `dalo target unlink <id>` is the
+example by removing the link, then run `dalo status` again: once the files are
+separate it offers the commands for the orphaned entry, such as
+`dalo instructions disable <pack> <file>`. `dalo target unlink <id>` is the
 command that removes a target together with its global blocks.
 
 ## Doctor Findings

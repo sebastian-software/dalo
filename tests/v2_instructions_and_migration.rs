@@ -835,6 +835,68 @@ fn global_disable_with_an_unwritable_config_changes_nothing() {
 }
 
 #[test]
+fn target_link_with_an_unwritable_config_changes_nothing() {
+    // `target link` writes state.toml and then config.toml, and creates the
+    // target directory first, so it checks both store files before any of
+    // that: a config link into a read-only directory stops it with every
+    // file as it was and no new directory left behind. Linking an already
+    // linked target again changes no config and still succeeds.
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("home");
+    let store = temp.path().join("store");
+    fs::create_dir_all(&home).unwrap();
+    dalo_in(&home, &store).arg("init").assert().success();
+    dalo_in(&home, &store)
+        .args(["target", "link", "claude"])
+        .assert()
+        .success();
+    let dotfiles = temp.path().join("dotfiles");
+    fs::create_dir_all(&dotfiles).unwrap();
+    fs::rename(store.join("config.toml"), dotfiles.join("config.toml")).unwrap();
+    std::os::unix::fs::symlink(dotfiles.join("config.toml"), store.join("config.toml")).unwrap();
+    let files = [
+        store.join("state.toml"),
+        dotfiles.join("config.toml"),
+        store.join("lock.toml"),
+    ];
+    let before = files
+        .iter()
+        .map(|file| fs::read(file).ok())
+        .collect::<Vec<_>>();
+    if !make_read_only(&dotfiles) {
+        fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+
+    let output = dalo_in(&home, &store)
+        .args(["target", "link", "codex"])
+        .output()
+        .unwrap();
+    let after = files
+        .iter()
+        .map(|file| fs::read(file).ok())
+        .collect::<Vec<_>>();
+    let relink = dalo_in(&home, &store)
+        .args(["target", "link", "claude"])
+        .output()
+        .unwrap();
+    fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o755)).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(4), "{stderr}");
+    for ((file, before), after) in files.iter().zip(&before).zip(&after) {
+        assert_eq!(after, before, "{}", file.display());
+    }
+    assert!(
+        relink.status.success(),
+        "{}",
+        String::from_utf8_lossy(&relink.stderr)
+    );
+    assert!(!home.join(".codex").exists(), "no new directory remains");
+}
+
+#[test]
 fn target_unlink_with_an_unwritable_store_file_changes_nothing() {
     // `target unlink` removes the instruction block and lock entry before it
     // writes state.toml and config.toml, so it checks every store file it
@@ -1767,6 +1829,57 @@ fn a_list_fence_in_a_pack_body_is_not_mistaken_for_a_moved_end_marker() {
         let after = fs::read_to_string(&codex).unwrap();
         assert!(!after.contains("dalo:"), "{body}: {after}");
         assert!(after.contains("echo after"), "{body}: {after}");
+    }
+}
+
+#[test]
+fn enable_replaces_an_unchanged_block_the_fence_heuristic_would_refuse() {
+    // A list continuation opens a fence indented by four spaces and closes
+    // it with two, and the file has another fenced example after the block.
+    // After the pack changes, sync accepts the unchanged block by its
+    // recorded render hash; both forms of `enable` accept it the same way.
+    let body = "Run checks:\n\n- Test:\n\n    ```sh\n    cargo test\n  ```\n";
+    for form in ["global", "file"] {
+        let (temp, home, store) = instruction_store();
+        let pack = store.join("local/instructions/style.md");
+        fs::write(&pack, body).unwrap();
+        let project = temp.path().join("project/AGENTS.md");
+        fs::create_dir_all(project.parent().unwrap()).unwrap();
+        let (file, enable) = if form == "global" {
+            (
+                home.join(".codex/AGENTS.md"),
+                vec!["instructions", "enable", "style"],
+            )
+        } else {
+            (
+                project.clone(),
+                vec!["instructions", "enable", "style", project.to_str().unwrap()],
+            )
+        };
+        dalo_in(&home, &store).args(&enable).assert().success();
+        let mut content = fs::read_to_string(&file).unwrap();
+        content.push_str("\nExample:\n\n```sh\necho after\n```\n");
+        fs::write(&file, &content).unwrap();
+        fs::write(&pack, body.replace("cargo test", "cargo test --locked")).unwrap();
+
+        dalo_in(&home, &store)
+            .args(["--dry-run", "sync"])
+            .assert()
+            .success();
+        let output = dalo_in(&home, &store).args(&enable).output().unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{form}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let after = fs::read_to_string(&file).unwrap();
+        assert!(after.contains("cargo test --locked"), "{form}: {after}");
+        assert!(after.contains("echo after"), "{form}: {after}");
+        dalo_in(&home, &store)
+            .args(["status", "--check"])
+            .assert()
+            .success();
     }
 }
 

@@ -881,7 +881,9 @@ project file you bound with <code>dalo instructions enable &lt;pack&gt; &lt;file
 offers no command: any command that names the file would also remove or
 re-render the other binding&#39;s block and drop its lock entry. Leave it, since it
 never stops sync, or make the removed target&#39;s file a file of its own, for
-example by removing the link, then run <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> with the file <code>status</code> names. <code>dalo target unlink &lt;id&gt;</code> is the
+example by removing the link, then run <code>dalo status</code> again: once the files are
+separate it offers the commands for the orphaned entry, such as
+<code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code>. <code>dalo target unlink &lt;id&gt;</code> is the
 command that removes a target together with its global blocks.</p>
 <h2 id="doctor-findings"><a class="doc-anchor" href="#doctor-findings">Doctor Findings</a></h2>
 <p>Doctor includes <code>ok</code> and <code>info</code> codes as well as warnings/errors. Codes not listed as requiring action are informational. Text output prints every error, warning, and info finding; <code>ok</code> findings are counted in the summary line and listed in full with <code>--json</code>.</p>
