@@ -240,10 +240,10 @@ impl SourceHeadCache {
     ///
     /// HEADs of `head_sources` that are not cached yet land in this cache, so
     /// later provenance and lock passes reuse them. Dirty results come back
-    /// in the order of `dirty_sources`, with errors rendered as text. A read
-    /// that only failed for lack of descriptors or processes runs again alone,
-    /// so every result, failures included, matches a serial read; otherwise
-    /// each Git command runs exactly once and only the waiting overlaps.
+    /// in the order of `dirty_sources`, with errors rendered as text. Every
+    /// read that failed while others ran (a timeout, a missing descriptor,
+    /// any Git error) runs again alone before it is cached or returned, so
+    /// each result, failures included, is what a serial read reports.
     pub(crate) fn prefetch_with_dirty_state(
         &mut self,
         head_sources: &[&SourceConfig],

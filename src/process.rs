@@ -406,6 +406,47 @@ fn open_file_soft_limit() -> Option<u64> {
     rustix::process::getrlimit(rustix::process::Resource::Nofile).current
 }
 
+/// Start a scoped worker thread, reporting failure instead of panicking.
+///
+/// `std::thread::Scope::spawn` panics when the operating system refuses a
+/// new thread. Callers fall back to doing the work on the current thread.
+pub(crate) fn spawn_scoped_worker<'scope, 'env, F, T>(
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    work: F,
+) -> io::Result<std::thread::ScopedJoinHandle<'scope, T>>
+where
+    F: FnOnce() -> T + Send + 'scope,
+    T: Send + 'scope,
+{
+    #[cfg(test)]
+    if REFUSE_WORKER_THREADS.with(std::cell::Cell::get) {
+        return Err(io::Error::from(io::ErrorKind::WouldBlock));
+    }
+    std::thread::Builder::new().spawn_scoped(scope, work)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Makes [`spawn_scoped_worker`] fail on this thread, as under thread
+    /// exhaustion.
+    static REFUSE_WORKER_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `body` while [`spawn_scoped_worker`] refuses every thread started from
+/// the current thread.
+#[cfg(test)]
+pub(crate) fn with_worker_threads_refused<R>(body: impl FnOnce() -> R) -> R {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            REFUSE_WORKER_THREADS.with(|refuse| refuse.set(false));
+        }
+    }
+    REFUSE_WORKER_THREADS.with(|refuse| refuse.set(true));
+    let _reset = Reset;
+    body()
+}
+
 /// Core Git reads its temporary files even on timeout, so their handles
 /// are owned by the caller.
 pub(crate) enum Capture<'a> {

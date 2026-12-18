@@ -837,10 +837,10 @@ pub(crate) fn fetch_upstreams_bounded(paths: &[PathBuf]) -> Vec<DaloResult<()>> 
 ///
 /// Results keep the input order, so callers render deterministic output no
 /// matter which subprocess finishes first. Concurrency stays within the
-/// open-file limit, and a read that failed because the process ran out of
-/// descriptors or process slots runs again alone afterwards. Its result then
-/// matches what a serial read would have reported, so a resource failure is
-/// never mistaken for an answer about the checkout.
+/// open-file limit. Every read that failed while others ran, for any reason
+/// (timeout, missing descriptor, Git error), runs again alone afterwards, so
+/// the results are exactly those of a fully serial run: parallelism only
+/// shortens the wait and never changes an answer.
 pub(crate) fn run_local_reads_bounded<T, V, F>(items: &[T], operation: F) -> Vec<DaloResult<V>>
 where
     T: Sync,
@@ -848,36 +848,35 @@ where
     F: Fn(&T) -> DaloResult<V> + Sync,
 {
     let limit = crate::process::descriptor_bounded_concurrency(MAX_CONCURRENT_LOCAL_READS);
-    let mut results = run_bounded(items, limit, &operation);
-    for (item, result) in items.iter().zip(&mut results) {
-        if result.as_ref().is_err_and(should_retry_alone) {
-            *result = operation(item);
+    run_concurrently_then_retry_failures(items, limit, &operation)
+}
+
+/// Run `operation` over `items` with up to `limit` workers, then rerun every
+/// failed item serially when more than one item was in flight.
+fn run_concurrently_then_retry_failures<T, V, F>(
+    items: &[T],
+    limit: usize,
+    operation: &F,
+) -> Vec<DaloResult<V>>
+where
+    T: Sync,
+    V: Send,
+    F: Fn(&T) -> DaloResult<V> + Sync,
+{
+    let mut results = run_bounded(items, limit, operation);
+    if runs_concurrently(items.len(), limit) {
+        for (item, result) in items.iter().zip(&mut results) {
+            if result.is_err() {
+                *result = operation(item);
+            }
         }
     }
     results
 }
 
-/// Git's own wording when it runs out of descriptors, process slots, or
-/// memory, as it appears in captured stderr.
-const RESOURCE_EXHAUSTION_MESSAGES: [&str; 5] = [
-    "Too many open files",
-    "Resource temporarily unavailable",
-    "Cannot allocate memory",
-    "cannot fork",
-    "unable to fork",
-];
-
-/// Whether a concurrent local Git read failed in this process (no capture
-/// file, no descriptor, Git not started, output unreadable) or Git itself ran
-/// out of resources, rather than answering about the checkout.
-fn should_retry_alone(error: &DaloError) -> bool {
-    match error {
-        DaloError::Io(_) | DaloError::IoAt { .. } => true,
-        DaloError::CommandFailed { stderr, .. } => RESOURCE_EXHAUSTION_MESSAGES
-            .iter()
-            .any(|message| stderr.contains(message)),
-        _ => false,
-    }
+/// Whether [`run_bounded`] starts worker threads for this many items.
+fn runs_concurrently(items: usize, limit: usize) -> bool {
+    items > 1 && limit > 1
 }
 
 fn run_bounded<T, R, F>(items: &[T], limit: usize, operation: F) -> Vec<R>
@@ -887,28 +886,36 @@ where
     F: Fn(&T) -> R + Sync,
 {
     // A single item, or a limit of one, gains nothing from worker threads.
-    if items.len() == 1 || limit <= 1 {
+    if !runs_concurrently(items.len(), limit) {
         return items.iter().map(operation).collect();
     }
-    let worker_count = limit.max(1).min(items.len());
+    let worker_count = limit.min(items.len());
     let next = AtomicUsize::new(0);
     let (sender, receiver) = mpsc::channel();
+    let work = |sender: mpsc::Sender<(usize, R)>| {
+        loop {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            let Some(item) = items.get(index) else {
+                break;
+            };
+            if sender.send((index, operation(item))).is_err() {
+                break;
+            }
+        }
+    };
     thread::scope(|scope| {
+        let mut spawned = 0;
         for _ in 0..worker_count {
             let sender = sender.clone();
-            let next = &next;
-            let operation = &operation;
-            scope.spawn(move || {
-                loop {
-                    let index = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(item) = items.get(index) else {
-                        break;
-                    };
-                    if sender.send((index, operation(item))).is_err() {
-                        break;
-                    }
-                }
-            });
+            let work = &work;
+            // Thread creation can fail when the process is out of threads or
+            // memory; the workers that did start, or this thread, take over.
+            if crate::process::spawn_scoped_worker(scope, move || work(sender)).is_ok() {
+                spawned += 1;
+            }
+        }
+        if spawned == 0 {
+            work(sender.clone());
         }
     });
     drop(sender);
@@ -1950,7 +1957,7 @@ mod tests {
     }
 
     #[test]
-    fn bounded_local_reads_should_retry_resource_failures_alone() {
+    fn concurrent_reads_should_retry_every_failure_serially() {
         let failed = |stderr: &str| DaloError::CommandFailed {
             program: "git".to_owned(),
             args: "status".to_owned(),
@@ -1958,34 +1965,73 @@ mod tests {
             status: "128".to_owned(),
             stderr: stderr.to_owned(),
         };
-        let attempts = (0..4).map(|_| AtomicUsize::new(0)).collect::<Vec<_>>();
-        let items = (0..4_usize).collect::<Vec<_>>();
-        let results = run_local_reads_bounded(&items, |item| {
+        let attempts = (0..5).map(|_| AtomicUsize::new(0)).collect::<Vec<_>>();
+        let items = (0..5_usize).collect::<Vec<_>>();
+        let results = run_concurrently_then_retry_failures(&items, 4, &|item: &usize| {
             let attempt = attempts[*item].fetch_add(1, Ordering::SeqCst);
             match (item, attempt) {
-                // Could not start Git or read its output, then succeeds alone.
+                // Could not start Git, then succeeds alone.
                 (0, 0) => Err(DaloError::Io(std::io::Error::from_raw_os_error(
                     rustix::io::Errno::MFILE.raw_os_error(),
                 ))),
-                // Git itself ran out of descriptors, then succeeds alone.
-                (1, 0) => Err(failed("fatal: Too many open files")),
-                // An answer about the checkout is never repeated.
-                (2, _) => Err(failed("fatal: not a git repository")),
+                // Timed out while other reads competed, then succeeds alone.
+                (1, 0) => Err(DaloError::CommandFailed {
+                    program: "git".to_owned(),
+                    args: "status".to_owned(),
+                    cwd: PathBuf::from("/checkout"),
+                    status: "timed out after 1s".to_owned(),
+                    stderr: String::new(),
+                }),
+                // Any other Git failure is retried as well.
+                (2, 0) => Err(failed("fatal: unable to read index")),
+                // A failure that a serial read reports too stays a failure.
+                (3, _) => Err(failed("fatal: not a git repository")),
                 _ => Ok(*item),
             }
         });
         assert_eq!(results[0].as_ref().ok(), Some(&0));
         assert_eq!(results[1].as_ref().ok(), Some(&1));
+        assert_eq!(results[2].as_ref().ok(), Some(&2));
         assert!(matches!(
-            &results[2],
+            &results[3],
             Err(DaloError::CommandFailed { stderr, .. }) if stderr.contains("not a git repository")
         ));
-        assert_eq!(results[3].as_ref().ok(), Some(&3));
+        assert_eq!(results[4].as_ref().ok(), Some(&4));
         let attempts = attempts
             .iter()
             .map(|count| count.load(Ordering::SeqCst))
             .collect::<Vec<_>>();
-        assert_eq!(attempts, vec![2, 2, 1, 1]);
+        assert_eq!(attempts, vec![2, 2, 2, 2, 1]);
+    }
+
+    #[test]
+    fn serial_reads_should_not_repeat_failures() {
+        let attempts = AtomicUsize::new(0);
+        let fail = |_: &usize| -> DaloResult<()> {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            Err(DaloError::Io(std::io::Error::other("unreadable")))
+        };
+        let results = run_concurrently_then_retry_failures(&[0, 1, 2], 1, &fail);
+        assert!(results.iter().all(Result::is_err));
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+        attempts.store(0, Ordering::SeqCst);
+        let results = run_concurrently_then_retry_failures(&[0], 8, &fail);
+        assert!(results[0].is_err());
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn bounded_work_should_run_on_this_thread_when_no_worker_can_start() {
+        let caller = thread::current().id();
+        let items = (0..6_u64).collect::<Vec<_>>();
+        let results = crate::process::with_worker_threads_refused(|| {
+            run_bounded(&items, 4, |item| (*item * 3, thread::current().id()))
+        });
+        assert_eq!(
+            results.iter().map(|(value, _)| *value).collect::<Vec<_>>(),
+            vec![0, 3, 6, 9, 12, 15]
+        );
+        assert!(results.iter().all(|(_, thread)| *thread == caller));
     }
 
     #[test]

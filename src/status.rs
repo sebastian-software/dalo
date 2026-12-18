@@ -114,12 +114,26 @@ pub struct StatusReport {
     /// makes the next `sync` refuse to refresh them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dirty_sources: Vec<String>,
+    /// Enabled tracking team sources whose local-change check failed, so
+    /// whether the next `sync` stops on them is unknown. They are not
+    /// reported as clean.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dirty_check_failures: Vec<DirtyCheckFailure>,
     /// Compact read-only MCP summary when the sibling MCP store is initialized.
     ///
     /// Populated only for global/explicit-store `dalo status` invocations;
     /// omitted in project scope and whenever the MCP store is uninitialized.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mcp: Option<CompactMcpSummary>,
+}
+
+/// A tracking source whose local-change check could not run to completion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DirtyCheckFailure {
+    /// Source ID.
+    pub source_id: String,
+    /// Why `git status` could not answer.
+    pub error: String,
 }
 
 /// Compact state-aware guidance for an entry point or repeated initialization.
@@ -281,7 +295,8 @@ pub fn build_status_report(store_root: &Path) -> DaloResult<StatusReport> {
     let dirty_candidates = dirty_tracking_candidates(&config);
     let dirty_results =
         source_head_cache.prefetch_with_dirty_state(&head_sources, &dirty_candidates);
-    let dirty_sources = dirty_source_ids(&dirty_candidates, dirty_results);
+    let (dirty_sources, dirty_check_failures) =
+        partition_dirty_results(&dirty_candidates, dirty_results);
 
     for source in &config.sources {
         let status = if let Some(scan) = scan_by_id.get(source.id.as_str()) {
@@ -542,6 +557,7 @@ pub fn build_status_report(store_root: &Path) -> DaloResult<StatusReport> {
         v2_migration,
         autosync,
         dirty_sources,
+        dirty_check_failures,
         mcp: None,
     })
 }
@@ -558,7 +574,7 @@ pub fn dirty_tracking_sources(store_root: &Path) -> DaloResult<Vec<String>> {
 fn dirty_tracking_sources_from_config(config: &crate::config::UserConfig) -> Vec<String> {
     let candidates = dirty_tracking_candidates(config);
     let results = SourceHeadCache::default().prefetch_with_dirty_state(&[], &candidates);
-    dirty_source_ids(&candidates, results)
+    partition_dirty_results(&candidates, results).0
 }
 
 /// Enabled tracking team sources with a checkout to inspect for local changes.
@@ -575,18 +591,26 @@ fn dirty_tracking_candidates(config: &crate::config::UserConfig) -> Vec<&SourceC
         .collect()
 }
 
-/// IDs of the candidates whose dirty check reported local changes. A failed
-/// check is treated as clean, as before: `doctor` reports why it failed.
-fn dirty_source_ids(
+/// Split dirty-check results into the IDs of candidates with local changes
+/// and the candidates whose check failed. A failed check is never counted as
+/// clean; `doctor` reports it as a warning.
+fn partition_dirty_results(
     candidates: &[&SourceConfig],
     results: Vec<Result<bool, String>>,
-) -> Vec<String> {
-    candidates
-        .iter()
-        .zip(results)
-        .filter(|(_, result)| matches!(result, Ok(true)))
-        .map(|(source, _)| source.id.clone())
-        .collect()
+) -> (Vec<String>, Vec<DirtyCheckFailure>) {
+    let mut dirty = Vec::new();
+    let mut failures = Vec::new();
+    for (source, result) in candidates.iter().zip(results) {
+        match result {
+            Ok(true) => dirty.push(source.id.clone()),
+            Ok(false) => {}
+            Err(error) => failures.push(DirtyCheckFailure {
+                source_id: source.id.clone(),
+                error,
+            }),
+        }
+    }
+    (dirty, failures)
 }
 
 /// Build compact onboarding guidance from the current store state.
@@ -846,6 +870,27 @@ fn next_health_attention_message(report: &StatusReport) -> Option<String> {
                 report
                     .dirty_sources
                     .iter()
+                    .map(|source| format!("`{source}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        });
+    }
+    if !report.dirty_check_failures.is_empty() {
+        let ids = report
+            .dirty_check_failures
+            .iter()
+            .map(|failure| failure.source_id.as_str())
+            .collect::<Vec<_>>();
+        return Some(if ids.len() == 1 {
+            format!(
+                "Source `{}` could not be checked for local changes, which would block the next sync; review its detailed status.",
+                ids[0]
+            )
+        } else {
+            format!(
+                "Sources {} could not be checked for local changes, which would block the next sync; review their detailed status.",
+                ids.iter()
                     .map(|source| format!("`{source}`"))
                     .collect::<Vec<_>>()
                     .join(", ")
@@ -2132,6 +2177,26 @@ fn needs_you_items(report: &StatusReport, paths: &HumanPathContext) -> Vec<Needs
                 summary: format!(
                     "{} (source): has local changes, which stop the next sync",
                     terminal_safe_text(source_id)
+                ),
+                commands: vec![format!(
+                    "inspect: git -C {} status",
+                    terminal_safe_text(&crate::error::shell_quote_path(&source.path))
+                )],
+            });
+        }
+    }
+
+    for failure in &report.dirty_check_failures {
+        if let Some(source) = report
+            .sources
+            .iter()
+            .find(|source| source.id == failure.source_id)
+        {
+            items.push(NeedsYouItem {
+                summary: format!(
+                    "{} (source): could not be checked for local changes: {}",
+                    terminal_safe_text(&failure.source_id),
+                    terminal_safe_text(&failure.error)
                 ),
                 commands: vec![format!(
                     "inspect: git -C {} status",
