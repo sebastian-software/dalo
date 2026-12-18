@@ -275,21 +275,34 @@ missing file. These commands exited `0`:
 - `dalo sync`, `dalo target link`, and other commands that write `state.toml`
   replaced a dangling `state.toml` link.
 - Any command that writes a store file whose link points into a directory Dalo
-  cannot write, such as a read-only dotfiles checkout, replaced the link.
+  cannot write, such as a read-only dotfiles checkout, replaced the link. That
+  includes `dalo target unlink <target>`, which also removed the target's
+  instruction block and lock entry first.
 
 A store file that is a FIFO, or links to one, made the command wait for a
 writer forever; that includes the backup `dalo migrate-v2 --yes` and
 `dalo instructions reconcile --yes` take before they change anything. A store
 file that links to another special file, such as `state.toml` linked to
-`/dev/null`, read as empty, so `dalo status` exited `1`.
+`/dev/null`, read as empty, so `dalo status` exited `1`, and `dalo sync` with
+`source-lock.toml` linked to `/dev/null` exited `1` as well. An instruction
+file replaced by a FIFO made `dalo status`, `dalo doctor`, and `dalo sync` wait
+forever while its pack could still be read.
 
 **Now:** Dalo reads and writes through a link to the regular file it points
 at and leaves the link in place. Each case above exits `4`, the code for a
 filesystem problem, names the store file, and writes nothing. A FIFO fails at
 once with exit code `4`, and so does any other special file, such as
-`/dev/null`: `dalo status` with `state.toml` linked to `/dev/null` exits `4`
-instead of `1`. When a later step of a command fails, Dalo undoes its earlier
-store writes through the same link instead of replacing the link.
+`/dev/null`: `dalo status` with `state.toml` linked to `/dev/null`, and
+`dalo sync` with `source-lock.toml` linked to `/dev/null`, exit `4` instead of
+`1`. `dalo target unlink` checks every store file it writes before it changes
+anything, so a dangling `state.toml` link or a `config.toml` link into a
+read-only directory exits `4` with the instruction files, `lock.toml`,
+`state.toml`, and `config.toml` unchanged and the target still linked. An
+instruction file replaced by a FIFO is read without waiting: `dalo status` and
+`dalo doctor` report it as `malformed` and exit `0`, `dalo status --check`
+exits `1`, and `dalo sync` exits `4`. When a later step of a command fails,
+Dalo undoes its earlier store writes, and the instruction-file changes made
+before them, through the same verified paths instead of replacing the link.
 
 **Why:** replacing the link silently cut the store off from the file the user
 keeps elsewhere on purpose, typically in a dotfiles repository or on a volume
@@ -332,7 +345,11 @@ wherever they appeared in an instruction file. These cases exited `0`:
 `dalo --dry-run sync`, and `dalo instructions enable` exit `3`, the code for
 state that needs a person. That includes `dalo sync` in the damaged-marker
 case, which exited `1` before. A block is also `malformed` when its end marker
-sits inside a code fence that opens within the block and closes after it. A
+sits inside a code fence that opens within the block and closes after it,
+including a fence inside a list item or block quote, such as `` - ```sh ``.
+That fence check is only a guess at where a person moved a marker, so it never
+applies to a block that is exactly what `lock.toml` recorded or what the pack
+renders now: such a block is found, refreshed, and removed as usual. A
 pack body with text that looks like a Dalo marker is refused with exit code
 `3`, and so is a team or catalog block edited to include it:
 `dalo --dry-run instructions adopt` and `dalo --dry-run source remove` exit `3`
@@ -434,16 +451,22 @@ commands exited `0` and deleted that text:
 - `dalo instructions disable <pack> <file>`, `dalo instructions disable <pack>`
   for a global pack, and `dalo target unlink <target>` with an edited block.
 
-**Now:** before Dalo removes a block, it compares the block's exact bytes,
-markers included, with the render hash recorded in `lock.toml` for it, and
-accepts a block without a matching hash only when it equals what the pack
-renders now. Anything else is refused for that file, whether or not the pack
+**Now:** before Dalo removes a block, it compares the block's text, markers
+included, with the render hash recorded in `lock.toml` for it, and accepts a
+block without a matching hash only when it equals what the pack renders now.
+The hash treats CRLF and LF line endings alike and every other byte as is, so
+an edit counts unless it only changes line endings. Anything else is refused for that file, whether or not the pack
 can still be read, and the file stays byte for byte as it was.
 `dalo source remove` and `dalo --dry-run source remove` exit `3` instead of
 `0` and write nothing, and so does a `dalo sync` that removes a source.
 `dalo instructions disable` and `dalo target unlink` keep exit code `0`, drop
 only the lock entry, and report the file as left untouched instead of
-removing the block.
+removing the block. A global pack's block whose targets all left
+`config.toml` is no longer removed by `dalo sync` at all: Dalo keeps the block
+and its lock entry, stops refreshing it, and reports it as orphaned. With such
+a block edited and another target still linked, `dalo sync`,
+`dalo sync --check`, and `dalo --dry-run sync` exit `0` instead of `1`;
+`dalo status` lists the block with the ways out.
 
 **Why:** Dalo owns only the text it rendered. A block that no longer matches
 that rendering holds text the user wrote, either inside the block or after a

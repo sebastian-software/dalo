@@ -1777,9 +1777,10 @@ JSON output shape: `InstructionPackReport` (for an explicit file) or
 `pack_id`, `target`/`operations[]`, `action`, `dry_run`, and an optional
 `warning` when recovery leaves a malformed or edited target block untouched or
 when a global pack is disabled for one linked file. Before it removes a block,
-Dalo compares the block's exact bytes, markers included, with the render hash
+Dalo compares the block's text, markers included, with the render hash
 recorded in `lock.toml`, and accepts a block without a matching hash only when
-it equals what the pack renders now. A block that was edited, or whose end
+it equals what the pack renders now. The hash treats CRLF and LF line endings
+alike and every other byte as is. A block that was edited, or whose end
 marker was removed so that it runs into other text, is never removed, whether
 or not the pack can still be read. Disabling a pack removes its lock entry even
 when its managed markers are malformed or its block was edited; the target file
