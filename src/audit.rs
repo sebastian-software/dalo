@@ -596,7 +596,7 @@ pub(crate) fn pending_skill_approval_audits(
             };
             let staged = staged_candidates
                 .entry(source.id.as_str())
-                .or_insert_with(|| StagedSourceSkills::scan(paths, &source.id));
+                .or_insert_with(|| StagedSourceSkills::scan(paths, source));
             match staged.find(selector) {
                 Some(found) => Some((found.source_ref.clone(), found.path.clone())),
                 None if staged.failure.is_some() => continue,
@@ -749,29 +749,32 @@ pub(crate) fn skill_audit_artifacts(skill: &inventory::SkillRecord) -> Vec<(Stri
     }
 }
 
-/// Every directory a pre-advance audit must cover for one skill.
+/// Every audit decision a pre-advance audit must cover for one skill.
 ///
-/// Staged and preflight audits run before a checkout moves, so they must see
-/// the same bytes the live gate will later link: the logical skill directory
-/// (kept for compatibility with existing acceptances) plus each provider
-/// artifact a prebuilt delivery selects. Provider refs use the same
-/// `<source_ref>@<provider>` qualification as the live gate, so an accepted
-/// risk applies to exactly one provider artifact.
+/// Staged and preflight audits run before a checkout moves, so they must make
+/// the same decisions the live gate will make after it: the logical skill
+/// directory (kept for compatibility with existing acceptances) plus one
+/// `<source_ref>@<provider>` entry per prebuilt provider and
+/// `<source_ref>@universal` when the logical directory is a fallback. Entries
+/// are never merged by directory: two providers that share a directory still
+/// need their own acceptance, exactly as in the live gate.
 pub(crate) fn staged_audit_artifacts(
     source_ref: &str,
     skill_path: &Path,
     delivery: &inventory::SkillDelivery,
 ) -> Vec<(String, PathBuf)> {
     let mut artifacts = vec![(source_ref.to_owned(), skill_path.to_path_buf())];
-    if let inventory::SkillDelivery::Prebuilt { providers, .. } = delivery {
-        let mut seen = vec![store::comparable_path(skill_path)];
-        for (provider, artifact) in providers {
-            let comparable = store::comparable_path(&artifact.path);
-            if seen.contains(&comparable) {
-                continue;
-            }
-            seen.push(comparable);
-            artifacts.push((format!("{source_ref}@{provider}"), artifact.path.clone()));
+    if let inventory::SkillDelivery::Prebuilt {
+        providers,
+        universal_fallback,
+        ..
+    } = delivery
+    {
+        artifacts.extend(providers.iter().map(|(provider, artifact)| {
+            (format!("{source_ref}@{provider}"), artifact.path.clone())
+        }));
+        if *universal_fallback {
+            artifacts.push((format!("{source_ref}@universal"), skill_path.to_path_buf()));
         }
     }
     artifacts
@@ -1722,7 +1725,7 @@ fn staged_skill_for_selector(
     source: &crate::source::SourceConfig,
     selector: &str,
 ) -> DaloResult<Option<inventory::SkillRecord>> {
-    let staged = StagedSourceSkills::scan(paths, &source.id);
+    let staged = StagedSourceSkills::scan(paths, source);
     match staged.find(selector) {
         Some(found) => Ok(Some(found.clone())),
         None => staged.failure.map_or(Ok(None), Err),
@@ -1741,7 +1744,7 @@ struct StagedSourceSkills {
 }
 
 impl StagedSourceSkills {
-    fn scan(paths: &StorePaths, source_id: &str) -> Self {
+    fn scan(paths: &StorePaths, source: &crate::source::SourceConfig) -> Self {
         #[cfg(test)]
         STAGED_SOURCE_SCANS.with(|count| count.set(count.get() + 1));
         let mut staged = Self {
@@ -1761,7 +1764,7 @@ impl StagedSourceSkills {
             .map(|entry| {
                 let entry = entry?;
                 Ok(
-                    crate::source::staging_entry_belongs_to_source(&entry.file_name(), source_id)
+                    crate::source::staging_entry_belongs_to_source(&entry.file_name(), &source.id)
                         .then(|| entry.path()),
                 )
             })
@@ -1775,8 +1778,29 @@ impl StagedSourceSkills {
         };
         staging_paths.sort();
 
+        // Only a staging checkout that still holds the pending update may stand
+        // in for the source; an obsolete one (an update that was withdrawn, or
+        // one already installed) must never receive an acceptance.
+        let installed = crate::git::rev_parse_head(&source.path).ok();
+        let tracks = source.update_policy.as_deref() == Some("track");
+        let pending = tracks
+            .then(|| crate::git::rev_parse(&source.path, "@{upstream}").ok())
+            .flatten();
         for staging_path in staging_paths {
-            match inventory::scan_source(source_id, &staging_path) {
+            let commit = staging_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.rsplit_once('-'))
+                .map(|(_, commit)| commit.to_owned());
+            if commit.is_none() || commit == installed || (tracks && commit != pending) {
+                continue;
+            }
+            let scanned =
+                crate::source::scoped_source_root(&staging_path, source.subpath.as_deref())
+                    .and_then(|staged_root| {
+                        inventory::scan_configured_source(source, &staged_root)
+                    });
+            match scanned {
                 Ok(inventory) => staged.candidates.push(inventory.skills),
                 Err(error) => {
                     staged.failure = Some(error);
@@ -1852,7 +1876,8 @@ fn staged_source_ref(
     // A staged blocked update names either a logical skill directory or one
     // of its prebuilt provider artifacts; both map back to the ref the staged
     // audit used, so the acceptance binds the same report key.
-    let source_ref = inventory::scan_source(&source.id, &staging_dir)?
+    let staged_root = crate::source::scoped_source_root(&staging_dir, source.subpath.as_deref())?;
+    let source_ref = inventory::scan_configured_source(source, &staged_root)?
         .skills
         .into_iter()
         .find_map(|skill| {

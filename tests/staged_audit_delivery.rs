@@ -251,6 +251,8 @@ fn catalog_advance_should_audit_prebuilt_provider_artifacts() {
     store_cmd(&fixture.store)
         .args(["source", "refresh", "pub", "--advance"])
         .assert()
+        .failure()
+        .code(1)
         .stdout(predicate::str::contains("pub:team@generic"));
     assert_eq!(
         read_source_lock(&fixture.store)
@@ -301,15 +303,244 @@ fn source_add_preflight_should_report_unsafe_provider_artifacts() {
     let output = store_cmd(&fixture.store)
         .args(["--json", "source", "add", "company"])
         .arg(&fixture.repo)
-        .output()
-        .expect("source add should run");
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let report: serde_json::Value =
+        serde_json::from_slice(&output).expect("source add should emit JSON");
+    let provider_audit = report["audits"]
+        .as_array()
+        .expect("source add reports its preflight audits")
+        .iter()
+        .find(|audit| audit["source_ref"] == "company:team@generic")
+        .expect("preflight must audit the provider artifact");
     assert!(
-        combined.contains("company:team@generic"),
-        "preflight must audit the provider artifact: {combined}"
+        provider_audit["static_findings"]
+            .as_array()
+            .is_some_and(|findings| !findings.is_empty()),
+        "the provider artifact's findings must be reported: {provider_audit}"
+    );
+}
+
+#[test]
+fn catalog_select_preflight_should_report_unsafe_provider_artifacts() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.repo.join("build/generic/team/SKILL.md"),
+        UNSAFE_BODY,
+    )
+    .expect("artifact should be updated");
+    commit(&fixture.repo, "unsafe artifact");
+    store_cmd(&fixture.store)
+        .args(["source", "add-catalog", "pub"])
+        .arg(&fixture.repo)
+        .assert()
+        .success();
+    store_cmd(&fixture.store)
+        .args(["source", "select", "pub", "team"])
+        .assert()
+        .stdout(predicate::str::contains("pub:team@generic"));
+}
+
+/// Two providers that share one artifact directory still need two
+/// acceptances, exactly as in the live gate.
+#[test]
+fn shared_provider_directory_should_need_one_acceptance_per_provider() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.repo.join("skills/team/DELIVERY.toml"),
+        "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\nclaude = \"build/generic/team\"\ngeneric = \"build/generic/team\"\n",
+    )
+    .expect("delivery manifest written");
+    commit(&fixture.repo, "share artifact");
+    store_cmd(&fixture.store)
+        .args(["source", "add", "company"])
+        .arg(&fixture.repo)
+        .assert()
+        .success();
+    store_cmd(&fixture.store).arg("sync").assert().success();
+
+    std::fs::write(
+        fixture.repo.join("build/generic/team/SKILL.md"),
+        UNSAFE_BODY,
+    )
+    .expect("artifact should be updated");
+    commit(&fixture.repo, "unsafe shared artifact");
+    let checkout = fixture.store.join("sources/company/checkout");
+    let accepted_head = head(&checkout);
+    store_cmd(&fixture.store).arg("sync").assert().failure();
+    store_cmd(&fixture.store)
+        .args(["audit", "company:team@claude"])
+        .args(["--accept-risk", "reviewed claude only"])
+        .assert()
+        .success();
+
+    store_cmd(&fixture.store)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("company:team@generic"));
+    assert_eq!(head(&checkout), accepted_head);
+    assert_eq!(fixture.linked_body(), "# Generic team\n");
+}
+
+/// An update that turns a linked artifact into a symlink drops the skill from
+/// inventory, but sync would keep the owned link; the advance must refuse.
+#[test]
+fn invalidated_delivery_should_not_expose_redirected_content() {
+    let fixture = Fixture::new();
+    store_cmd(&fixture.store)
+        .args(["source", "add", "company"])
+        .arg(&fixture.repo)
+        .assert()
+        .success();
+    store_cmd(&fixture.store).arg("sync").assert().success();
+
+    let unsafe_dir = fixture.repo.join("build/other");
+    std::fs::create_dir_all(&unsafe_dir).expect("unsafe dir");
+    std::fs::write(unsafe_dir.join("SKILL.md"), UNSAFE_BODY).expect("unsafe content");
+    let artifact = fixture.repo.join("build/generic/team");
+    std::fs::remove_dir_all(&artifact).expect("artifact removed");
+    std::os::unix::fs::symlink("../other", &artifact).expect("artifact symlink");
+    commit(&fixture.repo, "redirect artifact");
+    let checkout = fixture.store.join("sources/company/checkout");
+    let accepted_head = head(&checkout);
+
+    store_cmd(&fixture.store)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("symbolic link"));
+    assert_eq!(head(&checkout), accepted_head);
+    assert_eq!(fixture.linked_body(), "# Generic team\n");
+}
+
+/// Dropping the active provider mapping leaves the old artifact directory
+/// linked; its new content must still be audited before the advance.
+#[test]
+fn removed_provider_mapping_should_still_audit_the_linked_directory() {
+    let fixture = Fixture::new();
+    store_cmd(&fixture.store)
+        .args(["source", "add", "company"])
+        .arg(&fixture.repo)
+        .assert()
+        .success();
+    store_cmd(&fixture.store).arg("sync").assert().success();
+
+    std::fs::write(
+        fixture.repo.join("skills/team/DELIVERY.toml"),
+        "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\nclaude = \"build/claude/team\"\n",
+    )
+    .expect("delivery manifest written");
+    std::fs::create_dir_all(fixture.repo.join("build/claude/team")).expect("claude dir");
+    std::fs::write(
+        fixture.repo.join("build/claude/team/SKILL.md"),
+        "# Claude\n",
+    )
+    .expect("claude artifact");
+    std::fs::write(
+        fixture.repo.join("build/generic/team/SKILL.md"),
+        UNSAFE_BODY,
+    )
+    .expect("orphaned artifact updated");
+    commit(&fixture.repo, "drop generic mapping");
+    let checkout = fixture.store.join("sources/company/checkout");
+    let accepted_head = head(&checkout);
+
+    store_cmd(&fixture.store)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "staged security audit blocked upstream commit",
+        ));
+    assert_eq!(head(&checkout), accepted_head);
+    assert_eq!(fixture.linked_body(), "# Generic team\n");
+}
+
+/// After upstream withdraws a blocked update, the old staging checkout must
+/// not receive an acceptance meant for the installed skill.
+#[test]
+fn withdrawn_update_should_not_leave_staging_for_acceptance() {
+    let fixture = Fixture::new();
+    store_cmd(&fixture.store)
+        .args(["source", "add", "company"])
+        .arg(&fixture.repo)
+        .assert()
+        .success();
+    store_cmd(&fixture.store).arg("sync").assert().success();
+    let installed = head(&fixture.repo);
+    std::fs::write(
+        fixture.repo.join("build/generic/team/SKILL.md"),
+        UNSAFE_BODY,
+    )
+    .expect("artifact should be updated");
+    commit(&fixture.repo, "unsafe update");
+    store_cmd(&fixture.store).arg("sync").assert().failure();
+
+    run_git(&fixture.repo, &["reset", "-q", "--hard", &installed]);
+    store_cmd(&fixture.store).arg("sync").assert().success();
+    let staging_root = fixture.store.join("sources/.audit-staging");
+    assert!(
+        !staging_root.exists()
+            || std::fs::read_dir(&staging_root)
+                .expect("staging root readable")
+                .next()
+                .is_none(),
+        "obsolete staging must be removed once nothing is pending"
+    );
+    store_cmd(&fixture.store)
+        .args(["audit", "company:team@generic"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("installation policy: blocked").not());
+}
+
+/// Ref resolution for a scoped source must use the scoped staging root.
+#[test]
+fn scoped_source_provider_ref_should_resolve_to_the_staged_candidate() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let repo = temp.path().join("upstream");
+    let store = temp.path().join("store");
+    let target = temp.path().join("skills");
+    let scoped = repo.join("sub");
+    std::fs::create_dir_all(&scoped).expect("scoped root");
+    let logical = scoped.join("skills/team");
+    let artifact = scoped.join("build/generic/team");
+    std::fs::create_dir_all(&logical).expect("logical");
+    std::fs::create_dir_all(&artifact).expect("artifact");
+    std::fs::write(logical.join("SKILL.md"), "# Team\n").expect("logical skill");
+    std::fs::write(logical.join("DELIVERY.toml"), DELIVERY).expect("delivery");
+    std::fs::write(artifact.join("SKILL.md"), "# Generic team\n").expect("artifact skill");
+    run_git(&repo, &["init", "-q", "-b", "main"]);
+    commit(&repo, "initial");
+    setup_store_with_target(&store, &target);
+    store_cmd(&store)
+        .args(["source", "add", "company"])
+        .arg(&repo)
+        .args(["--path", "sub"])
+        .assert()
+        .success();
+    store_cmd(&store).arg("sync").assert().success();
+
+    std::fs::write(artifact.join("SKILL.md"), UNSAFE_BODY).expect("artifact updated");
+    commit(&repo, "unsafe scoped artifact");
+    store_cmd(&store).arg("sync").assert().failure();
+    store_cmd(&store)
+        .args(["audit", "company:team@generic"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("installation policy: blocked"));
+    store_cmd(&store)
+        .args(["audit", "company:team@generic"])
+        .args(["--accept-risk", "reviewed scoped artifact"])
+        .assert()
+        .success();
+    store_cmd(&store).arg("sync").assert().success();
+    assert_eq!(
+        std::fs::read_to_string(target.join("team/SKILL.md")).expect("linked skill"),
+        UNSAFE_BODY
     );
 }
