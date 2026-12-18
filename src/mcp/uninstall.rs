@@ -62,6 +62,7 @@ use crate::mcp::approval;
 use crate::mcp::config::Harness;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey;
+use crate::mcp::next::Recovery;
 use crate::mcp::output::Report;
 use crate::mcp::state::{self, Record, RecordKey, ReplacedField, State};
 use crate::mcp::store::{Environment, StoreLock, StorePaths};
@@ -248,7 +249,7 @@ pub struct Uninstall {
 }
 
 /// The options of `uninstall`.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct UninstallOptions {
     /// Act; without it, preview.
     pub apply: bool,
@@ -258,9 +259,18 @@ pub struct UninstallOptions {
     pub purge: bool,
     /// Purge a `local/` that is a Git repository.
     pub include_local_repo: bool,
+    /// `dalo mcp` with the user's store flag, for the recovery commands
+    /// of the notices; `None` for a bare `dalo mcp`.
+    pub invocation: Option<String>,
 }
 
-fn entry(name: &str, action: Action, record: &Record, harness: Harness) -> EntryUninstall {
+fn entry(
+    name: &str,
+    action: Action,
+    record: &Record,
+    harness: Harness,
+    recovery: &Recovery,
+) -> EntryUninstall {
     let mut notice = match action {
         Action::Remove => "dalo mcp created it; it is removed".to_owned(),
         Action::Release => {
@@ -282,12 +292,14 @@ fn entry(name: &str, action: Action, record: &Record, harness: Harness) -> Entry
         }
         Action::Forget => "the entry is gone; its record is dropped".to_owned(),
         Action::Drifted => format!(
-            "changed outside Dalo MCP, so it is left and its record kept (unless --purge); run `dalo mcp sync --take-over {name}` and uninstall again to remove it, or `dalo mcp unmanage {name} --provider {}` to keep it",
-            harness.as_str()
+            "changed outside Dalo MCP, so it is left and its record kept (unless --purge); run `{}` and uninstall again to remove it, or `{}` to keep it",
+            recovery.command(&format!("sync --take-over {name}")),
+            recovery.command(&format!("unmanage {name} --provider {}", harness.as_str())),
         ),
-        Action::LocationChanged => {
-            "recorded for another file, so it is left; run `dalo mcp sync --relocate` first".to_owned()
-        }
+        Action::LocationChanged => format!(
+            "recorded for another file, so it is left; run `{}` first",
+            recovery.command("sync --relocate")
+        ),
         Action::Unsupported => {
             "written in a style dalo mcp does not edit, so it is left and its record kept (unless --purge)"
                 .to_owned()
@@ -320,6 +332,7 @@ fn plan_harness(
     scope: Scope,
     state: &mut State,
     preview: bool,
+    recovery: &Recovery,
 ) -> HarnessUninstall {
     let harness = adapter.harness();
     let plan = plan_location(
@@ -363,7 +376,7 @@ fn plan_harness(
             report.notices.push("harness not present".to_owned());
             report.entries = recorded
                 .iter()
-                .map(|(name, record)| entry(name, Action::Forget, record, harness))
+                .map(|(name, record)| entry(name, Action::Forget, record, harness, recovery))
                 .collect();
         }
         LocationPlan::Planned {
@@ -386,7 +399,9 @@ fn plan_harness(
                         .push(adapter.texts().unsupported_root.to_owned());
                     report.entries = records
                         .iter()
-                        .map(|(name, record)| entry(name, Action::Unsupported, record, harness))
+                        .map(|(name, record)| {
+                            entry(name, Action::Unsupported, record, harness, recovery)
+                        })
                         .collect();
                 }
             }
@@ -413,7 +428,7 @@ fn plan_harness(
                 };
                 report
                     .entries
-                    .push(entry(&planned.name, action, record, harness));
+                    .push(entry(&planned.name, action, record, harness, recovery));
             }
             let removes = report
                 .entries
@@ -440,7 +455,7 @@ fn plan_harness(
         let current = crate::mcp::adapter::claude::SettingsLocation::resolve(env)
             .ok()
             .map(|location| location.file().to_path_buf());
-        rule_notices(&mut report, state, current.as_deref());
+        rule_notices(&mut report, state, current.as_deref(), recovery);
     }
     report
 }
@@ -451,7 +466,12 @@ fn plan_harness(
 /// settings path other than the target's current one (`current`) are never
 /// removed by the uninstall: they stay frozen at the recorded path and keep
 /// the purge blocked until `unmanage` releases them, and the notice says so.
-fn rule_notices(report: &mut HarnessUninstall, state: &State, current: Option<&Path>) {
+fn rule_notices(
+    report: &mut HarnessUninstall,
+    state: &State,
+    current: Option<&Path>,
+    recovery: &Recovery,
+) {
     let servers: BTreeSet<&str> = state.rules.keys().map(|key| key.server()).collect();
     if servers.is_empty() {
         return;
@@ -477,8 +497,9 @@ fn rule_notices(report: &mut HarnessUninstall, state: &State, current: Option<&P
     };
     let kept = |server: &str, paths: &[String]| {
         format!(
-            "its owned permission rules recorded at {} are kept: they stay frozen at the recorded path and block `uninstall --purge` until `dalo mcp unmanage {server} --provider claude` releases them",
-            paths.join(", ")
+            "its owned permission rules recorded at {} are kept: they stay frozen at the recorded path and block `uninstall --purge` until `{}` releases them",
+            paths.join(", "),
+            recovery.command(&format!("unmanage {server} --provider claude")),
         )
     };
     for entry in &mut report.entries {
@@ -875,12 +896,15 @@ pub fn uninstall(
     }
     let mut state = loaded.clone();
     let mut harnesses = Vec::new();
+    let recovery = Recovery::new(options.invocation.as_deref(), paths.target.as_ref());
     for adapter in adapter::registry() {
         if !paths.accepts(adapter.harness()) {
             continue;
         }
         for scope in adapter.write_scopes() {
-            harnesses.push(plan_harness(*adapter, env, *scope, &mut state, preview));
+            harnesses.push(plan_harness(
+                *adapter, env, *scope, &mut state, preview, &recovery,
+            ));
         }
     }
     let mut purge = PurgePlan::new(paths, options.purge, options.include_local_repo);

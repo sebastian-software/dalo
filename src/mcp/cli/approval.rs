@@ -620,9 +620,9 @@ pub(super) fn approve(
             target.key.source
         ),
         None if dry_run => format!(
-            "Dry run: would have approved `{server}` from source `{}`; apply with --source {} --expect {}",
+            "Dry run: would have approved `{server}` from source `{}`; apply with {} --expect {}",
             target.key.source,
-            target.key.source,
+            super::source_flag(&target.key.source),
             hash.as_deref().unwrap_or_default()
         ),
         None if newly => format!("Approved `{server}` from source `{}`", target.key.source),
@@ -739,8 +739,8 @@ pub(super) fn accept_risk(
     }
     if verdict != GateVerdict::Approved {
         text.push_str(&format!(
-            "\n  this does not approve it: dalo mcp approve {server} --source {} --expect {hash}",
-            target.key.source
+            "\n  this does not approve it: dalo mcp approve {server} {} --expect {hash}",
+            super::source_flag(&target.key.source)
         ));
     }
     Ok(Report::new(data, text))

@@ -1335,3 +1335,213 @@ fn core_status_should_escape_a_hand_edited_team_source_id() {
         "{status}"
     );
 }
+
+/// Adds the named Codex target `work` at `<home>/<dir>`.
+fn add_work_target(env: &TestEnv, dir: &str) -> std::path::PathBuf {
+    let work = env.home().join(dir);
+    fs::create_dir_all(&work).unwrap();
+    env.dalo()
+        .args([
+            "mcp",
+            "target",
+            "add",
+            "work",
+            "--harness",
+            "codex",
+            "--config-dir",
+        ])
+        .arg(&work)
+        .assert()
+        .success();
+    work
+}
+
+/// Approves the team's `demo`.
+fn approve_demo(env: &TestEnv, id: &str) {
+    let expected = hash(&json_ok(
+        env,
+        &["mcp", "approve", "demo", "--source", id, "--dry-run"],
+    ))
+    .expect("approval hash");
+    ok(
+        env,
+        &[
+            "mcp", "approve", "demo", "--source", id, "--expect", &expected,
+        ],
+    );
+}
+
+/// Every string in a JSON document.
+fn strings(value: &serde_json::Value) -> Vec<String> {
+    match value {
+        serde_json::Value::String(text) => vec![text.clone()],
+        serde_json::Value::Array(items) => items.iter().flat_map(strings).collect(),
+        serde_json::Value::Object(fields) => fields.values().flat_map(strings).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `demo` managed at the default Codex profile and at the named target
+/// `work`: drift at `work` makes `doctor` and `uninstall` of `work`
+/// suggest commands for `work`, never ones that act on the default
+/// profile, and with the store flag the user needs.
+#[test]
+fn recovery_commands_should_name_the_target_and_the_store() {
+    let env = setup();
+    let root = env.home();
+    let id = inherited(&env);
+    let work = add_work_target(&env, "work-codex");
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
+    ok(
+        &env,
+        &["mcp", "select", "demo", "--source", &id, "--target", "work"],
+    );
+    approve_demo(&env, &id);
+    fs::create_dir_all(root.join(".codex")).unwrap();
+    ok(&env, &["mcp", "sync", "--provider", "codex"]);
+    ok(&env, &["mcp", "sync", "--target", "work"]);
+    let file = work.join("config.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\"example\""), "{text}");
+    fs::write(&file, text.replace("\"example\"", "\"tampered\"")).unwrap();
+
+    let doctor = strings(&json(&env, &["mcp", "doctor", "--target", "work"]).1);
+    for command in [
+        "`dalo mcp sync --take-over demo --target work`",
+        "`dalo mcp unmanage demo --provider codex --target work`",
+    ] {
+        assert!(
+            doctor.iter().any(|text| text.contains(command)),
+            "{command}: {doctor:#?}"
+        );
+    }
+    let uninstall = strings(&json(&env, &["mcp", "uninstall", "--target", "work"]).1);
+    assert!(
+        uninstall.iter().any(|text| text
+            .contains("`dalo mcp unmanage demo --provider codex --target work` to keep it")),
+        "{uninstall:#?}"
+    );
+    // A store `DALO_STORE` does not select keeps its flag.
+    let other = root.join("other-store");
+    let output = env
+        .dalo()
+        .env("DALO_STORE", &other)
+        .args(["--global", "mcp", "doctor", "--target", "work"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("`dalo --global mcp unmanage demo --provider codex --target work`"),
+        "{stdout}"
+    );
+
+    // The suggested command lets go of `work` only.
+    ok(
+        &env,
+        &[
+            "mcp",
+            "unmanage",
+            "demo",
+            "--provider",
+            "codex",
+            "--target",
+            "work",
+        ],
+    );
+    let status = json_ok(&env, &["mcp", "status", "--provider", "codex"]);
+    assert!(
+        strings(&status).iter().any(|text| text == "managed"),
+        "{status:#}"
+    );
+    let doctor = strings(&json(&env, &["mcp", "doctor", "--target", "work"]).1);
+    assert!(
+        !doctor
+            .iter()
+            .any(|text| text.contains("`demo` was changed outside")),
+        "{doctor:#?}"
+    );
+}
+
+/// A named target's configuration directory with a newline cannot forge a
+/// `next:` line in the per-target header.
+#[test]
+fn a_target_header_should_escape_its_configuration_path() {
+    let env = setup();
+    add_work_target(&env, "work\nnext: forged");
+    for command in [
+        &["mcp", "next", "--target", "work"][..],
+        &["mcp", "next", "--all-targets"][..],
+        &["mcp", "target", "list"][..],
+    ] {
+        let output = env.dalo().args(command).output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{command:?}: {output:?}");
+        assert!(!stdout.contains("\nnext: forged"), "{command:?}: {stdout}");
+        assert!(
+            stdout.contains("work\\nnext: forged"),
+            "{command:?}: {stdout}"
+        );
+    }
+}
+
+/// A default Codex profile Dalo MCP does not use, with a broken
+/// `config.toml`, does not hold up core `next`: it points at the named
+/// target that waits, and once that is synced, at nothing, also after
+/// another team source arrives.
+#[test]
+fn core_next_should_skip_an_unused_broken_default_profile() {
+    let env = setup();
+    let root = env.home();
+    let id = inherited(&env);
+    add_work_target(&env, "work-codex");
+    fs::create_dir_all(root.join(".codex")).unwrap();
+    fs::write(root.join(".codex/config.toml"), "[[[ not toml\n").unwrap();
+    ok(
+        &env,
+        &["mcp", "select", "demo", "--source", &id, "--target", "work"],
+    );
+    sync_core_skills(&env);
+    let next = json_ok(&env, &["next"]);
+    assert_eq!(next["command"], "dalo mcp next --target work", "{next:#}");
+
+    approve_demo(&env, &id);
+    ok(&env, &["mcp", "sync", "--target", "work"]);
+    let next = json_ok(&env, &["next"]);
+    assert_eq!(next["state"], "synced", "{next:#}");
+
+    let other = root.join("other-repo");
+    fs::create_dir_all(other.join("servers")).unwrap();
+    fs::write(
+        other.join("servers/extra.toml"),
+        "name = \"extra\"\n[transport]\ntype = \"stdio\"\ncommand = \"extra\"\n",
+    )
+    .unwrap();
+    git(&env, &other, &["init"]);
+    commit(&env, &other);
+    env.dalo()
+        .args(["source", "add", "other"])
+        .arg(&other)
+        .assert()
+        .success();
+    ok(&env, &["sync"]);
+    let next = json_ok(&env, &["next"]);
+    assert_eq!(next["state"], "synced", "{next:#}");
+}
+
+/// A team source ID that starts with a dash is advertised in the form
+/// the parser accepts, `--source=<id>`.
+#[test]
+fn a_dash_prefixed_team_source_id_should_be_advertised_attached() {
+    let env = setup();
+    let config = env.home().join(".dalo/config.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    assert!(text.contains("id = \"team\""), "{text}");
+    fs::write(&config, text.replace("id = \"team\"", "id = \"-ops\"")).unwrap();
+    let list = env.dalo().args(["mcp", "source", "list"]).output().unwrap();
+    let list = String::from_utf8_lossy(&list.stdout);
+    assert!(list.contains("; `--source=-ops` also names it"), "{list}");
+    ok(
+        &env,
+        &["mcp", "select", "demo", "--source=-ops", "--dry-run"],
+    );
+}

@@ -872,6 +872,45 @@ pub(super) fn invocation(store_flag: Option<&Path>, env: &Environment) -> Option
     }
 }
 
+/// The recovery commands a report on one target suggests: `dalo mcp` with
+/// the user's store flag (see [`invocation`]) and, for a report on a
+/// selected target, its `--target`, so the command acts on the target the
+/// finding is about and not on the default one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Recovery {
+    invocation: String,
+    target: Option<String>,
+}
+
+impl Default for Recovery {
+    fn default() -> Self {
+        Self::new(None, None)
+    }
+}
+
+impl Recovery {
+    /// `invocation` as [`invocation`] builds it, a bare `dalo mcp` for
+    /// `None`; `target` is the target the report is on.
+    pub(super) fn new(
+        invocation: Option<&str>,
+        target: Option<&crate::mcp::target::Target>,
+    ) -> Self {
+        Self {
+            invocation: invocation.unwrap_or("dalo mcp").to_owned(),
+            target: target.map(|target| target.id.clone()),
+        }
+    }
+
+    /// `dalo mcp <words>` with the store flag and the target.
+    pub(super) fn command(&self, words: &str) -> String {
+        let mut command = format!("{} {words}", self.invocation);
+        if let Some(target) = &self.target {
+            command.push_str(&format!(" --target {}", shell_quote_argument(target)));
+        }
+        command
+    }
+}
+
 /// `dalo mcp <arguments>` for the Dalo store at `store_root`, as a core
 /// command suggests it: with the store flag `dalo mcp` needs, never
 /// `--project`, which `dalo mcp` refuses. `None` when the store path is not
@@ -897,7 +936,8 @@ pub struct CoreAttention {
 /// outside its Dalo store is not inspected. The compact summary decides
 /// next, without Git or a lock, whether there can be anything; only then
 /// does the full `next` inspect the store and the team checkouts,
-/// read-only: the default targets first, then each named target. `None`
+/// read-only: the default targets first, then each named target, each only
+/// while it has a selection or a managed record. `None`
 /// when the store is not initialized or is redirected, nothing waits, or
 /// the next step only sets more up (selecting, adopting or adding a
 /// source), which the core command does not push.
@@ -909,22 +949,42 @@ pub fn core_attention(mcp_root: &Path, env: &Environment) -> Option<CoreAttentio
         return None;
     }
     super::compact_summary(mcp_root, env)?.next_command?;
-    let named = crate::mcp::target::Registry::load(&StorePaths::new(mcp_root.to_owned()))
-        .map(|registry| {
-            registry
-                .targets
-                .into_values()
-                .filter(|target| target.config_dir.is_some())
-                .map(|target| target.id)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    std::iter::once(None)
-        .chain(named.into_iter().map(Some))
+    used_targets(&StorePaths::new(mcp_root.to_owned()))
+        .into_iter()
         .find_map(|target| {
             target_attention(mcp_root, env, target.as_deref())
                 .map(|reason| CoreAttention { reason, target })
         })
+}
+
+/// The targets the core `next` inspects in full: the default targets
+/// (`None`) and each named target, each only while it has a selection or
+/// a managed record, so a harness profile Dalo MCP does not use cannot hold
+/// up the core command. A store whose targets cannot be read gives the
+/// default targets, whose inspection reports the store error.
+fn used_targets(paths: &StorePaths) -> Vec<Option<String>> {
+    use crate::mcp::target::{Registry, TargetState};
+    let Ok(registry) = Registry::load(paths) else {
+        return vec![None];
+    };
+    let Ok(state) = TargetState::load(paths, &registry) else {
+        return vec![None];
+    };
+    let used = |id: Option<&str>| {
+        registry
+            .view(id)
+            .map_or(true, |view| !view.selections.is_empty())
+            || !state.view(id).is_empty()
+    };
+    let named = registry
+        .targets
+        .values()
+        .filter(|target| target.config_dir.is_some())
+        .map(|target| Some(target.id.clone()));
+    std::iter::once(None)
+        .chain(named)
+        .filter(|target| used(target.as_deref()))
+        .collect()
 }
 
 /// The reason `dalo mcp next` gives for an action on `target` (the default
