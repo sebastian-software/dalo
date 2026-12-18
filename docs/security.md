@@ -105,8 +105,9 @@ fetches into a detached worktree below `sources/.audit-staging/` and is audited
 there. The audit covers every directory a skill delivers, including each
 prebuilt provider artifact, under the same `<source>:<skill>@<provider>` refs
 the sync gate uses. A directory that is linked today but would no longer be a
-valid delivery in the incoming commit is audited under the decision of the
-provider that links it, so accepting one provider never covers another. Each
+valid delivery in the incoming commit is checked through the path the link
+actually resolves and audited under the skill and provider decision that
+created it, so accepting one skill or provider never covers another. Each
 sync recreates the staging worktree from its commit instead of reusing local
 content. The live checkout fast-forwards only after the audit passes, so target
 links keep exposing the last accepted commit while an update is blocked. Accept a reviewed provider artifact with
