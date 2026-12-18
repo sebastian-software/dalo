@@ -1016,7 +1016,7 @@ fn sync_keeps_an_edited_block_of_a_removed_target_and_reports_it() {
 /// A damaged end marker, then personal notes, then an example of the real
 /// end marker: a plain search pairs the start marker with the example and
 /// spans the notes.
-fn damage_end_marker(rendered: &str, quote_on_own_line: bool) -> String {
+fn damage_end_marker(rendered: &str, quote_on_own_line: bool, damaged: &str) -> String {
     let quote = if quote_on_own_line {
         "```\r\n<!-- dalo:end style -->\r\n```\r\n"
     } else {
@@ -1024,13 +1024,22 @@ fn damage_end_marker(rendered: &str, quote_on_own_line: bool) -> String {
     };
     format!(
         "{}My private notes.\r\n{quote}",
-        rendered.replace("<!-- dalo:end style -->", "<!-- dalo:end sty -->")
+        rendered.replace("<!-- dalo:end style -->", damaged)
     )
 }
 
 #[test]
 fn ambiguous_block_boundaries_refuse_every_rewrite_and_removal() {
-    for quote_on_own_line in [false, true] {
+    // A damaged end marker that keeps or loses the `dalo:end ` spelling, or a
+    // deleted one, each followed by the real end marker quoted in prose or in
+    // a code fence.
+    for (quote_on_own_line, damaged) in [
+        (false, "<!-- dalo:end sty -->"),
+        (true, "<!-- dalo:end sty -->"),
+        (true, "<!-- dalo:en style -->"),
+        (false, "<!-- dalo:en style -->"),
+        (true, ""),
+    ] {
         let (_temp, home, store) = instruction_store();
         let claude = home.join(".claude/CLAUDE.md");
         fs::create_dir_all(claude.parent().unwrap()).unwrap();
@@ -1044,7 +1053,7 @@ fn ambiguous_block_boundaries_refuse_every_rewrite_and_removal() {
             rendered.contains("<!-- dalo:end style -->\r\n"),
             "{rendered:?}"
         );
-        let damaged = damage_end_marker(&rendered, quote_on_own_line);
+        let damaged = damage_end_marker(&rendered, quote_on_own_line, damaged);
         fs::write(&claude, &damaged).unwrap();
 
         // Status, next, and doctor offer only a manual repair.
@@ -1122,7 +1131,11 @@ fn sync_never_removes_past_a_damaged_marker_of_a_removed_target() {
         .args(["instructions", "enable", "style"])
         .assert()
         .success();
-    let damaged = damage_end_marker(&fs::read_to_string(&claude).unwrap(), false);
+    let damaged = damage_end_marker(
+        &fs::read_to_string(&claude).unwrap(),
+        false,
+        "<!-- dalo:end sty -->",
+    );
     fs::write(&claude, &damaged).unwrap();
     remove_config_target(&store, "claude");
 
