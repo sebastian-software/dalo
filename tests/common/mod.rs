@@ -545,6 +545,72 @@ pub fn git_invocation_logger(temp_dir: &Path) -> GitInvocationLogger {
     }
 }
 
+/// A `git` wrapper that stalls checkout reads which overlap another one.
+///
+/// `rev-parse HEAD` and `status --porcelain=v2` take a lock directory while
+/// they run. A second such read that starts while the lock is held sleeps far
+/// past a short `DALO_GIT_TIMEOUT_SECS`, so Dalo times it out. Reads that run
+/// alone finish normally, which makes concurrent and serial outcomes differ
+/// deterministically. With `DALO_TEST_FAIL_GIT_STATUS_IN` set to a physical
+/// checkout path, `status` there always fails, as a broken checkout would;
+/// [`GitOverlapStaller::apply_failure_only`] uses that without any stalling.
+pub struct GitOverlapStaller {
+    pub path_env: OsString,
+    pub real_git: String,
+    pub lock: PathBuf,
+}
+
+impl GitOverlapStaller {
+    /// Point `command` at the wrapper with a one-second Git timeout.
+    pub fn apply(&self, command: &mut DaloCommand) {
+        command
+            .env("PATH", &self.path_env)
+            .env("DALO_REAL_GIT", &self.real_git)
+            .env("DALO_TEST_GIT_OVERLAP_LOCK", &self.lock)
+            .env("DALO_GIT_TIMEOUT_SECS", "1");
+    }
+
+    /// Point `command` at the wrapper without stalling any read, so `status`
+    /// fails only in `checkout`, a physical path.
+    pub fn apply_failure_only(&self, command: &mut DaloCommand, checkout: &Path) {
+        command
+            .env("PATH", &self.path_env)
+            .env("DALO_REAL_GIT", &self.real_git)
+            .env("DALO_TEST_FAIL_GIT_STATUS_IN", checkout);
+    }
+}
+
+pub fn git_overlap_staller(temp_dir: &Path) -> GitOverlapStaller {
+    let (path_env, real_git) = install_git_wrapper(
+        temp_dir,
+        "git-overlap-bin",
+        "#!/bin/sh\n\
+         case \" $* \" in\n\
+         *' status --porcelain=v2 '*)\n\
+         \tif [ -n \"$DALO_TEST_FAIL_GIT_STATUS_IN\" ] && [ \"$(pwd -P)\" = \"$DALO_TEST_FAIL_GIT_STATUS_IN\" ]; then\n\
+         \t\techo 'fatal: simulated unreadable index' >&2\n\
+         \t\texit 128\n\
+         \tfi ;;\n\
+         *' rev-parse HEAD '*) ;;\n\
+         *) exec \"$DALO_REAL_GIT\" \"$@\" ;;\n\
+         esac\n\
+         [ -n \"$DALO_TEST_GIT_OVERLAP_LOCK\" ] || exec \"$DALO_REAL_GIT\" \"$@\"\n\
+         if /bin/mkdir \"$DALO_TEST_GIT_OVERLAP_LOCK\" 2>/dev/null; then\n\
+         \ttrap '/bin/rmdir \"$DALO_TEST_GIT_OVERLAP_LOCK\"' EXIT\n\
+         \t/bin/sleep 0.1\n\
+         \t\"$DALO_REAL_GIT\" \"$@\"\n\
+         \texit $?\n\
+         fi\n\
+         /bin/sleep 5\n\
+         exec \"$DALO_REAL_GIT\" \"$@\"\n",
+    );
+    GitOverlapStaller {
+        path_env,
+        real_git,
+        lock: temp_dir.join("git-overlap.lock"),
+    }
+}
+
 fn install_git_wrapper(temp_dir: &Path, directory: &str, script: &str) -> (OsString, String) {
     let real_git_output = std::process::Command::new("sh")
         .args(["-c", "command -v git"])

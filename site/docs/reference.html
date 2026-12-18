@@ -959,7 +959,11 @@ is listed once under <code>needs you</code> with its approve command and under
 state, and the scheduler line while autosync is neither configured nor
 installed. A dirty tracking source is listed under <code>needs you</code>, exposed in
 <code>status --json</code> as <code>dirty_sources[]</code>, and surfaced by <code>dalo next</code> because the
-next <code>sync</code> stops on it, without changing the <code>status --check</code> exit code.</p>
+next <code>sync</code> stops on it, without changing the <code>status --check</code> exit code. A
+tracking source whose local-change check fails is not treated as clean: it is
+listed under <code>needs you</code>, exposed as <code>dirty_check_failures[]</code> entries with
+<code>source_id</code> and <code>error</code>, and surfaced by <code>dalo next</code>, again without changing
+any exit code.</p>
 <p>In global or explicit-store scope (<code>--store</code> / <code>DALO_STORE</code>), <code>dalo status</code>
 also reads the sibling MCP store when it is initialized and renders a compact
 <code>mcp:</code> summary section (configured sources, selected servers, pending
@@ -2613,7 +2617,7 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>status</code></td>
 <td><code>StatusReport</code></td>
-<td><code>store</code>, <code>assistant</code>, <code>sources[]</code> with <code>skill_count</code>, <code>agent_count</code>, and <code>provenance</code>, <code>targets[]</code>, <code>inventory_warnings[]</code>, <code>agent_inventory_warnings[]</code>, <code>plugin_inventory_warnings[]</code>, <code>resolution</code>, dry-run <code>materialization[]</code>, <code>deliveries[]</code>, <code>plugins</code>, <code>plugin_targets[]</code>, <code>tools[]</code>, <code>hooks[]</code>, <code>hook_targets[]</code>, <code>blocking_audits[]</code>, <code>audit_failures[]</code>, <code>lock</code>, <code>unmanaged_skills[]</code>, <code>target_warnings[]</code>, <code>instruction_packs[]</code>, <code>instruction_pack_overlaps[]</code>, <code>instruction_block_drifts[]</code>, <code>autosync</code>, optional <code>dirty_sources[]</code>, optional <code>mcp</code>, optional <code>v2_migration</code></td>
+<td><code>store</code>, <code>assistant</code>, <code>sources[]</code> with <code>skill_count</code>, <code>agent_count</code>, and <code>provenance</code>, <code>targets[]</code>, <code>inventory_warnings[]</code>, <code>agent_inventory_warnings[]</code>, <code>plugin_inventory_warnings[]</code>, <code>resolution</code>, dry-run <code>materialization[]</code>, <code>deliveries[]</code>, <code>plugins</code>, <code>plugin_targets[]</code>, <code>tools[]</code>, <code>hooks[]</code>, <code>hook_targets[]</code>, <code>blocking_audits[]</code>, <code>audit_failures[]</code>, <code>lock</code>, <code>unmanaged_skills[]</code>, <code>target_warnings[]</code>, <code>instruction_packs[]</code>, <code>instruction_pack_overlaps[]</code>, <code>instruction_block_drifts[]</code>, <code>autosync</code>, optional <code>dirty_sources[]</code>, optional <code>dirty_check_failures[]</code>, optional <code>mcp</code>, optional <code>v2_migration</code></td>
 </tr>
 <tr>
 <td><code>sync</code></td>

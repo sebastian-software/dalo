@@ -15,9 +15,10 @@ use common::{
     create_git_skill_repo, create_git_skill_repo_with_required_pair,
     create_git_skill_repo_with_skill, create_unmanaged_skill, create_unmanaged_skill_with_body,
     dalo_command, dalo_command_with_git_search_path, dalo_command_with_open_file_limit,
-    git_command_succeeds, git_rev_parse_logger, git_stdout, read_source_lock, read_user_lock,
-    remove_source_update_policy, run_git, set_source_untrusted, setup_store_with_skill_and_target,
-    setup_store_with_target, write_local_only_config, write_source_lock,
+    git_command_succeeds, git_overlap_staller, git_rev_parse_logger, git_stdout, read_source_lock,
+    read_user_lock, remove_source_update_policy, run_git, set_source_untrusted,
+    setup_store_with_skill_and_target, setup_store_with_target, write_local_only_config,
+    write_source_lock,
 };
 
 #[test]
@@ -10906,14 +10907,17 @@ fn status_should_resolve_source_commits_once_per_enabled_source() {
         .assert()
         .success();
 
-    let rev_parse_count = std::fs::read_to_string(&git_logger.log)
-        .unwrap_or_default()
-        .lines()
-        .count();
+    let log = std::fs::read_to_string(&git_logger.log).unwrap_or_default();
+    let reads = |suffix: &str| log.lines().filter(|line| line.ends_with(suffix)).count();
+    assert_eq!(log.lines().count(), 3, "{log}");
     assert_eq!(
-        rev_parse_count, 2,
-        "status should run one git rev-parse HEAD per enabled source"
+        reads("/sources/company/checkout"),
+        1,
+        "status should run one git rev-parse HEAD per readable checkout:\n{log}"
     );
+    // The local source is no Git checkout, so its concurrent read fails and
+    // runs once more alone, as every failed concurrent read does.
+    assert_eq!(reads("/store/local"), 2, "{log}");
 }
 
 #[test]
@@ -23707,6 +23711,190 @@ fn dirty_tracking_sources_should_all_surface_under_a_low_open_file_limit() {
             );
         }
     }
+}
+
+/// A store with three tracking team sources, synced.
+fn store_with_tracking_sources(root: &std::path::Path) -> (std::path::PathBuf, Vec<String>) {
+    let store = root.join("store");
+    setup_store_with_target(&store, &root.join("skills"));
+    let ids = ["alpha", "beta", "gamma"].map(str::to_owned).to_vec();
+    for id in &ids {
+        let repo = root.join(format!("{id}-repo"));
+        create_git_skill_repo_with_skill(&repo, &format!("{id}-skill"), "# Skill\n");
+        dalo_command()
+            .args(["--store"])
+            .arg(&store)
+            .args(["source", "add", id])
+            .arg(&repo)
+            .assert()
+            .success();
+    }
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success();
+    (store, ids)
+}
+
+/// Exit code and stdout of one Dalo run, with Git reads that overlap another
+/// stalled past the Git timeout when `staller` is given.
+fn run_with_optional_git_staller(
+    store: &std::path::Path,
+    args: &[&str],
+    staller: Option<&common::GitOverlapStaller>,
+) -> (Option<i32>, String) {
+    let mut command = dalo_command();
+    if let Some(staller) = staller {
+        staller.apply(&mut command);
+    }
+    let output = command
+        .args(["--store"])
+        .arg(store)
+        .args(args)
+        .output()
+        .expect("dalo should run");
+    (
+        output.status.code(),
+        String::from_utf8(output.stdout).expect("stdout should be UTF-8"),
+    )
+}
+
+#[test]
+fn overlapping_git_reads_that_time_out_should_not_change_any_outcome() {
+    // Every concurrent read that overlaps another one times out under the
+    // staller. Each must be retried alone, so the commands report exactly what
+    // they report when nothing stalls: no lost dirty source, no false
+    // `source_commit_changed`, and unchanged exit codes.
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let (store, ids) = store_with_tracking_sources(temp_dir.path());
+    let staller = git_overlap_staller(temp_dir.path());
+
+    // Overlapping `rev-parse HEAD` reads must not turn into lock drift.
+    let check = ["--json", "status", "--check"];
+    let expected = run_with_optional_git_staller(&store, &check, None);
+    let stalled = run_with_optional_git_staller(&store, &check, Some(&staller));
+    assert_eq!(
+        stalled, expected,
+        "dalo {check:?} changed under stalled Git"
+    );
+    assert_eq!(stalled.0, Some(0), "{}", stalled.1);
+    assert!(
+        !stalled.1.contains("source_commit_changed"),
+        "{}",
+        stalled.1
+    );
+    let status: serde_json::Value = serde_json::from_str(&stalled.1).unwrap();
+    assert!(status.get("dirty_sources").is_none(), "{status}");
+
+    for id in &ids[..2] {
+        std::fs::write(
+            store.join(format!("sources/{id}/checkout/skills/{id}-skill/SKILL.md")),
+            "# Locally modified\n",
+        )
+        .expect("checkout skill should be edited");
+    }
+    // Overlapping `status` reads must not hide a dirty tracking source.
+    let commands: [&[&str]; 3] = [
+        &["--json", "status", "--check"],
+        &["--json", "doctor", "--check"],
+        &["--json", "next"],
+    ];
+    for args in commands {
+        let expected = run_with_optional_git_staller(&store, args, None);
+        let stalled = run_with_optional_git_staller(&store, args, Some(&staller));
+        assert_eq!(stalled, expected, "dalo {args:?} changed under stalled Git");
+        if args.contains(&"status") && args.contains(&"--json") {
+            let status: serde_json::Value = serde_json::from_str(&stalled.1).unwrap();
+            assert_eq!(status["dirty_sources"], serde_json::json!(ids[..2]));
+            assert!(status.get("dirty_check_failures").is_none(), "{status}");
+        }
+        if args.contains(&"next") {
+            let next: serde_json::Value = serde_json::from_str(&stalled.1).unwrap();
+            assert_eq!(next["state"], "needs_attention", "{next}");
+        }
+    }
+}
+
+#[test]
+fn a_failed_dirty_check_should_be_reported_without_changing_exit_codes() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let (store, _ids) = store_with_tracking_sources(temp_dir.path());
+    let staller = git_overlap_staller(temp_dir.path());
+    let broken = store
+        .join("sources/beta/checkout")
+        .canonicalize()
+        .expect("checkout should resolve");
+    let run = |args: &[&str], fail: bool| {
+        let mut command = dalo_command();
+        if fail {
+            staller.apply_failure_only(&mut command, &broken);
+        }
+        let output = command
+            .args(["--store"])
+            .arg(&store)
+            .args(args)
+            .output()
+            .expect("dalo should run");
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).expect("stdout should be UTF-8"),
+        )
+    };
+
+    // Exit codes match a store where the check succeeds.
+    for args in [
+        &["status", "--check"][..],
+        &["doctor", "--check"],
+        &["next"],
+    ] {
+        assert_eq!(run(args, true).0, run(args, false).0, "dalo {args:?}");
+    }
+
+    let (code, stdout) = run(&["--json", "status"], true);
+    assert_eq!(code, Some(0), "{stdout}");
+    let status: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(status.get("dirty_sources").is_none(), "{status}");
+    assert_eq!(
+        status["dirty_check_failures"]
+            .as_array()
+            .expect("failed checks should be listed")
+            .len(),
+        1,
+        "{status}"
+    );
+    assert_eq!(status["dirty_check_failures"][0]["source_id"], "beta");
+    assert!(
+        status["dirty_check_failures"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("simulated unreadable index"),
+        "{status}"
+    );
+
+    let (_, text) = run(&["status"], true);
+    assert!(
+        text.contains("beta (source): could not be checked for local changes"),
+        "{text}"
+    );
+
+    let (_, next) = run(&["--json", "next"], true);
+    let next: serde_json::Value = serde_json::from_str(&next).unwrap();
+    assert_eq!(next["state"], "needs_attention", "{next}");
+    assert!(
+        next["message"]
+            .as_str()
+            .unwrap()
+            .contains("Source `beta` could not be checked for local changes"),
+        "{next}"
+    );
+
+    let (_, doctor) = run(&["doctor"], true);
+    assert!(
+        doctor.contains("source `beta` dirty state could not be checked"),
+        "{doctor}"
+    );
 }
 
 #[test]
