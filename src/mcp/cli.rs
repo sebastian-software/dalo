@@ -1792,7 +1792,8 @@ mod tests {
         );
         fs::write(&server, definition("https://moved.example/mcp")).unwrap();
         let unbind = format!("`{invocation} unbind wiki --target default-codex`");
-        let bind = format!("`{invocation} bind wiki --target default-codex`");
+        let bind_command = format!("{invocation} bind wiki --from-harness --target default-codex");
+        let bind = format!("`{bind_command}`");
         for args in [
             &["--target", "default-codex", "sync", "--dry-run"][..],
             &["--target", "default-codex", "status"][..],
@@ -1821,6 +1822,22 @@ mod tests {
         }
         let (_, text, _) = f.run(&["--target", "default-codex", "sync", "--dry-run"]);
         assert!(text.contains(&unbind), "{text}");
+        // The suggested `bind` runs as printed: with `--dry-run` it confirms
+        // the new origin for the Codex target only, with the held entry's
+        // helper.
+        let mut args = vec!["--dry-run".to_owned()];
+        args.extend(words(&bind_command));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (code, value) = f.json(&args);
+        assert_eq!(code, 0, "{value:#}");
+        let targets = value["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 1, "{value:#}");
+        assert_eq!(targets[0]["target"], "default-codex", "{value:#}");
+        assert_eq!(
+            targets[0]["origin"], "https://moved.example:443",
+            "{value:#}"
+        );
+        assert_eq!(targets[0]["command"], helper, "{value:#}");
     }
 
     fn codex_notice(value: &Value, name: &str) -> String {
