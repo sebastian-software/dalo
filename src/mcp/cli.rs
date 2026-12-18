@@ -924,19 +924,23 @@ fn source_list(paths: &StorePaths) -> Result<Report> {
                 .unwrap_or_default(),
         ));
         if let Some(registration) = source["provenance"]["registration"].as_str() {
-            // The team source ID is an alias unless an MCP source has it.
-            let alias = if config.source(registration).is_none() {
+            // The team source ID is an alias unless an MCP source has it or
+            // it is no valid alias (a hand edit can put any text there).
+            let alias = if config.source(registration).is_none()
+                && crate::mcp::source::inherited::is_alias(registration)
+            {
                 format!("; `--source {registration}` also names it")
             } else {
                 String::new()
             };
             let subpath = source["provenance"]["subpath"].as_str().unwrap_or_default();
             text.push_str(&format!(
-                "\n  Dalo team source `{registration}`{}{alias}",
+                "\n  Dalo team source `{}`{}{alias}",
+                crate::mcp::output::escape_field(registration),
                 if subpath.is_empty() {
                     String::new()
                 } else {
-                    format!(", subpath `{subpath}`")
+                    format!(", subpath `{}`", crate::mcp::output::escape_field(subpath))
                 }
             ));
             if let Some(reason) = source["provenance"]["unavailable_reason"].as_str() {

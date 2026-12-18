@@ -2652,7 +2652,7 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
                 };
                 println!(
                     "  {:<12} {:<5} priority={:<4} skills={:<3} agents={:<3} plugins={:<3} {}{}{}",
-                    source.id,
+                    terminal_safe_text(&source.id),
                     source.kind,
                     source.priority,
                     source.skill_count,
@@ -2674,7 +2674,7 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
             }
             println!(
                 "  {:<12} {:<5} priority={:<4} {}{}{}{}",
-                source.id,
+                terminal_safe_text(&source.id),
                 source.kind,
                 source.priority,
                 counts,
@@ -3027,7 +3027,7 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
         for offer in &report.mcp_team_offers {
             println!(
                 "  not set up; team source {} has {} MCP server definition{}",
-                offer.source,
+                terminal_safe_text(&offer.source),
                 offer.definitions,
                 if offer.definitions == 1 { "" } else { "s" }
             );
@@ -3706,9 +3706,9 @@ fn source_update_line(update: &crate::lockfile::SourceUpdate) -> String {
     }
     format!(
         "updated {} {} -> {}: {}",
-        update.source,
-        short_commit(&update.previous_commit),
-        short_commit(&update.commit),
+        terminal_safe_text(&update.source),
+        terminal_safe_text(short_commit(&update.previous_commit)),
+        terminal_safe_text(short_commit(&update.commit)),
         parts.join(", ")
     )
 }

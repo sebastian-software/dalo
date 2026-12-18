@@ -124,6 +124,10 @@ pub struct Environment {
     /// Optional explicit Google Antigravity configuration directory override
     /// (defaults to `$HOME/.gemini/config`).
     pub antigravity_config_dir: Option<OsString>,
+    /// `DALO_STORE`: the Dalo store a command without `--store` or
+    /// `--global` selects. Only read to decide whether a suggested command
+    /// can drop its store flag.
+    pub dalo_store: Option<OsString>,
 }
 
 impl Environment {
@@ -137,6 +141,7 @@ impl Environment {
             path: std::env::var_os("PATH"),
             claude_config_dir: std::env::var_os("CLAUDE_CONFIG_DIR"),
             antigravity_config_dir: None,
+            dalo_store: std::env::var_os(crate::store::STORE_ENV_VAR),
         }
     }
 

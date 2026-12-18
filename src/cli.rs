@@ -4524,10 +4524,18 @@ fn run_next(options: &GlobalOptions) -> DaloResult<()> {
     if report.state == status::NextActionState::Synced {
         let paths = store::StorePaths::new(options.store.clone());
         let env = crate::mcp::store::Environment::from_process();
-        if let Some(reason) = crate::mcp::next::core_attention(&paths.mcp.root, &env) {
+        if let Some(attention) = crate::mcp::next::core_attention(&paths.mcp.root, &env) {
             report.state = status::NextActionState::NeedsAttention;
-            report.message = format!("MCP: {reason}.");
-            report.command = Some(store::dalo_command(&options.store, "mcp next"));
+            // The reason quotes source IDs and names from files a team
+            // repository or a hand edit controls.
+            report.message = format!("MCP: {}.", term::terminal_safe_text(&attention.reason));
+            // A named target holds only what `--target` shows; its ID
+            // passes the name rule, so it needs no quoting.
+            let arguments = match &attention.target {
+                Some(target) => format!("mcp next --target {target}"),
+                None => "mcp next".to_owned(),
+            };
+            report.command = Some(store::dalo_command(&options.store, &arguments));
         }
     }
 
