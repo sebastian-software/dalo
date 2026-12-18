@@ -923,7 +923,7 @@ the JSON code in scripts.</p>
 <tr>
 <td><code>source_missing</code></td>
 <td>error</td>
-<td>The enabled source&#39;s checkout is missing from disk or could not be read. Restore/re-clone it (or fix its permissions), or run <code>dalo source remove &lt;id&gt;</code>.</td>
+<td>The enabled source&#39;s checkout is missing from disk or could not be read. Restore/re-clone it (or fix its permissions), or run <code>dalo source remove &lt;id&gt;</code>. For a catalog a team&#39;s <code>dalo.toml</code> declares, restore the team checkout if it is missing too, then run <code>dalo sync</code>, which clones the catalog again.</td>
 </tr>
 <tr>
 <td><code>source_inventory_degraded</code></td>

@@ -2544,14 +2544,32 @@ Resolution diagnostics use these codes when present in `status.resolution.diagno
 Dalo 2.0 separates the core store into **three declarative source-of-truth
 entries** (`config.toml`, `approvals.toml`, and `local/`) — plus
 **`mcp/`** (`mcp/config.toml`, `mcp/approvals.toml`, `mcp/bindings.toml`, `mcp/local/`) if you use
-`dalo mcp` — and **derived caches** (`audits/`, `generated/`, `tools/`,
-`hooks/`, `plugins/`) that `dalo sync` rebuilds from your config and approvals.
+`dalo mcp` — and **derived caches** (`generated/`, `tools/`, `hooks/`,
+`plugins/`) that `dalo sync` rebuilds from your config and approvals.
 
-`sources/` holds the Git checkouts of your sources and is not rebuilt.
-`dalo sync` does not re-clone a missing checkout: it reports links to that
-source's skills as blocked. Restore the checkout from a backup, or re-clone it
-by removing and re-adding the source. Edits made inside a checkout exist only
-there, so back them up before you move or delete `sources/`.
+`audits/` is a cache of security reports, except for risk acceptances. A
+report accepted with `--accept-risk` is the only record of that acceptance:
+`approvals.toml` holds no copy. Without the report, `dalo approve list` no
+longer shows the acceptance, and `dalo sync` treats the skill as blocked again
+until you review and accept it anew. Back up `audits/` with the sources of truth when you
+have accepted any risk.
+
+`sources/` holds the Git checkouts of your sources and is not rebuilt in
+general. How a missing checkout comes back depends on how the source was added:
+
+- **A source you added directly** (`dalo source add`, `dalo source add-catalog`):
+  `dalo sync` does not re-clone it and reports links to that source's skills
+  as blocked. Restore the checkout from a backup, or re-clone it by removing
+  and re-adding the source.
+- **A catalog declared by a team's `dalo.toml`**: `dalo sync` clones it again
+  from the location the team declares, which can need network access. `dalo source
+  remove` refuses it because the team manages it. Its declaration lives in
+  the parent team checkout, so restore a missing team checkout *before* you
+  run `dalo sync`: without the team's `dalo.toml`, sync drops the derived
+  catalog together with its links and approvals.
+
+Edits made inside a checkout exist only there, so back them up before you move
+or delete `sources/`.
 
 Three files sit in between. `dalo sync` rewrites most of what they hold, but
 each also holds state that exists nowhere else, so back them up with the
@@ -2559,7 +2577,7 @@ sources of truth and do not delete them to "reset" a store:
 
 | File | Holds only here | Lost when deleted |
 | --- | --- | --- |
-| `lock.toml` | File-specific and target-specific instruction bindings, such as `./AGENTS.md` enabled with an explicit file path. | `sync` succeeds without them, and the managed block stays in the file, orphaned. Re-enabling a binding with `dalo instructions enable <pack> <file>` rewrites its block, so inspect each orphaned block first and save any edits you made inside it. |
+| `lock.toml` | File-specific and target-specific instruction bindings, such as `./AGENTS.md` enabled with an explicit file path. | On a `config.toml` at version 3 with a present, valid `approvals.toml`, `sync` rebuilds the file without them, and the managed block stays in the file, orphaned. Otherwise `sync` exits 1 instead of rebuilding: with an uninitialized-store error, or with the parse or schema error of a malformed or unsupported `approvals.toml`. A `lock.toml` symlink is never rebuilt, even when its target is missing. Re-enabling a binding with `dalo instructions enable <pack> <file>` rewrites its block, so inspect each orphaned block first and save any edits you made inside it. |
 | `state.toml` | Slots kept with `dalo resolve keep`, and, while `config.toml` is below version 3, the linked targets. | The protection ends silently; on a version 1 or 2 `config.toml`, the store reads as uninitialized until the file is restored. |
 | `source-lock.toml` | The authoritative pin and inventory snapshot for each personal catalog source. The selections themselves persist in `config.toml`; this file keeps a copy. | The exact pins. `sync` blocks the links of selected catalog skills whose pin is missing until the file is restored. |
 
@@ -2570,7 +2588,7 @@ After `dalo init`, the store contains:
 | Path | Purpose |
 | --- | --- |
 | `config.toml` | User-authored declarative config (`version = 3`): settings, sources, linked targets, and global instruction packs. |
-| `approvals.toml` | Machine-local trust decisions and risk acceptances. |
+| `approvals.toml` | Machine-local trust decisions. Risk acceptances live in the accepted reports under `audits/`. |
 | `local/` | Local private Git source (`skills/`, `agents/`, `instructions/`, `plugins/`). |
 | `lock.toml` | Keep this file for file-specific and target-specific instruction bindings. Sync rebuilds global bindings from config. |
 | `state.toml` | Delivery and protection state. In v3, removing the last `[[targets]]` entry leaves no linked targets, even if the cache still lists them. Use `target unlink` for cleanup. |
@@ -2580,7 +2598,7 @@ After `dalo init`, the store contains:
 | `autosync.toml` | Installed scheduler backend, schedule, exact paths, identifier, and artifacts. |
 | `autosync-run.toml` | Last attempted/successful scheduled run and its durable outcome/reason. |
 | `autosync.log`, `autosync-error.log` | Native scheduler stdout and stderr. |
-| `audits/<content-hash>-<source-ref-hash>.json` | Source- and content-bound deterministic and optional agent security reports. |
+| `audits/<content-hash>-<source-ref-hash>.json` | Source- and content-bound deterministic and optional agent security reports. A report accepted with `--accept-risk` is the only record of that acceptance, so back it up. |
 | `.lock` | Temporary coarse lock file while mutating commands run. |
 | `mcp/bindings.toml` | Machine-local credential bindings of `dalo mcp bind` (`schema_version = 1`): the absolute path and arguments of a header helper per server and target, never a header value. Mode `0600`, written atomically under the MCP store lock, parsed strictly (`bindings_corrupt`). Never part of a source or a team repository. Plain `dalo mcp uninstall` keeps it; `--purge` removes it. See [`dalo mcp bind`](#dalo-mcp-bind-and-dalo-mcp-unbind). |
 | `mcp/logins/` | State of `dalo mcp login`: one `<sha256>.json` record and one `<sha256>.lock` per server and target, mode `0600` in a `0700` directory. A record holds the pending authorization URL and expiry, never a token or a callback code. Removed with the MCP store by `dalo mcp uninstall --purge`, which ends running logins first. |

@@ -262,10 +262,12 @@ exact approval for both the hook and its tool, re-verifies the staged closure,
 and recomputes the contract hash. The outcome depends on what failed:
 
 - **Revoked.** When the hook or its tool no longer has a current exact
-  approval, the dispatcher skips that hook, shows the user a message naming
-  it, and still runs the other hooks in the same native group. The dispatch
-  exits 0, so revocation disables an already-installed sidecar without
-  blocking the agent.
+  approval, the dispatcher skips that hook and still runs the other hooks in
+  the same native group. It reports the skipped hook by name where the
+  provider supports hook diagnostics. Some events show no message: the
+  Antigravity `PostToolUse` output carries none, and the native adapters
+  ignore `SessionEnd` output. The dispatch exits 0, so revocation disables an
+  already-installed sidecar without blocking the agent.
 - **Drifted.** When the recomputed contract hash or the staged closure no
   longer matches, the hook fails integrity verification and its declared
   failure policy applies: a `fail_closed` hook that can allow or deny returns

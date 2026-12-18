@@ -2824,13 +2824,29 @@ is preserved in output so drift remains visible.</p>
 <p>Dalo 2.0 separates the core store into <strong>three declarative source-of-truth
 entries</strong> (<code>config.toml</code>, <code>approvals.toml</code>, and <code>local/</code>) — plus
 <strong><code>mcp/</code></strong> (<code>mcp/config.toml</code>, <code>mcp/approvals.toml</code>, <code>mcp/bindings.toml</code>, <code>mcp/local/</code>) if you use
-<code>dalo mcp</code> — and <strong>derived caches</strong> (<code>audits/</code>, <code>generated/</code>, <code>tools/</code>,
-<code>hooks/</code>, <code>plugins/</code>) that <code>dalo sync</code> rebuilds from your config and approvals.</p>
-<p><code>sources/</code> holds the Git checkouts of your sources and is not rebuilt.
-<code>dalo sync</code> does not re-clone a missing checkout: it reports links to that
-source&#39;s skills as blocked. Restore the checkout from a backup, or re-clone it
-by removing and re-adding the source. Edits made inside a checkout exist only
-there, so back them up before you move or delete <code>sources/</code>.</p>
+<code>dalo mcp</code> — and <strong>derived caches</strong> (<code>generated/</code>, <code>tools/</code>, <code>hooks/</code>,
+<code>plugins/</code>) that <code>dalo sync</code> rebuilds from your config and approvals.</p>
+<p><code>audits/</code> is a cache of security reports, except for risk acceptances. A
+report accepted with <code>--accept-risk</code> is the only record of that acceptance:
+<code>approvals.toml</code> holds no copy. Without the report, <code>dalo approve list</code> no
+longer shows the acceptance, and <code>dalo sync</code> treats the skill as blocked again
+until you review and accept it anew. Back up <code>audits/</code> with the sources of truth when you
+have accepted any risk.</p>
+<p><code>sources/</code> holds the Git checkouts of your sources and is not rebuilt in
+general. How a missing checkout comes back depends on how the source was added:</p>
+<ul>
+<li><strong>A source you added directly</strong> (<code>dalo source add</code>, <code>dalo source add-catalog</code>):
+<code>dalo sync</code> does not re-clone it and reports links to that source&#39;s skills
+as blocked. Restore the checkout from a backup, or re-clone it by removing
+and re-adding the source.</li>
+<li><strong>A catalog declared by a team&#39;s <code>dalo.toml</code></strong>: <code>dalo sync</code> clones it again
+from the location the team declares, which can need network access. <code>dalo source remove</code> refuses it because the team manages it. Its declaration lives in
+the parent team checkout, so restore a missing team checkout <em>before</em> you
+run <code>dalo sync</code>: without the team&#39;s <code>dalo.toml</code>, sync drops the derived
+catalog together with its links and approvals.</li>
+</ul>
+<p>Edits made inside a checkout exist only there, so back them up before you move
+or delete <code>sources/</code>.</p>
 <p>Three files sit in between. <code>dalo sync</code> rewrites most of what they hold, but
 each also holds state that exists nowhere else, so back them up with the
 sources of truth and do not delete them to &quot;reset&quot; a store:</p>
@@ -2845,7 +2861,7 @@ sources of truth and do not delete them to &quot;reset&quot; a store:</p>
 <tbody><tr>
 <td><code>lock.toml</code></td>
 <td>File-specific and target-specific instruction bindings, such as <code>./AGENTS.md</code> enabled with an explicit file path.</td>
-<td><code>sync</code> succeeds without them, and the managed block stays in the file, orphaned. Re-enabling a binding with <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> rewrites its block, so inspect each orphaned block first and save any edits you made inside it.</td>
+<td>On a <code>config.toml</code> at version 3 with a present, valid <code>approvals.toml</code>, <code>sync</code> rebuilds the file without them, and the managed block stays in the file, orphaned. Otherwise <code>sync</code> exits 1 instead of rebuilding: with an uninitialized-store error, or with the parse or schema error of a malformed or unsupported <code>approvals.toml</code>. A <code>lock.toml</code> symlink is never rebuilt, even when its target is missing. Re-enabling a binding with <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> rewrites its block, so inspect each orphaned block first and save any edits you made inside it.</td>
 </tr>
 <tr>
 <td><code>state.toml</code></td>
@@ -2873,7 +2889,7 @@ sources of truth and do not delete them to &quot;reset&quot; a store:</p>
 </tr>
 <tr>
 <td><code>approvals.toml</code></td>
-<td>Machine-local trust decisions and risk acceptances.</td>
+<td>Machine-local trust decisions. Risk acceptances live in the accepted reports under <code>audits/</code>.</td>
 </tr>
 <tr>
 <td><code>local/</code></td>
@@ -2913,7 +2929,7 @@ sources of truth and do not delete them to &quot;reset&quot; a store:</p>
 </tr>
 <tr>
 <td><code>audits/&lt;content-hash&gt;-&lt;source-ref-hash&gt;.json</code></td>
-<td>Source- and content-bound deterministic and optional agent security reports.</td>
+<td>Source- and content-bound deterministic and optional agent security reports. A report accepted with <code>--accept-risk</code> is the only record of that acceptance, so back it up.</td>
 </tr>
 <tr>
 <td><code>.lock</code></td>

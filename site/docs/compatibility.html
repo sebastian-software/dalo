@@ -236,7 +236,7 @@ version it does not support instead of guessing.</p>
 <td><a href="/docs/reference.html#locktoml"><code>lock.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>6</code> (versions <code>1</code>–<code>5</code> are read and migrated forward; partly irreplaceable, so back it up: <code>dalo sync</code> rebuilds the resolution, but file-specific and target-specific instruction bindings exist only here)</td>
+<td><code>6</code> (versions <code>1</code>–<code>5</code> are read and migrated forward; partly irreplaceable, so back it up: file-specific and target-specific instruction bindings exist only here. When the file is missing, <code>dalo sync</code> rebuilds it only on a version 3 <code>config.toml</code> with a present, valid <code>approvals.toml</code>; otherwise it exits 1 instead of rebuilding)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#approvalstoml"><code>approvals.toml</code></a></td>

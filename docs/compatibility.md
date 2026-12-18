@@ -73,7 +73,7 @@ version it does not support instead of guessing.
 | --- | --- | --- | --- |
 | [`config.toml`](reference.md#configtoml) | store root | `version` | `3` (versions `1` and `2` are read and migrated forward; `dalo migrate-v2` performs a guided upgrade with backup) |
 | [`state.toml`](reference.md#statetoml) | store root | `schema_version` | `2` (version `1` is read and migrated forward; partly irreplaceable, so back it up: it alone records slots kept with `dalo resolve keep`, and on a `config.toml` below version 3 the linked targets) |
-| [`lock.toml`](reference.md#locktoml) | store root | `schema_version` | `6` (versions `1`–`5` are read and migrated forward; partly irreplaceable, so back it up: `dalo sync` rebuilds the resolution, but file-specific and target-specific instruction bindings exist only here) |
+| [`lock.toml`](reference.md#locktoml) | store root | `schema_version` | `6` (versions `1`–`5` are read and migrated forward; partly irreplaceable, so back it up: file-specific and target-specific instruction bindings exist only here. When the file is missing, `dalo sync` rebuilds it only on a version 3 `config.toml` with a present, valid `approvals.toml`; otherwise it exits 1 instead of rebuilding) |
 | [`approvals.toml`](reference.md#approvalstoml) | store root | `schema_version` | `1` |
 | [`source-lock.toml`](reference.md#source-locktoml) | store root | `schema_version` | `3` (versions `1` and `2` are read and migrated forward; holds the authoritative personal catalog pins and inventory snapshots, so back it up; selections persist in `config.toml`) |
 | [`.dalo-bundle.toml`](reference.md#bundled-assistant-receipt) | `local/skills/dalo/` | `schema_version` | `1` |
