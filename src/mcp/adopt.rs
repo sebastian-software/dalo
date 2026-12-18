@@ -241,6 +241,9 @@ pub struct AdoptOptions<'a> {
     /// Looks up a variable of dalo-mcp's environment; `None` reads the process
     /// environment. The values are compared in memory only.
     pub var: Option<VarLookup<'a>>,
+    /// The store flag of the commands the notices suggest; each target's
+    /// run adds its own `--target`.
+    pub recovery: crate::mcp::next::Recovery,
 }
 
 /// Why `adopt` refuses an entry. Names only: never a value.

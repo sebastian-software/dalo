@@ -92,6 +92,7 @@ use crate::mcp::adapter::claude::{
 use crate::mcp::adapter::{EntryOutcome, EntryResult, Hooks};
 use crate::mcp::config::Harness;
 use crate::mcp::error::{Error, Result};
+use crate::mcp::next::Recovery;
 use crate::mcp::resolver::{Resolution, Status};
 use crate::mcp::state::rule::{RuleKey, RuleOp, RuleRecord, RuleState, settle_rule};
 use crate::mcp::state::{self, Settled, State};
@@ -275,6 +276,8 @@ pub(super) struct RuleSync {
     servers: BTreeMap<String, ServerRules>,
     /// Harness notices: settled journals and released rules.
     pub(super) notices: Vec<String>,
+    /// The store flag and target of the commands the notices suggest.
+    recovery: Recovery,
     /// Non-fatal conditions of the settings writes, such as a write without
     /// the destination lock, reported as `warning:` lines.
     pub(super) warnings: Vec<String>,
@@ -422,6 +425,7 @@ impl RuleSync {
         resolution: &Resolution,
         state: &mut State,
         in_scope: &dyn Fn(&str) -> bool,
+        recovery: &Recovery,
     ) -> Option<Self> {
         let policies = policies(resolution, in_scope);
         let recorded: BTreeSet<String> = state
@@ -458,6 +462,7 @@ impl RuleSync {
             project,
             servers: BTreeMap::new(),
             notices,
+            recovery: recovery.clone(),
             warnings: Vec::new(),
             unlocked: BTreeSet::new(),
             wrote: false,
@@ -662,8 +667,10 @@ impl RuleSync {
     /// recorded settings path `settings` no longer exists.
     fn root_gone_notice(&mut self, settings: &Path) {
         let notice = format!(
-            "the recorded Claude Code settings location {} no longer exists; its permission rules stay frozen and are not written there; run `dalo mcp sync --relocate` or `dalo mcp unmanage <server> --provider claude` to resolve it",
-            settings.parent().unwrap_or(settings).to_string_lossy()
+            "the recorded Claude Code settings location {} no longer exists; its permission rules stay frozen and are not written there; run {} or {} to resolve it",
+            settings.parent().unwrap_or(settings).to_string_lossy(),
+            self.recovery.hint("sync --relocate"),
+            self.recovery.hint("unmanage <server> --provider claude"),
         );
         if !self.notices.contains(&notice) {
             self.notices.push(notice);
@@ -1196,7 +1203,7 @@ impl RuleSync {
                 other_rules: server.other_rules,
                 refused: refused.map(Refusal::code),
             }),
-            notice: rules::notice_parts(name, &server.rules),
+            notice: rules::notice_parts(name, &server.rules, &self.recovery),
             refused: refused.is_some(),
             after_entry: refused.is_some() && server.after_entry,
             error,
@@ -1398,6 +1405,7 @@ mod tests {
             project: ProjectRules::default(),
             servers: BTreeMap::from([("x".to_owned(), server)]),
             notices: Vec::new(),
+            recovery: Recovery::default(),
             warnings: Vec::new(),
             unlocked: BTreeSet::new(),
             wrote: false,

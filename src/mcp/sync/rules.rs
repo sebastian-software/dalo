@@ -244,23 +244,27 @@ pub(super) fn lose_entry(rules: &mut [PlannedRule]) {
 /// The parts the rules add to an entry notice, in the documented order:
 /// a re-added `deny` / `ask`, a lost `allow`, a rule-level collision, and
 /// the inherited behavior when a tool loses its last owned rule.
-pub(super) fn notice_parts(server: &str, rules: &[PlannedRule]) -> Vec<String> {
+pub(super) fn notice_parts(
+    server: &str,
+    rules: &[PlannedRule],
+    recovery: &crate::mcp::next::Recovery,
+) -> Vec<String> {
     let done =
         |rule: &PlannedRule| matches!(rule.outcome, RuleOutcome::Applied | RuleOutcome::Planned);
     let mut parts = Vec::new();
     if rules.iter().any(|rule| {
         rule.change == RuleChangeKind::ReAdd && rule.array != RuleArray::Allow && done(rule)
     }) {
-        parts.push(re_add_hint(server));
+        parts.push(re_add_hint(server, recovery));
     }
     if rules.iter().any(|rule| rule.outcome == RuleOutcome::Drift) {
-        parts.push(drift_hint(server));
+        parts.push(drift_hint(server, recovery));
     }
     if rules
         .iter()
         .any(|rule| rule.outcome == RuleOutcome::Collision)
     {
-        parts.push(collision_hint(server));
+        parts.push(collision_hint(server, recovery));
     }
     let inherited = rules.iter().any(|removed| {
         removed.change == RuleChangeKind::Remove

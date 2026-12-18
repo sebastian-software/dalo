@@ -311,6 +311,8 @@ pub struct StatusOptions<'a> {
     /// Looks up a variable of the current shell; `None` reads the process
     /// environment.
     pub var: Option<VarLookup<'a>>,
+    /// The store flag and target of the commands the notices suggest.
+    pub recovery: crate::mcp::next::Recovery,
 }
 
 /// The variables of a definition that are unset or empty in the shell.
@@ -480,7 +482,8 @@ fn location_status(context: &Context<'_>, adapter: &dyn Adapter, scope: Scope) -
             .unwrap_or_default();
         if let Some(problem) = credential_binding.as_ref().and_then(|view| view.problem) {
             management_notices.push(format!(
-                "the header helper of the credential binding cannot run here ({problem}); sync still writes it; run `dalo mcp doctor`"
+                "the header helper of the credential binding cannot run here ({problem}); sync still writes it; run {}",
+                context.options.recovery.hint("doctor")
             ));
         }
         status.entries.push(EntryStatus {
@@ -655,8 +658,9 @@ pub(crate) fn build_from(
     }
     if !store.initialized {
         notices.push(format!(
-            "the store at {} is not initialized: nothing is selected or managed yet; run `dalo mcp init`",
-            paths.root.display()
+            "the store at {} is not initialized: nothing is selected or managed yet; run {}",
+            paths.root.display(),
+            options.recovery.untargeted().hint("init")
         ));
     }
     if options.auth {

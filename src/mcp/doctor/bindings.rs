@@ -14,19 +14,21 @@ use crate::mcp::store::StorePaths;
 use crate::mcp::target::Registry;
 
 use super::{Check, CheckId, Severity};
+use crate::mcp::next::Recovery;
 
 /// The code of an orphaned binding.
 const ORPHANED: &str = "binding_orphaned";
 
-fn unbind_hint(server: &str, target: &str) -> String {
+fn unbind_hint(recovery: &Recovery, server: &str, target: &str) -> String {
     format!(
-        "keep it for later, or remove it with `dalo mcp unbind {server} --target {target}`; dalo mcp never removes a binding by itself"
+        "keep it for later, or remove it with {}; dalo mcp never removes a binding by itself",
+        recovery.hint(&format!("unbind {server} --target {target}"))
     )
 }
 
 /// The checks of the helper itself: whether it can run, and its
 /// permissions.
-fn helper_checks(binding: &Binding, checks: &mut Vec<Check>) {
+fn helper_checks(binding: &Binding, recovery: &Recovery, checks: &mut Vec<Check>) {
     let server = &binding.server;
     let targets = binding
         .targets
@@ -47,7 +49,8 @@ fn helper_checks(binding: &Binding, checks: &mut Vec<Check>) {
             )
             .code(problem.as_str())
             .hint(format!(
-                "restore the helper, or bind an executable one with `dalo mcp bind {server} --headers-helper <path> --dry-run`"
+                "restore the helper, or bind an executable one with {}",
+                recovery.hint(&format!("bind {server} --headers-helper <path> --dry-run"))
             ))
             .server(server),
         );
@@ -73,13 +76,14 @@ fn target_check(
     approvals: &Approvals,
     binding: &Binding,
     id: &str,
+    recovery: &Recovery,
 ) -> Option<Check> {
     let server = &binding.server;
     let warn = |message: String, code: &'static str| {
         Some(
             Check::warn(CheckId::CredentialBinding, message)
                 .code(code)
-                .hint(unbind_hint(server, id))
+                .hint(unbind_hint(recovery, server, id))
                 .server(server),
         )
     };
@@ -150,11 +154,18 @@ fn target_check(
     Some(
         Check::warn(
             CheckId::CredentialBinding,
-            format!("`{server}` for `{id}`: sync blocks the entry: {}", gap.reason),
+            format!(
+                "`{server}` for `{id}`: sync blocks the entry: {}",
+                gap.reason
+            ),
         )
         .code(code)
         .hint(format!(
-            "confirm the binding for the definition again with `dalo mcp bind {server} --headers-helper <path> --target {id} --dry-run`, or remove it with `dalo mcp unbind {server} --target {id}`"
+            "confirm the binding for the definition again with {}, or remove it with {}",
+            recovery.hint(&format!(
+                "bind {server} --headers-helper <path> --target {id} --dry-run"
+            )),
+            recovery.hint(&format!("unbind {server} --target {id}"))
         ))
         .harness(harness)
         .server(server),
@@ -169,7 +180,10 @@ pub(super) fn checks(
     paths: &StorePaths,
     bindings: &Bindings,
     approvals: &Approvals,
+    recovery: &Recovery,
 ) -> Option<Vec<Check>> {
+    // The binding commands name their target themselves.
+    let recovery = &recovery.untargeted();
     let scope = paths.target.as_ref().map(|target| target.id.as_str());
     let relevant: Vec<&Binding> = bindings
         .iter()
@@ -182,12 +196,14 @@ pub(super) fn checks(
     match Registry::load(paths) {
         Ok(registry) => {
             for binding in &relevant {
-                helper_checks(binding, &mut checks);
+                helper_checks(binding, recovery, &mut checks);
                 for id in &binding.targets {
                     if scope.is_some_and(|scope| scope != id) {
                         continue;
                     }
-                    checks.extend(target_check(paths, &registry, approvals, binding, id));
+                    checks.extend(target_check(
+                        paths, &registry, approvals, binding, id, recovery,
+                    ));
                 }
             }
         }

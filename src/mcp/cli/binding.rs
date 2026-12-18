@@ -25,6 +25,7 @@ use crate::mcp::config::Harness;
 use crate::mcp::definition::{Auth, Definition, Transport, is_non_loopback_http, is_valid_name};
 use crate::mcp::error::{Error, Result, TargetError};
 use crate::mcp::hashkey;
+use crate::mcp::next::Recovery;
 use crate::mcp::output::Report;
 use crate::mcp::resolver::{HoldReason, Status};
 use crate::mcp::source::{inherited, load_resolution};
@@ -126,7 +127,7 @@ pub(super) fn run(
             args,
             ..
         } => bind(cli, env, ui, paths, server, headers_helper.as_deref(), args)?,
-        Command::Unbind { server } => unbind(cli, ui, paths, server)?,
+        Command::Unbind { server } => unbind(cli, env, ui, paths, server)?,
         _ => unreachable!("only bind and unbind get here"),
     };
     Ok((report, None))
@@ -440,20 +441,39 @@ fn capture(
     }
 }
 
-/// The sync command that applies a binding change to the targets.
-fn sync_hint(server: &str, targets: &[&Target], take_over: bool) -> String {
-    let mut command = if take_over {
-        format!("dalo mcp sync --take-over {server}")
+/// The commands of `bind` and `unbind`: the user's store flag, and the
+/// targets named in the words, since one command can name several.
+fn recovery(cli: &Cli, env: &Environment) -> Recovery {
+    Recovery::new(cli.store.as_deref().and_then(Path::parent), env, None)
+}
+
+/// A command for the text output: as it is when it prints on one line.
+fn printable(command: Option<&str>) -> &str {
+    command
+        .and_then(crate::term::printable_command)
+        .unwrap_or(crate::term::UNPRINTABLE_COMMAND)
+}
+
+/// The sync command that applies a binding change to the targets; `None`
+/// when the store path cannot be carried.
+fn sync_hint(
+    recovery: &Recovery,
+    server: &str,
+    targets: &[&Target],
+    take_over: bool,
+) -> Option<String> {
+    let mut words = if take_over {
+        format!("sync --take-over {server}")
     } else {
-        "dalo mcp sync".to_owned()
+        "sync".to_owned()
     };
     // A named target is synced only when it is named; then every target is.
     if targets.iter().any(|target| target.config_dir.is_some()) {
         for target in targets {
-            command.push_str(&format!(" --target {}", target.id));
+            words.push_str(&format!(" --target {}", target.id));
         }
     }
-    command
+    recovery.command(&words)
 }
 
 /// The helper `--headers-helper` and `--arg` give, checked.
@@ -556,10 +576,10 @@ fn bind(
         let (helper, captured_from) = match &given {
             Some(helper) => (helper.clone(), None),
             None => {
-                let manual = format!(
-                    "dalo mcp bind {server} --headers-helper <path> --target {}",
+                let manual = recovery(cli, env).command(&format!(
+                    "bind {server} --headers-helper <path> --target {}",
                     target.id
-                );
+                ));
                 let captured = match capture(adapter, &target, env, &paths.root, server) {
                     Ok(captured) => captured,
                     Err(why) => {
@@ -571,7 +591,7 @@ fn bind(
                             &target,
                             "binding_no_native_helper",
                             why.to_owned(),
-                            Some(manual),
+                            manual,
                         ));
                         continue;
                     }
@@ -584,7 +604,7 @@ fn bind(
                             &target,
                             "binding_command_invalid",
                             format!("its helper cannot run: {why}"),
-                            Some(manual),
+                            manual,
                         ));
                         continue;
                     }
@@ -647,7 +667,7 @@ fn bind(
     }
     let targets: Vec<&Target> = planned.iter().map(|plan| &plan.target).collect();
     let take_over = planned.iter().any(|plan| plan.next == Next::TakeOver);
-    let hint = sync_hint(server, &targets, take_over);
+    let hint = sync_hint(&recovery(cli, env), server, &targets, take_over);
     Ok(Report::new(
         json!({
             "action": "bind",
@@ -683,7 +703,14 @@ fn bind(
             "helper_time_limit_seconds": HELPER_TIME_LIMIT_SECONDS,
             "command": hint,
         }),
-        bind_text(server, dry_run, &planned, &skipped, &notices, &hint),
+        bind_text(
+            server,
+            dry_run,
+            &planned,
+            &skipped,
+            &notices,
+            hint.as_deref(),
+        ),
     ))
 }
 
@@ -693,7 +720,7 @@ fn bind_text(
     planned: &[TargetPlan],
     skipped: &[Value],
     notices: &[String],
-    hint: &str,
+    hint: Option<&str>,
 ) -> String {
     let mut text = format!(
         "{} `{server}` to a header helper on this machine:",
@@ -750,19 +777,26 @@ fn bind_text(
             skip["why"].as_str().unwrap_or_default()
         ));
         if let Some(command) = skip["command"].as_str() {
-            text.push_str(&format!("\n    bind it with: {command}"));
+            text.push_str(&format!("\n    bind it with: {}", printable(Some(command))));
         }
     }
     for notice in notices {
         text.push_str(&format!("\nnotice: {notice}"));
     }
     text.push_str(&format!(
-        "\nClaude Code and Codex give the helper a fixed {HELPER_TIME_LIMIT_SECONDS} s per connection; a slow helper fails (Claude Code connects without the headers, Codex skips the server), so use a caching helper.\nNext: {hint}"
+        "\nClaude Code and Codex give the helper a fixed {HELPER_TIME_LIMIT_SECONDS} s per connection; a slow helper fails (Claude Code connects without the headers, Codex skips the server), so use a caching helper.\nNext: {}",
+        printable(hint)
     ));
     text
 }
 
-fn unbind(cli: &Cli, ui: &mut Ui<'_>, paths: &StorePaths, server: &str) -> Result<Report> {
+fn unbind(
+    cli: &Cli,
+    env: &Environment,
+    ui: &mut Ui<'_>,
+    paths: &StorePaths,
+    server: &str,
+) -> Result<Report> {
     check_name(server)?;
     let dry_run = cli.dry_run;
     let lock = lock(paths, ui, dry_run)?;
@@ -806,7 +840,9 @@ fn unbind(cli: &Cli, ui: &mut Ui<'_>, paths: &StorePaths, server: &str) -> Resul
         .iter()
         .filter_map(|(id, _)| registry.targets.get(id))
         .collect();
-    let hint = (!synced.is_empty()).then(|| sync_hint(server, &synced, false));
+    let hint = (!synced.is_empty())
+        .then(|| sync_hint(&recovery(cli, env), server, &synced, false))
+        .flatten();
     let mut text = if removed.is_empty() {
         format!("`{server}` has no credential binding to remove.")
     } else {
@@ -832,7 +868,8 @@ fn unbind(cli: &Cli, ui: &mut Ui<'_>, paths: &StorePaths, server: &str) -> Resul
     }
     if let Some(hint) = &hint {
         text.push_str(&format!(
-            "\nThe next sync renders the definition's environment-based auth again.\nNext: {hint}"
+            "\nThe next sync renders the definition's environment-based auth again.\nNext: {}",
+            printable(Some(hint))
         ));
     }
     Ok(Report::new(

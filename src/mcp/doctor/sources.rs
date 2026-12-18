@@ -6,6 +6,7 @@
 use crate::git::read_only::Git;
 use crate::mcp::approval::{self, Approvals, OrphanKind};
 use crate::mcp::config::{Config, SourceKind};
+use crate::mcp::next::Recovery;
 use crate::mcp::resolver::{HoldReason, Resolution, Status, orphan_message};
 use crate::mcp::source::orphaned_approvals;
 use crate::mcp::store::{Environment, StorePaths};
@@ -115,7 +116,9 @@ pub(super) fn git_check(config: &Config, env: &Environment) -> Check {
 
 /// The `pending_approval` check: one `warn` per selected server held for
 /// approval (`pending_approval` or `risk_not_accepted`).
-pub(super) fn pending_checks(resolution: &Resolution) -> Vec<Check> {
+pub(super) fn pending_checks(resolution: &Resolution, recovery: &Recovery) -> Vec<Check> {
+    // `approve` and `accept-risk` take no target.
+    let recovery = recovery.untargeted();
     resolution
         .servers
         .iter()
@@ -129,14 +132,16 @@ pub(super) fn pending_checks(resolution: &Resolution) -> Vec<Check> {
                     format!("`{name}` is held: its definition in inherited Dalo source `{source}` is not approved"),
                 )
                 .hint(format!(
-                    "review it with `dalo mcp approve {name} --dry-run`, then approve it with `--expect <definition_hash>`; until then sync keeps an existing entry unchanged"
+                    "review it with {}, then approve it with `--expect <definition_hash>`; until then sync keeps an existing entry unchanged",
+                    recovery.hint(&format!("approve {name} --dry-run"))
                 )),
                 HoldReason::RiskNotAccepted => Check::warn(
                     CheckId::PendingApproval,
                     format!("`{name}` is held: the audit findings of its definition in inherited Dalo source `{source}` are not accepted"),
                 )
                 .hint(format!(
-                    "review them with `dalo mcp accept-risk {name} --reason <text> --dry-run`, then run it with `--expect <definition_hash>`; until then sync keeps an existing entry unchanged"
+                    "review them with {}, then run it with `--expect <definition_hash>`; until then sync keeps an existing entry unchanged",
+                    recovery.hint(&format!("accept-risk {name} --reason <text> --dry-run"))
                 )),
                 HoldReason::InvalidWinner
                 | HoldReason::SourceUnavailable => return None,

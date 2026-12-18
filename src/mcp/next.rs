@@ -335,11 +335,11 @@ impl SuggestedCommand<'_> {
             Self::Next => ("next".to_owned(), target),
             Self::NextAllTargets => ("next --all-targets".to_owned(), None),
         };
-        let mut command = format!("{invocation} {words}");
-        if let Some(target) = target {
-            command.push_str(&format!(" --target {}", name(target)?));
-        }
-        Some(command)
+        let target = match target {
+            Some(target) => Some(name(target)?),
+            None => None,
+        };
+        Some(compose(invocation, &words, target))
     }
 }
 
@@ -872,42 +872,109 @@ pub(super) fn invocation(store_flag: Option<&Path>, env: &Environment) -> Option
     }
 }
 
-/// The recovery commands a report on one target suggests: `dalo mcp` with
-/// the user's store flag (see [`invocation`]) and, for a report on a
-/// selected target, its `--target`, so the command acts on the target the
-/// finding is about and not on the default one.
+/// `<invocation> <words>`, with ` --target <target>` for a targeted
+/// command: the one place a suggested `dalo mcp` command is put together.
+fn compose(invocation: &str, words: &str, target: Option<&str>) -> String {
+    let mut command = format!("{invocation} {words}");
+    if let Some(target) = target {
+        command.push_str(&format!(" --target {}", shell_quote_argument(target)));
+    }
+    command
+}
+
+/// The commands a report suggests: `dalo mcp` with the user's store flag
+/// (see [`invocation`]) and, for a report on a selected target, its
+/// `--target`, so a command acts on the target the finding is about and not
+/// on the default one. Every `dalo mcp` command a report, notice or hint
+/// prints is built here.
+///
+/// [`Recovery::command`] gives the raw command, for a JSON field that keeps
+/// it as it is; [`Recovery::hint`] gives it for prose, only when it prints
+/// as itself on one line ([`crate::term::printable_command`]), so a store
+/// path with a newline cannot forge a line and an escaped copy, which is
+/// another path, is never offered to paste.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Recovery {
-    invocation: String,
+pub struct Recovery {
+    /// `None` when no command can carry the store flag (a store path that
+    /// is not valid UTF-8).
+    invocation: Option<String>,
     target: Option<String>,
 }
 
 impl Default for Recovery {
+    /// A bare `dalo mcp` on the default targets.
     fn default() -> Self {
-        Self::new(None, None)
+        Self {
+            invocation: Some("dalo mcp".to_owned()),
+            target: None,
+        }
     }
 }
 
 impl Recovery {
-    /// `invocation` as [`invocation`] builds it, a bare `dalo mcp` for
-    /// `None`; `target` is the target the report is on.
-    pub(super) fn new(
-        invocation: Option<&str>,
+    /// The commands for the store `store_flag` names (`None` without a
+    /// store flag) and, for a report on a selected target, that `target`.
+    pub(crate) fn new(
+        store_flag: Option<&Path>,
+        env: &Environment,
         target: Option<&crate::mcp::target::Target>,
     ) -> Self {
         Self {
-            invocation: invocation.unwrap_or("dalo mcp").to_owned(),
+            invocation: invocation(store_flag, env),
             target: target.map(|target| target.id.clone()),
         }
     }
 
-    /// `dalo mcp <words>` with the store flag and the target.
-    pub(super) fn command(&self, words: &str) -> String {
-        let mut command = format!("{} {words}", self.invocation);
-        if let Some(target) = &self.target {
-            command.push_str(&format!(" --target {}", shell_quote_argument(target)));
+    /// The same store on the default targets, for a command that does not
+    /// take `--target` (`approve`, `accept-risk`, `source list`) or for a
+    /// report that is not on one target.
+    #[must_use]
+    pub(crate) fn untargeted(&self) -> Self {
+        self.for_target(None)
+    }
+
+    /// The same store on `target`, for a run that reports on several
+    /// targets one at a time.
+    #[must_use]
+    pub(crate) fn for_target(&self, target: Option<&crate::mcp::target::Target>) -> Self {
+        Self {
+            invocation: self.invocation.clone(),
+            target: target.map(|target| target.id.clone()),
         }
-        command
+    }
+
+    /// `dalo mcp` with the store flag, without words; `None` when the
+    /// store path cannot be carried.
+    pub(crate) fn invocation(&self) -> Option<&str> {
+        self.invocation.as_deref()
+    }
+
+    /// The target the commands carry.
+    pub(crate) fn target(&self) -> Option<&str> {
+        self.target.as_deref()
+    }
+
+    /// `dalo mcp <words>` with the store flag and the target, raw; `None`
+    /// when the store path cannot be carried.
+    pub(crate) fn command(&self, words: &str) -> Option<String> {
+        self.invocation()
+            .map(|invocation| compose(invocation, words, self.target()))
+    }
+
+    /// [`Recovery::command`] when it prints as itself on one line, `None`
+    /// otherwise.
+    pub(crate) fn printable(&self, words: &str) -> Option<String> {
+        self.command(words)
+            .filter(|command| crate::term::printable_command(command).is_some())
+    }
+
+    /// The command for prose: in backticks when [`Recovery::printable`]
+    /// gives it, otherwise [`crate::term::UNPRINTABLE_COMMAND`].
+    pub(crate) fn hint(&self, words: &str) -> String {
+        self.printable(words).map_or_else(
+            || crate::term::UNPRINTABLE_COMMAND.to_owned(),
+            |command| format!("`{command}`"),
+        )
     }
 }
 
@@ -960,10 +1027,16 @@ pub fn core_attention(mcp_root: &Path, env: &Environment) -> Option<CoreAttentio
 /// The targets the core `next` inspects in full: the default targets
 /// (`None`) and each named target, each only while it has a selection or
 /// a managed record, so a harness profile Dalo MCP does not use cannot hold
-/// up the core command. A store whose targets cannot be read gives the
-/// default targets, whose inspection reports the store error.
+/// up the core command. A store-level failure is not a target's: a store
+/// whose targets or shared files (`config.toml`, `state.toml`,
+/// `approvals.toml`, `bindings.toml`) cannot be read gives the default
+/// targets, whose inspection reports the store error, also when nothing is
+/// selected or managed yet.
 fn used_targets(paths: &StorePaths) -> Vec<Option<String>> {
     use crate::mcp::target::{Registry, TargetState};
+    if StoreView::load(paths, &mut Vec::new()).is_err() {
+        return vec![None];
+    }
     let Ok(registry) = Registry::load(paths) else {
         return vec![None];
     };
@@ -1060,9 +1133,8 @@ pub fn next(
         &offered,
         !store.config.selections.is_empty(),
     );
-    let prefix = invocation(store_flag, env);
-    let target = paths.target.as_ref().map(|target| target.id.as_str());
-    let mut advice = decide(&summary, prefix.as_deref(), target, || {
+    let recovery = Recovery::new(store_flag, env, paths.target.as_ref());
+    let mut advice = decide(&summary, recovery.invocation(), recovery.target(), || {
         inventory_facts(paths, env)
     });
     advice.reason = crate::mcp::source::inherited::humanize(&store.config, &advice.reason);

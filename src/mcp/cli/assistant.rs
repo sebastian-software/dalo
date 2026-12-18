@@ -16,6 +16,7 @@ use crate::assistant::{
 };
 use crate::error::DaloError;
 use crate::mcp::error::{Error, Result};
+use crate::mcp::next::Recovery;
 use crate::mcp::output::{Report, display};
 use crate::mcp::store::StorePaths;
 
@@ -41,6 +42,7 @@ pub(super) fn takes_core_lock(command: &Command, dry_run: bool) -> bool {
 /// they take must cover exactly the store they write.
 pub(super) fn run(
     paths: &StorePaths,
+    recovery: &Recovery,
     command: AssistantSubcommand,
     dry_run: bool,
 ) -> Result<(Report, Option<Error>)> {
@@ -127,13 +129,13 @@ pub(super) fn run(
     };
     let skill_path = display(&parent.local_skills_dir.join(MCP_SLOT));
     let next = match (command, action, dry_run) {
-        (AssistantSubcommand::Status, ..) => {
-            matches!(state, "missing" | "update_available").then_some("dalo mcp assistant install")
-        }
+        (AssistantSubcommand::Status, ..) => matches!(state, "missing" | "update_available")
+            .then(|| recovery.command("assistant install"))
+            .flatten(),
         (_, "none", _) => None,
-        (AssistantSubcommand::Install, _, true) => Some("dalo mcp assistant install"),
-        (_, _, true) => Some("dalo mcp assistant uninstall"),
-        (_, _, false) => Some("dalo --dry-run sync"),
+        (AssistantSubcommand::Install, _, true) => recovery.command("assistant install"),
+        (_, _, true) => recovery.command("assistant uninstall"),
+        (_, _, false) => Some("dalo --dry-run sync".to_owned()),
     };
     let data = json!({
         "command": name,
@@ -168,7 +170,10 @@ pub(super) fn run(
         });
     }
     if let Some(next) = &next {
-        text.push_str(&format!("\nnext: {next}"));
+        text.push_str(&format!(
+            "\nnext: {}",
+            crate::term::printable_command(next).unwrap_or(crate::term::UNPRINTABLE_COMMAND)
+        ));
     }
     Ok((Report::new(data, text), None))
 }

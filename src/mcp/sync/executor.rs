@@ -79,6 +79,8 @@ pub struct SyncOptions<'a> {
     pub bound: BTreeMap<Harness, BTreeMap<String, BoundTakeOver>>,
     /// Rewrite recorded paths to the newly resolved location.
     pub relocate: bool,
+    /// The store flag and target of the commands the notices suggest.
+    pub recovery: crate::mcp::next::Recovery,
     /// Looks up a variable of dalo-mcp's environment (for `client_secret_env`);
     /// `None` reads the process environment.
     pub var: Option<VarLookup<'a>>,
@@ -368,7 +370,13 @@ fn sync_harness(
         .extend(settle_pending(state, harness, scope, &read, only));
     let in_scope = |name: &str| context.in_scope(name);
     let mut rule_sync = if harness == Harness::Claude {
-        RuleSync::start(context.env, context.resolution, state, &in_scope)
+        RuleSync::start(
+            context.env,
+            context.resolution,
+            state,
+            &in_scope,
+            &context.options.recovery,
+        )
     } else {
         None
     };
@@ -796,6 +804,7 @@ fn sync_harness(
                 entry.taken_over,
                 entry.desired,
                 drift_policy,
+                &context.options.recovery,
             )
         };
         let extra_notice = match (extra_notice, entry_rules.after_entry) {

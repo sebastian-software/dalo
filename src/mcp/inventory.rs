@@ -292,6 +292,8 @@ pub struct Inventory {
 pub struct InventoryOptions {
     /// The harnesses to list; empty means every adapter.
     pub harnesses: BTreeSet<Harness>,
+    /// The store flag of the commands the notices suggest.
+    pub recovery: crate::mcp::next::Recovery,
 }
 
 /// The store side of the classification: config, write state and key. An
@@ -652,14 +654,15 @@ pub fn build(
     let mut notices = Vec::new();
     if !store.initialized {
         notices.push(format!(
-            "the store at {} is not initialized: nothing is managed yet, and no display hashes are shown; run `dalo mcp init`",
-            paths.root.display()
+            "the store at {} is not initialized: nothing is managed yet, and no display hashes are shown; run {}",
+            paths.root.display(),
+            options.recovery.untargeted().hint("init")
         ));
     } else if store.key.is_none() {
-        notices.push(
-            "the store has no .hash-key, so no display hashes are shown; run `dalo mcp init` to create it"
-                .to_owned(),
-        );
+        notices.push(format!(
+            "the store has no .hash-key, so no display hashes are shown; run {} to create it",
+            options.recovery.untargeted().hint("init")
+        ));
     }
     let reads: Vec<(&dyn Adapter, Vec<ScopeRead>)> = adapter::registry()
         .iter()

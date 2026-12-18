@@ -229,13 +229,18 @@ fn from_harness_should_list_targets_without_a_usable_helper() {
     assert_eq!(skipped["target"], "default-claude");
     assert_eq!(skipped["reason"], "binding_no_native_helper");
     assert_eq!(skipped["why"], "its entry has no header helper");
-    assert_eq!(
-        skipped["command"],
-        "dalo mcp bind stellara --headers-helper <path> --target default-claude"
+    // The command carries the store flag of the call.
+    let command = skipped["command"].as_str().unwrap();
+    assert!(
+        command.starts_with("dalo --store ")
+            && command
+                .ends_with(" mcp bind stellara --headers-helper <path> --target default-claude"),
+        "{command}"
     );
     let (_, text, _) = f.run(&["--dry-run", "bind", "stellara", "--from-harness"]);
     assert!(
-        text.contains("bind it with: dalo mcp bind stellara --headers-helper <path>"),
+        text.contains("bind it with: dalo --store ")
+            && text.contains(" mcp bind stellara --headers-helper <path>"),
         "{text}"
     );
 
@@ -414,7 +419,7 @@ fn binding_views_should_never_show_the_helper_command_or_args() {
         found[0]["hint"]
             .as_str()
             .unwrap()
-            .contains("dalo mcp unbind stellara --target default-codex"),
+            .contains(" mcp unbind stellara --target default-codex`"),
         "{doctor:#}"
     );
     assert!(!doctor.to_string().contains(CANARY));

@@ -38,6 +38,8 @@ use super::{HeldReason, Operation};
 use crate::mcp::adapter::{AdapterTexts, Gap, GapSeverity, Scope};
 use crate::mcp::config::Harness;
 use crate::mcp::error::{EXIT_ENVIRONMENT, EXIT_FAILURE, EXIT_UNSAFE, Error};
+use crate::mcp::next::Recovery;
+use crate::mcp::output::escape_field;
 
 /// The outcome of one entry in the report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,8 +222,11 @@ impl HarnessReport {
                 error.reason()
             ));
         }
+        // Notices are escaped as fields: a path in one cannot forge a line,
+        // and the commands in them are printable already (see
+        // [`Recovery::hint`]), so escaping leaves them as they are.
         for notice in &self.notices {
-            out.push_str(&format!("\n  notice: {notice}"));
+            out.push_str(&format!("\n  notice: {}", escape_field(notice)));
         }
         for entry in &self.entries {
             out.push_str(&format!(
@@ -234,7 +239,7 @@ impl HarnessReport {
                 out.push_str(&format!(" ({})", reason.as_str()));
             }
             if let Some(notice) = &entry.notice {
-                out.push_str(&format!("\n    {notice}"));
+                out.push_str(&format!("\n    {}", escape_field(notice)));
             }
             for line in entry.policy.iter().flat_map(PolicyChanges::text) {
                 out.push_str(&format!("\n    {line}"));
@@ -283,6 +288,7 @@ pub(super) struct DriftPolicy<'a> {
 /// The entry notice for an operation. `desired` tells whether the server is
 /// still selected and resolved for the harness; `policy` describes the
 /// approval policy of a drifted Codex entry.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn notice(
     operation: Operation,
     name: &str,
@@ -291,13 +297,18 @@ pub(super) fn notice(
     taken_over: bool,
     desired: bool,
     policy: DriftPolicy<'_>,
+    recovery: &Recovery,
 ) -> Option<String> {
     let harness = harness.as_str();
+    let take_over = || recovery.hint(&format!("sync --take-over {name}"));
+    let unmanage = || recovery.hint(&format!("unmanage {name} --provider {harness}"));
     let text = match operation {
         // A take-over of an entry that is no longer desired removes it;
         // `unmanage` keeps it as it is.
         Operation::Drift if !desired => format!(
-            "changed outside dalo mcp and no longer selected; run `dalo mcp sync --take-over {name}` to remove it; `dalo mcp unmanage {name} --provider {harness}` keeps it{}",
+            "changed outside dalo mcp and no longer selected; run {} to remove it; {} keeps it{}",
+            take_over(),
+            unmanage(),
             if policy.carried {
                 ", including its approval policy"
             } else {
@@ -309,34 +320,37 @@ pub(super) fn notice(
         Operation::Drift if policy.only && policy.changes.is_some() => {
             let pairs = policy.changes.map(actual_pairs).unwrap_or_default();
             format!(
-                "changed outside dalo mcp in its approval policy only ({}); `dalo mcp sync --take-over {name}` discards these modes and writes the definition's policy",
-                pairs.join(", ")
+                "changed outside dalo mcp in its approval policy only ({}); {} discards these modes and writes the definition's policy",
+                pairs.join(", "),
+                take_over()
             )
         }
         Operation::Drift => format!(
-            "changed outside Dalo MCP; run `dalo mcp sync --take-over {name}` to accept the change"
+            "changed outside Dalo MCP; run {} to accept the change",
+            take_over()
         ),
         Operation::Collision => format!(
-            "an entry with this name exists and is not managed by dalo-mcp; run `dalo mcp sync --take-over {name}` to manage it"
+            "an entry with this name exists and is not managed by dalo-mcp; run {} to manage it",
+            take_over()
         ),
         Operation::IdenticalCollision => format!(
-            "an identical entry exists and is not managed by dalo-mcp; run `dalo mcp sync --take-over {name}` to manage it without a write"
+            "an identical entry exists and is not managed by dalo-mcp; run {} to manage it without a write",
+            take_over()
         ),
         Operation::Vanished => format!(
-            "removed outside dalo mcp and re-added; run `dalo mcp unmanage {name} --provider {harness}` to keep it removed"
+            "removed outside dalo mcp and re-added; run {} to keep it removed",
+            unmanage()
         ),
         Operation::Held => "held; the managed entry is left unchanged".to_owned(),
         Operation::Orphaned => {
             "the managed entry is gone and no longer selected; the record is dropped".to_owned()
         }
         Operation::LocationChanged => format!(
-            "recorded for another file (did `{}` change?); run `dalo mcp sync --relocate` to manage it at the new location",
-            texts.location_variable
+            "recorded for another file (did `{}` change?); run {} to manage it at the new location",
+            texts.location_variable,
+            recovery.hint("sync --relocate")
         ),
-        Operation::Unsupported => format!(
-            "{} or run `dalo mcp unmanage {name} --provider {harness}`",
-            texts.unsupported_entry
-        ),
+        Operation::Unsupported => format!("{} or run {}", texts.unsupported_entry, unmanage()),
         Operation::Blocked => "an important gap blocks this entry; it is not written".to_owned(),
         Operation::Add | Operation::Update | Operation::Remove | Operation::Unchanged => {
             return taken_over.then(|| "taken over".to_owned());
@@ -413,6 +427,7 @@ mod tests {
             false,
             true,
             none,
+            &Recovery::default(),
         )
         .unwrap();
         assert!(selected.contains("--take-over a"), "{selected}");
@@ -424,6 +439,7 @@ mod tests {
             false,
             false,
             none,
+            &Recovery::default(),
         )
         .unwrap();
         assert_eq!(
@@ -442,6 +458,7 @@ mod tests {
             false,
             false,
             carried,
+            &Recovery::default(),
         )
         .unwrap();
         assert!(
@@ -456,7 +473,8 @@ mod tests {
                 texts,
                 true,
                 true,
-                none
+                none,
+                &Recovery::default(),
             )
             .as_deref(),
             Some("taken over")
@@ -469,7 +487,8 @@ mod tests {
                 texts,
                 false,
                 true,
-                none
+                none,
+                &Recovery::default(),
             ),
             None
         );
@@ -482,6 +501,7 @@ mod tests {
             false,
             true,
             none,
+            &Recovery::default(),
         )
         .unwrap();
         assert!(moved.contains("CLAUDE_CONFIG_DIR"), "{moved}");
@@ -493,9 +513,51 @@ mod tests {
             false,
             true,
             none,
+            &Recovery::default(),
         )
         .unwrap();
         assert!(odd.starts_with("not a JSON object"), "{odd}");
+        // A report on a named target with a store flag suggests commands on
+        // that target and that store, never on the default profile.
+        let work = crate::mcp::target::Target {
+            id: "work".to_owned(),
+            harness: Harness::Codex,
+            config_dir: Some(std::path::PathBuf::from("/w")),
+        };
+        let env = crate::mcp::store::Environment::default();
+        let recovery = Recovery::new(Some(std::path::Path::new("/s")), &env, Some(&work));
+        let targeted = notice(
+            Operation::Drift,
+            "a",
+            Harness::Codex,
+            texts,
+            false,
+            false,
+            none,
+            &recovery,
+        )
+        .unwrap();
+        assert_eq!(
+            targeted,
+            "changed outside dalo mcp and no longer selected; run `dalo --store /s mcp sync --take-over a --target work` to remove it; `dalo --store /s mcp unmanage a --provider codex --target work` keeps it"
+        );
+        let forged = Recovery::new(Some(std::path::Path::new("/s\nnext: forged")), &env, None);
+        let unprintable = notice(
+            Operation::Vanished,
+            "a",
+            Harness::Codex,
+            texts,
+            false,
+            true,
+            none,
+            &forged,
+        )
+        .unwrap();
+        assert!(!unprintable.contains('\n'), "{unprintable}");
+        assert!(
+            unprintable.contains(crate::term::UNPRINTABLE_COMMAND),
+            "{unprintable}"
+        );
         assert_eq!(Outcome::RolledBack.as_str(), "rolled_back");
         assert_eq!(Outcome::Lost.as_str(), "lost");
     }

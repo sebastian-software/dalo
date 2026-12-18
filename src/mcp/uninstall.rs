@@ -259,9 +259,8 @@ pub struct UninstallOptions {
     pub purge: bool,
     /// Purge a `local/` that is a Git repository.
     pub include_local_repo: bool,
-    /// `dalo mcp` with the user's store flag, for the recovery commands
-    /// of the notices; `None` for a bare `dalo mcp`.
-    pub invocation: Option<String>,
+    /// The store flag and target of the recovery commands of the notices.
+    pub recovery: Recovery,
 }
 
 fn entry(
@@ -292,13 +291,13 @@ fn entry(
         }
         Action::Forget => "the entry is gone; its record is dropped".to_owned(),
         Action::Drifted => format!(
-            "changed outside Dalo MCP, so it is left and its record kept (unless --purge); run `{}` and uninstall again to remove it, or `{}` to keep it",
-            recovery.command(&format!("sync --take-over {name}")),
-            recovery.command(&format!("unmanage {name} --provider {}", harness.as_str())),
+            "changed outside Dalo MCP, so it is left and its record kept (unless --purge); run {} and uninstall again to remove it, or {} to keep it",
+            recovery.hint(&format!("sync --take-over {name}")),
+            recovery.hint(&format!("unmanage {name} --provider {}", harness.as_str())),
         ),
         Action::LocationChanged => format!(
-            "recorded for another file, so it is left; run `{}` first",
-            recovery.command("sync --relocate")
+            "recorded for another file, so it is left; run {} first",
+            recovery.hint("sync --relocate")
         ),
         Action::Unsupported => {
             "written in a style dalo mcp does not edit, so it is left and its record kept (unless --purge)"
@@ -497,9 +496,9 @@ fn rule_notices(
     };
     let kept = |server: &str, paths: &[String]| {
         format!(
-            "its owned permission rules recorded at {} are kept: they stay frozen at the recorded path and block `uninstall --purge` until `{}` releases them",
+            "its owned permission rules recorded at {} are kept: they stay frozen at the recorded path and block `uninstall --purge` until {} releases them",
             paths.join(", "),
-            recovery.command(&format!("unmanage {server} --provider claude")),
+            recovery.hint(&format!("unmanage {server} --provider claude")),
         )
     };
     for entry in &mut report.entries {
@@ -896,14 +895,14 @@ pub fn uninstall(
     }
     let mut state = loaded.clone();
     let mut harnesses = Vec::new();
-    let recovery = Recovery::new(options.invocation.as_deref(), paths.target.as_ref());
+    let recovery = &options.recovery;
     for adapter in adapter::registry() {
         if !paths.accepts(adapter.harness()) {
             continue;
         }
         for scope in adapter.write_scopes() {
             harnesses.push(plan_harness(
-                *adapter, env, *scope, &mut state, preview, &recovery,
+                *adapter, env, *scope, &mut state, preview, recovery,
             ));
         }
     }
@@ -950,23 +949,32 @@ pub fn uninstall(
     if paths.target.is_none() {
         let named = purge::named_targets_with_state(paths);
         if !named.is_empty() {
+            let store = recovery.untargeted();
             uninstall.notices.push(format!(
-                "Named targets still hold selections or records ({}); run `dalo mcp uninstall --target <id> --apply` or `dalo mcp uninstall --all-targets --apply`.",
-                named.join(", ")
+                "Named targets still hold selections or records ({}); run {} or {}.",
+                named.join(", "),
+                store.hint("uninstall --apply --target <id>"),
+                store.hint("uninstall --all-targets --apply"),
             ));
         }
     }
     if preview {
         uninstall.notices.push(if options.apply {
             "Dry run: nothing was written.".to_owned()
-        } else if let Some(target) = &paths.target {
-            format!(
-                "Preview: nothing was written; run `dalo mcp uninstall --target {} --apply` to uninstall.",
-                target.id
-            )
         } else {
-            "Preview: nothing was written; run `dalo mcp uninstall --apply` to uninstall."
-                .to_owned()
+            // The preview's own scope: its target and its purge flags.
+            let mut words = "uninstall".to_owned();
+            if options.purge {
+                words.push_str(" --purge");
+            }
+            if options.include_local_repo {
+                words.push_str(" --include-local-repo");
+            }
+            words.push_str(" --apply");
+            format!(
+                "Preview: nothing was written; run {} to uninstall.",
+                recovery.hint(&words)
+            )
         });
     }
     let error = aggregate(&uninstall, sync_error, purge_error, apply_error);

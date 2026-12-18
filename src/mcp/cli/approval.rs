@@ -33,6 +33,7 @@ use crate::mcp::credential::secret_value_heuristic;
 use crate::mcp::definition::{Definition, is_valid_name};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey;
+use crate::mcp::next::Recovery;
 use crate::mcp::output::{Report, Ui};
 use crate::mcp::redact::{ToolPolicyView, approval_view};
 use crate::mcp::resolver::{FileEntry, FileProblem, GateVerdict, SourceSnapshot};
@@ -546,10 +547,12 @@ fn check_expect(server: &str, expect: Option<&str>, current: Option<&str>) -> Re
 }
 
 /// `approve <server> [--source <id>] --expect <definition_hash>`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn approve(
     paths: &StorePaths,
     env: &Environment,
     ui: &mut Ui<'_>,
+    recovery: &Recovery,
     server: &str,
     source: Option<&str>,
     expect: Option<&str>,
@@ -643,12 +646,28 @@ pub(super) fn approve(
     text.push_str(&dropped_text(&dropped, dry_run, "  "));
     if blocked == Some("risk_not_accepted") {
         text.push_str(&format!(
-            "\n  accept the findings first: dalo mcp accept-risk {server} --reason <text> --expect {}",
-            hash.as_deref().unwrap_or_default()
+            "\n  accept the findings first: {}",
+            store_command(
+                recovery,
+                &format!(
+                    "accept-risk {server} --reason <text> --expect {}",
+                    hash.as_deref().unwrap_or_default()
+                )
+            )
         ));
     }
     let error = blocked.map(|_| Error::ApprovalBlocked { count: 1 });
     Ok((Report::new(data, text), error))
+}
+
+/// A store-level command (`approve` and `accept-risk` take no `--target`)
+/// with the user's store flag, as the text output prints it: only when it
+/// prints as itself on one line.
+fn store_command(recovery: &Recovery, words: &str) -> String {
+    recovery
+        .untargeted()
+        .printable(words)
+        .unwrap_or_else(|| crate::term::UNPRINTABLE_COMMAND.to_owned())
 }
 
 /// Checks a risk-acceptance reason without ever echoing it.
@@ -671,6 +690,7 @@ fn check_reason(reason: &str) -> Result<()> {
 pub(super) fn accept_risk(
     paths: &StorePaths,
     ui: &mut Ui<'_>,
+    recovery: &Recovery,
     server: &str,
     reason: &str,
     expect: Option<&str>,
@@ -739,8 +759,14 @@ pub(super) fn accept_risk(
     }
     if verdict != GateVerdict::Approved {
         text.push_str(&format!(
-            "\n  this does not approve it: dalo mcp approve {server} {} --expect {hash}",
-            super::source_flag(&target.key.source)
+            "\n  this does not approve it: {}",
+            store_command(
+                recovery,
+                &format!(
+                    "approve {server} {} --expect {hash}",
+                    super::source_flag(&target.key.source)
+                )
+            )
         ));
     }
     Ok(Report::new(data, text))

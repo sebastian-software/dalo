@@ -27,10 +27,10 @@ pub(super) fn plan(
         retry: None,
     };
     if context.key.is_none() {
-        adoption.notices.push(
-            "the store has no .hash-key, so no display hashes are shown; run `dalo mcp init` to create it"
-                .to_owned(),
-        );
+        adoption.notices.push(format!(
+            "the store has no .hash-key, so no display hashes are shown; run {} to create it",
+            options.recovery.untargeted().hint("init")
+        ));
     }
     if options.local_policy
         && !options

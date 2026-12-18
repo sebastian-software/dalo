@@ -2406,8 +2406,9 @@ binding whose server is unselected or no longer offered stays until you run
   `value`, `captured_from` (`user`, `local` or `null`), `replaces`, `previous`,
   `current_helper`, `dropped_timeout`, `next` (`sync` or `take_over`)),
   `skipped[]` (`target`, `harness`, `reason`, `why`, `command`), `notices[]`,
-  `helper_time_limit_seconds` (`10`) and `command`, the sync command to run next.
-  With `--headers-helper`, `credential_binding` repeats `kind`, `command` and
+  `helper_time_limit_seconds` (`10`) and `command`, the sync command to run next
+  with the store flag the call used (`null` when the store path is not valid
+  UTF-8, so no command can carry it). With `--headers-helper`, `credential_binding` repeats `kind`, `command` and
   `args`. These previews are the only reports that show `command` and `args`.
 - `unbind --json` prints `action` (`unbind`), `server`, `dry_run`, `removed[]`
   (`target`, `harness`, `command`, `args`, `origin`), `not_bound[]` and `command`.

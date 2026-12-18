@@ -1545,3 +1545,70 @@ fn a_dash_prefixed_team_source_id_should_be_advertised_attached() {
         &["mcp", "select", "demo", "--source=-ops", "--dry-run"],
     );
 }
+
+/// `demo` managed at the default Codex profile and at `work`, drifted and
+/// no longer selected at `work`: `sync --target work` suggests the
+/// take-over and the `unmanage` of `work`, never an `unmanage` that lets
+/// go of the default profile, and with the store flag the user needs.
+#[test]
+fn sync_notices_should_name_the_target_and_the_store() {
+    let env = setup();
+    let root = env.home();
+    let id = inherited(&env);
+    let work = add_work_target(&env, "work-codex");
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
+    ok(
+        &env,
+        &["mcp", "select", "demo", "--source", &id, "--target", "work"],
+    );
+    approve_demo(&env, &id);
+    fs::create_dir_all(root.join(".codex")).unwrap();
+    ok(&env, &["mcp", "sync", "--provider", "codex"]);
+    ok(&env, &["mcp", "sync", "--target", "work"]);
+    let file = work.join("config.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, text.replace("\"example\"", "\"tampered\"")).unwrap();
+    ok(&env, &["mcp", "unselect", "demo", "--target", "work"]);
+
+    let sync = strings(&json(&env, &["mcp", "sync", "--target", "work", "--dry-run"]).1);
+    let notice = sync
+        .iter()
+        .find(|text| text.contains("no longer selected"))
+        .unwrap_or_else(|| panic!("{sync:#?}"));
+    assert_eq!(
+        notice,
+        "changed outside dalo mcp and no longer selected; run `dalo mcp sync --take-over demo --target work` to remove it; `dalo mcp unmanage demo --provider codex --target work` keeps it"
+    );
+    let other = root.join("other-store");
+    let output = env
+        .dalo()
+        .env("DALO_STORE", &other)
+        .args(["--global", "mcp", "sync", "--target", "work", "--dry-run"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout
+            .contains("`dalo --global mcp unmanage demo --provider codex --target work` keeps it"),
+        "{stdout}"
+    );
+}
+
+/// An MCP store-level failure (a corrupt `approvals.toml`) with nothing
+/// selected or managed yet holds core `next` as it holds `status` and
+/// `dalo mcp next`: it is not a target's, so no target filter hides it.
+#[test]
+fn core_next_should_report_a_corrupt_mcp_store_without_selections() {
+    let env = setup();
+    fs::write(
+        env.home().join(".dalo/mcp/approvals.toml"),
+        "[[[ not toml\n",
+    )
+    .unwrap();
+    sync_core_skills(&env);
+    let (code, _, _) = json(&env, &["mcp", "next"]);
+    assert_eq!(code, 1);
+    let next = json_ok(&env, &["next"]);
+    assert_ne!(next["state"], "synced", "{next:#}");
+    assert_eq!(next["command"], "dalo mcp next", "{next:#}");
+}
