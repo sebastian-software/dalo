@@ -2423,6 +2423,289 @@ fn edited_local_block_names_the_blocker_and_keeps_global_bindings_on_reenable() 
     assert!(fs::read_to_string(&claude).unwrap().contains("Newer rule."));
 }
 
+/// The text after `label` on the first `status` line that has it, up to
+/// `end` when given.
+fn status_option(output: &str, label: &str, end: Option<&str>) -> String {
+    let line = output
+        .lines()
+        .find_map(|line| line.trim().strip_prefix(label))
+        .unwrap_or_else(|| panic!("status offers `{label}`:\n{output}"));
+    let text = end.map_or(line, |end| {
+        line.split_once(end)
+            .unwrap_or_else(|| panic!("`{end}` follows `{label}`:\n{output}"))
+            .0
+    });
+    text.trim_matches('\'').to_owned()
+}
+
+fn status_stdout(home: &Path, store: &Path) -> String {
+    let output = dalo_in(home, store)
+        .arg("status")
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn copying_an_edited_local_block_into_its_pack_records_the_new_render() {
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    let edited = fs::read_to_string(&claude)
+        .unwrap()
+        .replace("Original rule.", "Edited by hand.");
+    fs::write(&claude, &edited).unwrap();
+
+    // Follow the printed advice: copy the edit into the named pack file.
+    let pack_file = status_option(
+        &status_stdout(&home, &store),
+        "keep the edit: copy it into ",
+        Some(", then run: "),
+    );
+    assert_eq!(
+        fs::canonicalize(&pack_file).unwrap(),
+        fs::canonicalize(store.join("local/instructions/style.md")).unwrap()
+    );
+    fs::write(&pack_file, "Edited by hand.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert_eq!(fs::read_to_string(&claude).unwrap(), edited);
+    assert!(
+        fs::read_to_string(home.join(".codex/AGENTS.md"))
+            .unwrap()
+            .contains("Edited by hand.")
+    );
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
+    let lock = common::read_user_lock(&store);
+    let hashes = lock
+        .active_instruction_packs
+        .iter()
+        .map(|entry| entry.rendered_block_hash.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(hashes.len(), 2);
+    assert_eq!(hashes[0], hashes[1], "both files hold the same render");
+
+    // The next pack change refreshes the block instead of reporting the
+    // old edit again.
+    fs::write(&pack_file, "Newer rule.\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["sync", "--check"])
+        .assert()
+        .success();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    for file in [claude, home.join(".codex/AGENTS.md")] {
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains("Newer rule."), "{}: {text}", file.display());
+        assert!(!text.contains("Edited by hand."), "{text}");
+    }
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
+}
+
+/// A global pack whose edited block in `~/.claude/CLAUDE.md` was disabled
+/// for that file alone: the block stays, untracked.
+fn untracked_edited_global_block() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let (temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    let edited = fs::read_to_string(&claude)
+        .unwrap()
+        .replace("Original rule.", "Edited by hand.");
+    fs::write(&claude, &edited).unwrap();
+
+    let output = dalo_in(&home, &store)
+        .args(["instructions", "disable", "style", claude.to_str().unwrap()])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        text.contains("`dalo sync` stops on this file until you resolve it"),
+        "{text}"
+    );
+    assert!(!text.contains("restores the block"), "{text}");
+    // The report shortens home paths, as it does for the file it names.
+    assert!(
+        text.contains("instructions enable local:style ~/.claude/CLAUDE.md;"),
+        "{text}"
+    );
+    assert!(text.contains("remove the block by hand"), "{text}");
+    assert!(text.contains("instructions disable local:style;"), "{text}");
+    assert_eq!(fs::read_to_string(&claude).unwrap(), edited);
+
+    // Status agrees with sync: both stop on the untracked edit.
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(
+            "instruction block drift (local:style)",
+        ));
+    dalo_in(&home, &store)
+        .args(["sync", "--check"])
+        .assert()
+        .code(1);
+    dalo_in(&home, &store)
+        .arg("sync")
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("has no lock entry"));
+    assert_eq!(fs::read_to_string(&claude).unwrap(), edited);
+    let status = status_stdout(&home, &store);
+    assert!(
+        status.contains(
+            "local:style in ~/.claude/CLAUDE.md: edited block of a global pack has no lock entry, which stops the next sync"
+        ),
+        "{status}"
+    );
+    (temp, home, store)
+}
+
+#[test]
+fn untracked_edited_global_block_keeps_the_edit_through_its_pack() {
+    let (_temp, home, store) = untracked_edited_global_block();
+    let claude = home.join(".claude/CLAUDE.md");
+    let pack_file = status_option(
+        &status_stdout(&home, &store),
+        "keep the edit: copy it into ",
+        Some(", then run: "),
+    );
+    fs::write(&pack_file, "Edited by hand.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
+    for file in [claude.clone(), home.join(".codex/AGENTS.md")] {
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .contains("Edited by hand.")
+        );
+    }
+    // The file is tracked again, with its logical target.
+    let lock = common::read_user_lock(&store);
+    assert!(
+        lock.active_instruction_packs
+            .iter()
+            .any(|entry| entry.logical_targets == ["claude"])
+    );
+    fs::write(&pack_file, "Newer rule.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(fs::read_to_string(&claude).unwrap().contains("Newer rule."));
+}
+
+#[test]
+fn untracked_edited_global_block_can_be_discarded_in_its_file() {
+    let (_temp, home, store) = untracked_edited_global_block();
+    let claude = home.join(".claude/CLAUDE.md");
+    let status = status_stdout(&home, &store);
+    let discard = status_option(&status, "discard the edit in this file only: ", None);
+    assert!(
+        discard.ends_with(&format!(
+            "instructions enable local:style {}",
+            shell_quote(&claude)
+        )),
+        "{discard}"
+    );
+    dalo_in(&home, &store)
+        .args([
+            "instructions",
+            "enable",
+            "local:style",
+            claude.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let text = fs::read_to_string(&claude).unwrap();
+    assert!(text.contains("Original rule."), "{text}");
+    assert!(!text.contains("Edited by hand."), "{text}");
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["sync", "--check"])
+        .assert()
+        .success();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    let lock = common::read_user_lock(&store);
+    assert!(
+        lock.active_instruction_packs
+            .iter()
+            .any(|entry| entry.logical_targets == ["claude"])
+    );
+}
+
+#[test]
+fn untracked_edited_global_block_removed_by_hand_is_rendered_again() {
+    let (_temp, home, store) = untracked_edited_global_block();
+    let claude = home.join(".claude/CLAUDE.md");
+    let status = status_stdout(&home, &store);
+    let manual = status_option(&status, "remove the block by hand: delete it from ", None);
+    assert!(
+        manual.contains(", then run: ") && manual.contains(" sync"),
+        "{manual}"
+    );
+    let text = fs::read_to_string(&claude).unwrap();
+    let start = text.find("<!-- dalo:start style -->").unwrap();
+    let end_marker = "<!-- dalo:end style -->\n";
+    let end = text.find(end_marker).unwrap() + end_marker.len();
+    fs::write(&claude, format!("{}{}", &text[..start], &text[end..])).unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    let text = fs::read_to_string(&claude).unwrap();
+    assert!(text.contains("Original rule."), "{text}");
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn untracked_edited_global_block_stays_when_the_pack_is_disabled_everywhere() {
+    let (_temp, home, store) = untracked_edited_global_block();
+    let claude = home.join(".claude/CLAUDE.md");
+    let edited = fs::read_to_string(&claude).unwrap();
+    let status = status_stdout(&home, &store);
+    let stop = status_option(&status, "stop delivering the pack everywhere: ", None);
+    assert!(
+        stop.contains("instructions disable local:style; the edited block stays in"),
+        "{stop}"
+    );
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "local:style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(&claude).unwrap(), edited);
+    assert!(
+        !fs::read_to_string(home.join(".codex/AGENTS.md"))
+            .unwrap_or_default()
+            .contains("dalo:start style")
+    );
+}
+
 #[test]
 fn file_disable_of_a_global_pack_warns_for_linked_instruction_files() {
     let (temp, home, store) = instruction_store();

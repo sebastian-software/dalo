@@ -1261,8 +1261,11 @@ fn sync_instruction_changes(
                     }
                 }
             } else {
-                // Backfill missing rendered_block_hash for existing lock entries
-                // that already match the current rendering.
+                // The block matches the current rendering, so record that
+                // rendering. This backfills a missing hash and also replaces a
+                // stale one, for example after a local edit was copied into
+                // its pack: the next pack change then refreshes the block
+                // instead of reporting the old edit again.
                 let updated_entry_index = match refresh.provenance {
                     PendingPackRefreshProvenance::Local {
                         updated_entry_index,
@@ -1273,8 +1276,11 @@ fn sync_instruction_changes(
                         ..
                     } => updated_entry_index,
                 };
-                if updated[updated_entry_index].rendered_block_hash.is_none() {
-                    updated[updated_entry_index].rendered_block_hash = Some(block_sha256(actual));
+                let current_hash = block_sha256(actual);
+                if updated[updated_entry_index].rendered_block_hash.as_deref()
+                    != Some(current_hash.as_str())
+                {
+                    updated[updated_entry_index].rendered_block_hash = Some(current_hash);
                 }
             }
         }
@@ -1284,12 +1290,12 @@ fn sync_instruction_changes(
             let next = render_pack_block(&rendered, &marker, &resolved.pack.body)?;
             // A marker alone cannot prove ownership after losing the lock.
             if next != rendered && find_block(&rendered, &marker)?.is_some() {
+                let pack = pack_ref(&resolved.source_id, &resolved.pack.id);
                 return Err(DaloError::StateError {
                     reason: format!(
-                        "managed block for `{}:{}` in `{}` changed outside Dalo or has no matching lock; review the block and back up your edits before explicitly re-enabling the pack",
-                        resolved.source_id,
-                        resolved.pack.id,
-                        target.display()
+                        "managed block for `{pack}` in `{}` changed outside Dalo or has no lock entry, so sync stopped instead of overwriting it; discard the edit in this file only with `dalo instructions enable {pack} {}`, or run `dalo status` for the other options",
+                        target.display(),
+                        crate::error::shell_quote_argument(&target.to_string_lossy())
                     ),
                 });
             }
@@ -1504,6 +1510,86 @@ impl OrphanedInstructionBlock {
     }
 }
 
+/// Blocks of global packs that sync stops on although no lock entry tracks
+/// them.
+///
+/// Sync renders every global pack into the instruction file of each linked
+/// target. Where that file has no lock entry for the pack but already holds
+/// a block with the pack's markers that differs from the current rendering,
+/// sync refuses to overwrite it, because nothing proves Dalo rendered that
+/// text. `dalo instructions disable <pack> <file>` leaves such a block
+/// behind when the block was edited. A pack that cannot be read is skipped:
+/// sync fails on it for that reason first.
+fn untracked_global_block_drifts(
+    paths: &StorePaths,
+    global_packs: &[String],
+    active: &[LockedInstructionPack],
+    destinations: &[crate::target::InstructionFileDestination],
+) -> Vec<InstructionBlockDrift> {
+    let mut drifts = Vec::new();
+    for selector in global_packs {
+        let Ok((source_id, pack_id)) = parse_pack_selector(selector) else {
+            continue;
+        };
+        let mut resolved: Option<Option<ResolvedInstructionPack>> = None;
+        let mut seen = BTreeSet::new();
+        for destination in destinations {
+            let tracked = active.iter().any(|entry| {
+                entry.source_id == source_id
+                    && entry.pack_id == pack_id
+                    && targets_match(entry, &destination.path)
+            });
+            if tracked || !seen.insert(physical_target(&destination.path)) {
+                continue;
+            }
+            let Ok(content) = read_instruction_file(&destination.path) else {
+                continue;
+            };
+            let marker = marker_id(&source_id, &pack_id);
+            let drift = |kind, message: String| InstructionBlockDrift {
+                source_id: source_id.clone(),
+                pack_id: pack_id.clone(),
+                target: destination.path.clone(),
+                logical_targets: destination.logical_targets.clone(),
+                kind,
+                refreshable: false,
+                edited: kind == InstructionBlockDriftKind::Stale,
+                untracked: true,
+                message,
+            };
+            match find_block(&content, &marker) {
+                Ok(None) => continue,
+                Err(error) => {
+                    drifts.push(drift(
+                        InstructionBlockDriftKind::Malformed,
+                        error.to_string(),
+                    ));
+                    continue;
+                }
+                Ok(Some(_)) => {}
+            }
+            let Some(pack) = resolved
+                .get_or_insert_with(|| resolve_pack(paths, selector).ok())
+                .as_ref()
+            else {
+                continue;
+            };
+            match render_pack_block(&content, &marker, &pack.pack.body) {
+                Ok(next) if next == content => {}
+                Ok(_) => drifts.push(drift(
+                    InstructionBlockDriftKind::Stale,
+                    "instruction block of a global pack has no lock entry and no longer matches the pack, so sync will not overwrite it".to_owned(),
+                )),
+                Err(error) => drifts.push(drift(
+                    InstructionBlockDriftKind::Malformed,
+                    error.to_string(),
+                )),
+            }
+        }
+    }
+    drifts
+}
+
 /// Indexes into `active` of lock entries of global packs whose logical
 /// targets are all gone from the configured targets.
 ///
@@ -1563,6 +1649,18 @@ pub fn review_instruction_blocks(
     let Ok(linked) = crate::target::resolve_linked_instruction_files(targets) else {
         return (drifts, Vec::new());
     };
+    drifts.extend(untracked_global_block_drifts(
+        paths,
+        global_packs,
+        active,
+        &linked.destinations,
+    ));
+    drifts.sort_by(|left, right| {
+        left.target
+            .cmp(&right.target)
+            .then_with(|| left.source_id.cmp(&right.source_id))
+            .then_with(|| left.pack_id.cmp(&right.pack_id))
+    });
     let canonical_files = active
         .iter()
         .map(|entry| fs::canonicalize(lock_entry_target_path(paths, &entry.target)).ok())
@@ -2209,6 +2307,13 @@ pub struct InstructionBlockDrift {
     /// such a block on its own; omitted when false.
     #[serde(default, skip_serializing_if = "is_false")]
     pub edited: bool,
+    /// Whether the block belongs to a global pack but has no lock entry for
+    /// this file, for example after `dalo instructions disable <pack> <file>`
+    /// left an edited block in place. Sync renders the pack into the file of
+    /// every linked target, and it stops here instead of overwriting text it
+    /// cannot prove it rendered; omitted when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub untracked: bool,
     /// Human-readable detail.
     pub message: String,
 }
@@ -2784,6 +2889,7 @@ pub(crate) fn instruction_block_drift(
         kind,
         refreshable: false,
         edited: false,
+        untracked: false,
         message,
     };
     let target = lock_entry_target_path(paths, &entry.target);
@@ -2932,6 +3038,15 @@ pub fn instruction_drift_recovery(
     }
     let pack = pack_ref(&drift.source_id, &drift.pack_id);
     let file = lock_entry_target_path(paths, &drift.target);
+    if drift.untracked && drift.kind == InstructionBlockDriftKind::Stale {
+        return InstructionDriftRecovery {
+            problem: "edited block of a global pack has no lock entry, which stops the next sync"
+                .to_owned(),
+            blocks_sync: true,
+            command: None,
+            options: untracked_block_options(paths, &drift.source_id, &drift.pack_id, &file),
+        };
+    }
     let quoted_file = crate::error::shell_quote_argument(&file.to_string_lossy());
     let global = !drift.logical_targets.is_empty() && global_refs.contains(&pack);
     let disable_scope = if global {
@@ -3062,6 +3177,48 @@ pub fn instruction_drift_recovery(
             ],
         },
     }
+}
+
+/// Ways out for an edited block of a global pack that no lock entry tracks,
+/// such as the block `dalo instructions disable <pack> <file>` leaves in
+/// place when it was edited. Sync renders the pack into that file again and
+/// stops on the edit until one of these resolves it.
+#[must_use]
+pub fn untracked_block_options(
+    paths: &StorePaths,
+    source_id: &str,
+    pack_id: &str,
+    file: &Path,
+) -> Vec<String> {
+    let pack = pack_ref(source_id, pack_id);
+    let quoted_file = crate::error::shell_quote_argument(&file.to_string_lossy());
+    let dalo = |arguments: &str| store::dalo_command(&paths.root, arguments);
+    let sync = dalo("sync");
+    let keep = if source_id == "local" {
+        let pack_file = paths.local_instructions_dir.join(format!("{pack_id}.md"));
+        format!(
+            "keep the edit: copy it into {}, then run: {sync}",
+            crate::error::shell_quote_argument(&pack_file.to_string_lossy())
+        )
+    } else {
+        format!(
+            "keep the edit: copy the edited text out of {quoted_file} into a pack of your own, then discard it here"
+        )
+    };
+    vec![
+        keep,
+        format!(
+            "discard the edit in this file only: {}",
+            dalo(&format!("instructions enable {pack} {quoted_file}"))
+        ),
+        format!(
+            "remove the block by hand: delete it from {quoted_file}, then run: {sync}, which renders the pack there again"
+        ),
+        format!(
+            "stop delivering the pack everywhere: {}; the edited block stays in {quoted_file}, untracked",
+            dalo(&format!("instructions disable {pack}"))
+        ),
+    ]
 }
 
 /// How a person keeps an edit made inside a managed block.

@@ -1769,7 +1769,14 @@ without a file or `--target` to disable it globally (or disable globally first b
 enabling only specific destinations). `disable <pack-ref> <file>` still removes
 the block from `<file>` when it is the native instruction file of a linked
 target, such as `~/.claude/CLAUDE.md`, but it warns that the next `dalo sync`
-restores the block there. An explicit file that no linked target uses, such as
+restores the block there. When that block was edited, `disable` leaves it in
+place without a lock entry, and the warning says instead that `dalo sync` stops
+on that file until you resolve it, with the ways out `dalo status` lists for
+such an untracked block: copy the edit into the pack and run `dalo sync`,
+discard it with `dalo instructions enable <pack-ref> <file>`, delete the block
+by hand and run `dalo sync`, or disable the pack everywhere with
+`dalo instructions disable <pack-ref>`, which leaves the edited block in place.
+An explicit file that no linked target uses, such as
 a project `./AGENTS.md`, is disabled on its own without a warning.
 
 JSON output shape: `InstructionPackReport` (for an explicit file) or
@@ -2544,7 +2551,13 @@ skill is selected.
 Each `StatusReport.instruction_block_drifts[]` entry contains `source_id`,
 `pack_id`, `target`, optional `logical_targets[]` (omitted for an explicit file
 binding), `kind` (`InstructionBlockDriftKind`), `refreshable`, optional
-`edited` (omitted when false), and `message`.
+`edited` (omitted when false), optional `untracked` (omitted when false), and
+`message`. `untracked` is `true` for a block of a global pack in the
+instruction file of a linked target that has no lock entry for the pack and
+differs from what the pack renders now, for example after
+`dalo instructions disable <pack> <file>` left an edited block there. Sync
+renders the pack into that file and stops on such a block instead of
+overwriting it, so it counts as drift for `dalo status --check`.
 `refreshable` is `true` only for a `stale` block that still matches what Dalo
 rendered while the pack itself changed; the next `dalo sync` refreshes it.
 `edited` is `true` when the block no longer matches the render hash recorded in

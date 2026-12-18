@@ -3788,10 +3788,31 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                         &options.store,
                         &format!("instructions disable {}", args.pack),
                     );
-                    let note = format!(
-                        "`{canonical}` is enabled globally and `{}` is the instruction file of a linked target, so the next `dalo sync` restores the block; run `{disable_cmd}` without a file to disable it globally",
-                        status::compact_human_path(&file)
-                    );
+                    // A warning from the removal means the block was left in
+                    // place: sync then stops on it instead of restoring it.
+                    let note = if report.warning.is_some() {
+                        format!(
+                            "`{canonical}` is enabled globally and `{}` is the instruction file of a linked target; the edited block {} there without a lock entry, so `dalo sync` stops on this file until you resolve it. Ways out: {}",
+                            status::compact_human_path(&file),
+                            if options.dry_run {
+                                "would stay"
+                            } else {
+                                "stays"
+                            },
+                            instructions::untracked_block_options(
+                                &paths,
+                                &report.source_id,
+                                &report.pack_id,
+                                &report.target
+                            )
+                            .join("; ")
+                        )
+                    } else {
+                        format!(
+                            "`{canonical}` is enabled globally and `{}` is the instruction file of a linked target, so the next `dalo sync` restores the block; run `{disable_cmd}` without a file to disable it globally",
+                            status::compact_human_path(&file)
+                        )
+                    };
                     report.warning = Some(match report.warning.take() {
                         Some(warning) => format!("{warning}; {note}"),
                         None => note,

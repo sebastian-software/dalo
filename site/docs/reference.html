@@ -1658,7 +1658,14 @@ without a file or <code>--target</code> to disable it globally (or disable globa
 enabling only specific destinations). <code>disable &lt;pack-ref&gt; &lt;file&gt;</code> still removes
 the block from <code>&lt;file&gt;</code> when it is the native instruction file of a linked
 target, such as <code>~/.claude/CLAUDE.md</code>, but it warns that the next <code>dalo sync</code>
-restores the block there. An explicit file that no linked target uses, such as
+restores the block there. When that block was edited, <code>disable</code> leaves it in
+place without a lock entry, and the warning says instead that <code>dalo sync</code> stops
+on that file until you resolve it, with the ways out <code>dalo status</code> lists for
+such an untracked block: copy the edit into the pack and run <code>dalo sync</code>,
+discard it with <code>dalo instructions enable &lt;pack-ref&gt; &lt;file&gt;</code>, delete the block
+by hand and run <code>dalo sync</code>, or disable the pack everywhere with
+<code>dalo instructions disable &lt;pack-ref&gt;</code>, which leaves the edited block in place.
+An explicit file that no linked target uses, such as
 a project <code>./AGENTS.md</code>, is disabled on its own without a warning.</p>
 <p>JSON output shape: <code>InstructionPackReport</code> (for an explicit file) or
 <code>InstructionPackBatchReport</code> (global or <code>--target</code>), with <code>source_id</code>,
@@ -2782,7 +2789,13 @@ skill is selected.</p>
 <p>Each <code>StatusReport.instruction_block_drifts[]</code> entry contains <code>source_id</code>,
 <code>pack_id</code>, <code>target</code>, optional <code>logical_targets[]</code> (omitted for an explicit file
 binding), <code>kind</code> (<code>InstructionBlockDriftKind</code>), <code>refreshable</code>, optional
-<code>edited</code> (omitted when false), and <code>message</code>.
+<code>edited</code> (omitted when false), optional <code>untracked</code> (omitted when false), and
+<code>message</code>. <code>untracked</code> is <code>true</code> for a block of a global pack in the
+instruction file of a linked target that has no lock entry for the pack and
+differs from what the pack renders now, for example after
+<code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> left an edited block there. Sync
+renders the pack into that file and stops on such a block instead of
+overwriting it, so it counts as drift for <code>dalo status --check</code>.
 <code>refreshable</code> is <code>true</code> only for a <code>stale</code> block that still matches what Dalo
 rendered while the pack itself changed; the next <code>dalo sync</code> refreshes it.
 <code>edited</code> is <code>true</code> when the block no longer matches the render hash recorded in
