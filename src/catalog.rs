@@ -1576,6 +1576,17 @@ fn advance_catalog_candidate(
         &source.path,
         worktree,
         &audited,
+        &mut |audit_ref, path| {
+            audit::audit_skill(
+                paths,
+                audit_ref,
+                path,
+                &AuditOptions {
+                    persist: false,
+                    ..AuditOptions::default()
+                },
+            )
+        },
     )? {
         blocking_reasons.push(format!("security audit blocks the advance: {reason}"));
     }

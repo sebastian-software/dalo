@@ -711,3 +711,300 @@ fn unchanged_delivery_through_a_symlinked_directory_should_advance() {
     );
     assert_eq!(fixture.linked_body(), "# Generic team v2\n");
 }
+
+/// A tracked team catalog that retires its provider artifact must not let the
+/// existing link expose the retired directory's new bytes.
+#[test]
+fn team_catalog_advance_should_audit_retired_provider_artifacts() {
+    let temp = tempfile::tempdir().expect("tempdir should be created");
+    let upstream = temp.path().join("upstream");
+    let team = temp.path().join("team");
+    let store = temp.path().join("store");
+    let target = temp.path().join("skills");
+    create_prebuilt_repo(&upstream);
+    // Keep the artifact directory name distinct from the skill so a retired
+    // artifact is not rediscovered under the selected slot.
+    std::fs::create_dir_all(upstream.join("zbuild/v1")).expect("v1 dir");
+    std::fs::rename(
+        upstream.join("build/generic/team"),
+        upstream.join("zbuild/v1/artifact"),
+    )
+    .expect("artifact moved");
+    std::fs::write(
+        upstream.join("skills/team/DELIVERY.toml"),
+        "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\ngeneric = \"zbuild/v1/artifact\"\n",
+    )
+    .expect("delivery manifest written");
+    commit(&upstream, "move artifact");
+    common::create_git_repo_without_skills(&team);
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "init", "company"])
+        .assert()
+        .success();
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "catalog", "add", "pub"])
+        .arg(&upstream)
+        .args(["--ref", "main", "--track"])
+        .assert()
+        .success();
+    dalo_command()
+        .current_dir(&team)
+        .args(["team", "catalog", "skills", "pub", "+team"])
+        .assert()
+        .success();
+    commit(&team, "declare catalog");
+    setup_store_with_target(&store, &target);
+    common::add_source(&store, "company", &team);
+    store_cmd(&store).arg("sync").assert().success();
+    store_cmd(&store)
+        .args(["approve", "skill", "company.pub:team"])
+        .assert()
+        .success();
+    store_cmd(&store).arg("sync").assert().success();
+    let linked = target.join("team/SKILL.md");
+    assert_eq!(
+        std::fs::read_to_string(&linked).expect("linked skill readable"),
+        "# Generic team\n"
+    );
+
+    std::fs::write(
+        upstream.join("skills/team/DELIVERY.toml"),
+        "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\nclaude = \"zbuild/claude/team\"\n",
+    )
+    .expect("delivery manifest written");
+    std::fs::create_dir_all(upstream.join("zbuild/claude/team")).expect("claude dir");
+    std::fs::write(upstream.join("zbuild/claude/team/SKILL.md"), "# Claude\n")
+        .expect("claude artifact");
+    std::fs::write(upstream.join("zbuild/v1/artifact/SKILL.md"), UNSAFE_BODY)
+        .expect("retired artifact updated");
+    commit(&upstream, "retire generic artifact");
+    let checkout = store.join("sources/company.pub/checkout");
+    let accepted_head = head(&checkout);
+
+    store_cmd(&store)
+        .arg("sync")
+        .assert()
+        .stderr(predicate::str::contains("would expose blocked content"));
+    assert_eq!(head(&checkout), accepted_head);
+    assert_eq!(
+        std::fs::read_to_string(&linked).expect("linked skill readable"),
+        "# Generic team\n"
+    );
+}
+
+/// A store whose `sources` directory is a symlink must still check a scoped
+/// link through the intermediate symlink it passes inside the checkout.
+#[test]
+fn symlinked_sources_directory_should_not_hide_an_intermediate_redirect() {
+    let temp = tempfile::tempdir().expect("tempdir should be created");
+    let repo = temp.path().join("upstream");
+    let store = temp.path().join("store");
+    let target = temp.path().join("skills");
+    let sub = repo.join("sub");
+    std::fs::create_dir_all(sub.join("skills/team")).expect("skill dir");
+    std::fs::write(sub.join("skills/team/SKILL.md"), "# Team\n").expect("skill");
+    std::fs::write(
+        sub.join("skills/team/DELIVERY.toml"),
+        "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\ngeneric = \"zbuild/current/team\"\n",
+    )
+    .expect("delivery manifest written");
+    std::fs::create_dir_all(sub.join("zbuild/v1/team")).expect("v1 dir");
+    std::fs::write(sub.join("zbuild/v1/team/SKILL.md"), "# Generic team\n").expect("v1");
+    std::os::unix::fs::symlink("v1", sub.join("zbuild/current")).expect("current link");
+    run_git(&repo, &["init", "-q", "-b", "main"]);
+    commit(&repo, "initial");
+    setup_store_with_target(&store, &target);
+    let volume = temp.path().join("sourcevol");
+    if store.join("sources").exists() {
+        std::fs::rename(store.join("sources"), &volume).expect("sources moved");
+    } else {
+        std::fs::create_dir_all(&volume).expect("sources volume");
+    }
+    std::os::unix::fs::symlink(&volume, store.join("sources")).expect("sources link");
+    store_cmd(&store)
+        .args(["source", "add", "company"])
+        .arg(&repo)
+        .args(["--path", "sub"])
+        .assert()
+        .success();
+    store_cmd(&store).arg("sync").assert().success();
+    let linked = target.join("team/SKILL.md");
+    assert_eq!(
+        std::fs::read_to_string(&linked).expect("linked"),
+        "# Generic team\n"
+    );
+
+    std::fs::write(
+        sub.join("skills/team/DELIVERY.toml"),
+        "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\nclaude = \"zbuild/v1/team\"\n",
+    )
+    .expect("delivery manifest written");
+    std::fs::create_dir_all(sub.join("zbuild/v2/team")).expect("v2 dir");
+    std::fs::write(sub.join("zbuild/v2/team/SKILL.md"), UNSAFE_BODY).expect("v2");
+    std::fs::remove_file(sub.join("zbuild/current")).expect("current removed");
+    std::os::unix::fs::symlink("v2", sub.join("zbuild/current")).expect("current link");
+    commit(&repo, "retarget current and drop generic");
+    let checkout = store.join("sources/company/checkout");
+    let accepted_head = head(&checkout);
+
+    store_cmd(&store)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("symbolic link"));
+    assert_eq!(head(&checkout), accepted_head);
+    assert_eq!(
+        std::fs::read_to_string(&linked).expect("linked"),
+        "# Generic team\n"
+    );
+}
+
+/// Two logical targets sharing one directory record no single provider; the
+/// link must still need a provider decision, never the direct-skill one.
+#[test]
+fn shared_target_link_should_not_inherit_a_direct_skill_acceptance() {
+    let temp = tempfile::tempdir().expect("tempdir should be created");
+    let repo = temp.path().join("upstream");
+    let store = temp.path().join("store");
+    let target = temp.path().join("skills");
+    std::fs::create_dir_all(repo.join("skills/team")).expect("skill dir");
+    std::fs::write(repo.join("skills/team/SKILL.md"), UNSAFE_BODY).expect("skill");
+    run_git(&repo, &["init", "-q", "-b", "main"]);
+    commit(&repo, "direct skill");
+    setup_store_with_target(&store, &target);
+    store_cmd(&store)
+        .args(["target", "link", "claude"])
+        .arg(&target)
+        .assert()
+        .success();
+    store_cmd(&store)
+        .args(["source", "add", "company"])
+        .arg(&repo)
+        .assert()
+        .success();
+    store_cmd(&store).arg("sync").assert().failure();
+    store_cmd(&store)
+        .args(["audit", "company:team"])
+        .args(["--accept-risk", "reviewed the direct skill"])
+        .assert()
+        .success();
+    store_cmd(&store).arg("sync").assert().success();
+
+    std::fs::write(repo.join("skills/team/SKILL.md"), "# Team\n").expect("clean skill");
+    std::fs::write(
+        repo.join("skills/team/DELIVERY.toml"),
+        "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\ngeneric = \"zbuild/v1/team\"\nclaude = \"zbuild/v1/team\"\n",
+    )
+    .expect("delivery manifest written");
+    std::fs::create_dir_all(repo.join("zbuild/v1/team")).expect("v1 dir");
+    std::fs::write(repo.join("zbuild/v1/team/SKILL.md"), "# Shared\n").expect("v1");
+    commit(&repo, "shared prebuilt");
+    store_cmd(&store).arg("sync").assert().success();
+    let linked = target.join("team/SKILL.md");
+    assert_eq!(
+        std::fs::read_to_string(&linked).expect("linked"),
+        "# Shared\n"
+    );
+
+    std::fs::write(
+        repo.join("skills/team/DELIVERY.toml"),
+        "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\ncodex = \"zbuild/v2/team\"\n",
+    )
+    .expect("delivery manifest written");
+    std::fs::create_dir_all(repo.join("zbuild/v2/team")).expect("v2 dir");
+    std::fs::write(repo.join("zbuild/v2/team/SKILL.md"), "# Codex\n").expect("v2");
+    std::fs::write(repo.join("zbuild/v1/team/SKILL.md"), UNSAFE_BODY).expect("v1 unsafe");
+    commit(&repo, "retire shared artifact");
+    let checkout = store.join("sources/company/checkout");
+    let accepted_head = head(&checkout);
+
+    store_cmd(&store)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "no longer a valid delivery for `company:team@",
+        ));
+    assert_eq!(head(&checkout), accepted_head);
+    assert_eq!(
+        std::fs::read_to_string(&linked).expect("linked"),
+        "# Shared\n"
+    );
+}
+
+/// A provider audit names one skill; a different skill whose stable ID equals
+/// the slot must not receive the acceptance.
+#[test]
+fn provider_audit_should_resolve_the_exact_skill_reference_first() {
+    let fixture = Fixture::new();
+    let alpha = fixture.repo.join("skills/alpha");
+    std::fs::create_dir_all(&alpha).expect("alpha dir");
+    std::fs::write(alpha.join("SKILL.md"), "---\nid: team\n---\n# Alpha\n").expect("alpha");
+    store_cmd(&fixture.store)
+        .args(["source", "add", "company"])
+        .arg(&fixture.repo)
+        .assert()
+        .success();
+    commit(&fixture.repo, "add alpha");
+    store_cmd(&fixture.store).arg("sync").assert().success();
+    std::fs::write(
+        fixture.repo.join("build/generic/team/SKILL.md"),
+        UNSAFE_BODY,
+    )
+    .expect("artifact should be updated");
+    commit(&fixture.repo, "unsafe update");
+    store_cmd(&fixture.store).arg("sync").assert().failure();
+
+    store_cmd(&fixture.store)
+        .args(["audit", "company:team@generic", "--json"])
+        .assert()
+        .stdout(predicate::str::contains("\"company:team@generic\""));
+}
+
+/// With both providers of a shared directory accepted, an unchanged shared
+/// mapping advances; the link needs no extra unqualified decision.
+#[test]
+fn shared_target_link_should_advance_once_every_provider_is_accepted() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.repo.join("skills/team/DELIVERY.toml"),
+        "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\nclaude = \"build/generic/team\"\ngeneric = \"build/generic/team\"\n",
+    )
+    .expect("delivery manifest written");
+    commit(&fixture.repo, "share artifact");
+    store_cmd(&fixture.store)
+        .args(["target", "link", "claude"])
+        .arg(&fixture.target)
+        .assert()
+        .success();
+    store_cmd(&fixture.store)
+        .args(["source", "add", "company"])
+        .arg(&fixture.repo)
+        .assert()
+        .success();
+    store_cmd(&fixture.store).arg("sync").assert().success();
+
+    std::fs::write(
+        fixture.repo.join("build/generic/team/SKILL.md"),
+        UNSAFE_BODY,
+    )
+    .expect("artifact should be updated");
+    commit(&fixture.repo, "unsafe shared artifact");
+    store_cmd(&fixture.store).arg("sync").assert().failure();
+    for provider in ["claude", "generic"] {
+        store_cmd(&fixture.store)
+            .args(["audit", &format!("company:team@{provider}")])
+            .args(["--accept-risk", "reviewed the shared artifact"])
+            .assert()
+            .success();
+    }
+
+    store_cmd(&fixture.store).arg("sync").assert().success();
+    assert_eq!(
+        head(&fixture.store.join("sources/company/checkout")),
+        head(&fixture.repo)
+    );
+    assert_eq!(fixture.linked_body(), UNSAFE_BODY);
+}

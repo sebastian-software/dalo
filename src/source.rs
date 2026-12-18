@@ -1404,6 +1404,17 @@ fn audit_and_fast_forward_fetched_source(
             &source.path,
             &staging_path,
             &audited,
+            &mut |audit_ref, path| {
+                audit::audit_skill(
+                    paths,
+                    audit_ref,
+                    path,
+                    &audit::AuditOptions {
+                        persist: false,
+                        ..audit::AuditOptions::default()
+                    },
+                )
+            },
         )?;
         if blocked.is_empty() && unsafe_links.is_empty() {
             Ok(())
@@ -1476,40 +1487,52 @@ pub(crate) fn recreate_staging_worktree(
 /// Check every currently owned link into `live_root` against the candidate.
 ///
 /// Inventory only reports skills it can still deliver, but sync preserves an
-/// owned link whose delivery became invalid. After a fast-forward that link
-/// would expose the candidate's bytes at the same relative path, so each one
-/// must be either covered by a candidate audit under the link's own recorded
-/// decision (skill reference and provider), absent, or audited here under that
+/// owned link whose delivery became invalid. After the advance that link
+/// exposes the candidate's bytes at the same checkout-relative path, so each
+/// one must be covered by a candidate audit under every decision the link was
+/// created under, be absent, or pass `audit_link` here under each uncovered
 /// decision. `audited` lists the comparable path and audit reference of every
-/// candidate artifact audit. Returns one human reason per link that blocks the
-/// advance.
+/// candidate artifact audit. A link that resolves into the checkout but cannot
+/// be mapped to a checkout-relative path blocks the advance. Returns one human
+/// reason per link that blocks it.
 pub(crate) fn linked_paths_blocked_in_candidate(
     paths: &StorePaths,
     source_id: &str,
     live_root: &Path,
     candidate_root: &Path,
     audited: &[(PathBuf, String)],
+    audit_link: &mut dyn FnMut(&str, &Path) -> DaloResult<AuditReport>,
 ) -> DaloResult<Vec<String>> {
     let state = store::read_state(paths)?;
     let comparable_live_root = store::comparable_path(live_root);
     let mut reasons = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for owned in &state.owned_skills {
-        let Some(relative) = linked_relative_path(owned, live_root, &comparable_live_root) else {
-            continue;
+        let relative = match linked_relative_path(owned, &comparable_live_root) {
+            LinkedPath::Unrelated => continue,
+            LinkedPath::Unmappable(destination) => {
+                reasons.push(format!(
+                    "linked `{}` resolves into this checkout through `{}`, which cannot be checked against the candidate; relink it with `dalo sync` from an unchanged checkout or remove the link before advancing",
+                    crate::term::terminal_safe_text(&owned.slot_name),
+                    crate::term::terminal_safe_text(&destination.display().to_string())
+                ));
+                continue;
+            }
+            LinkedPath::Relative(relative) => relative,
         };
-        let audit_ref = owned_link_audit_ref(source_id, owned);
-        if !seen.insert((relative.clone(), audit_ref.clone())) {
+        let decisions = owned_link_decisions(source_id, &state, owned);
+        if !seen.insert((relative.clone(), decisions.clone())) {
             continue;
         }
         let candidate = candidate_root.join(&relative);
         let comparable_candidate = store::comparable_path(&candidate);
-        if audited
+        let uncovered = decisions
             .iter()
-            .any(|(path, reference)| path == &comparable_candidate && reference == &audit_ref)
-        {
-            // The candidate audit already decided exactly these bytes for
-            // exactly this link's skill and provider.
+            .filter(|decision| !decision.is_covered(audited, &comparable_candidate))
+            .collect::<Vec<_>>();
+        if uncovered.is_empty() {
+            // The candidate audit already decided exactly these bytes under
+            // every decision this link was created under.
             continue;
         }
         // Walk the candidate path one component at a time so a symlink that
@@ -1532,108 +1555,89 @@ pub(crate) fn linked_paths_blocked_in_candidate(
                 Err(error) => return Err(error.into()),
             }
         }
+        let first_uncovered = uncovered[0].audit_ref();
         if redirected {
             reasons.push(format!(
                 "linked `{}` would resolve through a symbolic link at `{}` that the candidate audit does not cover for `{}`; fix the upstream delivery before advancing",
                 crate::term::terminal_safe_text(&owned.slot_name),
                 crate::term::terminal_safe_text(&relative.display().to_string()),
-                crate::term::terminal_safe_text(&audit_ref)
+                crate::term::terminal_safe_text(&first_uncovered)
             ));
             continue;
         }
         if missing || !candidate.is_dir() {
             continue;
         }
-        // Audit under this link's own decision, so an acceptance recorded for
+        // Audit under this link's own decisions, so an acceptance recorded for
         // another skill or provider never covers these bytes.
-        let report = audit::audit_skill(
-            paths,
-            &audit_ref,
-            &candidate,
-            &audit::AuditOptions {
-                persist: false,
-                ..audit::AuditOptions::default()
-            },
-        )?;
-        if report.is_blocking() {
-            reasons.push(format!(
-                "linked `{}` at `{}` is no longer a valid delivery for `{}` in this commit and its content is blocked ({}); fix the upstream delivery before advancing",
-                crate::term::terminal_safe_text(&owned.slot_name),
-                crate::term::terminal_safe_text(&relative.display().to_string()),
-                crate::term::terminal_safe_text(&audit_ref),
-                audit_finding_summary(&report)
-            ));
+        for decision in uncovered {
+            let audit_ref = decision.audit_ref();
+            let report = audit_link(&audit_ref, &candidate)?;
+            if report.is_blocking() {
+                reasons.push(format!(
+                    "linked `{}` at `{}` is no longer a valid delivery for `{}` in this commit and its content is blocked ({}); fix the upstream delivery before advancing",
+                    crate::term::terminal_safe_text(&owned.slot_name),
+                    crate::term::terminal_safe_text(&relative.display().to_string()),
+                    crate::term::terminal_safe_text(&audit_ref),
+                    audit_finding_summary(&report)
+                ));
+                break;
+            }
         }
     }
     Ok(reasons)
 }
 
-/// Checkout-relative path an owned link actually resolves through.
+enum LinkedPath {
+    /// The link does not resolve into this checkout.
+    Unrelated,
+    /// Checkout-relative path, with every component inside the checkout kept
+    /// lexically so intermediate symlinks stay visible.
+    Relative(PathBuf),
+    /// The link resolves into this checkout but its lexical path does not
+    /// pass through the checkout root.
+    Unmappable(PathBuf),
+}
+
+/// Map an owned link's actual destination onto the checkout.
 ///
-/// The link's own lexical destination wins over the recorded store path,
-/// because state may hold a canonicalized path that no longer shows an
-/// intermediate symlink the link still passes through.
-fn linked_relative_path(
-    owned: &store::OwnedSkillState,
-    live_root: &Path,
-    comparable_live_root: &Path,
-) -> Option<PathBuf> {
-    let destination = fs::read_link(&owned.link_path).ok().map(|target| {
-        if target.is_absolute() {
-            target
-        } else {
-            owned
-                .link_path
-                .parent()
-                .map_or_else(|| target.clone(), |parent| parent.join(&target))
-        }
-    });
-    let lexical = |path: &Path| {
-        let normalized = lexically_normalized(path);
-        normalized
-            .strip_prefix(lexically_normalized(live_root))
-            .ok()
-            .map(Path::to_path_buf)
-            .or_else(|| {
-                // Store and link paths can differ from the configured root
-                // only above it (for example `/var` and `/private/var`).
-                normalized
+/// The link's own destination wins over the recorded store path, because
+/// state may hold a canonicalized path that hides an intermediate symlink the
+/// link still passes through. Ancestors are matched against the checkout root
+/// from the filesystem root down, so a symlinked store or `sources` directory
+/// above the checkout never collapses components inside it.
+fn linked_relative_path(owned: &store::OwnedSkillState, comparable_live_root: &Path) -> LinkedPath {
+    let destination = fs::read_link(&owned.link_path).map_or_else(
+        |_| owned.store_path.clone(),
+        |target| {
+            if target.is_absolute() {
+                target
+            } else {
+                owned
+                    .link_path
                     .parent()
-                    .map(store::comparable_path)
-                    .and_then(|parent| {
-                        parent
-                            .join(normalized.file_name()?)
-                            .strip_prefix(comparable_live_root)
-                            .ok()
-                            .map(Path::to_path_buf)
-                    })
-            })
-    };
-    destination
-        .as_deref()
-        .and_then(|destination| {
-            lexical(destination).or_else(|| {
-                // Resolve every ancestor above the checkout without resolving
-                // components inside it.
-                let mut prefix = destination.to_path_buf();
-                let mut suffix = Vec::new();
-                while !prefix.as_os_str().is_empty() {
-                    if store::comparable_path(&prefix) == *comparable_live_root {
-                        return Some(suffix.iter().rev().collect());
-                    }
-                    suffix.push(prefix.file_name()?.to_owned());
-                    prefix = prefix.parent()?.to_path_buf();
-                }
-                None
-            })
-        })
-        .or_else(|| lexical(&owned.store_path))
-        .or_else(|| {
-            store::comparable_path(&owned.store_path)
-                .strip_prefix(comparable_live_root)
-                .ok()
-                .map(Path::to_path_buf)
-        })
+                    .map_or_else(|| target.clone(), |parent| parent.join(&target))
+            }
+        },
+    );
+    let destination = lexically_normalized(&destination);
+    let ancestors = destination.ancestors().collect::<Vec<_>>();
+    for ancestor in ancestors.iter().rev() {
+        if store::comparable_path(ancestor) == comparable_live_root {
+            return destination.strip_prefix(ancestor).map_or_else(
+                |_| LinkedPath::Unmappable(destination.clone()),
+                |relative| LinkedPath::Relative(relative.to_path_buf()),
+            );
+        }
+    }
+    let resolves_inside = [&destination, &owned.store_path]
+        .into_iter()
+        .any(|recorded| store::comparable_path(recorded).starts_with(comparable_live_root));
+    if resolves_inside {
+        LinkedPath::Unmappable(destination)
+    } else {
+        LinkedPath::Unrelated
+    }
 }
 
 fn lexically_normalized(path: &Path) -> PathBuf {
@@ -1650,21 +1654,82 @@ fn lexically_normalized(path: &Path) -> PathBuf {
     normalized
 }
 
-/// The audit decision an owned link was created under: its recorded skill
-/// reference, qualified by the recorded provider for prebuilt deliveries.
-fn owned_link_audit_ref(source_id: &str, owned: &store::OwnedSkillState) -> String {
-    let base = owned
-        .extra
-        .get("source_ref")
-        .and_then(toml::Value::as_str)
+/// One audit decision an owned link was created under.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum LinkDecision {
+    /// A direct skill, decided under its unqualified reference.
+    Direct(String),
+    /// A recorded provider artifact, decided under `<ref>@<provider>`.
+    Provider(String, String),
+    /// A prebuilt link whose provider was not recorded (one physical
+    /// directory shared by several logical targets): the target's own
+    /// provider decision, or the universal fallback when the skill maps no
+    /// artifact for that target.
+    Target(String, String),
+}
+
+impl LinkDecision {
+    fn audit_ref(&self) -> String {
+        match self {
+            Self::Direct(base) => base.clone(),
+            Self::Provider(base, provider) | Self::Target(base, provider) => {
+                format!("{base}@{provider}")
+            }
+        }
+    }
+
+    fn is_covered(&self, audited: &[(PathBuf, String)], path: &Path) -> bool {
+        let at_path = |reference: &str| {
+            audited
+                .iter()
+                .any(|(audited_path, audited_ref)| audited_path == path && audited_ref == reference)
+        };
+        match self {
+            Self::Direct(_) | Self::Provider(..) => at_path(&self.audit_ref()),
+            Self::Target(base, _) => {
+                let own = self.audit_ref();
+                at_path(&own)
+                    || (!audited.iter().any(|(_, reference)| reference == &own)
+                        && at_path(&format!("{base}@universal")))
+            }
+        }
+    }
+}
+
+/// The decisions an owned link was created under, from its recorded skill
+/// reference, delivery mode and provider. A prebuilt link without a recorded
+/// provider needs every logical target of its materialization directory.
+fn owned_link_decisions(
+    source_id: &str,
+    state: &store::StateFile,
+    owned: &store::OwnedSkillState,
+) -> Vec<LinkDecision> {
+    let recorded = |key: &str| owned.extra.get(key).and_then(toml::Value::as_str);
+    let base = recorded("source_ref")
         .map_or_else(|| format!("{source_id}:{}", owned.slot_name), str::to_owned);
-    match owned
-        .extra
-        .get("delivery_provider")
-        .and_then(toml::Value::as_str)
-    {
-        Some(provider) => format!("{base}@{provider}"),
-        None => base,
+    if let Some(provider) = recorded("delivery_provider") {
+        return vec![LinkDecision::Provider(base, provider.to_owned())];
+    }
+    match recorded("delivery_mode") {
+        None | Some("direct") => vec![LinkDecision::Direct(base)],
+        Some(_) => {
+            let link_dir = owned.link_path.parent().map(store::comparable_path);
+            let mut targets = state
+                .materialization_dirs
+                .iter()
+                .find(|dir| link_dir.as_ref() == Some(&store::comparable_path(&dir.path)))
+                .map(|dir| dir.logical_targets.clone())
+                .unwrap_or_default();
+            if !targets.contains(&owned.target_id) {
+                targets.push(owned.target_id.clone());
+            }
+            targets.sort();
+            targets.dedup();
+            targets
+                .into_iter()
+                .map(|target| LinkDecision::Target(base.clone(), target))
+                .collect()
+        }
     }
 }
 
