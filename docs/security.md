@@ -177,7 +177,10 @@ decision.
 `audits/` in the store, keyed by the source-qualified reference and the full
 directory hash, and Dalo restricts the directory and files to the current user.
 Missing, malformed, old-version, or changed-content reports are rebuilt before
-they can influence a result. This is local trust state, not a signed log: a
+they can influence a result. A rebuilt report holds deterministic findings
+only: agent reviewer findings and risk acceptances exist nowhere else, so back
+up `audits/` once you have used either (see
+[Store Layout](reference.md#store-layout)). This is local trust state, not a signed log: a
 process running as the same user can replace it, so do not place the store in a
 shared or untrusted writable directory.
 

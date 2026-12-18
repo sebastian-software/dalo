@@ -35,6 +35,9 @@ The global flags are `--store <PATH>`, `--project <DIR>`, `-g`/`--global`,
 A command that exits `0` today does not start exiting non-zero for the same
 input within 2.x, and no existing code is reassigned to a different meaning.
 New codes above `4` would be a breaking change and are reserved for a major.
+The only exceptions are fixes made under rule 5 of the
+[change policy](#change-policy); each is listed under
+[Compatibility exceptions](#compatibility-exceptions).
 
 ### `--json` output
 
@@ -73,7 +76,7 @@ version it does not support instead of guessing.
 | --- | --- | --- | --- |
 | [`config.toml`](reference.md#configtoml) | store root | `version` | `3` (versions `1` and `2` are read and migrated forward; `dalo migrate-v2` performs a guided upgrade with backup) |
 | [`state.toml`](reference.md#statetoml) | store root | `schema_version` | `2` (version `1` is read and migrated forward; partly irreplaceable, so back it up: it alone records slots kept with `dalo resolve keep`, and on a `config.toml` below version 3 the linked targets) |
-| [`lock.toml`](reference.md#locktoml) | store root | `schema_version` | `6` (versions `1`–`5` are read and migrated forward; partly irreplaceable, so back it up: file-specific and target-specific instruction bindings exist only here. When the file is missing, `dalo sync` rebuilds it only on a version 3 `config.toml` with a present, valid `approvals.toml`; otherwise it exits 1 instead of rebuilding) |
+| [`lock.toml`](reference.md#locktoml) | store root | `schema_version` | `6` (versions `1`–`5` are read and migrated forward; partly irreplaceable, so back it up: file-specific and target-specific instruction bindings exist only here. When the file is missing, `dalo sync` rebuilds it only on a version 3 `config.toml` with a present, valid `approvals.toml`; otherwise it refuses and exits 1, or 4 when `approvals.toml` exists but cannot be read. A dangling `lock.toml` symlink is not missing: `sync` exits 4 instead of replacing it, see [Compatibility exceptions](#compatibility-exceptions)) |
 | [`approvals.toml`](reference.md#approvalstoml) | store root | `schema_version` | `1` |
 | [`source-lock.toml`](reference.md#source-locktoml) | store root | `schema_version` | `3` (versions `1` and `2` are read and migrated forward; holds the authoritative personal catalog pins and inventory snapshots, so back it up; selections persist in `config.toml`) |
 | [`.dalo-bundle.toml`](reference.md#bundled-assistant-receipt) | `local/skills/dalo/` | `schema_version` | `1` |
@@ -250,6 +253,36 @@ These may change in any release without notice.
 5. **Security fixes may break compatibility.** If the only safe fix for a
    vulnerability is a breaking change, it ships as soon as it is ready, is
    called out in the release notes, and the reasoning is recorded.
+
+## Compatibility exceptions
+
+These changes break a tier 1 promise within 2.x under rule 5 of the change
+policy. Each one is called out in the release notes of the release that ships
+it, and its reasoning is recorded here.
+
+### A dangling `lock.toml` symlink exits 4
+
+**Before:** through Dalo 2.1.0, `dalo sync` treated a `lock.toml` symlink whose
+target is missing as a missing lock. On a declarative store it exited `0`,
+rebuilt the lock from an empty baseline, and replaced the symlink with a
+regular file. Commands that only read the lock, such as `dalo status`, exited
+`1` with an uninitialized-store error.
+
+**Now:** `dalo sync` exits `4` with a read error that names the broken
+`lock.toml` and writes nothing. Commands that read the lock report the same
+error and also exit `4`, the code for a filesystem problem.
+
+**Why:** the lock is the only record of file-specific and target-specific
+instruction bindings. Rebuilding it silently dropped those bindings and
+destroyed a link the user had set up on purpose, typically to a lock kept in a
+dotfiles repository or on a volume that was not mounted at the time. A missing
+link target is more often temporary than a deleted lock, so Dalo now reports
+the broken link and leaves the decision to a person, as it does for other
+ambiguous user state. A script that relied on `sync` exiting `0`
+here was relying on silent data loss.
+
+**Recovery:** restore the link target and rerun `dalo sync`. To rebuild the
+lock instead, remove the link first; `sync` then treats the lock as missing.
 
 ## Upgrade and downgrade
 
