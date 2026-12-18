@@ -587,11 +587,10 @@ it, and its reasoning is recorded here.</p>
 <p><strong>Before:</strong> through Dalo 2.1.0, <code>dalo sync</code> treated a <code>lock.toml</code> symlink whose
 target is missing as a missing lock. On a declarative store it exited <code>0</code>,
 rebuilt the lock from an empty baseline, and replaced the symlink with a
-regular file. Commands that only read the lock, such as <code>dalo status</code>, exited
-<code>1</code> with an uninitialized-store error.</p>
+regular file. <code>dalo status</code> exited <code>1</code> with an uninitialized-store error.</p>
 <p><strong>Now:</strong> <code>dalo sync</code> exits <code>4</code> with a read error that names the broken
-<code>lock.toml</code> and writes nothing. Commands that read the lock report the same
-error and also exit <code>4</code>, the code for a filesystem problem.</p>
+<code>lock.toml</code> and writes nothing. <code>dalo status</code> now reports the same read error
+and exits <code>4</code>, the code for a filesystem problem.</p>
 <p><strong>Why:</strong> the lock is the only record of file-specific and target-specific
 instruction bindings. Rebuilding it silently dropped those bindings and
 destroyed a link the user had set up on purpose, typically to a lock kept in a
