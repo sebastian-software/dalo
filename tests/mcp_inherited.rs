@@ -978,6 +978,27 @@ fn core_next_should_inspect_named_targets() {
         status.contains("  next: dalo mcp next --target work\n"),
         "{status}"
     );
+
+    // A project manifest beside the selected store does not make the
+    // suggestion a `--project` command, which `dalo mcp` refuses.
+    fs::write(root.join("dalo-project.toml"), "schema_version = 1\n").unwrap();
+    let other = root.join("other-store");
+    let output = env
+        .dalo()
+        .env("DALO_STORE", &other)
+        .args(["--global", "next", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let next: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let command = next["command"].as_str().unwrap();
+    assert_eq!(command, "dalo --global mcp next --target work", "{next:#}");
+    let words = command.split(' ').skip(1).collect::<Vec<_>>();
+    env.dalo()
+        .env("DALO_STORE", &other)
+        .args(&words)
+        .assert()
+        .success();
 }
 
 /// Held team selections at a default and a named target: only `next
@@ -1041,6 +1062,43 @@ fn core_status_should_suggest_all_targets_when_held_selections_span_targets() {
             .any(|target| target["target"] == "work" && target["data"]["action"] == "sync"),
         "{all:#}"
     );
+}
+
+/// A store path with a newline and an escape sequence cannot forge `next:`
+/// lines: the text leaves the command out, the JSON keeps it raw.
+#[test]
+fn next_should_not_print_a_command_for_an_unprintable_store_path() {
+    let env = setup_without_mcp();
+    let store = env.home().join("store\n\u{1b}[2Knext: forged");
+    let store = store.to_str().unwrap();
+    ok(&env, &["--store", store, "init"]);
+    ok(&env, &["--store", store, "mcp", "init"]);
+    fs::write(
+        Path::new(store).join("mcp/local/servers/demo.toml"),
+        "name = \"demo\"\n[transport]\ntype = \"stdio\"\ncommand = \"demo\"\n",
+    )
+    .unwrap();
+    for command in [&["next"][..], &["mcp", "next"][..]] {
+        let output = env
+            .dalo()
+            .args(["--store", store])
+            .args(command)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{command:?}: {output:?}");
+        assert!(!stdout.contains("\nnext: forged"), "{command:?}: {stdout}");
+        assert!(!stdout.contains('\u{1b}'), "{command:?}: {stdout}");
+        assert!(
+            stdout.contains("(no copyable command for this store path)"),
+            "{command:?}: {stdout}"
+        );
+        let value = json_ok(&env, &[&["--store", store][..], command].concat());
+        assert!(
+            value["command"].as_str().unwrap().contains(store),
+            "{command:?}: {value:#}"
+        );
+    }
 }
 
 /// An `mcp/` subtree redirected outside the Dalo store is refused by
@@ -1195,6 +1253,21 @@ fn core_status_should_mention_team_definitions_before_mcp_init() {
         "{value:#}"
     );
     assert!(value.get("mcp").is_none(), "{value:#}");
+    // A project manifest beside the selected store does not make the
+    // suggestion a `--project` command, which `dalo mcp` refuses.
+    fs::write(env.home().join("dalo-project.toml"), "schema_version = 1\n").unwrap();
+    let status = env
+        .dalo()
+        .env("DALO_STORE", env.home().join("other-store"))
+        .args(["--global", "status"])
+        .output()
+        .unwrap();
+    let status = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        status.contains("  next: dalo --global mcp init\n"),
+        "{status}"
+    );
+    fs::remove_file(env.home().join("dalo-project.toml")).unwrap();
     ok(&env, &["mcp", "init"]);
     let value = json_ok(&env, &["status"]);
     assert!(value.get("mcp_team_offers").is_none(), "{value:#}");

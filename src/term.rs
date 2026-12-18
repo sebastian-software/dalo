@@ -105,6 +105,18 @@ pub fn terminal_safe_text(value: &str) -> String {
     escape_control(value, &[])
 }
 
+/// `command` when it prints as itself on one line, `None` when it holds a
+/// character the text output escapes (a newline or an escape sequence in a
+/// store path): an escaped copy is not the command, so it is not shown.
+#[must_use]
+pub fn printable_command(command: &str) -> Option<&str> {
+    (terminal_safe_text(command) == command).then_some(command)
+}
+
+/// What the text output shows in place of a command [`printable_command`]
+/// refuses.
+pub const UNPRINTABLE_COMMAND: &str = "(no copyable command for this store path)";
+
 /// Escapes `text` for the text output, `escape_debug`-style (`\u{1b}`,
 /// `\n`, `\u{202e}`, ...), except the characters in `keep`, quotes and
 /// backslashes, which are printed as they are.
