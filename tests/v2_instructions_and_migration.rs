@@ -3166,3 +3166,45 @@ fn global_disable_retires_orphaned_blocks_of_removed_named_targets() {
         );
     }
 }
+
+#[test]
+fn an_untracked_block_equal_to_the_current_render_is_not_malformed() {
+    // A newly linked target's file already holds the exact block the pack
+    // renders now, with a list fence the fence heuristic would refuse and
+    // another fenced example after it. Sync adopts it unchanged, so status
+    // must not report it as malformed either.
+    let body = "Run checks:\n\n- Test:\n\n    ```sh\n    cargo test\n  ```\n";
+    let (_temp, home, store) = instruction_store();
+    fs::write(store.join("local/instructions/style.md"), body).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let codex = fs::read_to_string(home.join(".codex/AGENTS.md")).unwrap();
+    let gemini = home.join(".gemini/AGENTS.md");
+    fs::create_dir_all(gemini.parent().unwrap()).unwrap();
+    let content = format!("# Gemini rules\n\n{codex}\nExample:\n\n```sh\necho after\n```\n");
+    fs::write(&gemini, &content).unwrap();
+    dalo_in(&home, &store)
+        .args(["target", "link", "antigravity"])
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(&gemini).unwrap(), content);
+
+    let status = dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        status.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&status.stdout)
+    );
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert_eq!(fs::read_to_string(&gemini).unwrap(), content);
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
+}
