@@ -1700,7 +1700,16 @@ pub fn print_approval_next_step(report: &ApprovalReport, store_root: &Path) {
 }
 
 fn print_sync_next_step(store_root: &Path, reason: &str) {
-    println!("next: {} {reason}", store::dalo_command(store_root, "sync"));
+    println!("{}", sync_next_step(store_root, reason));
+}
+
+/// The sync hint with its complete command escaped for the terminal: the
+/// store path is user-controlled.
+fn sync_next_step(store_root: &Path, reason: &str) -> String {
+    format!(
+        "next: {} {reason}",
+        terminal_safe_text(&store::dalo_command(store_root, "sync"))
+    )
 }
 
 /// Whether a preflight result can be reported as one line instead of the full
@@ -1726,7 +1735,7 @@ fn spec_note_line(store_root: &Path, report: &AuditReport) -> Option<String> {
     let command = store::dalo_command(
         store_root,
         &format!(
-            "audit {}",
+            "audit -- {}",
             crate::error::shell_quote_argument(&report.source_ref)
         ),
     );
@@ -3274,7 +3283,12 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
         .iter()
         .filter(|source| !source.git_missing())
     {
-        println!("{prefix}degraded source: {} ({})", source.id, source.reason);
+        // The reason can carry Git's own stderr; escape it with the ID.
+        println!(
+            "{prefix}degraded source: {} ({})",
+            terminal_safe_text(&source.id),
+            paths.text(&source.reason)
+        );
     }
     if !report.inventory_warnings.is_empty() {
         print_inventory_warnings(
@@ -3354,21 +3368,15 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
 /// The Git-missing degraded source whose recorded link `operation` keeps, if
 /// any. Sync plans such a link as a blocked conflict to preserve it; without
 /// Git it is neither, so the human report names it as kept and unverified.
+/// Only the materializer's own degraded preservation counts: a real conflict
+/// under the same source, such as a foreign symlink in a desired slot, stays
+/// a conflict.
 pub(crate) fn git_missing_preserved_link_source<'a>(
     report: &'a SyncReport,
     operation: &MaterializeOperation,
 ) -> Option<&'a crate::materialize::DegradedSource> {
-    if operation.kind != crate::materialize::MaterializeOperationKind::Conflict
-        || operation.status != crate::materialize::MaterializeOperationStatus::Blocked
-    {
-        return None;
-    }
-    let desired = operation.desired_path.as_ref()?;
-    report
-        .degraded_sources
-        .iter()
+    crate::materialize::degraded_preserved_link_source(operation, &report.degraded_sources)
         .filter(|source| source.git_missing())
-        .find(|source| desired.starts_with(&source.path))
 }
 
 fn print_sync_summary(report: &SyncReport) {
@@ -4176,7 +4184,7 @@ pub fn print_catalog_select_report(report: &CatalogSelectReport, store_root: &Pa
                 .map(|skill| terminal_safe_text(skill))
                 .collect::<Vec<_>>()
                 .join(", "),
-            report.source_id
+            terminal_safe_text(&report.source_id)
         );
         if report.audits.len() == 1 {
             if let Some(note) = spec_note_line(store_root, &report.audits[0]) {
@@ -4215,12 +4223,15 @@ pub fn print_catalog_select_report(report: &CatalogSelectReport, store_root: &Pa
     if let Some((verb, changed)) = mutation {
         println!(
             "catalog {}: {verb} {} ({} total selected)",
-            report.source_id,
-            changed.join(", "),
+            terminal_safe_text(&report.source_id),
+            terminal_safe_list(changed),
             report.selected.len()
         );
     } else {
-        println!("catalog {}: no change", report.source_id);
+        println!(
+            "catalog {}: no change",
+            terminal_safe_text(&report.source_id)
+        );
     }
     print_catalog_selection(&report.selected);
     for path in &report.removed_binary_paths {
@@ -4231,7 +4242,7 @@ pub fn print_catalog_select_report(report: &CatalogSelectReport, store_root: &Pa
     }
     print_preflight_results(&report.audits, store_root);
     for warning in &report.migration_warnings {
-        println!("warning: {warning}");
+        println!("warning: {}", terminal_safe_text(warning));
     }
     if mutation.is_some() && !report.dry_run {
         print_catalog_select_next_step(report, store_root);
@@ -4254,8 +4265,10 @@ fn print_catalog_select_next_step(report: &CatalogSelectReport, store_root: &Pat
 ///
 /// A skill whose audit blocks gets a review of its findings, and an approval
 /// only with an explicit risk acceptance: a plain approval would be refused.
-/// Each complete command is escaped for the terminal, and `--` keeps a
-/// reference that starts with `-` from being read as an option.
+/// A required skill this selection did not audit gets only the audit, whose
+/// findings decide how it can be approved. Each complete command is escaped
+/// for the terminal, and `--` keeps a reference that starts with `-` from
+/// being read as an option.
 fn catalog_select_approval_steps(report: &CatalogSelectReport, store_root: &Path) -> Vec<String> {
     report
         .pending_approval
@@ -4266,17 +4279,23 @@ fn catalog_select_approval_steps(report: &CatalogSelectReport, store_root: &Path
                 store_root,
                 &format!("audit -- {quoted}"),
             ));
-            let blocking = report
+            let Some(checked) = report
                 .audits
                 .iter()
-                .any(|audit| &audit.source_ref == source_ref && audit.is_blocking());
-            if blocking {
+                .find(|audit| &audit.source_ref == source_ref)
+            else {
+                return format!(
+                    "next: {audit} to check required skill {} before approving it",
+                    terminal_safe_text(source_ref)
+                );
+            };
+            if checked.is_blocking() {
                 let approve = terminal_safe_text(&store::dalo_command(
                     store_root,
-                    &format!("approve skill --accept-risk <reason> -- {quoted}"),
+                    &format!("approve skill --accept-risk '<reason>' -- {quoted}"),
                 ));
                 format!(
-                    "next: review the blocking findings with `{audit}`; only if you accept the risk, run `{approve}`"
+                    "next: review the blocking findings with `{audit}`; only if you accept the risk, run `{approve}` with your reason in place of `<reason>`"
                 )
             } else {
                 let approve = terminal_safe_text(&store::dalo_command(
@@ -4293,8 +4312,17 @@ fn print_catalog_selection(selected: &[String]) {
     if selected.is_empty() {
         println!("  selection: none");
     } else {
-        println!("  selection: {}", selected.join(", "));
+        println!("  selection: {}", terminal_safe_list(selected));
     }
+}
+
+/// Selection entries are user-controlled catalog paths: escape each one.
+fn terminal_safe_list(values: &[String]) -> String {
+    values
+        .iter()
+        .map(|value| terminal_safe_text(value))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Print a human-readable instruction pack mutation report.
@@ -5988,9 +6016,14 @@ matcher = { tool_names = ["Write"] }
         );
         assert!(note.contains("; 1 more ("), "{note}");
         assert!(
-            note.contains("audit public:review-helper shows them)"),
+            note.contains("audit -- public:review-helper shows them)"),
             "{note}"
         );
+        // A dash-prefixed reference must not parse as an option.
+        let mut dashed = noted;
+        dashed.source_ref = "-test:plain".to_owned();
+        let note = spec_note_line(&store_root, &dashed).expect("spec notes are summarized");
+        assert!(note.contains("audit -- -test:plain shows them)"), "{note}");
         assert!(!note.contains('\u{1b}'), "{note}");
     }
 
@@ -6020,15 +6053,20 @@ matcher = { tool_names = ["Write"] }
                 "-test:accepted".to_owned(),
                 "-test:copy-editing".to_owned(),
                 "-test:installer".to_owned(),
+                // A required skill this selection did not audit.
+                "-test:required\u{202e}".to_owned(),
             ],
             added_source_refs: Vec::new(),
         };
 
         let steps = catalog_select_approval_steps(&report, &store_root);
 
-        assert_eq!(steps.len(), 3, "{steps:?}");
+        assert_eq!(steps.len(), 4, "{steps:?}");
         for step in &steps {
-            assert!(!step.contains('\n') && !step.contains('\u{1b}'), "{step}");
+            assert!(
+                !step.contains('\n') && !step.contains('\u{1b}') && !step.contains('\u{202e}'),
+                "{step}"
+            );
             assert!(step.contains("\\n\\u{1b}[2Jstore"), "{step}");
         }
         assert!(
@@ -6046,9 +6084,20 @@ matcher = { tool_names = ["Write"] }
             steps[2].starts_with("next: review the blocking findings with `dalo --store ")
                 && steps[2]
                     .contains(" audit -- -test:installer`; only if you accept the risk, run `")
-                && steps[2].ends_with(" approve skill --accept-risk <reason> -- -test:installer`"),
+                && steps[2].ends_with(
+                    " approve skill --accept-risk '<reason>' -- -test:installer` with your reason in place of `<reason>`"
+                ),
             "{}",
             steps[2]
+        );
+        assert!(
+            steps[3].starts_with("next: dalo --store ")
+                && steps[3].ends_with(
+                    " audit -- '-test:required\\u{202e}' to check required skill -test:required\\u{202e} before approving it"
+                )
+                && !steps[3].contains("approve skill"),
+            "{}",
+            steps[3]
         );
     }
 

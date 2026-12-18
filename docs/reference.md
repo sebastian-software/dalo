@@ -745,8 +745,10 @@ approved. A skill that still needs approval gets
 `next: dalo audit -- <ref>, then dalo approve skill -- <ref>` instead. When its
 preflight blocks, the step asks you to review the findings with
 `dalo audit -- <ref>` and to approve with
-`dalo approve skill --accept-risk <reason> -- <ref>` only if you accept the
-risk. Otherwise the human output names
+`dalo approve skill --accept-risk '<reason>' -- <ref>`, your reason in place of
+`<reason>`, only if you accept the risk. A required skill the selection did not
+audit gets only `dalo audit -- <ref>`, whose findings decide how to approve it.
+Otherwise the human output names
 the skills added or removed, reports no-op requests explicitly, shows the
 complete resulting selection as secondary detail, and prints the full audit for
 each result that needs a look.
@@ -1027,10 +1029,13 @@ consumers can inspect each affected source in `SyncReport.degraded_sources[]`.
 When Git is not installed or not on `PATH`, Dalo cannot verify any team or
 catalog checkout. `sync` keeps its exit code and degrades those sources, but
 says why once: `git is not installed or not on PATH; install Git, then rerun the
-command`, followed by the sources it could not check. Their recorded links show
-as `kept unverified`, not as conflicts, and no checkout restore or pin advance
-is suggested. Each such entry in `SyncReport.degraded_sources[]` carries
-`code: "git_missing"`.
+command`, followed by the sources it could not check. The recorded links sync
+keeps for them show as `kept unverified`, not as conflicts, and no checkout
+restore or pin advance is suggested; a real conflict in such a source's slot,
+such as a foreign symlink, stays a conflict. Each entry in
+`SyncReport.degraded_sources[]` that degraded only because Git is missing
+carries `code: "git_missing"`; a source with any other cause, such as a missing
+catalog pin, keeps its full reason instead.
 `sync` also prints the individual inventory warnings that caused a degraded
 scan, including the affected path and reason, so the removal-safety message is
 not the only diagnosis. JSON consumers can inspect the same typed entries in

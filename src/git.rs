@@ -1253,18 +1253,6 @@ fn missing_git_error(error: std::io::Error, program: &str, cwd: &Path) -> DaloEr
     }
 }
 
-/// Whether Git cannot be started at all, so every Git operation fails with
-/// [`DaloError::GitMissing`].
-///
-/// Any other failure of `git --version` is left to the Git operation that
-/// follows, which reports it with its own context.
-pub(crate) fn git_is_missing(cwd: &Path) -> bool {
-    matches!(
-        run_git(cwd, &["--version"]),
-        Err(DaloError::GitMissing { .. })
-    )
-}
-
 pub(crate) fn configure_command(command: &mut Command, protocols: &str) {
     // Refuse arbitrary transport helpers and interactive terminal prompts.
     command

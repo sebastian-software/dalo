@@ -118,6 +118,9 @@ pub struct DirectCatalogPinMismatch {
     pub source_id: String,
     /// Actionable explanation of the pin mismatch.
     pub reason: String,
+    /// Whether the checkout could not be checked only because Git is not
+    /// installed or not on `PATH`.
+    pub git_missing: bool,
 }
 
 /// One catalog inventory entry captured in the source lock.
@@ -173,11 +176,15 @@ pub fn direct_catalog_pin_mismatches(
             source.enabled && source.kind == SourceKind::Catalog && source.declared_by.is_none()
         })
         .filter_map(|source| {
-            catalog_checkout_pin_mismatch(source, &source_lock).map(|reason| {
-                DirectCatalogPinMismatch {
-                    source_id: source.id.clone(),
-                    reason,
-                }
+            catalog_checkout_pin_problem(
+                source,
+                &source_lock,
+                &mut source::SourceHeadCache::default(),
+            )
+            .map(|problem| DirectCatalogPinMismatch {
+                source_id: source.id.clone(),
+                reason: problem.reason,
+                git_missing: problem.git_missing,
             })
         })
         .collect::<Vec<_>>();
@@ -203,28 +210,49 @@ pub(crate) fn catalog_checkout_pin_mismatch_with_head_cache(
     source_lock: &SourceLock,
     head_cache: &mut source::SourceHeadCache,
 ) -> Option<String> {
+    catalog_checkout_pin_problem(source, source_lock, head_cache).map(|problem| problem.reason)
+}
+
+/// Why a catalog checkout cannot be resolved against its pin.
+struct CatalogPinProblem {
+    reason: String,
+    git_missing: bool,
+}
+
+fn catalog_checkout_pin_problem(
+    source: &SourceConfig,
+    source_lock: &SourceLock,
+    head_cache: &mut source::SourceHeadCache,
+) -> Option<CatalogPinProblem> {
+    let problem = |reason: String| CatalogPinProblem {
+        reason,
+        git_missing: false,
+    };
     let Some(catalog_lock) = source_lock.catalog(&source.id) else {
-        return Some(
+        return Some(problem(
             "source-lock.toml has no catalog pin; restore the catalog lock before syncing"
                 .to_owned(),
-        );
+        ));
     };
     match head_cache.resolve_result(source) {
         Ok(checkout) if checkout == catalog_lock.commit => None,
-        Ok(checkout) => Some(format!(
+        Ok(checkout) => Some(problem(format!(
             "checkout {} does not match source-lock pin {}; {}",
             short_commit(&checkout),
             short_commit(&catalog_lock.commit),
             catalog_pin_recovery_guidance(source),
-        )),
+        ))),
         // A missing Git is environmental: no checkout restore or pin advance
         // fixes it, so suggest neither.
-        Err(error) if error.git_missing => Some(error.message),
-        Err(error) => Some(format!(
+        Err(error) if error.git_missing => Some(CatalogPinProblem {
+            reason: error.message,
+            git_missing: true,
+        }),
+        Err(error) => Some(problem(format!(
             "checkout commit could not be read: {}; {}",
             error.message,
             catalog_pin_recovery_guidance(source)
-        )),
+        ))),
     }
 }
 

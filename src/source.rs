@@ -155,6 +155,9 @@ pub struct TrackingSourceRefreshFailure {
     pub path: PathBuf,
     /// Actionable refresh failure detail.
     pub reason: String,
+    /// Whether the refresh failed only because Git is not installed or not
+    /// on `PATH`.
+    pub git_missing: bool,
 }
 
 /// Source list report.
@@ -1167,7 +1170,7 @@ pub fn refresh_tracking_team_sources_from_config(
     let (fetch_paths, candidates) = prepare_tracking_refreshes(config, git::is_dirty)?;
     let fetch_errors = git::fetch_upstreams_bounded(&fetch_paths)
         .into_iter()
-        .map(|result| result.err().map(|error| error.to_string()))
+        .map(|result| result.err().map(|error| RefreshError::from(&error)))
         .collect::<Vec<_>>();
     let mut failures = Vec::new();
     for candidate in candidates {
@@ -1176,7 +1179,8 @@ pub fn refresh_tracking_team_sources_from_config(
                 failures.push(TrackingSourceRefreshFailure {
                     id: source.id.clone(),
                     path: source.path.clone(),
-                    reason: format!("could not inspect tracking checkout: {reason}"),
+                    reason: format!("could not inspect tracking checkout: {}", reason.message),
+                    git_missing: reason.git_missing,
                 });
                 continue;
             }
@@ -1189,7 +1193,8 @@ pub fn refresh_tracking_team_sources_from_config(
             failures.push(TrackingSourceRefreshFailure {
                 id: source.id.clone(),
                 path: source.path.clone(),
-                reason: format!("could not refresh tracking source: {error}"),
+                reason: format!("could not refresh tracking source: {}", error.message),
+                git_missing: error.git_missing,
             });
             continue;
         }
@@ -1201,16 +1206,33 @@ pub fn refresh_tracking_team_sources_from_config(
                 id: source.id.clone(),
                 path: source.path.clone(),
                 reason: format!("could not refresh tracking source: {error}"),
+                git_missing: matches!(error, DaloError::GitMissing { .. }),
             });
         }
     }
     Ok(failures)
 }
 
+/// A refresh step's failure and whether it is only a missing Git.
+#[derive(Debug, Clone)]
+struct RefreshError {
+    message: String,
+    git_missing: bool,
+}
+
+impl From<&DaloError> for RefreshError {
+    fn from(error: &DaloError) -> Self {
+        Self {
+            message: error.to_string(),
+            git_missing: matches!(error, DaloError::GitMissing { .. }),
+        }
+    }
+}
+
 enum PreparedTrackingSource<'a> {
     InspectionFailure {
         source: &'a SourceConfig,
-        reason: String,
+        reason: RefreshError,
     },
     Fetch {
         source: &'a SourceConfig,
@@ -1247,7 +1269,9 @@ where
         let comparable_path = store::comparable_path(&source.path);
         let inspection = inspections
             .entry(comparable_path.clone())
-            .or_insert_with(|| inspect_dirty(&source.path).map_err(|error| error.to_string()));
+            .or_insert_with(|| {
+                inspect_dirty(&source.path).map_err(|error| RefreshError::from(&error))
+            });
         match inspection {
             Ok(true) => {
                 return Err(DaloError::DirtySource {
@@ -1445,6 +1469,7 @@ where
                     id: source.id.clone(),
                     path: source.path.clone(),
                     reason: format!("could not inspect tracking checkout: {error}"),
+                    git_missing: matches!(error, DaloError::GitMissing { .. }),
                 });
                 continue;
             }
@@ -1454,6 +1479,7 @@ where
                 id: source.id.clone(),
                 path: source.path.clone(),
                 reason: format!("could not refresh tracking source: {error}"),
+                git_missing: matches!(error, DaloError::GitMissing { .. }),
             });
         }
     }
@@ -1820,7 +1846,7 @@ mod tests {
         assert!(matches!(
             &prepared[1],
             PreparedTrackingSource::InspectionFailure { source, reason }
-                if source.id == "broken" && reason.contains("inspection failed")
+                if source.id == "broken" && reason.message.contains("inspection failed") && !reason.git_missing
         ));
         assert!(matches!(
             &prepared[2],
