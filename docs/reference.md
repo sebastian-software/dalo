@@ -1659,7 +1659,10 @@ output on the next sync. The revoke scope is one of `skill`, `agent`, `tool`,
 `binary`, `delivery`, `hook`, `source`, `author`, or `org`; Clap validates this
 value and exposes the choices to shell completion.
 Skill approval always runs the deterministic preflight first and refuses a
-blocking result unless a reason is supplied with `--accept-risk`. `--reviewer`
+blocking result unless a reason is supplied with `--accept-risk`. Every
+command that records an `--accept-risk` reason rejects the literal hint
+placeholder `<reason>` as a usage error (exit code `2`), so a hint pasted
+unchanged records nothing. `--reviewer`
 adds the same isolated semantic review as `dalo audit`. When the preflight is
 clean and complete, the human output is
 `approved public:review-helper (checked, no findings)` followed by the next

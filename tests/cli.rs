@@ -17392,6 +17392,27 @@ fn catalog_select_next_step_should_name_only_approvals_this_selection_needs() {
         )))
         .stdout(predicate::str::contains("to update linked targets").not());
     run(&["approve", "skill", "--", "risky:installer"]).code(1);
+    // Pasting the hint unchanged is a usage error and records nothing, in
+    // every command that records a risk-acceptance reason.
+    for placeholder in ["<reason>", " <reason> "] {
+        for args in [
+            vec!["approve", "skill", "--accept-risk", placeholder, "--"],
+            vec!["audit", "--accept-risk", placeholder, "--"],
+        ] {
+            let mut args = args;
+            args.push("risky:installer");
+            run(&args).code(2).stderr(predicate::str::contains(
+                "`<reason>` is a placeholder; write your own reason for accepting the risk",
+            ));
+        }
+    }
+    let approvals = std::fs::read_to_string(store.join("approvals.toml")).unwrap_or_default();
+    assert!(!approvals.contains("risky:installer"), "{approvals}");
+    run(&["sync"]).success();
+    assert!(
+        std::fs::symlink_metadata(target.join("installer")).is_err(),
+        "an unaccepted risky skill should not be linked"
+    );
     run(&[
         "approve",
         "skill",
