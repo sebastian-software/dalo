@@ -3526,9 +3526,11 @@ fn ensure_replaceable_checkout(checkout: &Path, pin: Option<&str>) -> DaloResult
 /// Selection resolved from a catalog declaration's filters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct SkillFilterSelection {
-    /// Canonical references that make sync deliver exactly the chosen
-    /// records. A reference may also match records sync never delivers for
-    /// it, such as a same-name alternative that loses its slot.
+    /// Canonical references that make sync deliver the chosen records:
+    /// exactly those records, unless no reference can name them and 2.1
+    /// stored references that also deliver others (then a warning says so).
+    /// A reference may also match records sync never delivers for it, such as
+    /// a same-name alternative that loses its slot.
     selection: Vec<String>,
     /// Advisory notes, such as a filter that matched same-name alternatives
     /// and kept the first one, as earlier releases did.
@@ -3548,14 +3550,19 @@ struct SkillFilterSelection {
 /// identical declarations keep their 2.x result. Any other multiple match is
 /// ambiguous, and so is a selection of two paths for one slot.
 ///
-/// Each returned reference is verified with [`catalog::skill_is_selected`]
-/// against every scanned record: the stable ID is preferred, then the path,
-/// then the slot name, whichever selects the intended record and no record
-/// sync would deliver outside the selection. Sync keeps one record per slot
-/// ([`inventory::delivered_catalog_records`]), so a reference may also match a
+/// The references 2.1 stored (stable ID, otherwise repository-relative path)
+/// are kept whenever sync delivers exactly the chosen records for them
+/// ([`inventory::delivered_catalog_records`]), so the stored selection and its
+/// `selected_set_hash` stay as 2.1 wrote them. Otherwise each reference is
+/// verified with [`catalog::skill_is_selected`] against every scanned record:
+/// the stable ID is preferred, then the path, then the slot name, whichever
+/// selects the intended record and no record sync would deliver outside the
+/// selection. Sync keeps one record per slot, so a reference may also match a
 /// same-name alternative that loses its slot to the intended record.
-/// When none does, the selection is refused instead of delivering a second
-/// skill, so audit and delivery always see the same records.
+/// When no reference names the choice exactly, the 2.1 references are kept
+/// with a warning if 2.1 resolved these filters and they deliver every chosen
+/// record; anything else is refused. Audit always reviews the records sync
+/// delivers for the stored selection, so the two never disagree.
 fn apply_skill_filters(
     source_id: &str,
     checkout: &Path,
@@ -3700,8 +3707,155 @@ fn apply_skill_filters(
             });
         }
     }
+    let chosen = selected.iter().copied().collect::<Vec<_>>();
+    let delivers =
+        |selection: &[String]| inventory::delivered_catalog_records(skills, selection, checkout);
+    // 2.1 parity first: the reference 2.1 stored (stable ID, otherwise path)
+    // stays when it delivers exactly the chosen records, so the stored
+    // selection, `selected_set_hash`, and recorded risk acceptances keep
+    // matching.
+    let legacy = legacy_selection(&candidates, &first_of_slot, filters).filter(|legacy| {
+        *legacy
+            == selected
+                .iter()
+                .map(|index| legacy_reference(&candidates[*index]))
+                .collect::<BTreeSet<_>>()
+    });
+    let legacy = legacy.map(|legacy| legacy.into_iter().collect::<Vec<_>>());
+    if let Some(legacy) = legacy.as_ref().filter(|legacy| delivers(legacy) == chosen) {
+        return Ok(SkillFilterSelection {
+            selection: legacy.clone(),
+            warnings,
+        });
+    }
+    let selection = match disambiguated_selection(source_id, checkout, skills, &candidates, &selected)
+        .and_then(|selection| {
+            // Sync delivers exactly the records the filters chose; anything
+            // else would let the declaration and delivery disagree.
+            if delivers(&selection) == chosen {
+                Ok(selection)
+            } else {
+                Err(DaloError::StateError {
+                    reason: format!(
+                        "catalog `{source_id}` selection cannot be written so that sync delivers exactly the chosen skills; name one path per skill in {TEAM_MANIFEST_FILE}"
+                    ),
+                })
+            }
+        }) {
+        Ok(selection) => selection,
+        Err(error) => {
+            // No reference names the choice exactly. When 2.1 stored a
+            // reference for this declaration, keep it and its result: sync
+            // delivers, and audit reviews, every record it names, as 2.1 did.
+            let Some(legacy) = legacy else {
+                return Err(error);
+            };
+            let delivered = delivers(&legacy);
+            if !chosen.iter().all(|index| delivered.contains(index)) {
+                return Err(error);
+            }
+            let extra = delivered
+                .iter()
+                .filter(|index| !selected.contains(index))
+                .map(|index| {
+                    format!(
+                        "`{}` (skill `{}`)",
+                        candidates[*index].1, candidates[*index].0.slot_name
+                    )
+                })
+                .collect::<Vec<_>>();
+            warnings.push(format!(
+                "catalog `{source_id}` keeps its 2.x selection, which also delivers {} although the filters leave {} out: no reference names only the chosen skills; rename or move one of them upstream to make the choice exact",
+                extra.join(", "),
+                if extra.len() == 1 { "it" } else { "them" }
+            ));
+            legacy
+        }
+    };
+    Ok(SkillFilterSelection {
+        selection,
+        warnings,
+    })
+}
+
+/// A scanned record with its repository-relative path and, when the
+/// declaration sets `path`, its path relative to that directory.
+type FilterCandidate<'a> = (&'a SkillRecord, String, Option<PathBuf>);
+
+/// The reference 2.1 stored for a record: its stable ID, otherwise its
+/// repository-relative path.
+fn legacy_reference(candidate: &FilterCandidate<'_>) -> String {
+    let (skill, path, _) = candidate;
+    skill.id.clone().unwrap_or_else(|| path.clone())
+}
+
+/// The selection 2.1 stored for these filters, or `None` when 2.1 could not
+/// resolve them.
+///
+/// 2.1 matched filters against the first record of each slot only, by name,
+/// source reference, stable ID, or repository-relative path, and refused a
+/// filter matching no record or several.
+fn legacy_selection(
+    candidates: &[FilterCandidate<'_>],
+    first_of_slot: &[bool],
+    filters: &[String],
+) -> Option<BTreeSet<String>> {
+    let visible = candidates
+        .iter()
+        .zip(first_of_slot)
+        .filter(|(_, first)| **first)
+        .map(|(candidate, _)| candidate)
+        .collect::<Vec<_>>();
+    let has_positive = filters.iter().any(|filter| !filter.starts_with('-'));
+    let mut selected = if filters.is_empty() || !has_positive {
+        visible
+            .iter()
+            .map(|candidate| legacy_reference(candidate))
+            .collect::<BTreeSet<_>>()
+    } else {
+        BTreeSet::new()
+    };
+    let mut excluded = BTreeSet::new();
+    for filter in filters {
+        let exclude = filter.starts_with('-');
+        let reference = filter
+            .strip_prefix('+')
+            .or_else(|| filter.strip_prefix('-'))
+            .unwrap_or(filter);
+        let matches = visible
+            .iter()
+            .filter(|(skill, path, _)| {
+                skill.slot_name == reference
+                    || skill.source_ref == reference
+                    || skill.id.as_deref() == Some(reference)
+                    || path == reference
+            })
+            .collect::<Vec<_>>();
+        let [candidate] = matches.as_slice() else {
+            return None;
+        };
+        if exclude {
+            excluded.insert(legacy_reference(candidate));
+        } else {
+            selected.insert(legacy_reference(candidate));
+        }
+    }
+    selected.retain(|reference| !excluded.contains(reference));
+    Some(selected)
+}
+
+/// References that name the selected records, each checked with
+/// [`catalog::skill_is_selected`] against every scanned record: the stable ID
+/// is preferred, then the path, then the slot name.
+fn disambiguated_selection(
+    source_id: &str,
+    checkout: &Path,
+    skills: &[SkillRecord],
+    candidates: &[FilterCandidate<'_>],
+    selected: &BTreeSet<usize>,
+) -> DaloResult<Vec<String>> {
     let mut selection = BTreeSet::new();
-    for &index in &selected {
+    for &index in selected {
         let (skill, path, _) = &candidates[index];
         let references = [
             skill.id.as_deref(),
@@ -3750,22 +3904,7 @@ fn apply_skill_filters(
             })?;
         selection.insert(reference.to_owned());
     }
-    let selection = selection.into_iter().collect::<Vec<_>>();
-    // Sync delivers exactly the records the filters chose; anything else
-    // would let audit and delivery disagree.
-    if inventory::delivered_catalog_records(skills, &selection, checkout)
-        != selected.iter().copied().collect::<Vec<_>>()
-    {
-        return Err(DaloError::StateError {
-            reason: format!(
-                "catalog `{source_id}` selection cannot be written so that sync delivers exactly the chosen skills; name one path per skill in {TEAM_MANIFEST_FILE}"
-            ),
-        });
-    }
-    Ok(SkillFilterSelection {
-        selection,
-        warnings,
-    })
+    Ok(selection.into_iter().collect())
 }
 
 /// Scan a team catalog checkout with every record, same-slot alternatives
@@ -4373,18 +4512,19 @@ mod tests {
     }
 
     #[test]
-    fn every_returned_reference_selects_exactly_its_record() {
+    fn every_selection_delivers_exactly_its_chosen_records() {
         let skills = vec![
             skill("team.ext", "extra", None, "skills/extra"),
             skill("team.ext", "review", Some("extra"), "skills/group/review"),
             skill("team.ext", "review", None, "skills/z/review"),
         ];
-        for filters in [
-            vec![],
-            vec!["+group/review".to_owned()],
-            vec!["+z/review".to_owned()],
-            vec!["-review".to_owned()],
+        for (filters, chosen) in [
+            (vec![], vec!["skills/extra", "skills/group/review"]),
+            (vec!["+group/review"], vec!["skills/group/review"]),
+            (vec!["+z/review"], vec!["skills/z/review"]),
+            (vec!["-review"], vec!["skills/extra"]),
         ] {
+            let filters = filters.into_iter().map(str::to_owned).collect::<Vec<_>>();
             let selected = apply_skill_filters(
                 "team.ext",
                 Path::new("/catalog"),
@@ -4393,14 +4533,76 @@ mod tests {
                 Some("skills"),
             )
             .expect("filters resolve");
-            for reference in &selected.selection {
-                assert_eq!(
-                    delivered(&skills, std::slice::from_ref(reference)).len(),
-                    1,
-                    "{reference} for {filters:?}"
-                );
-            }
+            assert_eq!(
+                delivered(&skills, &selected.selection),
+                chosen,
+                "{:?} for {filters:?}",
+                selected.selection
+            );
         }
+    }
+
+    #[test]
+    fn the_2_1_reference_is_kept_when_it_delivers_exactly_the_chosen_records() {
+        // `a/review` declares `id: review`; `z/review` shares the name. 2.1
+        // stored the ID `review`, which also names `z/review`, but that loses
+        // its slot to `a/review`, so the stored text (and with it
+        // `selected_set_hash`) stays as 2.1 wrote it.
+        let skills = vec![
+            skill("team.ext", "review", Some("review"), "a/review"),
+            skill("team.ext", "review", None, "z/review"),
+        ];
+        let all = apply_skill_filters("team.ext", Path::new("/catalog"), &skills, &[], None)
+            .expect("the 2.1 reference delivers `a/review`");
+        assert_eq!(all.selection, ["review"]);
+        assert!(all.warnings.is_empty(), "{:?}", all.warnings);
+        assert_eq!(delivered(&skills, &all.selection), ["a/review"]);
+
+        // A disambiguating reference is used only when the 2.1 one delivers
+        // something else: the path `extra` would also deliver `other/`.
+        let skills = vec![
+            skill("team.ext", "primary", None, "extra"),
+            skill("team.ext", "extra", None, "other"),
+        ];
+        let selected = apply_skill_filters(
+            "team.ext",
+            Path::new("/catalog"),
+            &skills,
+            &["+primary".to_owned()],
+            None,
+        )
+        .expect("the name names one record");
+        assert_eq!(selected.selection, ["primary"]);
+        assert_eq!(delivered(&skills, &selected.selection), ["extra"]);
+    }
+
+    #[test]
+    fn a_choice_no_reference_names_exactly_keeps_its_2_1_reference_with_a_warning() {
+        // `alpha/` is the skill `beta` with ID `other`; `beta/` is the skill
+        // `alpha`. Excluding `other` leaves `beta/`, but every reference to
+        // `beta/` also names `alpha/`. 2.1 stored the path `beta` and
+        // delivered both; that result is kept, with a warning.
+        let skills = vec![
+            skill("team.ext", "beta", Some("other"), "alpha"),
+            skill("team.ext", "alpha", None, "beta"),
+        ];
+        let selected = apply_skill_filters(
+            "team.ext",
+            Path::new("/catalog"),
+            &skills,
+            &["-other".to_owned()],
+            None,
+        )
+        .expect("the 2.1 selection is kept");
+        assert_eq!(selected.selection, ["beta"]);
+        assert_eq!(delivered(&skills, &selected.selection), ["alpha", "beta"]);
+        assert_eq!(selected.warnings.len(), 1, "{:?}", selected.warnings);
+        assert!(
+            selected.warnings[0].contains("keeps its 2.x selection")
+                && selected.warnings[0].contains("`alpha` (skill `beta`)"),
+            "{:?}",
+            selected.warnings
+        );
     }
 
     #[test]
