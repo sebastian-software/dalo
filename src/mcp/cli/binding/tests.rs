@@ -20,12 +20,20 @@ const CANARY: &str = "CANARY";
 struct Fixture {
     temp: tempfile::TempDir,
     env: Environment,
+    /// The `mcp` store `--store` names, relative to `temp`.
+    store: PathBuf,
 }
 
 impl Fixture {
     /// An initialized store with a team source that offers `stellara`, an
     /// HTTP server with bearer auth.
     fn new() -> Self {
+        Self::with_store("store")
+    }
+
+    /// [`Fixture::new`] with the `mcp` store at `store` below the temporary
+    /// directory.
+    fn with_store(store: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("home");
         let work = temp.path().join("work");
@@ -36,7 +44,11 @@ impl Fixture {
             cwd: Some(work),
             ..Environment::default()
         };
-        let fixture = Self { temp, env };
+        let fixture = Self {
+            temp,
+            env,
+            store: PathBuf::from(store),
+        };
         assert_eq!(fixture.run(&["init"]).0, 0);
         let team = fixture.temp.path().join("team");
         fs::create_dir_all(team.join("servers")).unwrap();
@@ -92,7 +104,7 @@ impl Fixture {
     }
 
     fn store(&self) -> PathBuf {
-        self.temp.path().join("store")
+        self.temp.path().join(&self.store)
     }
 
     fn bindings(&self) -> PathBuf {
@@ -746,4 +758,202 @@ fn adoption_should_keep_refusing_a_helper_it_cannot_bind() {
         Value::Null,
         "{preview:#}"
     );
+}
+
+/// Every string in `value`, at any depth.
+fn strings(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::String(text) => found.push(text.clone()),
+        Value::Object(map) => map.values().for_each(|inner| strings(inner, found)),
+        Value::Array(items) => items.iter().for_each(|item| strings(item, found)),
+        _ => {}
+    }
+}
+
+/// The `bind` commands the origin-change hints of `sync --dry-run`,
+/// `status` and `doctor` suggest, each with the call it came from: the
+/// command between backticks after `<invocation> bind stellara`.
+fn origin_hints(f: &Fixture, invocation: &str) -> Vec<(&'static str, String)> {
+    let prefix = format!("{invocation} bind stellara ");
+    let mut hints = Vec::new();
+    for (call, args) in [
+        ("sync", &["sync", "--dry-run"][..]),
+        ("status", &["status"][..]),
+        ("doctor", &["doctor"][..]),
+    ] {
+        let (_, value) = f.json(args);
+        let mut found = Vec::new();
+        strings(&value, &mut found);
+        let commands: Vec<String> = found
+            .iter()
+            .filter(|text| {
+                text.contains("binding_origin_changed")
+                    || text.contains("new origin")
+                    || text.contains("confirm the binding")
+            })
+            .flat_map(|text| {
+                text.split('`')
+                    .skip(1)
+                    .step_by(2)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|command| command.starts_with(&prefix))
+            .collect();
+        assert!(!commands.is_empty(), "{call}: {value:#}");
+        hints.extend(commands.into_iter().map(|command| (call, command)));
+    }
+    hints
+}
+
+/// Runs a suggested `dalo ... mcp <words>` command in process with
+/// `--dry-run`, `<path>` replaced by `helper`: its exit code and report.
+fn run_suggested(f: &Fixture, command: &str, helper: Option<&Path>) -> (u8, Value) {
+    let words: Vec<String> = command
+        .split_once(" mcp ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .map(|word| match (word, helper) {
+            ("<path>", Some(helper)) => path(helper).to_owned(),
+            _ => word.to_owned(),
+        })
+        .collect();
+    let mut args = vec!["--dry-run"];
+    args.extend(
+        words
+            .iter()
+            .map(String::as_str)
+            .filter(|word| *word != "--dry-run"),
+    );
+    f.json(&args)
+}
+
+/// Rewrites the team definition of `stellara` with `url`.
+fn move_stellara(f: &Fixture, url: &str) {
+    fs::write(
+        f.temp.path().join("team/servers/stellara.toml"),
+        format!(
+            "name = \"stellara\"\n[transport]\ntype = \"http\"\nurl = \"{url}\"\n\
+             [auth]\ntype = \"bearer_env\"\nvar = \"STELLARA_TOKEN\"\n"
+        ),
+    )
+    .unwrap();
+}
+
+/// After an origin change, sync, status and doctor suggest `bind
+/// --from-harness` only while the held entry carries the stored helper: it
+/// then re-confirms that helper. After a `bind` of another helper that no
+/// `sync` wrote, capturing would silently take the old helper back, so they
+/// suggest `--headers-helper <path>` instead.
+#[test]
+fn origin_hint_should_capture_only_the_stored_helper() {
+    let f = Fixture::new();
+    fs::write(f.codex_config(), "").unwrap();
+    assert_eq!(f.run(&["select", "stellara", "--harness", "codex"]).0, 0);
+    let first = f.helper("first-headers");
+    let second = f.helper("second-headers");
+    let bind = |helper: &Path| {
+        let (code, _, err) = f.run(&["bind", "stellara", "--headers-helper", path(helper)]);
+        assert_eq!(code, 0, "{err}");
+    };
+    bind(&first);
+    let (code, _, err) = f.run(&["sync"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        fs::read_to_string(f.codex_config())
+            .unwrap()
+            .contains(path(&first)),
+        "the first helper is in the entry"
+    );
+    let invocation = format!("dalo --store {} mcp", f.temp.path().display());
+
+    // The held entry carries the stored helper: `--from-harness` runs as
+    // printed and confirms that helper for the new origin.
+    move_stellara(&f, "https://moved.example/mcp");
+    let hints = origin_hints(&f, &invocation);
+    assert_eq!(hints.len(), 3, "{hints:?}");
+    for (call, command) in &hints {
+        let expected = if *call == "doctor" {
+            " --from-harness --target default-codex --dry-run"
+        } else {
+            " --from-harness --target default-codex"
+        };
+        assert!(command.ends_with(expected), "{call}: {command}");
+        let (code, preview) = run_suggested(&f, command, None);
+        assert_eq!(code, 0, "{call}: {preview:#}");
+        let targets = preview["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 1, "{preview:#}");
+        assert_eq!(targets[0]["target"], "default-codex", "{preview:#}");
+        assert_eq!(targets[0]["origin"], "https://moved.example:443");
+        assert_eq!(targets[0]["command"], path(&first), "{preview:#}");
+    }
+
+    // Back on the confirmed origin, the binding moves to the second helper
+    // without a sync; the entry still holds the first.
+    move_stellara(&f, "https://knowledge.example/mcp");
+    bind(&second);
+    move_stellara(&f, "https://moved.example/mcp");
+    let hints = origin_hints(&f, &invocation);
+    assert_eq!(hints.len(), 3, "{hints:?}");
+    for (call, command) in &hints {
+        assert!(!command.contains("--from-harness"), "{call}: {command}");
+        assert!(
+            command.starts_with(&format!(
+                "{invocation} bind stellara --headers-helper <path> --target default-codex"
+            )),
+            "{call}: {command}"
+        );
+        // With the second helper for `<path>`, it confirms that one.
+        let (code, preview) = run_suggested(&f, command, Some(&second));
+        assert_eq!(code, 0, "{call}: {preview:#}");
+        assert_eq!(preview["targets"][0]["command"], path(&second));
+        assert_eq!(preview["targets"][0]["origin"], "https://moved.example:443");
+    }
+    // `--from-harness` would have confirmed the first helper instead.
+    let (code, preview) = f.json(&[
+        "--dry-run",
+        "bind",
+        "stellara",
+        "--from-harness",
+        "--target",
+        "default-codex",
+    ]);
+    assert_eq!(code, 0, "{preview:#}");
+    assert_eq!(preview["targets"][0]["command"], path(&first));
+}
+
+/// Without a held entry, the origin hints of sync, status and doctor name
+/// `--headers-helper <path>` with the store flag of an explicit project
+/// store, and the command runs as printed.
+#[test]
+fn origin_hint_without_a_held_entry_should_keep_the_project_store() {
+    let f = Fixture::with_store("work/.dalo/mcp");
+    // Codex is present, without a `stellara` entry.
+    fs::write(f.codex_config(), "").unwrap();
+    assert_eq!(f.run(&["select", "stellara", "--harness", "codex"]).0, 0);
+    let helper = f.helper("headers");
+    let (code, _, err) = f.run(&["bind", "stellara", "--headers-helper", path(&helper)]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(fs::read_to_string(f.codex_config()).unwrap(), "");
+    move_stellara(&f, "https://moved.example/mcp");
+    let invocation = format!(
+        "dalo --store {} mcp",
+        crate::error::shell_quote_argument(path(&f.temp.path().join("work/.dalo")))
+    );
+    let hints = origin_hints(&f, &invocation);
+    assert_eq!(hints.len(), 3, "{hints:?}");
+    for (call, command) in &hints {
+        assert!(!command.contains("--from-harness"), "{call}: {command}");
+        assert!(!command.contains("--project"), "{call}: {command}");
+        assert!(
+            command.starts_with(&format!(
+                "{invocation} bind stellara --headers-helper <path> --target default-codex"
+            )),
+            "{call}: {command}"
+        );
+        let (code, preview) = run_suggested(&f, command, Some(&helper));
+        assert_eq!(code, 0, "{call}: {preview:#}");
+        assert_eq!(preview["targets"][0]["origin"], "https://moved.example:443");
+    }
 }

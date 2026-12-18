@@ -325,6 +325,7 @@ pub(crate) fn missing_variables(definition: &Definition, var: VarLookup<'_>) -> 
 }
 
 struct Context<'a> {
+    paths: &'a StorePaths,
     env: &'a Environment,
     bindings: crate::mcp::binding::BindingLookup<'a>,
     store: &'a StoreView,
@@ -481,10 +482,21 @@ fn location_status(context: &Context<'_>, adapter: &dyn Adapter, scope: Scope) -
             .map(|entry| entry.gaps.iter().map(|gap| gap.reason.clone()).collect())
             .unwrap_or_default();
         if let Some(hint) = planned.get(name).and_then(|entry| {
+            let target = context.bindings.target_id(harness);
             crate::mcp::binding::gap_hint(
                 &entry.gaps,
                 name,
-                context.bindings.target_id(harness),
+                target,
+                || {
+                    context.bindings.get(name, harness).is_some_and(|binding| {
+                        crate::mcp::binding::capture::target_holds_bound_helper(
+                            context.paths,
+                            context.env,
+                            target,
+                            binding,
+                        )
+                    })
+                },
                 &context.options.recovery,
             )
         }) {
@@ -678,6 +690,7 @@ pub(crate) fn build_from(
         notices.push(AUTH_WARNING.to_owned());
     }
     let context = Context {
+        paths,
         env,
         bindings: crate::mcp::binding::BindingLookup::new(&store.bindings, paths),
         store,

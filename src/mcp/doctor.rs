@@ -931,7 +931,7 @@ pub fn build(
             checks.extend(found);
         }
         if let (Some(bindings), Some(approvals)) = (&loaded.bindings, &loaded.approvals)
-            && let Some(found) = bindings::checks(paths, bindings, approvals, recovery)
+            && let Some(found) = bindings::checks(paths, env, bindings, approvals, recovery)
         {
             checks.extend(found);
         }

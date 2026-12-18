@@ -18,8 +18,9 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::{Cli, Command, Ui};
-use crate::mcp::adapter::{self, Adapter, DiscoveredScope, NativeHelper, Scope};
+use crate::mcp::adapter::{self, Adapter, DiscoveredScope, Scope};
 use crate::mcp::approval;
+use crate::mcp::binding::capture::{CapturedFrom, capture};
 use crate::mcp::binding::{self, Binding, HELPER_TIME_LIMIT_SECONDS, HeaderHelper, origin_of};
 use crate::mcp::config::Harness;
 use crate::mcp::definition::{Auth, Definition, Transport, is_non_loopback_http, is_valid_name};
@@ -67,32 +68,6 @@ impl Next {
             Next::TakeOver => "take_over",
         }
     }
-}
-
-/// Where the helper of one target comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CapturedFrom {
-    /// The user-scope entry.
-    User,
-    /// A Claude Code local-scope entry.
-    Local,
-}
-
-impl CapturedFrom {
-    fn as_str(self) -> &'static str {
-        match self {
-            CapturedFrom::User => "user",
-            CapturedFrom::Local => "local",
-        }
-    }
-}
-
-/// A helper captured from a target's existing entry.
-struct Captured {
-    helper: HeaderHelper,
-    from: CapturedFrom,
-    /// The projects whose local-scope entry keeps shadowing the user entry.
-    shadowing: Vec<std::path::PathBuf>,
 }
 
 /// The preview of one target of `bind`.
@@ -365,80 +340,6 @@ fn current_entry(
         _ => Next::Sync,
     };
     (raw, next)
-}
-
-/// Why a target's helper cannot be captured, for `binding_no_native_helper`.
-fn capture(
-    adapter: &dyn Adapter,
-    target: &Target,
-    env: &Environment,
-    store_root: &Path,
-    server: &str,
-) -> std::result::Result<Captured, &'static str> {
-    let scoped = target.environment(env);
-    // The store root as the repository root: no project scope is read.
-    let reads = adapter.discover(&scoped, store_root);
-    let keys = adapter.native_helper_keys();
-    let user = reads
-        .iter()
-        .find(|read| read.scope == DiscoveredScope::User)
-        .and_then(|read| read.entries.get(server));
-    match user.map(|entry| adapter::native_helper(keys, entry)) {
-        Some(NativeHelper::Captured(helper)) => {
-            return Ok(Captured {
-                helper,
-                from: CapturedFrom::User,
-                shadowing: Vec::new(),
-            });
-        }
-        Some(NativeHelper::Unusable) => {
-            return Err(
-                "its helper is not one absolute command with literal arguments; bind it explicitly",
-            );
-        }
-        Some(NativeHelper::Absent) | None => {}
-    }
-    let mut found: Vec<(std::path::PathBuf, NativeHelper)> = reads
-        .iter()
-        .filter_map(|read| match &read.scope {
-            DiscoveredScope::Local { project } => {
-                let entry = read.entries.get(server)?;
-                entry
-                    .local_helper
-                    .is_some()
-                    .then(|| (project.clone(), adapter::native_helper(keys, entry)))
-            }
-            _ => None,
-        })
-        .collect();
-    found.sort_by(|a, b| a.0.cmp(&b.0));
-    let helpers: Vec<&HeaderHelper> = found
-        .iter()
-        .filter_map(|(_, helper)| match helper {
-            NativeHelper::Captured(helper) => Some(helper),
-            _ => None,
-        })
-        .collect();
-    match helpers.split_first() {
-        // Every project's helper must be usable and the same one.
-        Some((first, rest))
-            if helpers.len() == found.len() && rest.iter().all(|other| other == first) =>
-        {
-            Ok(Captured {
-                helper: (*first).clone(),
-                from: CapturedFrom::Local,
-                shadowing: found.into_iter().map(|(project, _)| project).collect(),
-            })
-        }
-        Some(_) => Err(
-            "the local-scope entries of several projects have different or unusable helpers; bind it explicitly",
-        ),
-        None if !found.is_empty() => Err(
-            "its local-scope helper is not one absolute command with literal arguments; bind it explicitly",
-        ),
-        None if user.is_some() => Err("its entry has no header helper"),
-        None => Err("it has no same-name entry"),
-    }
 }
 
 /// The commands of `bind` and `unbind`: the user's store flag, and the

@@ -10,7 +10,7 @@ use crate::mcp::approval::Approvals;
 use crate::mcp::binding::{self, Binding, Bindings};
 use crate::mcp::resolver::Status;
 use crate::mcp::source::{inherited, load_resolution};
-use crate::mcp::store::StorePaths;
+use crate::mcp::store::{Environment, StorePaths};
 use crate::mcp::target::Registry;
 
 use super::{Check, CheckId, Severity};
@@ -102,6 +102,7 @@ fn helper_checks(
 /// longer fitting the definition.
 fn target_check(
     paths: &StorePaths,
+    env: &Environment,
     registry: &Registry,
     approvals: &Approvals,
     binding: &Binding,
@@ -175,6 +176,9 @@ fn target_check(
     let gap = binding::blocking_gap(definition, binding)?;
     let quoted = crate::error::shell_quote_argument(id);
     let code = binding::blocking_code(&gap).unwrap_or(binding::UNSUPPORTED);
+    // `--from-harness` only re-confirms the stored helper while the held
+    // entry carries exactly that one.
+    let holds = binding::capture::holds_bound_helper(target, env, &paths.root, binding);
     Some(
         Check::warn(
             CheckId::CredentialBinding,
@@ -186,9 +190,7 @@ fn target_check(
         .code(code)
         .hint(format!(
             "confirm the binding for the definition again with {}, or remove it with {}",
-            recovery.hint(&format!(
-                "bind {server} --from-harness --target {quoted} --dry-run"
-            )),
+            binding::rebind_hint(server, id, holds, true, recovery),
             recovery.hint(&format!("unbind {server} --target {quoted}"))
         ))
         .harness(harness)
@@ -202,6 +204,7 @@ fn target_check(
 /// has a finding.
 pub(super) fn checks(
     paths: &StorePaths,
+    env: &Environment,
     bindings: &Bindings,
     approvals: &Approvals,
     recovery: &Recovery,
@@ -226,7 +229,7 @@ pub(super) fn checks(
                         continue;
                     }
                     checks.extend(target_check(
-                        paths, &registry, approvals, binding, id, recovery,
+                        paths, env, &registry, approvals, binding, id, recovery,
                     ));
                 }
             }
