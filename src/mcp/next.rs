@@ -293,6 +293,8 @@ pub(super) enum SuggestedCommand<'a> {
     /// `dalo mcp next`, which reads what the compact summary cannot; with
     /// a target, `next` of that named target.
     Next,
+    /// `dalo mcp next --all-targets`, for what spans several targets.
+    NextAllTargets,
 }
 
 fn name(value: &str) -> Option<&str> {
@@ -331,6 +333,7 @@ impl SuggestedCommand<'_> {
             ),
             Self::Inventory => ("inventory".to_owned(), target),
             Self::Next => ("next".to_owned(), target),
+            Self::NextAllTargets => ("next --all-targets".to_owned(), None),
         };
         let mut command = format!("{invocation} {words}");
         if let Some(target) = target {
