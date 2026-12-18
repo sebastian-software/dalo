@@ -2365,8 +2365,9 @@ removes no binding of another target or store. The suggested `bind` uses
 (the same command and arguments); otherwise, for example after a `bind` that
 no `sync` wrote yet or when the entry is gone, it reads
 `bind <server> --headers-helper <path> --target <id>`, with `<path>` standing
-for the helper to confirm. `doctor` suggests the same command with
-`--dry-run`. A change of the path on the
+for the helper to confirm and one `--arg <arg>` placeholder for each argument
+of the stored helper (the arguments themselves are never shown). `doctor`
+suggests the same command with `--dry-run`. A change of the path on the
 same origin, of a tool policy or of the description needs no new `bind`.
 
 #### `bindings.toml`

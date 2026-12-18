@@ -77,7 +77,8 @@ fn helper_checks(
                 Some(targets) => format!(
                     "restore the helper, or bind an executable one with {}",
                     recovery.hint(&format!(
-                        "bind {server} --headers-helper <path> {targets} --dry-run"
+                        "bind {server} {} {targets} --dry-run",
+                        binding::RebindHelper::explicit(&binding.helper).words()
                     ))
                 ),
                 None => "restore the helper".to_owned(),
@@ -190,7 +191,13 @@ fn target_check(
         .code(code)
         .hint(format!(
             "confirm the binding for the definition again with {}, or remove it with {}",
-            binding::rebind_hint(server, id, holds, true, recovery),
+            binding::rebind_hint(
+                server,
+                id,
+                binding::RebindHelper::for_binding(holds, binding),
+                true,
+                recovery,
+            ),
             recovery.hint(&format!("unbind {server} --target {quoted}"))
         ))
         .harness(harness)

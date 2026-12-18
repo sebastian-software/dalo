@@ -957,3 +957,42 @@ fn origin_hint_without_a_held_entry_should_keep_the_project_store() {
         assert_eq!(preview["targets"][0]["origin"], "https://moved.example:443");
     }
 }
+
+/// The explicit origin hint keeps one `--arg` placeholder per stored helper
+/// argument, without showing the arguments, so filling it in restores the
+/// whole binding instead of dropping its arguments.
+#[test]
+fn origin_hint_should_keep_a_placeholder_for_each_helper_argument() {
+    let f = Fixture::new();
+    // Codex is present, without a `stellara` entry to capture from.
+    fs::write(f.codex_config(), "").unwrap();
+    assert_eq!(f.run(&["select", "stellara", "--harness", "codex"]).0, 0);
+    let helper = f.helper("headers");
+    let (code, _, err) = f.run(&[
+        "bind",
+        "stellara",
+        "--headers-helper",
+        path(&helper),
+        "--arg",
+        "stellara",
+    ]);
+    assert_eq!(code, 0, "{err}");
+    move_stellara(&f, "https://moved.example/mcp");
+    let invocation = format!("dalo --store {} mcp", f.temp.path().display());
+    let hints = origin_hints(&f, &invocation);
+    assert_eq!(hints.len(), 3, "{hints:?}");
+    for (call, command) in &hints {
+        assert!(
+            command.starts_with(&format!(
+                "{invocation} bind stellara --headers-helper <path> --arg <arg> --target default-codex"
+            )),
+            "{call}: {command}"
+        );
+        assert!(!command.contains("--arg stellara"), "{call}: {command}");
+        let filled = command.replace("<arg>", "stellara");
+        let (code, preview) = run_suggested(&f, &filled, Some(&helper));
+        assert_eq!(code, 0, "{call}: {preview:#}");
+        assert_eq!(preview["targets"][0]["args"], json!(["stellara"]));
+        assert_eq!(preview["targets"][0]["origin"], "https://moved.example:443");
+    }
+}
