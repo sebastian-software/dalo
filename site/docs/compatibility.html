@@ -598,7 +598,8 @@ replaced a dangling <code>state.toml</code> link.</li>
 <li>Any command that writes a store file whose link points into a directory Dalo
 cannot write, such as a read-only dotfiles checkout, replaced the link. That
 includes <code>dalo target unlink &lt;target&gt;</code>, which also removed the target&#39;s
-instruction block and lock entry first.</li>
+instruction block and lock entry first, and <code>dalo target link &lt;target&gt;</code>,
+which also created the target&#39;s skill directory.</li>
 </ul>
 <p>A store file that is a FIFO, or links to one, made the command wait for a
 writer forever; that includes the backup <code>dalo migrate-v2 --yes</code> and
@@ -617,7 +618,11 @@ once with exit code <code>4</code>, and so does any other special file, such as
 <code>1</code>. <code>dalo target unlink</code> checks every store file it writes before it changes
 anything, so a dangling <code>state.toml</code> link or a <code>config.toml</code> link into a
 read-only directory exits <code>4</code> with the instruction files, <code>lock.toml</code>,
-<code>state.toml</code>, and <code>config.toml</code> unchanged and the target still linked. An
+<code>state.toml</code>, and <code>config.toml</code> unchanged and the target still linked.
+<code>dalo target link</code> checks them the same way before it creates the target&#39;s
+skill directory: a dangling <code>state.toml</code> link or a <code>config.toml</code> link into a
+read-only directory exits <code>4</code> instead of <code>0</code> with <code>state.toml</code> and
+<code>config.toml</code> unchanged, the target not linked, and no new directory. An
 instruction file replaced by a FIFO is read without waiting: <code>dalo status</code> and
 <code>dalo doctor</code> report it as <code>malformed</code> and exit <code>0</code>, <code>dalo status --check</code>
 exits <code>1</code>, and <code>dalo sync</code> exits <code>4</code>. When a later step of a command fails,
@@ -710,10 +715,15 @@ can still be read, and the file stays byte for byte as it was.
 only the lock entry, and report the file as left untouched instead of
 removing the block. A global pack&#39;s block whose targets all left
 <code>config.toml</code> is no longer removed by <code>dalo sync</code> at all: Dalo keeps the block
-and its lock entry, stops refreshing it, and reports it as orphaned. With such
-a block edited and another target still linked, <code>dalo sync</code>,
-<code>dalo sync --check</code>, and <code>dalo --dry-run sync</code> exit <code>0</code> instead of <code>1</code>;
-<code>dalo status</code> lists the block with the ways out.</p>
+and its lock entry, stops refreshing it, and reports it as orphaned. With
+another target still linked, an orphaned block never stops sync:
+<code>dalo sync</code>, <code>dalo sync --check</code>, and <code>dalo --dry-run sync</code> exit <code>0</code> instead
+of <code>1</code> when the block is edited or already gone from the file, and <code>0</code>
+instead of <code>3</code> when its markers are damaged or ambiguous. <code>dalo status --check</code>
+still exits <code>1</code> for those three. An orphaned block that is only outdated,
+because its pack changed after its targets left, no longer counts as drift:
+when it is the only one, <code>dalo status --check</code> exits <code>0</code> instead of <code>1</code>.
+<code>dalo status</code> lists each orphaned block with the ways out.</p>
 <p><strong>Why:</strong> Dalo owns only the text it rendered. A block that no longer matches
 that rendering holds text the user wrote, either inside the block or after a
 removed end marker, and markers alone cannot tell the two apart. Removing it

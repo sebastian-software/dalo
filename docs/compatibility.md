@@ -277,7 +277,8 @@ missing file. These commands exited `0`:
 - Any command that writes a store file whose link points into a directory Dalo
   cannot write, such as a read-only dotfiles checkout, replaced the link. That
   includes `dalo target unlink <target>`, which also removed the target's
-  instruction block and lock entry first.
+  instruction block and lock entry first, and `dalo target link <target>`,
+  which also created the target's skill directory.
 
 A store file that is a FIFO, or links to one, made the command wait for a
 writer forever; that includes the backup `dalo migrate-v2 --yes` and
@@ -297,7 +298,11 @@ once with exit code `4`, and so does any other special file, such as
 `1`. `dalo target unlink` checks every store file it writes before it changes
 anything, so a dangling `state.toml` link or a `config.toml` link into a
 read-only directory exits `4` with the instruction files, `lock.toml`,
-`state.toml`, and `config.toml` unchanged and the target still linked. An
+`state.toml`, and `config.toml` unchanged and the target still linked.
+`dalo target link` checks them the same way before it creates the target's
+skill directory: a dangling `state.toml` link or a `config.toml` link into a
+read-only directory exits `4` instead of `0` with `state.toml` and
+`config.toml` unchanged, the target not linked, and no new directory. An
 instruction file replaced by a FIFO is read without waiting: `dalo status` and
 `dalo doctor` report it as `malformed` and exit `0`, `dalo status --check`
 exits `1`, and `dalo sync` exits `4`. When a later step of a command fails,
@@ -463,10 +468,15 @@ can still be read, and the file stays byte for byte as it was.
 only the lock entry, and report the file as left untouched instead of
 removing the block. A global pack's block whose targets all left
 `config.toml` is no longer removed by `dalo sync` at all: Dalo keeps the block
-and its lock entry, stops refreshing it, and reports it as orphaned. With such
-a block edited and another target still linked, `dalo sync`,
-`dalo sync --check`, and `dalo --dry-run sync` exit `0` instead of `1`;
-`dalo status` lists the block with the ways out.
+and its lock entry, stops refreshing it, and reports it as orphaned. With
+another target still linked, an orphaned block never stops sync:
+`dalo sync`, `dalo sync --check`, and `dalo --dry-run sync` exit `0` instead
+of `1` when the block is edited or already gone from the file, and `0`
+instead of `3` when its markers are damaged or ambiguous. `dalo status --check`
+still exits `1` for those three. An orphaned block that is only outdated,
+because its pack changed after its targets left, no longer counts as drift:
+when it is the only one, `dalo status --check` exits `0` instead of `1`.
+`dalo status` lists each orphaned block with the ways out.
 
 **Why:** Dalo owns only the text it rendered. A block that no longer matches
 that rendering holds text the user wrote, either inside the block or after a
