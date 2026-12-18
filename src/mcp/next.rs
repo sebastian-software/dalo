@@ -290,7 +290,8 @@ pub(super) enum SuggestedCommand<'a> {
         server: &'a str,
     },
     Inventory,
-    /// `dalo mcp next`, which reads what the compact summary cannot.
+    /// `dalo mcp next`, which reads what the compact summary cannot; with
+    /// a target, `next` of that named target.
     Next,
 }
 
@@ -329,7 +330,7 @@ impl SuggestedCommand<'_> {
                 target,
             ),
             Self::Inventory => ("inventory".to_owned(), target),
-            Self::Next => ("next".to_owned(), None),
+            Self::Next => ("next".to_owned(), target),
         };
         let mut command = format!("{invocation} {words}");
         if let Some(target) = target {
@@ -824,18 +825,33 @@ fn inventory_facts(paths: &StorePaths, env: &Environment) -> Option<InventoryFac
 }
 
 /// `dalo mcp`, with the user's own `--store` shell-quoted; `None` when that
-/// path is not valid UTF-8, so no command can carry it. The standard store,
-/// `~/.dalo`, needs no flag: `dalo mcp` never discovers a project store.
+/// path is not valid UTF-8, so no command can carry it.
+///
+/// The standard store, `~/.dalo`, needs no flag as long as a bare `dalo mcp`
+/// selects it here: `dalo mcp` never discovers a project store, but
+/// `DALO_STORE` redirects it, so with `DALO_STORE` naming another store the
+/// command keeps `--global`. Any other store keeps `--store`, also one that
+/// only `DALO_STORE` selects: the command may run in a terminal without it.
 pub(super) fn invocation(store_flag: Option<&Path>, env: &Environment) -> Option<String> {
-    let standard = |path: &Path| {
-        env.home().is_ok_and(|home| {
-            crate::store::comparable_path(&home.join(crate::store::DEFAULT_STORE_DIR))
-                == crate::store::comparable_path(path)
-        })
+    use crate::store::comparable_path;
+    let standard = env
+        .home()
+        .ok()
+        .map(|home| home.join(crate::store::DEFAULT_STORE_DIR));
+    let same =
+        |a: Option<&Path>, b: &Path| a.is_some_and(|a| comparable_path(a) == comparable_path(b));
+    // The store a command without a store flag selects in this environment.
+    let bare = match env.dalo_store.as_deref() {
+        Some(store) => env.absolute(Path::new(store)).ok(),
+        None => standard.clone(),
     };
     match store_flag {
         None => Some("dalo mcp".to_owned()),
-        Some(path) if standard(path) => Some("dalo mcp".to_owned()),
+        Some(path) if same(standard.as_deref(), path) => Some(if same(bare.as_deref(), path) {
+            "dalo mcp".to_owned()
+        } else {
+            "dalo --global mcp".to_owned()
+        }),
         Some(path) => path
             .to_str()
             .map(|path| format!("dalo --store {} mcp", shell_quote_argument(path))),
@@ -843,17 +859,56 @@ pub(super) fn invocation(store_flag: Option<&Path>, env: &Environment) -> Option
 }
 
 /// What `dalo mcp next` asks the user to act on, for the core `dalo next`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoreAttention {
+    /// Why, as `dalo mcp next` says it.
+    pub reason: String,
+    /// The named target whose `dalo mcp next --target` holds the action;
+    /// `None` for the default targets.
+    pub target: Option<String>,
+}
+
+/// What `dalo mcp next` asks the user to act on, for the core `dalo next`.
 ///
-/// The compact summary decides first, without Git or a lock, whether there
-/// can be anything; only then does the full `next` inspect the store and
-/// the team checkouts, read-only. `None` when the store is not initialized,
-/// nothing waits, or the next step only sets more up (selecting, adopting or
-/// adding a source), which the core command does not push.
+/// The store gets the guard of `dalo mcp`: an `mcp/` subtree that resolves
+/// outside its Dalo store is not inspected. The compact summary decides
+/// next, without Git or a lock, whether there can be anything; only then
+/// does the full `next` inspect the store and the team checkouts,
+/// read-only: the default targets first, then each named target. `None`
+/// when the store is not initialized or is redirected, nothing waits, or
+/// the next step only sets more up (selecting, adopting or adding a
+/// source), which the core command does not push.
 #[must_use]
-pub fn core_attention(mcp_root: &Path, env: &Environment) -> Option<String> {
+pub fn core_attention(mcp_root: &Path, env: &Environment) -> Option<CoreAttention> {
+    let identity = crate::mcp::target::identity;
+    let parent = crate::store::StorePaths::new(identity(mcp_root.parent()?).ok()?);
+    if identity(mcp_root).ok()? != parent.mcp.root {
+        return None;
+    }
     super::compact_summary(mcp_root, env)?.next_command?;
+    let named = crate::mcp::target::Registry::load(&StorePaths::new(mcp_root.to_owned()))
+        .map(|registry| {
+            registry
+                .targets
+                .into_values()
+                .filter(|target| target.config_dir.is_some())
+                .map(|target| target.id)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    std::iter::once(None)
+        .chain(named.into_iter().map(Some))
+        .find_map(|target| {
+            target_attention(mcp_root, env, target.as_deref())
+                .map(|reason| CoreAttention { reason, target })
+        })
+}
+
+/// The reason `dalo mcp next` gives for an action on `target` (the default
+/// targets for `None`) that the core `dalo next` pushes.
+fn target_attention(mcp_root: &Path, env: &Environment, target: Option<&str>) -> Option<String> {
     let cli = super::Cli {
-        targets: Vec::new(),
+        targets: target.map(str::to_owned).into_iter().collect(),
         all_targets: false,
         store: Some(mcp_root.to_owned()),
         json: true,
@@ -865,7 +920,11 @@ pub fn core_attention(mcp_root: &Path, env: &Environment) -> Option<String> {
         return Some("dalo mcp next could not inspect the MCP store".to_owned());
     }
     let report: serde_json::Value = serde_json::from_slice(&out).ok()?;
-    let action = report["action"].as_str()?;
+    let data = match target {
+        Some(_) => &report["targets"][0]["data"],
+        None => &report,
+    };
+    let action = data["action"].as_str()?;
     let setup = [
         Action::None,
         Action::Init,
@@ -876,7 +935,7 @@ pub fn core_attention(mcp_root: &Path, env: &Environment) -> Option<String> {
     if setup.iter().any(|setup| setup.as_str() == action) {
         return None;
     }
-    Some(report["reason"].as_str().unwrap_or(action).to_owned())
+    Some(data["reason"].as_str().unwrap_or(action).to_owned())
 }
 
 /// Runs `next`: loads the store view and the snapshots once, builds the
@@ -1430,6 +1489,29 @@ mod tests {
         assert_eq!(
             invocation(Some(Path::new("/home/me/.dalo")), &env).as_deref(),
             Some("dalo mcp")
+        );
+        // Unless `DALO_STORE` sends a bare `dalo mcp` elsewhere.
+        let redirected = |store: &str| Environment {
+            dalo_store: Some(store.into()),
+            cwd: Some("/work".into()),
+            ..env.clone()
+        };
+        for (store, expected) in [
+            ("/tmp/other", "dalo --global mcp"),
+            ("other", "dalo --global mcp"),
+            ("~/.dalo", "dalo mcp"),
+            ("/home/me/.dalo/", "dalo mcp"),
+        ] {
+            assert_eq!(
+                invocation(Some(Path::new("/home/me/.dalo")), &redirected(store)).as_deref(),
+                Some(expected),
+                "{store}"
+            );
+        }
+        // A store only `DALO_STORE` selects stays named.
+        assert_eq!(
+            invocation(Some(Path::new("/tmp/other")), &redirected("/tmp/other")).as_deref(),
+            Some("dalo --store /tmp/other mcp")
         );
     }
 

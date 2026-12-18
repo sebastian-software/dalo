@@ -330,7 +330,10 @@ facts contain errors or inventory warnings. Health problems take precedence
 over onboarding guidance. Once the skills are synced and the MCP store is
 initialized, it asks `dalo mcp next` and suggests that command, with state
 `needs_attention`, while an MCP server is held for approval, drifted or needs
-a sync. Only when no action is needed does it report `All synced`.
+a sync. It checks the default targets first, then each named target, and
+names that target with `--target <id>`. It skips an MCP store whose `mcp/`
+directory resolves outside the Dalo store, which `dalo mcp` refuses. Only when
+no action is needed does it report `All synced`.
 
 Running bare `dalo` shows this same summary only when stdout is a terminal;
 when output is piped it keeps printing the normal static help. Use `dalo next`

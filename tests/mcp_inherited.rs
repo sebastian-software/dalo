@@ -527,8 +527,24 @@ fn lost_inherited_identity_should_be_able_to_only_be_revoked() {
         assert_eq!(common::error_code(&value), "source_not_found", "{value:#}");
         assert_eq!(fs::read_to_string(&approvals_file).unwrap(), approvals);
     }
+    // A team source registered under the hashed ID of the lost identity is
+    // a new identity: its own ID never redirects the lost one.
+    env.dalo()
+        .args(["source", "add", &id])
+        .arg(root.join("repo"))
+        .args(["--path", "team"])
+        .assert()
+        .success();
+    let alias = inherited(&env);
+    assert_ne!(alias, id);
     let value = json_ok(&env, &["mcp", "revoke", "demo", "--source", &id]);
     assert_eq!(value["source"], id);
+    assert!(
+        !fs::read_to_string(&approvals_file)
+            .unwrap()
+            .contains(&alias),
+        "{value:#}"
+    );
     // The URL is display information of the current registration only.
     assert!(value["url"].is_null(), "{value:#}");
     let approvals = fs::read_to_string(&approvals_file).unwrap();
@@ -844,30 +860,11 @@ fn core_next_should_point_at_mcp_next_while_a_team_definition_update_is_held() {
     );
     fs::create_dir_all(root.join(".codex")).unwrap();
     ok(&env, &["mcp", "sync", "--provider", "codex"]);
-    // Core skills: one local skill linked into one target.
-    let skill = root.join(".dalo/local/skills/notes");
-    fs::create_dir_all(&skill).unwrap();
-    fs::write(
-        skill.join("SKILL.md"),
-        "---\nname: notes\ndescription: Notes.\n---\n# Notes\n",
-    )
-    .unwrap();
-    env.dalo()
-        .args(["target", "link", "generic"])
-        .arg(root.join("skills"))
-        .assert()
-        .success();
-    ok(&env, &["sync"]);
+    sync_core_skills(&env);
     let next = json_ok(&env, &["next"]);
     assert_eq!(next["state"], "synced", "{next:#}");
 
-    let repo = root.join("repo");
-    fs::write(
-        repo.join("team/servers/demo.toml"),
-        "name = \"demo\"\n[transport]\ntype = \"stdio\"\ncommand = \"changed\"\n",
-    )
-    .unwrap();
-    commit(&env, &repo);
+    change_team_definition(&env);
     ok(&env, &["sync"]);
 
     let next = json_ok(&env, &["next"]);
@@ -881,6 +878,182 @@ fn core_next_should_point_at_mcp_next_while_a_team_definition_update_is_held() {
     let status = String::from_utf8_lossy(&status.stdout);
     assert!(status.contains("  next: dalo mcp next\n"), "{status}");
     assert!(!status.contains("--store"), "{status}");
+}
+
+/// Core skills: one local skill linked into one target, synced.
+fn sync_core_skills(env: &TestEnv) {
+    let root = env.home();
+    let skill = root.join(".dalo/local/skills/notes");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: notes\ndescription: Notes.\n---\n# Notes\n",
+    )
+    .unwrap();
+    env.dalo()
+        .args(["target", "link", "generic"])
+        .arg(root.join("skills"))
+        .assert()
+        .success();
+    ok(env, &["sync"]);
+}
+
+/// Commits a changed `demo` definition to the team repository.
+fn change_team_definition(env: &TestEnv) {
+    let repo = env.home().join("repo");
+    fs::write(
+        repo.join("team/servers/demo.toml"),
+        "name = \"demo\"\n[transport]\ntype = \"stdio\"\ncommand = \"changed\"\n",
+    )
+    .unwrap();
+    commit(env, &repo);
+}
+
+/// A server selected only for a named target keeps core `next` from
+/// reporting everything synced, and the command names that target.
+#[test]
+fn core_next_should_inspect_named_targets() {
+    let env = setup();
+    let root = env.home();
+    let id = inherited(&env);
+    let work = root.join("work-codex");
+    fs::create_dir_all(&work).unwrap();
+    env.dalo()
+        .args([
+            "mcp",
+            "target",
+            "add",
+            "work",
+            "--harness",
+            "codex",
+            "--config-dir",
+        ])
+        .arg(&work)
+        .assert()
+        .success();
+    ok(
+        &env,
+        &["mcp", "select", "demo", "--source", &id, "--target", "work"],
+    );
+    sync_core_skills(&env);
+    let held = |env: &TestEnv| {
+        let next = json_ok(env, &["next"]);
+        assert_eq!(next["state"], "needs_attention", "{next:#}");
+        assert_eq!(next["command"], "dalo mcp next --target work", "{next:#}");
+        assert!(
+            next["message"].as_str().unwrap().starts_with("MCP: "),
+            "{next:#}"
+        );
+        let targeted = json_ok(env, &["mcp", "next", "--target", "work"]);
+        assert_eq!(
+            targeted["targets"][0]["data"]["action"], "approve",
+            "{targeted:#}"
+        );
+    };
+    // A pending approval.
+    held(&env);
+
+    let preview = json_ok(
+        &env,
+        &["mcp", "approve", "demo", "--source", &id, "--dry-run"],
+    );
+    let expected = hash(&preview).expect("approval hash");
+    ok(
+        &env,
+        &[
+            "mcp", "approve", "demo", "--source", &id, "--expect", &expected,
+        ],
+    );
+    ok(&env, &["mcp", "sync", "--target", "work"]);
+    let next = json_ok(&env, &["next"]);
+    assert_eq!(next["state"], "synced", "{next:#}");
+
+    // A later definition change, held for a new approval.
+    change_team_definition(&env);
+    ok(&env, &["sync"]);
+    held(&env);
+    let status = env.dalo().arg("status").output().unwrap();
+    let status = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        status.contains("  next: dalo mcp next --target work\n"),
+        "{status}"
+    );
+}
+
+/// An `mcp/` subtree redirected outside the Dalo store is refused by
+/// `dalo mcp`, so core `next` does not inspect it either.
+#[test]
+fn core_next_should_not_inspect_a_redirected_mcp_store() {
+    let env = setup();
+    let root = env.home();
+    let id = inherited(&env);
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
+    sync_core_skills(&env);
+    let next = json_ok(&env, &["next"]);
+    assert_eq!(next["state"], "needs_attention", "{next:#}");
+
+    let outside = root.join("outside-mcp");
+    fs::rename(root.join(".dalo/mcp"), &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, root.join(".dalo/mcp")).unwrap();
+    let (code, value, _) = json(&env, &["mcp", "next"]);
+    assert_ne!(code, 0, "{value:#}");
+    assert_eq!(
+        common::error_code(&value),
+        "mcp_store_redirected",
+        "{value:#}"
+    );
+    let next = json_ok(&env, &["next"]);
+    assert_eq!(next["state"], "synced", "{next:#}");
+    assert!(next["command"].is_null(), "{next:#}");
+}
+
+/// With `DALO_STORE` naming another store, a bare `dalo mcp` would act on
+/// that store, so commands suggested for `~/.dalo` keep `--global`.
+#[test]
+fn suggested_commands_should_keep_the_store_when_dalo_store_points_elsewhere() {
+    let env = setup();
+    let root = env.home();
+    let id = inherited(&env);
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
+    let approve = format!("dalo --global mcp approve demo --source {id} --dry-run");
+    let other = root.join("other-store");
+    let home_store = root.join(".dalo");
+    let explicit = [
+        vec!["--global".to_owned()],
+        vec![
+            "--store".to_owned(),
+            home_store.to_string_lossy().into_owned(),
+        ],
+        vec!["--store".to_owned(), "~/.dalo".to_owned()],
+    ];
+    for flags in &explicit {
+        for command in [&["mcp", "next"][..], &["status"][..]] {
+            let output = env
+                .dalo()
+                .env("DALO_STORE", &other)
+                .args(flags)
+                .args(command)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{flags:?} {command:?}: {output:?}");
+            assert!(stdout.contains(&approve), "{flags:?} {command:?}: {stdout}");
+        }
+    }
+    // `DALO_STORE` naming the standard store changes nothing.
+    let output = env
+        .dalo()
+        .env("DALO_STORE", &home_store)
+        .args(["mcp", "next"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(&format!(
+            "next: dalo mcp approve demo --source {id} --dry-run\n"
+        )),
+        "{stdout}"
+    );
 }
 
 /// The ID of the Dalo team source names its inherited source wherever a
@@ -962,4 +1135,41 @@ fn core_status_should_mention_team_definitions_before_mcp_init() {
     ok(&env, &["mcp", "init"]);
     let value = json_ok(&env, &["status"]);
     assert!(value.get("mcp_team_offers").is_none(), "{value:#}");
+}
+
+/// The offer scan resolves the scoped root as core Dalo does: a subpath
+/// that leaves the checkout through a symlinked directory offers nothing.
+#[test]
+fn core_status_should_not_count_definitions_behind_an_escaping_subpath() {
+    let env = setup_without_mcp();
+    let root = env.home();
+    let scoped = root.join(".dalo/sources/team/checkout/team");
+    let outside = root.join("outside-team");
+    fs::rename(&scoped, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &scoped).unwrap();
+    assert!(outside.join("servers/demo.toml").is_file());
+    let value = json_ok(&env, &["status"]);
+    assert!(value.get("mcp_team_offers").is_none(), "{value:#}");
+}
+
+/// A hand-edited team source ID cannot forge lines of the status text.
+#[test]
+fn core_status_should_escape_a_hand_edited_team_source_id() {
+    let env = setup_without_mcp();
+    let config = env.home().join(".dalo/config.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    assert!(text.contains("id = \"team\""), "{text}");
+    fs::write(
+        &config,
+        text.replace("id = \"team\"", "id = \"team\\nnext: dalo evil\\u001b[2K\""),
+    )
+    .unwrap();
+    let status = env.dalo().arg("status").output().unwrap();
+    let status = String::from_utf8_lossy(&status.stdout);
+    assert!(!status.contains("\nnext: dalo evil"), "{status}");
+    assert!(!status.contains('\u{1b}'), "{status}");
+    assert!(
+        status.contains("team source team\\nnext: dalo evil\\u{1b}[2K has 1"),
+        "{status}"
+    );
 }

@@ -74,7 +74,8 @@ Selection records what you want. Approval binds the selected source and server
 to the exact definition hash. A team source's core skill trust does not grant
 MCP approval. If the preview reports a hold, check `dalo mcp next` before
 continuing. When a team update changes the definition later, `dalo next`
-points at `dalo mcp next` until you approve the new hash.
+points at `dalo mcp next` until you approve the new hash, with
+`--target <id>` when only a named target selects the server.
 
 ## Connect and verify
 

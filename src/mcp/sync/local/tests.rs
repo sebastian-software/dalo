@@ -33,6 +33,7 @@ impl Setup {
             claude_config_dir: Some(root.path().join("claude").into_os_string()),
             path: Some(root.path().join("bin").into_os_string()),
             antigravity_config_dir: None,
+            dalo_store: None,
         };
         let paths = StorePaths::new(root.path().join("store"));
         store::init(&paths, false).unwrap();

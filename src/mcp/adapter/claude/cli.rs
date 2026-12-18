@@ -814,6 +814,7 @@ mod tests {
             path: Some(bin.into_os_string()),
             claude_config_dir: None,
             antigravity_config_dir: None,
+            dalo_store: None,
         };
         let runner = ProcessRunner::default();
         let projects = BTreeSet::new();

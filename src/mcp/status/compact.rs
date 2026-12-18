@@ -90,16 +90,12 @@ pub fn team_mcp_offers(dalo_root: &Path) -> Vec<TeamMcpOffer> {
                 && source.url.as_deref().is_some_and(|url| !url.is_empty())
         })
         .filter_map(|source| {
-            let subpath = source.subpath.as_deref().unwrap_or(Path::new(""));
-            if !subpath.components().all(|part| {
-                matches!(
-                    part,
-                    std::path::Component::Normal(_) | std::path::Component::CurDir
-                )
-            }) {
-                return None;
-            }
-            let servers = source.path.join(subpath).join("servers");
+            // The scoped root as core Dalo resolves it: a subpath that leaves
+            // the checkout, also through a symlinked directory on the way,
+            // offers nothing.
+            let root =
+                crate::source::scoped_source_root(&source.path, source.subpath.as_deref()).ok()?;
+            let servers = root.join("servers");
             if !std::fs::symlink_metadata(&servers).is_ok_and(|meta| meta.is_dir()) {
                 return None;
             }
@@ -304,7 +300,25 @@ fn summarize(
     } else if !deferred_by_target.is_empty() {
         // A selection from an unchecked team source may hold a changed
         // definition for approval; only the full inspection of `next` knows.
-        SuggestedCommand::Next.render(invocation, None)
+        // `next` without `--target` inspects the default targets only, so a
+        // selection only named targets hold names the first of them.
+        let named = deferred_by_target
+            .iter()
+            .copied()
+            .filter(|id| {
+                registry
+                    .targets
+                    .get(*id)
+                    .is_some_and(|target| target.config_dir.is_some())
+            })
+            .min();
+        let defaults = deferred_by_target.iter().any(|id| {
+            registry
+                .targets
+                .get(*id)
+                .is_some_and(|target| target.config_dir.is_none())
+        });
+        SuggestedCommand::Next.render(invocation, named.filter(|_| !defaults))
     } else if !problems.is_empty() {
         SuggestedCommand::Resolve.render(invocation, None)
     } else {
