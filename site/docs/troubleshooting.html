@@ -837,7 +837,7 @@ one. <code>dalo status</code> and <code>dalo doctor</code> print the exact comma
 <tr>
 <td><code>malformed</code></td>
 <td>Managed block markers are duplicated, reversed, unreadable, or ambiguous: a marker shares its line with other text, the block holds anything that looks like a Dalo marker, such as a damaged <code>&lt;!-- dalo:en style --&gt;</code> or a <code>dalo:end</code> in another letter case, or the end marker sits inside a code fence that opens within the block and closes after it.</td>
-<td>Repair the markers by hand so each sits alone on its own line with only the block between them, or delete the block by hand, then run <code>dalo sync</code>. No command rewrites or removes a block in any of these cases: <code>dalo instructions enable</code> refuses, and <code>dalo instructions disable</code> drops only the lock entry and leaves the file untouched. Dalo can recognize only these cases: if you delete an end marker outright and the exact end marker appears again later on a line of its own outside a code fence, Dalo takes that line as the block&#39;s end, so quote marker text only inside code fences or inline code.</td>
+<td>Repair the markers by hand so each sits alone on its own line with only the block between them, or delete the block by hand, then run <code>dalo sync</code>. No command rewrites or removes a block in any of these cases: <code>dalo instructions enable</code> refuses, and <code>dalo instructions disable</code> drops only the lock entry and leaves the file untouched. Commands that remove a block also compare its exact bytes with the render hash recorded in <code>lock.toml</code>, so a block whose end marker you deleted outright is never removed. <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code>, which discards edits on purpose, and <code>dalo instructions adopt</code> rely on the markers alone: if the exact end marker appears again later on a line of its own outside a code fence, they take that line as the block&#39;s end, so quote marker text only inside code fences or inline code.</td>
 </tr>
 <tr>
 <td><code>stale</code></td>
@@ -847,7 +847,7 @@ one. <code>dalo status</code> and <code>dalo doctor</code> print the exact comma
 <tr>
 <td><code>source_missing</code></td>
 <td>The active lock entry points to a pack that cannot be read.</td>
-<td>Restore the pack file or its source, or disable the pack: <code>dalo instructions disable &lt;pack&gt;</code> for a global pack, <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> for a binding.</td>
+<td>Restore the pack file or its source, or disable the pack: <code>dalo instructions disable &lt;pack&gt;</code> for a global pack, <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> for a binding. Dalo still finds an edit by the render hash recorded in <code>lock.toml</code>, and disabling never removes an edited block: it stays in place, edits included, and <code>status</code> names its file. Delete it by hand if you want it gone.</td>
 </tr>
 </tbody></table></div>
 <h3 id="blocks-of-removed-targets"><a class="doc-anchor" href="#blocks-of-removed-targets">Blocks of Removed Targets</a></h3>
@@ -866,7 +866,9 @@ drift there, as before. Only you decide what happens to the block. Choose one:</
 <ul>
 <li>Keep the text without Dalo: delete the two Dalo marker lines around it,
 then run <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> to drop the lock entry.</li>
-<li>Remove the block, edits included: <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code>.</li>
+<li>Remove the block: <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code>. Disabling never
+removes an edited block, so delete an edited one from the file by hand first,
+then run the same command to drop the lock entry.</li>
 <li>Keep the block managed as a file binding that sync refreshes:
 <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> re-renders it, discarding edits.</li>
 </ul>

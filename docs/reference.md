@@ -1775,10 +1775,15 @@ a project `./AGENTS.md`, is disabled on its own without a warning.
 JSON output shape: `InstructionPackReport` (for an explicit file) or
 `InstructionPackBatchReport` (global or `--target`), with `source_id`,
 `pack_id`, `target`/`operations[]`, `action`, `dry_run`, and an optional
-`warning` when recovery leaves a malformed target block untouched or when a
-global pack is disabled for one linked file. Disabling a
-pack removes its lock entry even when its managed markers are malformed; the
-target file is left unchanged and the warning explains the remaining drift.
+`warning` when recovery leaves a malformed or edited target block untouched or
+when a global pack is disabled for one linked file. Before it removes a block,
+Dalo compares the block's exact bytes, markers included, with the render hash
+recorded in `lock.toml`, and accepts a block without a matching hash only when
+it equals what the pack renders now. A block that was edited, or whose end
+marker was removed so that it runs into other text, is never removed, whether
+or not the pack can still be read. Disabling a pack removes its lock entry even
+when its managed markers are malformed or its block was edited; the target file
+is left unchanged and the warning explains the remaining drift.
 Mutations abort if the target changed on disk after it was read. Target updates
 lock the opened inode and verify both its content and identity before and after
 writing, so a file replaced by another process is left untouched and the
@@ -2537,9 +2542,13 @@ skill is selected.
 
 Each `StatusReport.instruction_block_drifts[]` entry contains `source_id`,
 `pack_id`, `target`, optional `logical_targets[]` (omitted for an explicit file
-binding), `kind` (`InstructionBlockDriftKind`), `refreshable`, and `message`.
+binding), `kind` (`InstructionBlockDriftKind`), `refreshable`, optional
+`edited` (omitted when false), and `message`.
 `refreshable` is `true` only for a `stale` block that still matches what Dalo
-rendered while the pack itself changed; the next `dalo sync` refreshes it. Any
+rendered while the pack itself changed; the next `dalo sync` refreshes it.
+`edited` is `true` when the block no longer matches the render hash recorded in
+`lock.toml`: for a `stale` block that is not refreshable, and for a
+`source_missing` block edited while its pack cannot be read. Any
 other drift of a block sync maintains, including a block edited in the
 instruction file, stops `dalo sync` until it is resolved. `status` lists each such block under
 `needs you` with the ways out, and doctor's `next_command` for it never
@@ -2547,10 +2556,10 @@ discards an edit: it is `dalo instructions adopt <source:pack> <file>` for an
 edited team or catalog block when `adopt` would accept it, and absent for an
 edited local block, whose edit you copy into `local/instructions/<pack>.md`
 yourself, or when `adopt` would refuse, for example because that local pack
-already exists. A missing block gets `dalo instructions enable <pack> <file>`. When another
-file of the same global pack holds an edited block, the "remove the pack
-everywhere" option names that file, because removing the pack deletes its
-block, edits included.
+already exists. A missing block gets `dalo instructions enable <pack> <file>`. When a
+file the "remove the pack" option reaches holds an edited block, the option
+names that file: removing the pack never removes an edited block, so the block
+stays in place, edits included, untracked, until you delete it by hand.
 A `malformed` block gets no command, only a manual repair, because no command
 can tell where a block with damaged or ambiguous markers ends. Every command
 that restores or discards a block names its file, so it never touches the

@@ -1663,10 +1663,15 @@ a project <code>./AGENTS.md</code>, is disabled on its own without a warning.</p
 <p>JSON output shape: <code>InstructionPackReport</code> (for an explicit file) or
 <code>InstructionPackBatchReport</code> (global or <code>--target</code>), with <code>source_id</code>,
 <code>pack_id</code>, <code>target</code>/<code>operations[]</code>, <code>action</code>, <code>dry_run</code>, and an optional
-<code>warning</code> when recovery leaves a malformed target block untouched or when a
-global pack is disabled for one linked file. Disabling a
-pack removes its lock entry even when its managed markers are malformed; the
-target file is left unchanged and the warning explains the remaining drift.
+<code>warning</code> when recovery leaves a malformed or edited target block untouched or
+when a global pack is disabled for one linked file. Before it removes a block,
+Dalo compares the block&#39;s exact bytes, markers included, with the render hash
+recorded in <code>lock.toml</code>, and accepts a block without a matching hash only when
+it equals what the pack renders now. A block that was edited, or whose end
+marker was removed so that it runs into other text, is never removed, whether
+or not the pack can still be read. Disabling a pack removes its lock entry even
+when its managed markers are malformed or its block was edited; the target file
+is left unchanged and the warning explains the remaining drift.
 Mutations abort if the target changed on disk after it was read. Target updates
 lock the opened inode and verify both its content and identity before and after
 writing, so a file replaced by another process is left untouched and the
@@ -2775,9 +2780,13 @@ their top-level <code>audits[]</code> arrays. <code>source add-catalog</code> re
 skill is selected.</p>
 <p>Each <code>StatusReport.instruction_block_drifts[]</code> entry contains <code>source_id</code>,
 <code>pack_id</code>, <code>target</code>, optional <code>logical_targets[]</code> (omitted for an explicit file
-binding), <code>kind</code> (<code>InstructionBlockDriftKind</code>), <code>refreshable</code>, and <code>message</code>.
+binding), <code>kind</code> (<code>InstructionBlockDriftKind</code>), <code>refreshable</code>, optional
+<code>edited</code> (omitted when false), and <code>message</code>.
 <code>refreshable</code> is <code>true</code> only for a <code>stale</code> block that still matches what Dalo
-rendered while the pack itself changed; the next <code>dalo sync</code> refreshes it. Any
+rendered while the pack itself changed; the next <code>dalo sync</code> refreshes it.
+<code>edited</code> is <code>true</code> when the block no longer matches the render hash recorded in
+<code>lock.toml</code>: for a <code>stale</code> block that is not refreshable, and for a
+<code>source_missing</code> block edited while its pack cannot be read. Any
 other drift of a block sync maintains, including a block edited in the
 instruction file, stops <code>dalo sync</code> until it is resolved. <code>status</code> lists each such block under
 <code>needs you</code> with the ways out, and doctor&#39;s <code>next_command</code> for it never
@@ -2785,10 +2794,10 @@ discards an edit: it is <code>dalo instructions adopt &lt;source:pack&gt; &lt;fi
 edited team or catalog block when <code>adopt</code> would accept it, and absent for an
 edited local block, whose edit you copy into <code>local/instructions/&lt;pack&gt;.md</code>
 yourself, or when <code>adopt</code> would refuse, for example because that local pack
-already exists. A missing block gets <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code>. When another
-file of the same global pack holds an edited block, the &quot;remove the pack
-everywhere&quot; option names that file, because removing the pack deletes its
-block, edits included.
+already exists. A missing block gets <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code>. When a
+file the &quot;remove the pack&quot; option reaches holds an edited block, the option
+names that file: removing the pack never removes an edited block, so the block
+stays in place, edits included, untracked, until you delete it by hand.
 A <code>malformed</code> block gets no command, only a manual repair, because no command
 can tell where a block with damaged or ambiguous markers ends. Every command
 that restores or discards a block names its file, so it never touches the

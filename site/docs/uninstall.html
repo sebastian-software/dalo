@@ -169,7 +169,9 @@ instruction file, so the next sync does not restore it:</p>
 project <code>./AGENTS.md</code>:</p>
 <pre><code class="language-sh">dalo instructions disable &lt;pack&gt; &lt;instruction-file&gt;
 </code></pre>
-<p>Dalo only removes the pack&#39;s managed block. Content outside Dalo markers is preserved.</p>
+<p>Dalo only removes the pack&#39;s managed block. Content outside Dalo markers is preserved.
+A block you edited is never removed: the command leaves it in place, says so,
+and you delete it by hand.</p>
 <p>Sync never removes the blocks of targets you removed from <code>config.toml</code> by
 hand. Run <code>dalo status</code> afterwards: any block it still lists as orphaned needs
 <code>dalo instructions disable &lt;pack&gt; &lt;instruction-file&gt;</code> with the file it names.</p>
