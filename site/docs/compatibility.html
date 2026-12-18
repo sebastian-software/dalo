@@ -715,8 +715,9 @@ can still be read, and the file stays byte for byte as it was.
 only the lock entry, and report the file as left untouched instead of
 removing the block. When <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> leaves an
 edited block of a global pack in the instruction file of a linked target, the
-next sync no longer restores the block there: <code>dalo sync</code> and
-<code>dalo sync --check</code> exit <code>1</code> instead of <code>0</code> until the edit is resolved, and
+next sync no longer restores the block there: <code>dalo sync</code>,
+<code>dalo sync --check</code>, and <code>dalo --dry-run sync</code> exit <code>1</code> instead of <code>0</code> until
+the edit is resolved, and
 <code>dalo status --check</code> reports the untracked block as instruction block drift
 and exits <code>1</code> instead of <code>0</code> as well, so it agrees with sync. A global pack&#39;s block whose targets all left
 <code>config.toml</code> is no longer removed by <code>dalo sync</code> at all: Dalo keeps the block
