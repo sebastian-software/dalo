@@ -51,7 +51,7 @@ and catalogs pinned by a team manifest start here by design.
 ```text
 needs you:
   review-helper (public): waiting for approval
-    run: dalo approve skill public:review-helper
+    run: dalo approve skill -- public:review-helper
   public (source): waiting for sync
     run: dalo sync
 ```
@@ -66,7 +66,7 @@ existing noop       target[claude]:/dalo -> store:/local/skills/dalo
 existing noop       target[claude]:/incident-review -> store:/sources/company/checkout/skills/incident-review
 existing noop       target[claude]:/release-notes -> store:/sources/company/checkout/skills/release-notes
 synced: 3 skills across 1 target (3 unchanged)
-pending approval: public:review-helper (run: dalo approve skill public:review-helper)
+pending approval: public:review-helper (run: dalo approve skill -- public:review-helper)
 ```
 
 Read the skill first — `dalo audit public:review-helper` prints the deterministic

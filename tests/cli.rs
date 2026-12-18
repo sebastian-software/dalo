@@ -2853,7 +2853,7 @@ fn next_should_choose_one_action_from_store_state_and_keep_init_state_aware() {
         .stdout(predicate::str::contains("pending approvals: 1"))
         .stdout(predicate::str::contains(format!(
             "Next: {}",
-            store::dalo_command(&store, "approve skill team:review")
+            store::dalo_command(&store, "approve skill -- team:review")
         )));
 
     dalo_command()
@@ -12368,7 +12368,7 @@ fn next_should_suggest_pending_approval_when_another_skill_is_kept() {
         .stdout(predicate::str::contains("pending approvals: 1"))
         .stdout(predicate::str::contains(format!(
             "Next: {}",
-            store::dalo_command(&store, "approve skill team:launch")
+            store::dalo_command(&store, "approve skill -- team:launch")
         )));
 }
 
@@ -17422,6 +17422,50 @@ fn catalog_select_next_step_should_name_only_approvals_this_selection_needs() {
         "risky:installer",
     ])
     .success();
+}
+
+#[test]
+fn pending_approval_hints_should_end_options_before_a_dash_prefixed_reference() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let store_root = store::comparable_path(&store);
+    let target = temp_dir.path().join("skills");
+    let repo = temp_dir.path().join("catalog-repo");
+    create_git_skill_repo_with_skills(
+        &repo,
+        &[(
+            "plain",
+            "---\nname: plain\ndescription: Plain.\n---\n# Plain\n",
+        )],
+    );
+    setup_store_with_target(&store, &target);
+    let run = |args: &[&str]| {
+        dalo_command()
+            .args(["--store"])
+            .arg(&store)
+            .args(args)
+            .assert()
+    };
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add-catalog", "--", "-test"])
+        .arg(&repo)
+        .assert()
+        .success();
+    run(&["source", "select", "--", "-test", "plain"]).success();
+    let approve = store::dalo_command(&store_root, "approve skill -- -test:plain");
+
+    run(&["next"])
+        .success()
+        .stdout(predicate::str::contains(format!("Next: {approve}\n")));
+    run(&["sync"])
+        .success()
+        .stdout(predicate::str::contains(format!(
+            "pending approval: -test:plain (run: {approve})\n"
+        )));
+    // The suggested command runs as printed.
+    run(&["approve", "skill", "--", "-test:plain"]).success();
 }
 
 #[cfg(unix)]
@@ -24447,7 +24491,7 @@ fn status_should_list_a_pending_catalog_skill_once_as_waiting_for_approval() {
         .success();
 
     let status = status_text(&store, &[]);
-    let approve = store::dalo_command(&store_root, "approve skill marketing:copy-editing");
+    let approve = store::dalo_command(&store_root, "approve skill -- marketing:copy-editing");
     let sync = store::dalo_command(&store_root, "sync");
     assert!(
         status.contains(&format!(

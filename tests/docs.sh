@@ -321,7 +321,7 @@ printf '%s\n' "$readme_first_screen" | grep -Fq 'Update my skills and show me wh
   || { echo 'the README no longer introduces ongoing conversational use' >&2; exit 1; }
 # Recovery guidance stays in the README: one worked example whose output names
 # the next command, plus the pointer to the full finding list.
-grep -Fq "pending approval: sebastian:$catalog_skill (run: dalo approve skill sebastian:$catalog_skill)" "$root/README.md"
+grep -Fq "pending approval: sebastian:$catalog_skill (run: dalo approve skill -- sebastian:$catalog_skill)" "$root/README.md"
 grep -Fq '(docs/troubleshooting.md)' "$root/README.md"
 
 # Portable plugins, tools, and hooks are reference-grade material: one link away
@@ -640,7 +640,7 @@ grep -q 'dalo synk' "$root/site/index.html"
 grep -q "a similar subcommand exists: 'sync'" "$root/site/index.html"
 grep -Fq 'error: skill `company:relese-helper` was not found; did you mean `company:release-helper`?; known skills: company:new-skill, company:release-helper' "$root/site/index.html"
 grep -Fq 'nothing materialized: resolution is incomplete' "$root/site/index.html"
-grep -Fq 'pending approval: sebastian:effective-web (run: dalo approve skill sebastian:effective-web)' "$root/site/index.html"
+grep -Fq 'pending approval: sebastian:effective-web (run: dalo approve skill -- sebastian:effective-web)' "$root/site/index.html"
 grep -q 'Recover without googling.' "$root/README.md"
 grep -q 'Review skills before they reach an agent.' "$root/site/index.html"
 grep -q 'dalo audit sebastian:effective-web' "$root/site/index.html"
@@ -1368,7 +1368,7 @@ assistant_cli --json doctor --check > /dev/null
 "$dalo" --store "$store" source inspect public > /dev/null
 "$dalo" --store "$store" source select public review-helper
 "$dalo" --store "$store" status > "$test_root/status"
-grep -q 'dalo --store .* approve skill public:review-helper' "$test_root/status"
+grep -q 'dalo --store .* approve skill -- public:review-helper' "$test_root/status"
 "$dalo" --store "$store" approve skill public:review-helper
 "$dalo" --store "$store" sync
 test -L "$target/review-helper"
