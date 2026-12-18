@@ -254,9 +254,10 @@ checkout and initialize the MCP store:</p>
 dalo mcp init
 dalo mcp source list
 </code></pre>
-<p>The source list shows the inherited MCP source ID, which is distinct from the
-ID you used with <code>dalo source add</code>. In the commands below, replace <code>MCP_SOURCE</code>
-with that ID and <code>team-search</code> with the server name. Pass <code>--target &lt;id&gt;</code> to
+<p>The source list shows the inherited MCP source ID, a hash that approvals bind
+to. You can pass the ID you used with <code>dalo source add</code> instead; Dalo resolves
+it to the inherited ID. In the commands below, replace <code>MCP_SOURCE</code> with either
+ID and <code>team-search</code> with the server name. Pass <code>--target &lt;id&gt;</code> to
 <code>select</code> if you only want the server on a specific <a href="/docs/reference.html#mcp-adapters-named-targets-and-sync-flags">MCP target</a>.</p>
 <pre><code class="language-sh">dalo mcp select team-search --source MCP_SOURCE
 dalo mcp approve team-search --source MCP_SOURCE --dry-run
@@ -268,7 +269,8 @@ findings. Copy the hash it reports into <code>HASH</code> when you approve:</p>
 <p>Selection records what you want. Approval binds the selected source and server
 to the exact definition hash. A team source&#39;s core skill trust does not grant
 MCP approval. If the preview reports a hold, check <code>dalo mcp next</code> before
-continuing.</p>
+continuing. When a team update changes the definition later, <code>dalo next</code>
+points at <code>dalo mcp next</code> until you approve the new hash.</p>
 <h2 id="connect-and-verify"><a class="doc-anchor" href="#connect-and-verify">Connect and verify</a></h2>
 <p>If the definition uses environment-based HTTP authentication, supply the
 named variables to your client. For Claude Code or Codex, you can optionally

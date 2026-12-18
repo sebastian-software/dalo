@@ -239,9 +239,10 @@ fn find_target<'a>(
                         file: None,
                     });
                 }
+                let aliases = crate::mcp::source::inherited::aliases(&loaded.config);
                 return Err(Error::SourceNotFound {
                     id: id.to_owned(),
-                    suggestions: suggest(id, loaded.git_ids()),
+                    suggestions: suggest(id, loaded.git_ids().chain(aliases)),
                 });
             }
             (id, loaded.snapshot(id).and_then(offered))
@@ -810,9 +811,10 @@ pub(super) fn select_all_from(
     let (offered, selected) = mutate(paths, ui, dry_run, StorePaths::save_config, |config| {
         if id != LOCAL_SOURCE_ID && config.source(id).is_none() {
             let ids = config.sources.iter().map(|source| source.id.as_str());
+            let aliases = crate::mcp::source::inherited::aliases(config);
             return Err(Error::SourceNotFound {
                 id: id.to_owned(),
-                suggestions: suggest(id, ids.chain([LOCAL_SOURCE_ID])),
+                suggestions: suggest(id, ids.chain(aliases).chain([LOCAL_SOURCE_ID])),
             });
         }
         approval::load(paths)?;

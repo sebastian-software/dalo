@@ -40,7 +40,8 @@ decides.
    - a Git repository: register it as a Dalo team source with core Dalo
      (`dalo source add <id> <url-or-path>`), or reuse an existing registration. Find its
      inherited source ID in `dalo mcp source list --json` and use that ID with `--source` to
-     resolve same-named offers. Its servers need approval
+     resolve same-named offers; the Dalo team source ID also works there and resolves to the
+     inherited ID, which approvals bind. Its servers need approval
      ([sources and approval](sources-and-approval.md)).
 3. `dalo mcp source list --json` shows every source, `local` included.
 4. Select servers: `dalo mcp select <server> --dry-run --json`, then without `--dry-run`. Without

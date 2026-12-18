@@ -92,11 +92,8 @@ fn scope_heading(harness: &str, scope: &ScopeInventory) -> String {
 fn entry_line(entry: &EntryInventory) -> String {
     let mut line = format!("  {}\t{}", escape_field(&entry.name), entry.class.as_str());
     if let Some(ownership) = entry.policy_ownership {
-        line.push_str(&format!(
-            "\tapproval ownership={} hash_domain={}",
-            ownership.as_str(),
-            ownership.hash_domain()
-        ));
+        // `hash_domain` is an internal detail; JSON keeps it.
+        line.push_str(&format!("\tapproval ownership={}", ownership.as_str()));
     }
     if entry.revocation_blocked {
         line.push_str("\trevocation_blocked: sync cannot reactivate this entry");

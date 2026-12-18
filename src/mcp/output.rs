@@ -103,6 +103,23 @@ pub(crate) fn display_field(path: &std::path::Path) -> String {
     escape_field(&display(path))
 }
 
+/// A path for a text rendering, escaped as a field, with the user's home
+/// directory shortened to `~`. Never use it inside a command: a quoted `~`
+/// does not expand.
+pub(crate) fn display_home_field(path: &std::path::Path) -> String {
+    let home = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(std::path::PathBuf::from);
+    match home
+        .as_deref()
+        .and_then(|home| path.strip_prefix(home).ok())
+    {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~/{}", display_field(rest)),
+        None => display_field(path),
+    }
+}
+
 /// Renders a problem as one text line, with control characters escaped.
 pub fn problem_line(problem: &Problem) -> String {
     let code = serde_json::to_value(problem.code)

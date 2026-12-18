@@ -146,6 +146,10 @@ pub struct StatusReport {
     /// omitted in project scope and whenever the MCP store is uninitialized.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mcp: Option<CompactMcpSummary>,
+    /// Team sources whose checkout has MCP server definitions while the MCP
+    /// store is not initialized; populated where `mcp` would be.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_team_offers: Vec<crate::mcp::TeamMcpOffer>,
 }
 
 /// A tracking source whose local-change check could not run to completion.
@@ -632,6 +636,7 @@ fn build_status_report_with(
         dirty_check_failures,
         degraded_team_catalogs,
         mcp: None,
+        mcp_team_offers: Vec::new(),
     })
 }
 
@@ -3017,6 +3022,17 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
 
     if let Some(mcp) = &report.mcp {
         print_compact_mcp_summary(mcp);
+    } else if !report.mcp_team_offers.is_empty() {
+        println!("mcp:");
+        for offer in &report.mcp_team_offers {
+            println!(
+                "  not set up; team source {} has {} MCP server definition{}",
+                offer.source,
+                offer.definitions,
+                if offer.definitions == 1 { "" } else { "s" }
+            );
+        }
+        println!("  next: {}", store::dalo_command(&report.store, "mcp init"));
     }
 }
 
@@ -3052,7 +3068,7 @@ fn print_compact_mcp_summary(mcp: &CompactMcpSummary) {
     }
     if mcp.inherited_sources_unchecked > 0 {
         details.push(format!(
-            "{} inherited source{} unchecked",
+            "{} team source{} not checked",
             mcp.inherited_sources_unchecked,
             if mcp.inherited_sources_unchecked == 1 {
                 ""

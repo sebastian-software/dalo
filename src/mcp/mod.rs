@@ -73,4 +73,4 @@ pub mod uninstall;
 pub mod validate;
 
 pub use cli::Cli;
-pub use status::{CompactMcpSummary, compact_summary};
+pub use status::{CompactMcpSummary, TeamMcpOffer, compact_summary, team_mcp_offers};

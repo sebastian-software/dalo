@@ -109,7 +109,8 @@ pub enum Command {
     },
     /// Select a server for the default roots or explicitly chosen targets.
     Select {
-        /// Explicit source ID, required for inherited source collisions.
+        /// Explicit source ID, required for inherited source collisions. The ID
+        /// of a Dalo team source names its inherited source.
         #[arg(long, conflicts_with = "all_from")]
         source: Option<String>,
         /// The server name.
@@ -127,18 +128,20 @@ pub enum Command {
         harnesses: Vec<Harness>,
         /// Select every server this source offers that is not selected yet,
         /// within the chosen target scope. Existing selections are kept as they are.
+        /// The ID of a Dalo team source names its inherited source.
         #[arg(long, value_name = "SOURCE", conflicts_with_all = ["server", "harnesses"])]
         all_from: Option<String>,
     },
-    /// Approve a server's definition from an inherited Dalo source, bound
-    /// to its `definition_hash`; `--dry-run` shows the approval view
-    /// (including a Codex tool approval policy) and the hash to pass.
+    /// Approve a server's definition from an inherited Dalo source.
+    ///
+    /// The approval binds its `definition_hash`; `--dry-run` shows the approval
+    /// view (including a Codex tool approval policy) and the hash to pass.
     /// This replaces any earlier approval for the same source and server.
     Approve {
         /// The server name.
         server: String,
-        /// The inherited Dalo source; by default the source of the winning
-        /// definition.
+        /// The inherited Dalo source, or the ID of its Dalo team source; by
+        /// default the source of the winning definition.
         #[arg(long, value_name = "SOURCE")]
         source: Option<String>,
         /// The `definition_hash` from the preview; required without
@@ -146,9 +149,10 @@ pub enum Command {
         #[arg(long, value_name = "HASH")]
         expect: Option<String>,
     },
-    /// Accept the audit findings of a server's definition from an
-    /// inherited Dalo source, bound to its `definition_hash` and the
-    /// findings; does not approve it.
+    /// Accept the audit findings of an inherited definition.
+    ///
+    /// The acceptance binds the `definition_hash` and the findings; it does
+    /// not approve the definition.
     AcceptRisk {
         /// The server name.
         server: String,
@@ -161,15 +165,16 @@ pub enum Command {
         #[arg(long, value_name = "HASH")]
         expect: Option<String>,
     },
-    /// Revoke the approvals of a server from an inherited Dalo source; the
-    /// next sync removes managed entries, or disables a Codex user-scope
+    /// Revoke the approvals of a server from an inherited Dalo source.
+    ///
+    /// The next sync removes managed entries, or disables a Codex user-scope
     /// local-policy entry while retaining its connection and machine-local
     /// approvals. No lower definition takes its place.
     Revoke {
         /// The server name.
         server: String,
-        /// The inherited Dalo source; by default the source of the winning
-        /// definition.
+        /// The inherited Dalo source, or the ID of its Dalo team source; by
+        /// default the source of the winning definition.
         #[arg(long, value_name = "SOURCE")]
         source: Option<String>,
     },
@@ -180,10 +185,12 @@ pub enum Command {
     },
     /// Resolve every selection against the sources (read-only).
     Resolve,
-    /// List every MCP server entry of every harness scope dalo mcp can read,
-    /// classified against the write state, with duplicates and conflicts
-    /// (read-only; entry content is redacted). Codex local-policy approval
-    /// output is a safe user-layer observation, not a global policy claim.
+    /// List every MCP server entry dalo mcp can read (read-only).
+    ///
+    /// Entries of every harness scope are classified against the write state,
+    /// with duplicates and conflicts; entry content is redacted. Codex
+    /// local-policy approval output is a safe user-layer observation, not a
+    /// global policy claim.
     Inventory {
         /// List only roots for this provider. Repeat for several.
         #[arg(
@@ -194,9 +201,11 @@ pub enum Command {
         )]
         harnesses: Vec<Harness>,
     },
-    /// Adopt existing harness entries as one dalo mcp definition per name, in
-    /// the `local` source: every env and header literal becomes a variable
-    /// reference. Without `--apply` this is a read-only preview.
+    /// Adopt existing harness entries as dalo mcp definitions.
+    ///
+    /// Each name becomes one definition in the `local` source: every env and
+    /// header literal becomes a variable reference. Without `--apply` this is a
+    /// read-only preview.
     Adopt {
         /// Manage only the Codex connection; preserve machine-local approval
         /// rules. Codex user scope only; project layers may add policy, but
@@ -285,9 +294,10 @@ pub enum Command {
         #[arg(long)]
         relocate: bool,
     },
-    /// Show per harness and server the desired, recorded and actual state,
-    /// the operation the next sync would run and the missing variables
-    /// (read-only).
+    /// Show the state of each server per harness (read-only).
+    ///
+    /// Lists the desired, recorded and actual state, the operation the next
+    /// sync would run and the missing variables.
     Status {
         /// Also query the login state; for Claude Code this runs `claude mcp
         /// get`, which connects to each OAuth server.
@@ -306,6 +316,7 @@ pub enum Command {
         names: Vec<String>,
     },
     /// Log a server in to a harness through OAuth without a local browser.
+    ///
     /// Starts `claude mcp login` or `codex mcp login` in the background and
     /// shows the authorization URL; the login waits for five minutes. A
     /// browser on this machine completes it by itself. From another machine
@@ -335,20 +346,23 @@ pub enum Command {
         #[arg(long)]
         cancel: bool,
     },
-    /// Check the store, the harnesses and the managed entries; exits 1 when
-    /// a check is at `error` (read-only).
+    /// Check the store, the harnesses and the managed entries (read-only).
+    ///
+    /// Exits 1 when a check is at `error`.
     Doctor {
         /// Also query the login state of managed entries; like `status
         /// --auth`, for Claude Code this connects to each OAuth server.
         #[arg(long)]
         auth: bool,
     },
-    /// Recommend one next step from the current state, with the command to
-    /// run when one fits (read-only; runs no provider CLI).
+    /// Recommend one next step and its command (read-only).
+    ///
+    /// Runs no provider CLI.
     Next,
-    /// Stop managing every harness entry: remove the entries dalo mcp created,
-    /// release adopted ones, and leave drifted ones. Without `--apply` this
-    /// is a read-only preview.
+    /// Stop managing every harness entry.
+    ///
+    /// Removes the entries dalo mcp created, releases adopted ones, and leaves
+    /// drifted ones. Without `--apply` this is a read-only preview.
     Uninstall {
         /// Act: edit the harness configs and the state; with `--dry-run` it
         /// previews.
@@ -365,15 +379,18 @@ pub enum Command {
         #[arg(long, requires = "purge")]
         include_local_repo: bool,
     },
-    /// Install, check or remove the bundled `dalo-mcp` agent skill in the
-    /// Dalo store's local source; `dalo sync` links it into every target.
+    /// Install, check or remove the bundled `dalo-mcp` agent skill.
+    ///
+    /// The skill lives in the Dalo store's local source; `dalo sync` links it
+    /// into every target.
     Assistant {
         /// The assistant command.
         #[command(subcommand)]
         command: AssistantSubcommand,
     },
-    /// Bind a selected, approved HTTP server to a header helper on this
-    /// machine (a credential binding in `bindings.toml`): the next sync
+    /// Bind a selected, approved HTTP server to a header helper.
+    ///
+    /// The credential binding in `bindings.toml` is local to this machine: the next sync
     /// writes Claude Code `headersHelper` and Codex `http_headers_helper`
     /// in place of the definition's environment-based auth. `--target`
     /// binds only those targets; without it, every target that selects the
@@ -411,16 +428,19 @@ pub enum Command {
         #[arg(long = "from-harness")]
         from_harness: bool,
     },
-    /// Remove the credential binding of a server on this machine; the next
-    /// sync renders the definition's environment-based auth again.
+    /// Remove the credential binding of a server on this machine.
+    ///
+    /// The next sync renders the definition's environment-based auth again.
     /// `--target` removes only those targets. Never syncs.
     #[command(after_help = binding::UNBIND_EXAMPLES)]
     Unbind {
         /// The server name.
         server: String,
     },
-    /// Stop managing a server's harness entries and drop those harnesses
-    /// from its selection. The entries are left as they are.
+    /// Stop managing a server's harness entries.
+    ///
+    /// Those harnesses are dropped from its selection; the entries are left
+    /// as they are.
     Unmanage {
         /// The server name.
         server: String,
@@ -649,9 +669,10 @@ fn dispatch_one(
             server,
             harnesses,
             all_from,
-        } => match (all_from, server) {
-            (Some(id), _) => approval::select_all_from(&paths, ui, id, dry_run),
+        } => match (source_id(&paths, all_from.as_deref()), server) {
+            (Some(id), _) => approval::select_all_from(&paths, ui, &id, dry_run),
             (None, Some(server)) => {
+                let source = source_id(&paths, source.as_deref());
                 select(&paths, ui, server, source.as_deref(), harnesses, dry_run)
             }
             (None, None) => unreachable!("clap requires a server or --all-from"),
@@ -661,6 +682,7 @@ fn dispatch_one(
             source,
             expect,
         } => {
+            let source = source_id(&paths, source.as_deref());
             return approval::approve(
                 &paths,
                 env,
@@ -677,6 +699,7 @@ fn dispatch_one(
             expect,
         } => approval::accept_risk(&paths, ui, server, reason, expect.as_deref(), dry_run),
         Command::Revoke { server, source } => {
+            let source = source_id(&paths, source.as_deref());
             approval::revoke(&paths, ui, server, source.as_deref(), dry_run)
         }
         Command::Unselect { server } => unselect(&paths, ui, server, dry_run),
@@ -684,6 +707,18 @@ fn dispatch_one(
         Command::Assistant { .. } => unreachable!("handled before the store is resolved"),
     }?;
     Ok((report, None))
+}
+
+/// The source a `--source` or `--all-from` value names. The ID of a Dalo
+/// team source stands for its inherited source (see
+/// [`crate::mcp::source::inherited::resolve_alias`]); a store that cannot be
+/// read leaves the value to the command, which reports the problem.
+fn source_id(paths: &StorePaths, id: Option<&str>) -> Option<String> {
+    let id = id?;
+    Some(paths.load_config().map_or_else(
+        |_| id.to_owned(),
+        |config| crate::mcp::source::inherited::resolve_alias(&config, id),
+    ))
 }
 
 /// Runs a mutation: fails on an uninitialized store before locking, then
@@ -883,12 +918,26 @@ fn source_list(paths: &StorePaths) -> Result<Report> {
             } else {
                 "unavailable"
             },
-            source["path"].as_str().unwrap_or_default(),
+            source["path"]
+                .as_str()
+                .map(|path| crate::mcp::output::display_home_field(Path::new(path)))
+                .unwrap_or_default(),
         ));
         if let Some(registration) = source["provenance"]["registration"].as_str() {
+            // The team source ID is an alias unless an MCP source has it.
+            let alias = if config.source(registration).is_none() {
+                format!("; `--source {registration}` also names it")
+            } else {
+                String::new()
+            };
+            let subpath = source["provenance"]["subpath"].as_str().unwrap_or_default();
             text.push_str(&format!(
-                "\n  Dalo team `{registration}`, subpath `{}`",
-                source["provenance"]["subpath"].as_str().unwrap_or_default()
+                "\n  Dalo team source `{registration}`{}{alias}",
+                if subpath.is_empty() {
+                    String::new()
+                } else {
+                    format!(", subpath `{subpath}`")
+                }
             ));
             if let Some(reason) = source["provenance"]["unavailable_reason"].as_str() {
                 text.push_str(&format!("\n  {reason}"));
@@ -986,9 +1035,10 @@ fn select(
             && config.source(id).is_none()
         {
             let ids = config.sources.iter().map(|source| source.id.as_str());
+            let aliases = crate::mcp::source::inherited::aliases(config);
             return Err(Error::SourceNotFound {
                 id: id.to_owned(),
-                suggestions: suggest(id, ids.chain([LOCAL_SOURCE_ID])),
+                suggestions: suggest(id, ids.chain(aliases).chain([LOCAL_SOURCE_ID])),
             });
         }
         let mut guard_paths = paths.clone();
@@ -1133,10 +1183,17 @@ fn resolve_command(paths: &StorePaths) -> Result<Report> {
             Some(reason) => format!("hold ({reason})"),
             None => server["status"].as_str().unwrap_or_default().to_owned(),
         };
+        let source = server["source"].as_str().map_or_else(
+            || "-".to_owned(),
+            |id| match config.source(id).and_then(SourceEntry::inherited) {
+                Some(_) => crate::mcp::source::inherited::humanize(&config, &format!("`{id}`"))
+                    .replace('`', ""),
+                None => id.to_owned(),
+            },
+        );
         text.push_str(&format!(
-            "{}\t{status}\tsource={}\tharnesses={}",
+            "{}\t{status}\tsource={source}\tharnesses={}",
             server["name"].as_str().unwrap_or_default(),
-            server["source"].as_str().unwrap_or("-"),
             server["harnesses"]
                 .as_array()
                 .map(|names| {
@@ -1166,6 +1223,20 @@ fn resolve_command(paths: &StorePaths) -> Result<Report> {
 mod tests {
     use super::*;
     use std::ffi::OsString;
+
+    #[test]
+    fn short_help_should_give_each_command_one_clause() {
+        use clap::CommandFactory;
+        let command = Cli::command();
+        for sub in command.get_subcommands() {
+            let about = sub.get_about().map(ToString::to_string).unwrap_or_default();
+            assert!(about.len() <= 72, "{}: {about}", sub.get_name());
+        }
+        // The details stay in `--help`.
+        let bind = command.find_subcommand("bind").unwrap();
+        let long = bind.get_long_about().unwrap().to_string();
+        assert!(long.contains("Never syncs"), "{long}");
+    }
 
     struct Fixture {
         temp: tempfile::TempDir,

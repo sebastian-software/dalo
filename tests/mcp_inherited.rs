@@ -110,6 +110,12 @@ fn setup_at(repo: &str) -> TestEnv {
     ok(&env, &["mcp", "init"]);
     env
 }
+/// [`setup`] before `dalo mcp init`.
+fn setup_without_mcp() -> TestEnv {
+    let env = setup();
+    fs::remove_dir_all(env.home().join(".dalo/mcp")).unwrap();
+    env
+}
 fn sources(env: &TestEnv) -> serde_json::Value {
     json_ok(env, &["mcp", "source", "list"])
 }
@@ -815,4 +821,145 @@ fn sync_should_use_the_current_team_checkout_after_a_reset() {
     let client = fs::read_to_string(root.join(".codex/config.toml")).unwrap();
     assert!(client.contains("[mcp_servers.demo]"), "{client}");
     assert_eq!(fs::read_to_string(legacy).unwrap(), "obsolete snapshot");
+}
+
+/// A held update of an approved team definition keeps core `next` and
+/// `status` from reporting everything synced.
+#[test]
+fn core_next_should_point_at_mcp_next_while_a_team_definition_update_is_held() {
+    let env = setup();
+    let root = &env.home();
+    let id = inherited(&env);
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
+    let expected = hash(&json_ok(
+        &env,
+        &["mcp", "approve", "demo", "--source", &id, "--dry-run"],
+    ))
+    .expect("approval hash");
+    ok(
+        &env,
+        &[
+            "mcp", "approve", "demo", "--source", &id, "--expect", &expected,
+        ],
+    );
+    fs::create_dir_all(root.join(".codex")).unwrap();
+    ok(&env, &["mcp", "sync", "--provider", "codex"]);
+    // Core skills: one local skill linked into one target.
+    let skill = root.join(".dalo/local/skills/notes");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: notes\ndescription: Notes.\n---\n# Notes\n",
+    )
+    .unwrap();
+    env.dalo()
+        .args(["target", "link", "generic"])
+        .arg(root.join("skills"))
+        .assert()
+        .success();
+    ok(&env, &["sync"]);
+    let next = json_ok(&env, &["next"]);
+    assert_eq!(next["state"], "synced", "{next:#}");
+
+    let repo = root.join("repo");
+    fs::write(
+        repo.join("team/servers/demo.toml"),
+        "name = \"demo\"\n[transport]\ntype = \"stdio\"\ncommand = \"changed\"\n",
+    )
+    .unwrap();
+    commit(&env, &repo);
+    ok(&env, &["sync"]);
+
+    let next = json_ok(&env, &["next"]);
+    assert_eq!(next["state"], "needs_attention", "{next:#}");
+    assert_eq!(next["command"], "dalo mcp next", "{next:#}");
+    assert!(
+        next["message"].as_str().unwrap().starts_with("MCP: "),
+        "{next:#}"
+    );
+    let status = env.dalo().arg("status").output().unwrap();
+    let status = String::from_utf8_lossy(&status.stdout);
+    assert!(status.contains("  next: dalo mcp next\n"), "{status}");
+    assert!(!status.contains("--store"), "{status}");
+}
+
+/// The ID of the Dalo team source names its inherited source wherever a
+/// source is typed; the hashed ID stays the binding and the commands Dalo
+/// suggests keep it.
+#[test]
+fn the_team_source_id_should_name_its_inherited_source() {
+    let env = setup();
+    let id = inherited(&env);
+    let typo = env
+        .dalo()
+        .args(["mcp", "select", "demo", "--source", "taem"])
+        .output()
+        .unwrap();
+    assert!(!typo.status.success());
+    let stderr = String::from_utf8_lossy(&typo.stderr);
+    assert!(stderr.contains("(did you mean `team`?)"), "{stderr}");
+
+    ok(&env, &["mcp", "select", "demo", "--source", "team"]);
+    let resolved = json_ok(&env, &["mcp", "resolve"]);
+    assert_eq!(
+        resolved["servers"][0]["source"],
+        id.as_str(),
+        "{resolved:#}"
+    );
+    let preview = json_ok(
+        &env,
+        &["mcp", "approve", "demo", "--source", "team", "--dry-run"],
+    );
+    assert!(hash(&preview).is_some(), "{preview:#}");
+    let all = json_ok(&env, &["mcp", "select", "--all-from", "team", "--dry-run"]);
+    assert_eq!(all["source"], id.as_str(), "{all:#}");
+
+    // The default store needs no `--store`; prose names the team source.
+    let next = env.dalo().args(["mcp", "next"]).output().unwrap();
+    let next = String::from_utf8_lossy(&next.stdout);
+    assert!(
+        next.contains(&format!(
+            "next: dalo mcp approve demo --source {id} --dry-run\n"
+        )),
+        "{next}"
+    );
+    assert!(next.contains(&format!("`team` ({}…)", &id[..9])), "{next}");
+    let resolve = env.dalo().args(["mcp", "resolve"]).output().unwrap();
+    let resolve = String::from_utf8_lossy(&resolve.stdout);
+    assert!(
+        resolve.contains(&format!("\tsource=team ({}…)\t", &id[..9])),
+        "{resolve}"
+    );
+    let list = env.dalo().args(["mcp", "source", "list"]).output().unwrap();
+    let list = String::from_utf8_lossy(&list.stdout);
+    assert!(
+        list.contains("  Dalo team source `team`, subpath `team`; `--source team` also names it"),
+        "{list}"
+    );
+    assert!(list.contains("\t~/.dalo/sources/team"), "{list}");
+}
+
+/// Before `dalo mcp init`, core status names the team source that ships
+/// definitions, from file names alone: no Git, no definition read.
+#[test]
+fn core_status_should_mention_team_definitions_before_mcp_init() {
+    let env = setup_without_mcp();
+    let status = env.dalo().arg("status").output().unwrap();
+    let status = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        status.contains(
+            "mcp:\n  not set up; team source team has 1 MCP server definition\n  next: dalo mcp init\n"
+        ),
+        "{status}"
+    );
+    let value = json_ok(&env, &["status"]);
+    assert_eq!(
+        value["mcp_team_offers"],
+        serde_json::json!([{"source": "team", "definitions": 1}]),
+        "{value:#}"
+    );
+    assert!(value.get("mcp").is_none(), "{value:#}");
+    ok(&env, &["mcp", "init"]);
+    let value = json_ok(&env, &["status"]);
+    assert!(value.get("mcp_team_offers").is_none(), "{value:#}");
 }
