@@ -1,7 +1,7 @@
 //! Source lock and resolved user lock schemas.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -838,18 +838,21 @@ pub fn source_updates(
                     .unwrap_or(source_ref)
                     .to_owned()
             };
-            let changed_skills = changed_paths(source, previous_commit, commit).map(|changed| {
-                before
-                    .intersection(&after)
-                    .filter(|source_ref| {
-                        skill_paths.get(*source_ref).is_some_and(|path| {
-                            let relative = path.strip_prefix(&source.path).unwrap_or(path);
-                            changed.iter().any(|changed| changed.starts_with(relative))
-                        })
-                    })
-                    .map(|source_ref| name(source_ref))
-                    .collect()
-            });
+            let changed_skills =
+                changed_paths(source, previous_commit, commit).and_then(|changed| {
+                    let mut skills = Vec::new();
+                    for source_ref in before.intersection(&after) {
+                        // A skill whose directory cannot be placed in the checkout
+                        // makes the change set unknown, never silently empty.
+                        let relative = skill_paths
+                            .get(source_ref)
+                            .and_then(|path| checkout_relative(path, &source.path))?;
+                        if changed.iter().any(|changed| changed.starts_with(&relative)) {
+                            skills.push(name(source_ref));
+                        }
+                    }
+                    Some(skills)
+                });
             Some(SourceUpdate {
                 source: source.id.clone(),
                 previous_commit: previous_commit.to_owned(),
@@ -860,6 +863,18 @@ pub fn source_updates(
             })
         })
         .collect()
+}
+
+/// `path` relative to the checkout at `checkout`. The lock records the
+/// checkout as configured, while a scoped root resolves through symlinks, so
+/// a lexical match is tried first and then both paths canonicalized.
+fn checkout_relative(path: &Path, checkout: &Path) -> Option<PathBuf> {
+    if let Ok(relative) = path.strip_prefix(checkout) {
+        return Some(relative.to_path_buf());
+    }
+    let path = std::fs::canonicalize(path).ok()?;
+    let checkout = std::fs::canonicalize(checkout).ok()?;
+    path.strip_prefix(checkout).ok().map(Path::to_path_buf)
 }
 
 fn locked_skill_refs<'a>(lock: &'a UserLock, source_id: &str) -> BTreeSet<&'a str> {
@@ -1265,6 +1280,60 @@ mod tests {
         let updates = source_updates(&previous, &current, &resolution, |_, _, _| None);
         assert_eq!(updates[0].changed_skills, None);
         assert_eq!(updates[0].added, vec!["new".to_owned()]);
+
+        // A skill directory outside the recorded checkout cannot be mapped.
+        let elsewhere = Resolution {
+            active_skills: vec![ResolvedSkill {
+                path: PathBuf::from("/elsewhere/kept"),
+                ..skill("team:kept", "kept")
+            }],
+            ..resolution
+        };
+        let updates = source_updates(&previous, &current, &elsewhere, |_, _, _| {
+            Some(vec![PathBuf::from("kept/SKILL.md")])
+        });
+        assert_eq!(updates[0].changed_skills, None);
+    }
+
+    #[test]
+    fn source_updates_should_map_canonical_skill_paths_to_a_symlinked_checkout() {
+        let temp = tempfile::tempdir().unwrap();
+        let real = temp.path().join("real");
+        std::fs::create_dir_all(real.join("checkout/team/kept")).unwrap();
+        std::os::unix::fs::symlink(&real, temp.path().join("link")).unwrap();
+        // The lock records the checkout through the symlink; a scoped root
+        // resolves the skill directory to its canonical path.
+        let checkout = temp.path().join("link/checkout");
+        let kept = std::fs::canonicalize(real.join("checkout/team/kept")).unwrap();
+        let source = |commit: &str| LockedSource {
+            id: "team".to_owned(),
+            kind: SourceKind::Team,
+            path: checkout.clone(),
+            subpath: Some(PathBuf::from("team")),
+            commit: Some(commit.to_owned()),
+        };
+        let lock = |commit: &str| UserLock {
+            sources: vec![source(commit)],
+            active_skills: vec![LockedSkill {
+                source_id: "team".to_owned(),
+                ..locked_skill("team:kept")
+            }],
+            ..UserLock::default()
+        };
+        let resolution = Resolution {
+            active_skills: vec![ResolvedSkill {
+                path: kept,
+                ..skill("team:kept", "kept")
+            }],
+            pending_approval_skills: Vec::new(),
+            unlinked_skills: Vec::new(),
+            blocked_skills: Vec::new(),
+            diagnostics: Vec::new(),
+        };
+        let updates = source_updates(&lock("a"), &lock("b"), &resolution, |_, _, _| {
+            Some(vec![PathBuf::from("team/kept/SKILL.md")])
+        });
+        assert_eq!(updates[0].changed_skills, Some(vec!["kept".to_owned()]));
     }
 
     fn skill(source_ref: &str, slot_name: &str) -> ResolvedSkill {
