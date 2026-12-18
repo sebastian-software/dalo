@@ -523,32 +523,73 @@ impl<'a> BindingLookup<'a> {
 
     /// The binding of a server for a harness in this view.
     pub(crate) fn get(&self, server: &str, harness: Harness) -> Option<&'a Binding> {
-        let target = self
-            .target
-            .unwrap_or_else(|| crate::mcp::target::default_id(harness));
-        self.bindings.get(server, target)
+        self.bindings.get(server, self.target_id(harness))
     }
+
+    /// The target whose bindings apply to `harness` in this view.
+    pub(crate) fn target_id(&self, harness: Harness) -> &'a str {
+        self.target
+            .unwrap_or_else(|| crate::mcp::target::default_id(harness))
+    }
+}
+
+/// The code of a gap [`blocking_gap`] gave (`ORIGIN_CHANGED`,
+/// `AUTH_CONFLICT` or `UNSUPPORTED`); `None` for any other gap.
+pub(crate) fn blocking_code(gap: &Gap) -> Option<&'static str> {
+    if gap.field != GAP_FIELD || gap.severity != crate::mcp::adapter::GapSeverity::Important {
+        return None;
+    }
+    [ORIGIN_CHANGED, AUTH_CONFLICT, UNSUPPORTED]
+        .into_iter()
+        .find(|code| gap.reason.starts_with(&format!("`{code}`")))
+}
+
+/// What resolves the blocking binding gap among `gaps`, for a notice: the
+/// `bind` that confirms a moved origin, or the `unbind` of a binding that
+/// no longer applies, each through `recovery` (the user's store) and on the
+/// binding's own `target`, so it cannot touch the bindings of other targets
+/// or another store. `None` without such a gap.
+pub(crate) fn gap_hint(
+    gaps: &[Gap],
+    server: &str,
+    target: &str,
+    recovery: &crate::mcp::next::Recovery,
+) -> Option<String> {
+    let code = gaps.iter().find_map(blocking_code)?;
+    let target = crate::error::shell_quote_argument(target);
+    let recovery = recovery.untargeted();
+    Some(if code == ORIGIN_CHANGED {
+        format!(
+            "run {} to confirm the new origin, or {} to remove the binding",
+            recovery.hint(&format!("bind {server} --target {target}")),
+            recovery.hint(&format!("unbind {server} --target {target}"))
+        )
+    } else {
+        format!(
+            "run {} to remove the credential binding",
+            recovery.hint(&format!("unbind {server} --target {target}"))
+        )
+    })
 }
 
 /// The important gap that blocks a bound definition: it is no longer HTTP,
 /// it switched to OAuth, or its URL moved to another origin.
 pub(crate) fn blocking_gap(definition: &Definition, binding: &Binding) -> Option<Gap> {
-    let name = &definition.name;
     let reason = match &definition.transport {
         Transport::Stdio { .. } => format!(
-            "`{UNSUPPORTED}`: the credential binding needs an HTTP server, and the definition is no longer one; run `dalo mcp unbind {name}`"
+            "`{UNSUPPORTED}`: the credential binding needs an HTTP server, and the definition is no longer one"
         ),
         Transport::Http {
             auth: Auth::OAuth { .. },
             ..
         } => format!(
-            "`{AUTH_CONFLICT}`: the definition now authenticates through OAuth, which the header helper cannot replace; run `dalo mcp unbind {name}`"
+            "`{AUTH_CONFLICT}`: the definition now authenticates through OAuth, which the header helper cannot replace"
         ),
         Transport::Http { url, .. }
             if origin_of(url).as_deref() != Some(binding.origin.as_str()) =>
         {
             format!(
-                "`{ORIGIN_CHANGED}`: the origin of the definition's URL changed since the credential binding was confirmed; the entry is not written until `dalo mcp bind {name}` confirms the new origin"
+                "`{ORIGIN_CHANGED}`: the origin of the definition's URL changed since the credential binding was confirmed; the entry is not written until the binding is confirmed for the new origin"
             )
         }
         Transport::Http { .. } => return None,

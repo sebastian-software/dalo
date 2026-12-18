@@ -304,3 +304,28 @@ fn recovery_commands_should_be_left_out_for_an_unprintable_store_path() {
         );
     }
 }
+
+/// A configuration directory with a line break is escaped in the text
+/// headers of `sync` and `uninstall`, so it cannot forge a `next:` line.
+#[test]
+fn text_headers_should_escape_a_path_with_a_line_break() {
+    let env = setup();
+    env.write_local("wiki", &stdio("wiki", "w"));
+    ok(&env, &["select", "wiki", "--harness", "codex"]);
+    let home = env.root().join("c\nnext: forged");
+    fs::create_dir_all(&home).unwrap();
+    for args in [&["--dry-run", "sync"][..], &["sync"], &["uninstall"]] {
+        let output = env
+            .cmd()
+            .env("CODEX_HOME", &home)
+            .args(args)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            !stdout.lines().any(|line| line.starts_with("next: forged")),
+            "{args:?}: {stdout}"
+        );
+        assert!(stdout.contains("c\\nnext: forged"), "{args:?}: {stdout}");
+    }
+}

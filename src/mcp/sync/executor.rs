@@ -807,6 +807,28 @@ fn sync_harness(
                 &context.options.recovery,
             )
         };
+        // The command that resolves a blocking binding gap, on the
+        // binding's own target in the user's store.
+        let binding_hint = binding::gap_hint(
+            &gaps,
+            &entry.name,
+            BindingLookup::new(context.bindings, context.paths).target_id(harness),
+            &context.options.recovery,
+        );
+        // The login a replaced OAuth entry needs again, in the same way.
+        let relogin_hint = gaps
+            .iter()
+            .any(|gap| gap.field == "auth" && gap.reason == adapter::claude::RELOGIN)
+            .then(|| {
+                format!(
+                    "run {} to log in again",
+                    context.options.recovery.login_hint(harness, &entry.name)
+                )
+            });
+        let notice = [notice, binding_hint, relogin_hint]
+            .into_iter()
+            .flatten()
+            .reduce(|notice, hint| format!("{notice}; {hint}"));
         let extra_notice = match (extra_notice, entry_rules.after_entry) {
             (Some(extra), true) => Some(format!("{extra}; {REFUSED_AFTER_ENTRY}")),
             (None, true) => Some(REFUSED_AFTER_ENTRY.to_owned()),

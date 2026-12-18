@@ -51,7 +51,7 @@ use crate::mcp::error::{Error, Result};
 use crate::mcp::store::Environment;
 use crate::process::{ProcessRunner, find_program};
 
-pub use cli::{PROGRAM, uses_oauth};
+pub use cli::{PROGRAM, RELOGIN, uses_oauth};
 pub use file::{Parsed, canonical_entry, entry_hash};
 /// The rule arrays, keyed in the write state's rule records.
 pub(crate) use permissions::RuleArray;

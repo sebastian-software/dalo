@@ -143,14 +143,7 @@ fn target_check(
         .map(|check| check.harness(harness));
     };
     let gap = binding::blocking_gap(definition, binding)?;
-    let code = [
-        binding::ORIGIN_CHANGED,
-        binding::AUTH_CONFLICT,
-        binding::UNSUPPORTED,
-    ]
-    .into_iter()
-    .find(|code| gap.reason.starts_with(&format!("`{code}`")))
-    .unwrap_or(binding::UNSUPPORTED);
+    let code = binding::blocking_code(&gap).unwrap_or(binding::UNSUPPORTED);
     Some(
         Check::warn(
             CheckId::CredentialBinding,

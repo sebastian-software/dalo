@@ -1165,7 +1165,7 @@ fn drift_of_an_unselected_entry_should_point_to_take_over_and_unmanage() {
     let notice = entry(&value, "github")["notice"].as_str().unwrap();
     assert_eq!(
         notice,
-        "changed outside dalo mcp and no longer selected; run `dalo mcp sync --take-over github` to remove it; \
+        "changed outside dalo mcp and no longer selected; run `dalo mcp sync --provider codex --take-over github` to remove it; \
          `dalo mcp unmanage github --provider codex` keeps it"
     );
     assert_eq!(config(&env), edited);
@@ -1504,7 +1504,7 @@ fn policy_drift_should_be_reported_with_its_notices_and_never_overwritten() {
     assert_eq!(
         notice(&value, "pol-oauth"),
         "changed outside dalo mcp in its approval policy only (tools.web_fetch.approval_mode=approve); \
-         `dalo mcp sync --take-over pol-oauth` discards these modes and writes the definition's policy"
+         `dalo mcp sync --provider codex --take-over pol-oauth` discards these modes and writes the definition's policy"
     );
     assert_eq!(
         policy_changes(&value, "pol-oauth"),
@@ -1544,7 +1544,7 @@ fn policy_drift_should_be_reported_with_its_notices_and_never_overwritten() {
     assert_eq!(code, 1, "{value:#}");
     assert_eq!(
         notice(&value, "pol-oauth"),
-        "changed outside Dalo MCP; run `dalo mcp sync --take-over pol-oauth` to accept the change"
+        "changed outside Dalo MCP; run `dalo mcp sync --provider codex --take-over pol-oauth` to accept the change"
     );
     assert_eq!(policy_changes(&value, "pol-oauth")["kind"], "drift");
     // Without `--take-over`, dalo-mcp never modifies a drifted entry.
@@ -1562,7 +1562,7 @@ fn policy_drift_should_be_reported_with_its_notices_and_never_overwritten() {
     assert_eq!(op(&value, "pol-default"), "drift");
     assert_eq!(
         notice(&value, "pol-default"),
-        "changed outside dalo mcp and no longer selected; run `dalo mcp sync --take-over pol-default` \
+        "changed outside dalo mcp and no longer selected; run `dalo mcp sync --provider codex --take-over pol-default` \
          to remove it; `dalo mcp unmanage pol-default --provider codex` keeps it, including its approval policy"
     );
     let removal = policy_changes(&value, "pol-default");

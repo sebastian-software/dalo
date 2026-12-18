@@ -20,8 +20,12 @@ fn commands_should_name_the_login_and_survive_a_shell() {
         "mcp login --provider claude --callback-stdin -- '-x y'"
     );
     assert_eq!(
-        start_command(None, Harness::Codex, "linear"),
-        "dalo mcp login linear --provider codex"
+        start_words(None, Harness::Codex, "linear"),
+        "login linear --provider codex"
+    );
+    assert_eq!(
+        start_words(Some("work"), Harness::Claude, "-x"),
+        "login --provider claude --target work -- -x"
     );
 }
 

@@ -36,7 +36,6 @@ use crate::mcp::definition::{Auth, MAX_NAME_LEN, Transport};
 use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey;
 use crate::mcp::inventory::{self, Class, Inventory, InventoryOptions};
-use crate::mcp::login;
 use crate::mcp::next::Recovery;
 use crate::mcp::output::Report;
 use crate::mcp::resolver::{Resolution, Status};
@@ -578,7 +577,10 @@ fn inventory_findings(
                             )
                             .hint(format!(
                                 "run {} to accept the change, or {} to keep it unmanaged",
-                                recovery.hint(&format!("sync --take-over {}", entry.name)),
+                                recovery.hint(&format!(
+                                    "sync --provider {name} --take-over {}",
+                                    entry.name
+                                )),
                                 recovery
                                     .hint(&format!("unmanage {} --provider {name}", entry.name)),
                             )),
@@ -790,7 +792,12 @@ fn static_token_checks(resolution: &Resolution) -> Vec<Check> {
         .collect()
 }
 
-fn login_checks(paths: &StorePaths, inventory: &Inventory, env: &Environment) -> Vec<Check> {
+fn login_checks(
+    paths: &StorePaths,
+    inventory: &Inventory,
+    env: &Environment,
+    recovery: &Recovery,
+) -> Vec<Check> {
     let mut checks = Vec::new();
     for harness in &inventory.harnesses {
         let Some(adapter) = adapter::adapter_for(harness.harness) else {
@@ -811,16 +818,10 @@ fn login_checks(paths: &StorePaths, inventory: &Inventory, env: &Environment) ->
                 }
                 LoginState::NeedsLogin => {
                     Check::warn(CheckId::Login, format!("`{name}` needs a login")).hint(format!(
-                        "run `{}`",
-                        login::start_command(
-                            paths
-                                .target
-                                .as_ref()
-                                .filter(|target| target.config_dir.is_some())
-                                .map(|target| target.id.as_str()),
-                            harness.harness,
-                            &name,
-                        )
+                        "run {}",
+                        recovery
+                            .on_target(paths.target.as_ref().map(|target| target.id.as_str()))
+                            .login_hint(harness.harness, &name)
                     ))
                 }
                 LoginState::Unknown => Check::warn(
@@ -943,7 +944,7 @@ pub fn build(
         warnings.push(AUTH_WARNING.to_owned());
         match &inventory {
             Some(inventory) => {
-                let found = login_checks(paths, inventory, env);
+                let found = login_checks(paths, inventory, env, &options.recovery);
                 or_ok(
                     &mut checks,
                     found,
