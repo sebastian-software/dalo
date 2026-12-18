@@ -17,7 +17,7 @@ use crate::catalog::{
     self, CatalogAdvanceReport, CatalogDrift, CatalogInspectReport, CatalogSelectReport,
 };
 use crate::doctor::{DoctorCode, DoctorFinding, DoctorReport, DoctorSeverity};
-use crate::error::DaloResult;
+use crate::error::{DaloError, DaloResult};
 use crate::hook::HookListReport;
 use crate::instructions::{
     self, DiscoveredPack, InstructionBlockDrift, InstructionPackReport, TopicOverlap,
@@ -3142,6 +3142,22 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
         }
     } else {
         for operation in &report.operations {
+            if let Some(source) = git_missing_preserved_link_source(report, operation) {
+                // Not a conflict: without Git the checkout behind this link
+                // could not be verified, so the recorded link stays as it is.
+                println!(
+                    "{} {} {}{} (source `{}` not checked without Git)",
+                    term::operation_status(&format!("{:<8}", "kept")),
+                    term::operation_status(&format!("{:<10}", "unverified")),
+                    paths.path(&operation.link_path),
+                    operation
+                        .desired_path
+                        .as_ref()
+                        .map_or(String::new(), |path| format!(" -> {}", paths.path(path))),
+                    terminal_safe_text(&source.id)
+                );
+                continue;
+            }
             let status = format!("{:<8}", operation.status.as_str());
             let kind = format!("{:<10}", operation.kind.as_str());
             if is_unmanaged_entry_conflict(operation) {
@@ -3235,7 +3251,29 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
             blocked.skill.source_ref, blocked.requirement
         );
     }
-    for source in &report.degraded_sources {
+    let git_missing_sources = report
+        .degraded_sources
+        .iter()
+        .filter(|source| source.git_missing())
+        .map(|source| terminal_safe_text(&source.id))
+        .collect::<Vec<_>>();
+    if !git_missing_sources.is_empty() {
+        println!(
+            "{prefix}warning: {}",
+            DaloError::GitMissing {
+                program: "git".to_owned()
+            }
+        );
+        println!(
+            "{prefix}  not checked: {} (recorded links kept)",
+            git_missing_sources.join(", ")
+        );
+    }
+    for source in report
+        .degraded_sources
+        .iter()
+        .filter(|source| !source.git_missing())
+    {
         println!("{prefix}degraded source: {} ({})", source.id, source.reason);
     }
     if !report.inventory_warnings.is_empty() {
@@ -3313,6 +3351,26 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
     }
 }
 
+/// The Git-missing degraded source whose recorded link `operation` keeps, if
+/// any. Sync plans such a link as a blocked conflict to preserve it; without
+/// Git it is neither, so the human report names it as kept and unverified.
+pub(crate) fn git_missing_preserved_link_source<'a>(
+    report: &'a SyncReport,
+    operation: &MaterializeOperation,
+) -> Option<&'a crate::materialize::DegradedSource> {
+    if operation.kind != crate::materialize::MaterializeOperationKind::Conflict
+        || operation.status != crate::materialize::MaterializeOperationStatus::Blocked
+    {
+        return None;
+    }
+    let desired = operation.desired_path.as_ref()?;
+    report
+        .degraded_sources
+        .iter()
+        .filter(|source| source.git_missing())
+        .find(|source| desired.starts_with(&source.path))
+}
+
 fn print_sync_summary(report: &SyncReport) {
     let mut created = 0;
     let mut relinked = 0;
@@ -3320,7 +3378,12 @@ fn print_sync_summary(report: &SyncReport) {
     let mut unchanged = 0;
     let mut planned = 0;
     let mut blocked = 0;
+    let mut unverified = 0;
     for operation in &report.operations {
+        if git_missing_preserved_link_source(report, operation).is_some() {
+            unverified += 1;
+            continue;
+        }
         match operation.status {
             crate::materialize::MaterializeOperationStatus::Applied => match operation.kind {
                 crate::materialize::MaterializeOperationKind::Create => created += 1,
@@ -3351,6 +3414,9 @@ fn print_sync_summary(report: &SyncReport) {
     }
     if blocked > 0 {
         outcomes.push(format!("{blocked} blocked"));
+    }
+    if unverified > 0 {
+        outcomes.push(format!("{unverified} kept unverified"));
     }
     if outcomes.is_empty() {
         outcomes.push("no link changes".to_owned());

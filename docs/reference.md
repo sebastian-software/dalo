@@ -1023,6 +1023,14 @@ exits with code 1 until the source is healthy. Restore or re-clone the checkout,
 or remove the source with `dalo source remove <id>`. Do not adopt or delete the
 preserved target link as if it were an unmanaged conflict. Machine-readable
 consumers can inspect each affected source in `SyncReport.degraded_sources[]`.
+
+When Git is not installed or not on `PATH`, Dalo cannot verify any team or
+catalog checkout. `sync` keeps its exit code and degrades those sources, but
+says why once: `git is not installed or not on PATH; install Git, then rerun the
+command`, followed by the sources it could not check. Their recorded links show
+as `kept unverified`, not as conflicts, and no checkout restore or pin advance
+is suggested. Each such entry in `SyncReport.degraded_sources[]` carries
+`code: "git_missing"`.
 `sync` also prints the individual inventory warnings that caused a degraded
 scan, including the affected path and reason, so the removal-safety message is
 not the only diagnosis. JSON consumers can inspect the same typed entries in
@@ -2423,7 +2431,7 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 
 ## JSON Output Shapes
 
-`--json` prints one JSON value to stdout on success for commands with structured output. `manpage` and `completions` generate plain text only and reject `--json` with a plain-text usage error. Runtime errors are printed to stderr as `{"error":{"code":"...","message":"..."}}` and keep the same exit code as text output. `code` names the exit class: `expected_failure`, `unsafe_state` or `environment_problem`. A `dalo mcp` error adds an optional `reason` with a stable snake_case reason ([MCP errors and JSON output](#mcp-errors-and-json-output)). Core errors carry no `reason`, except `git_missing` (`environment_problem`) when Git is not installed or not on `PATH`; `dalo sync` stops with it before touching any team or catalog source. Path fields serialize as strings. Enum fields serialize as `snake_case` unless noted. Commands that mutate and support `--dry-run` include a `dry_run` boolean in their report.
+`--json` prints one JSON value to stdout on success for commands with structured output. `manpage` and `completions` generate plain text only and reject `--json` with a plain-text usage error. Runtime errors are printed to stderr as `{"error":{"code":"...","message":"..."}}` and keep the same exit code as text output. `code` names the exit class: `expected_failure`, `unsafe_state` or `environment_problem`. A `dalo mcp` error adds an optional `reason` with a stable snake_case reason ([MCP errors and JSON output](#mcp-errors-and-json-output)). Core errors carry no `reason`, except `git_missing` (`environment_problem`) when a command that needs Git, such as `source add`, cannot start it because Git is not installed or not on `PATH`. `dalo sync` does not fail for that reason; it reports the sources it could not check as degraded with `code: "git_missing"`. Path fields serialize as strings. Enum fields serialize as `snake_case` unless noted. Commands that mutate and support `--dry-run` include a `dry_run` boolean in their report.
 
 | Command | Shape | Important fields |
 | --- | --- | --- |
@@ -2470,7 +2478,7 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `autosync status` | `AutosyncStatusReport` | `configured`, `installed`, `enabled`, backend, schedule, executable, store, artifacts, optional `scheduler_error`, optional `disabled_reason`, and optional `last_run` |
 | `autosync run` | `SyncReport` or `AutosyncRunState` | `SyncReport` when synchronization starts; `AutosyncRunState` with `outcome: "skipped"` and `reason` when another process holds the store lock. Catalog-drift and blocked failures keep the JSON sync report on stdout and emit the standard JSON error on stderr. |
 | `status` | `StatusReport` | `store`, `assistant`, `sources[]` with `skill_count`, `agent_count`, and `provenance`, `targets[]`, `inventory_warnings[]`, `agent_inventory_warnings[]`, `plugin_inventory_warnings[]`, `resolution`, dry-run `materialization[]`, `deliveries[]`, `plugins`, `plugin_targets[]`, `tools[]`, `hooks[]`, `hook_targets[]`, `blocking_audits[]`, `audit_failures[]`, `lock`, `unmanaged_skills[]`, `target_warnings[]`, `instruction_packs[]`, `instruction_pack_overlaps[]`, `instruction_block_drifts[]`, `autosync`, optional `dirty_sources[]`, optional `dirty_check_failures[]`, optional `mcp`, optional `v2_migration` |
-| `sync` | `SyncReport` | `store`, optional `assistant`, `dry_run`, `linked_targets`, skill `operations[]`, optional `instruction_operations[]` (`source_id`, `pack_id`, `target`, `action`, `previous_commit`, `commit`), optional `hook_targets[]`, `resolution`, `degraded_sources[]` (`id`, `path`, `reason`), optional `inventory_warnings[]` (`code`, `path`, `message`), optional `missing_commands[]` (`source_ref`, `command`, optional `compatibility`), optional `unrefreshed_tracking_sources[]`, `unselected_catalogs[]` (`source_id`, `available_skills`) |
+| `sync` | `SyncReport` | `store`, optional `assistant`, `dry_run`, `linked_targets`, skill `operations[]`, optional `instruction_operations[]` (`source_id`, `pack_id`, `target`, `action`, `previous_commit`, `commit`), optional `hook_targets[]`, `resolution`, `degraded_sources[]` (`id`, `path`, `reason`, optional `code`: `git_missing`), optional `inventory_warnings[]` (`code`, `path`, `message`), optional `missing_commands[]` (`source_ref`, `command`, optional `compatibility`), optional `unrefreshed_tracking_sources[]`, `unselected_catalogs[]` (`source_id`, `available_skills`) |
 | `audit` | `AuditReport` | `schema_version`, `source_ref`, `skill_path`, `content_hash`, `static_engine_version`, `scanned_at_unix`, `coverage`, `status`, optional `max_severity`, `static_findings[]`, optional `spec_findings[]`, `static_scan_excludes_root_source_metadata`, optional `binaries[]` (`identity`, `repo`, `tag`, `platforms[]`, `contract_hash`), optional `agent_review`, optional `risk_acceptance`; `--candidate` adds `candidate` provenance |
 | `approve list` | `ApprovalListReport` | `schema_version`, `approvals[]` (optional `granted_at_unix`), `accepted_risks[]` (`source_ref`, `content_hash`, `reason`, `accepted_at_unix`, `scope_hash`, `active`, `audit_command`, optional `candidate` provenance) |
 | `approve skill` | audited approval outcome | `audit` (`AuditReport`), `approval` (`ApprovalReport`), optional `compatibility`, optional `binaries[]` (`BinaryStatusReport`, omitted when the skill declares none) |

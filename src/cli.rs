@@ -4933,15 +4933,14 @@ where
     let assistant_setup =
         automatic_assistant_report_with_companions(options, None, discover_companions);
     let config_before_manifests = store::read_config(&paths)?;
-    // Without Git every team and catalog source would degrade one by one and
-    // sync would suggest pin changes for an environmental cause; stop instead.
-    if config_before_manifests
+    // Without Git no team or catalog checkout can be verified. Sync still
+    // degrades those sources and keeps their recorded links, as it always
+    // has, but says why once instead of as a pin or checkout problem.
+    let git_missing = config_before_manifests
         .sources
         .iter()
         .any(|source| source.enabled && source.kind != source::SourceKind::Local)
-    {
-        crate::git::ensure_git_available(&paths.root)?;
-    }
+        && crate::git::git_is_missing(&paths.root);
     let unrefreshed_tracking_sources = if options.dry_run {
         tracking_team_source_ids(&config_before_manifests)
     } else {
@@ -5041,7 +5040,21 @@ where
                     id: failure.id,
                     path: failure.path,
                     reason: failure.reason,
+                    code: None,
                 });
+            }
+        }
+        if git_missing {
+            for degraded in &mut degraded_sources {
+                let git_checkout = config
+                    .sources
+                    .iter()
+                    .chain(&config_before_manifests.sources)
+                    .find(|source| source.id == degraded.id)
+                    .is_some_and(|source| source.kind != source::SourceKind::Local);
+                if git_checkout {
+                    degraded.code = Some(materialize::DEGRADED_GIT_MISSING);
+                }
             }
         }
         degraded_sources.sort_by(|left, right| left.id.cmp(&right.id));
@@ -5664,17 +5677,26 @@ fn sync_review_reason(report: &materialize::SyncReport) -> Option<String> {
         ));
     }
 
-    if !report.degraded_sources.is_empty() {
+    let (git_missing_sources, degraded_sources): (Vec<_>, Vec<_>) = report
+        .degraded_sources
+        .iter()
+        .partition(|source| source.git_missing());
+    if !git_missing_sources.is_empty() {
+        reasons.push(format!(
+            "git is not installed or not on PATH ({} not checked)",
+            git_missing_sources
+                .iter()
+                .map(|source| source.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if !degraded_sources.is_empty() {
         reasons.push(format!(
             "{} degraded source{} ({})",
-            report.degraded_sources.len(),
-            if report.degraded_sources.len() == 1 {
-                ""
-            } else {
-                "s"
-            },
-            report
-                .degraded_sources
+            degraded_sources.len(),
+            if degraded_sources.len() == 1 { "" } else { "s" },
+            degraded_sources
                 .iter()
                 .map(|source| source.id.as_str())
                 .collect::<Vec<_>>()
@@ -5686,6 +5708,7 @@ fn sync_review_reason(report: &materialize::SyncReport) -> Option<String> {
         .operations
         .iter()
         .filter(|operation| operation.status == materialize::MaterializeOperationStatus::Blocked)
+        .filter(|operation| status::git_missing_preserved_link_source(report, operation).is_none())
         .collect::<Vec<_>>();
     if !blocked_operations.is_empty() {
         reasons.push(format!(

@@ -31,6 +31,22 @@ pub struct DegradedSource {
     pub path: PathBuf,
     /// Why this source could not be treated as a complete inventory.
     pub reason: String,
+    /// Stable snake_case cause when one is known: `git_missing` when Git is
+    /// not installed or not on `PATH`, so the checkout could not be verified.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
+}
+
+/// [`DegradedSource::code`] of a Git checkout that could not be verified
+/// because Git is not installed or not on `PATH`.
+pub const DEGRADED_GIT_MISSING: &str = "git_missing";
+
+impl DegradedSource {
+    /// Whether the source degraded because Git is not installed or not on `PATH`.
+    #[must_use]
+    pub fn git_missing(&self) -> bool {
+        self.code == Some(DEGRADED_GIT_MISSING)
+    }
 }
 
 /// A command that an active skill declares through `dalo.requires-commands` but that is not on `PATH`.
