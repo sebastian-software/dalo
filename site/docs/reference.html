@@ -1644,8 +1644,11 @@ operation includes <code>logical_targets[]</code>, the effective physical <code>
 <p>Remove a pack&#39;s managed block from instruction files and remove its active lock
 entry. Without a file or <code>--target</code>, removes <code>&lt;pack-ref&gt;</code> from
 <code>config.toml</code>&#39;s <code>[instructions].global</code> list and removes its managed blocks from
-every linked target with a native instruction file (while preserving user prose
-outside the block).</p>
+every linked target with a native instruction file and from the orphaned blocks
+of targets removed from <code>config.toml</code> (while preserving user prose outside the
+block). An edited block stays in place, edits included, and loses its lock
+entry. A file an explicit file binding of the pack also reaches, for example
+through a link, keeps its block for that binding.</p>
 <p>Examples:</p>
 <pre><code class="language-sh">dalo instructions disable team-style
 dalo instructions disable company:engineering-defaults --target codex --target claude
@@ -2822,7 +2825,8 @@ blocks of global packs whose logical targets were all removed from
 <code>block_state</code>: <code>current</code>, <code>outdated</code> (unedited, but the pack changed since),
 <code>edited</code>, <code>missing</code>, <code>malformed</code>, or <code>source_missing</code>. Sync leaves these blocks
 and their lock entries in place, no longer refreshes them, and never removes
-them; only an explicit <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> does. An
+them; only an explicit <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> does, or
+<code>dalo instructions disable &lt;pack&gt;</code>, which disables the pack everywhere. An
 <code>outdated</code> block is not listed in <code>instruction_block_drifts[]</code>. Any other drift
 of an orphaned block stays there with <code>refreshable: false</code>, and it never stops
 <code>dalo sync</code>. When an orphaned block&#39;s file is the same file as another

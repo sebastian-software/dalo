@@ -871,6 +871,9 @@ removes an edited block, so delete an edited one from the file by hand first,
 then run the same command to drop the lock entry.</li>
 <li>Keep the block managed as a file binding that sync refreshes:
 <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> re-renders it, discarding edits.</li>
+<li>Drop the pack everywhere: <code>dalo instructions disable &lt;pack&gt;</code> removes it
+from <code>[instructions].global</code> and disables its orphaned blocks with its other
+global blocks. An edited block stays in place, edits included.</li>
 </ul>
 <p>If the block&#39;s markers are damaged or ambiguous, <code>status</code> offers only a manual
 repair: delete the block or fix its markers by hand, then run
