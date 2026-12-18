@@ -294,10 +294,15 @@ pub struct CatalogSelectReport {
     /// Binary cleanup warnings raised after an unselect.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub binary_cleanup_warnings: Vec<String>,
-    /// Source references of skills added by this operation that still need
-    /// approval before `dalo sync` links them.
+    /// Source references of skills added by this operation, or required by
+    /// them from the same catalog, that still need approval before
+    /// `dalo sync` links them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_approval: Vec<String>,
+    /// Canonical `<source>:<slot>` references of the skills this operation
+    /// newly selected; `added` keeps the user's spelling.
+    #[serde(skip)]
+    pub(crate) added_source_refs: Vec<String>,
 }
 
 /// Report returned after adding a catalog source.
@@ -596,6 +601,7 @@ pub fn select_skills(
         .find(|source| source.id == id)
         .ok_or_else(|| DaloError::unknown_source(id, known_sources))?;
     let mut added = Vec::new();
+    let mut added_source_refs = Vec::new();
     let mut removed = Vec::new();
     for (reference, candidate) in refs.iter().zip(&resolved) {
         let unselect_slot = unselect
@@ -622,7 +628,10 @@ pub fn select_skills(
         }
         match (unselect, was_selected) {
             (true, true) => removed.push(reference.clone()),
-            (false, false) => added.push(reference.clone()),
+            (false, false) => {
+                added.push(reference.clone());
+                added_source_refs.push(format!("{id}:{}", candidate.slot_name));
+            }
             _ => {}
         }
     }
@@ -630,6 +639,8 @@ pub fn select_skills(
     source.selection.dedup();
     added.sort();
     added.dedup();
+    added_source_refs.sort();
+    added_source_refs.dedup();
     removed.sort();
     removed.dedup();
     let selected = source.selection.clone();
@@ -715,6 +726,7 @@ pub fn select_skills(
         removed_binary_paths: Vec::new(),
         binary_cleanup_warnings: Vec::new(),
         pending_approval: Vec::new(),
+        added_source_refs,
     })
 }
 

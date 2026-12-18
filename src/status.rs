@@ -4179,14 +4179,48 @@ fn print_catalog_select_next_step(report: &CatalogSelectReport, store_root: &Pat
         print_sync_next_step(store_root, "to update linked targets");
         return;
     }
-    for source_ref in &report.pending_approval {
-        let source_ref = crate::error::shell_quote_argument(source_ref);
-        println!(
-            "next: {}, then {}",
-            store::dalo_command(store_root, &format!("audit {source_ref}")),
-            store::dalo_command(store_root, &format!("approve skill {source_ref}"))
-        );
+    for line in catalog_select_approval_steps(report, store_root) {
+        println!("{line}");
     }
+}
+
+/// One `next:` line per selected skill that still needs approval.
+///
+/// A skill whose audit blocks gets a review of its findings, and an approval
+/// only with an explicit risk acceptance: a plain approval would be refused.
+/// Each complete command is escaped for the terminal, and `--` keeps a
+/// reference that starts with `-` from being read as an option.
+fn catalog_select_approval_steps(report: &CatalogSelectReport, store_root: &Path) -> Vec<String> {
+    report
+        .pending_approval
+        .iter()
+        .map(|source_ref| {
+            let quoted = crate::error::shell_quote_argument(source_ref);
+            let audit = terminal_safe_text(&store::dalo_command(
+                store_root,
+                &format!("audit -- {quoted}"),
+            ));
+            let blocking = report
+                .audits
+                .iter()
+                .any(|audit| &audit.source_ref == source_ref && audit.is_blocking());
+            if blocking {
+                let approve = terminal_safe_text(&store::dalo_command(
+                    store_root,
+                    &format!("approve skill --accept-risk <reason> -- {quoted}"),
+                ));
+                format!(
+                    "next: review the blocking findings with `{audit}`; only if you accept the risk, run `{approve}`"
+                )
+            } else {
+                let approve = terminal_safe_text(&store::dalo_command(
+                    store_root,
+                    &format!("approve skill -- {quoted}"),
+                ));
+                format!("next: {audit}, then {approve}")
+            }
+        })
+        .collect()
 }
 
 fn print_catalog_selection(selected: &[String]) {
@@ -5892,6 +5926,64 @@ matcher = { tool_names = ["Write"] }
             "{note}"
         );
         assert!(!note.contains('\u{1b}'), "{note}");
+    }
+
+    #[test]
+    fn catalog_select_approval_steps_should_escape_commands_and_respect_blocking_audits() {
+        let store_root = PathBuf::from("/tmp/dalo-select\n\u{1b}[2Jstore");
+        let mut blocked = clean_audit("-test:installer");
+        blocked.status = AuditStatus::Blocked;
+        let mut accepted = clean_audit("-test:accepted");
+        accepted.status = AuditStatus::Blocked;
+        accepted.risk_acceptance = Some(audit::RiskAcceptance {
+            reason: "reviewed".to_owned(),
+            accepted_at_unix: 0,
+            scope_hash: String::new(),
+        });
+        let report = CatalogSelectReport {
+            source_id: "-test".to_owned(),
+            added: vec!["installer".to_owned()],
+            removed: Vec::new(),
+            selected: Vec::new(),
+            dry_run: false,
+            audits: vec![blocked, accepted, clean_audit("-test:copy-editing")],
+            migration_warnings: Vec::new(),
+            removed_binary_paths: Vec::new(),
+            binary_cleanup_warnings: Vec::new(),
+            pending_approval: vec![
+                "-test:accepted".to_owned(),
+                "-test:copy-editing".to_owned(),
+                "-test:installer".to_owned(),
+            ],
+            added_source_refs: Vec::new(),
+        };
+
+        let steps = catalog_select_approval_steps(&report, &store_root);
+
+        assert_eq!(steps.len(), 3, "{steps:?}");
+        for step in &steps {
+            assert!(!step.contains('\n') && !step.contains('\u{1b}'), "{step}");
+            assert!(step.contains("\\n\\u{1b}[2Jstore"), "{step}");
+        }
+        assert!(
+            steps[0].contains("audit -- -test:accepted, then ")
+                && steps[0].ends_with("approve skill -- -test:accepted"),
+            "{}",
+            steps[0]
+        );
+        assert!(
+            steps[1].ends_with("approve skill -- -test:copy-editing"),
+            "{}",
+            steps[1]
+        );
+        assert!(
+            steps[2].starts_with("next: review the blocking findings with `dalo --store ")
+                && steps[2]
+                    .contains(" audit -- -test:installer`; only if you accept the risk, run `")
+                && steps[2].ends_with(" approve skill --accept-risk <reason> -- -test:installer`"),
+            "{}",
+            steps[2]
+        );
     }
 
     #[test]

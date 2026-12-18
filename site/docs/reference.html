@@ -848,8 +848,13 @@ Selection runs the deterministic security preflight, writes
 inventory snapshot. A selection whose preflight is clean is one line, such as
 <code>selected review-helper from public (checked, no findings)</code>, followed by any
 short specification note and the next step. The next step is <code>dalo sync</code> once
-every newly selected skill is approved; a skill that still needs approval gets
-<code>next: dalo audit &lt;ref&gt;, then dalo approve skill &lt;ref&gt;</code> instead. Otherwise the human output names
+every newly selected skill, and every same-catalog skill it <code>requires</code>, is
+approved. A skill that still needs approval gets
+<code>next: dalo audit -- &lt;ref&gt;, then dalo approve skill -- &lt;ref&gt;</code> instead. When its
+preflight blocks, the step asks you to review the findings with
+<code>dalo audit -- &lt;ref&gt;</code> and to approve with
+<code>dalo approve skill --accept-risk &lt;reason&gt; -- &lt;ref&gt;</code> only if you accept the
+risk. Otherwise the human output names
 the skills added or removed, reports no-op requests explicitly, shows the
 complete resulting selection as secondary detail, and prints the full audit for
 each result that needs a look.</p>
@@ -2511,7 +2516,7 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>source select</code></td>
 <td><code>CatalogSelectReport</code></td>
-<td><code>source_id</code>, changed user references in <code>added[]</code> / <code>removed[]</code>, complete resulting <code>selected[]</code>, <code>dry_run</code>, <code>audits[]</code> for skills named by the operation, <code>migration_warnings[]</code> for degraded legacy sibling catalogs, optional <code>removed_binary_paths[]</code> and <code>binary_cleanup_warnings[]</code> after <code>source unselect</code>, and optional <code>pending_approval[]</code> with the newly selected source references that still need approval</td>
+<td><code>source_id</code>, changed user references in <code>added[]</code> / <code>removed[]</code>, complete resulting <code>selected[]</code>, <code>dry_run</code>, <code>audits[]</code> for skills named by the operation, <code>migration_warnings[]</code> for degraded legacy sibling catalogs, optional <code>removed_binary_paths[]</code> and <code>binary_cleanup_warnings[]</code> after <code>source unselect</code>, and optional <code>pending_approval[]</code> with the source references this selection added, or that they require from the same catalog, that still need approval</td>
 </tr>
 <tr>
 <td><code>source refresh</code></td>
