@@ -2131,15 +2131,15 @@ Named MCP targets let you manage extra config roots alongside the defaults
 (`default-antigravity`, `default-claude`, `default-codex`):
 
 - `dalo mcp target add <id> --provider <claude|codex|antigravity> --config-dir <dir>`
-- `dalo mcp target list`, `dalo mcp target show <id>`, `dalo mcp target set-path <id> --config-dir <dir>`, `dalo mcp target remove <id>`
+- `dalo mcp target list`, `dalo mcp target show <id>`, `dalo mcp target set-path <id> --config-dir <dir> --relocate` (`--relocate` is required and acknowledges the move), `dalo mcp target remove <id>`
 - Pass `--target <id>` (repeatable) or `--all-targets` to `select`, `unselect`, `resolve`, `inventory`, `adopt`, `sync`, `status`, `doctor`, `next`, `unmanage`, and `uninstall`. `login` takes exactly one `--target <id>` and refuses `--all-targets`. `bind` and `unbind` take `--target <id>` (repeatable) and no `--all-targets`.
 
 Key `dalo mcp sync` and `dalo mcp adopt` options:
 
-- `--take-over <server>` — take ownership of an existing unmanaged harness entry matching the desired server.
-- `--relocate <server>` — move ownership when a harness config location moved.
-- `--local-policy <server>` — let Codex retain local approval-policy edits on a server while Dalo manages its connection fields.
-- `--keep-literal` / `--to-user-scope` (on `adopt`) — keep non-secret literals or adopt a project/local entry into user scope.
+- `--take-over <server>` (on `sync`, repeatable) — take ownership of an existing unmanaged or drifted harness entry matching the desired server.
+- `--relocate` (on `sync`, a flag without a value) — manage the recorded entries at the newly resolved harness file after a config location moved, for example after `CODEX_HOME` or `CLAUDE_CONFIG_DIR` changed; the old file is not edited.
+- `--local-policy` (on `adopt`, a flag without a value) — let Codex retain local approval-policy edits on the adopted servers while Dalo manages their connection fields.
+- `--keep-literal <name>` / `--to-user-scope` (on `adopt`) — keep a non-secret literal or adopt a project/local entry into user scope.
 
 When `dalo mcp sync` or `dalo mcp uninstall` touches Claude Code permission
 rules, its JSON report includes `permission_rule_changes[]` (`server`, `array`,
@@ -2273,7 +2273,9 @@ the existing entry sets `startup_timeout_sec` (Codex) or `timeout` (Claude
 Code) by hand and the definition does not, it says that a take-over drops it.
 It ends with the command to run next: `dalo mcp sync --take-over <server>` when
 the same-name entry is unmanaged or a managed entry has drifted, and
-`dalo mcp sync` otherwise. A helper captured from a Claude Code local-scope
+`dalo mcp sync` otherwise. The take-over names each bound target with
+`--target`, so it cannot take over the same-name entries of targets the call did
+not bind; targets you named stay named, default ones included. A helper captured from a Claude Code local-scope
 entry is bound to the user-scope target; the local-scope entry keeps shadowing
 it in its project, and a notice names that project so you can remove the entry.
 A plain `http` URL to a non-loopback host gets a warning that the headers are
@@ -2355,7 +2357,10 @@ makes the server a stdio or OAuth server, `dalo mcp sync` reports the entry as
 `blocked` with an `important` gap on the field `credential_binding` and the
 reason `binding_origin_changed`, `binding_unsupported` or
 `binding_auth_conflict`, and writes nothing for it. Run `dalo mcp bind` again
-to confirm the new origin, or `dalo mcp unbind`. A change of the path on the
+to confirm the new origin, or `dalo mcp unbind`. The gap reason names no
+command; the entry notice of `sync` and the notices of `status` add it, with the
+store flag of the call and `--target` for the binding's own target, so it
+removes no binding of another target or store. A change of the path on the
 same origin, of a tool policy or of the description needs no new `bind`.
 
 #### `bindings.toml`
@@ -2406,9 +2411,12 @@ binding whose server is unselected or no longer offered stays until you run
   `value`, `captured_from` (`user`, `local` or `null`), `replaces`, `previous`,
   `current_helper`, `dropped_timeout`, `next` (`sync` or `take_over`)),
   `skipped[]` (`target`, `harness`, `reason`, `why`, `command`), `notices[]`,
-  `helper_time_limit_seconds` (`10`) and `command`, the sync command to run next
-  with the store flag the call used (`null` when the store path is not valid
-  UTF-8, so no command can carry it). With `--headers-helper`, `credential_binding` repeats `kind`, `command` and
+  `helper_time_limit_seconds` (`10`), `command`, the sync command to run next
+  with the store flag the call used and a `--target` per bound target when the
+  call named its targets, a bound target is a named one, or the command takes
+  entries over, so it reaches no other target (a string, as in 2.1.0: empty when the store
+  path is not valid UTF-8, so no command can carry it), and
+  `command_available` (`false` exactly when `command` is empty). With `--headers-helper`, `credential_binding` repeats `kind`, `command` and
   `args`. These previews are the only reports that show `command` and `args`.
 - `unbind --json` prints `action` (`unbind`), `server`, `dry_run`, `removed[]`
   (`target`, `harness`, `command`, `args`, `origin`), `not_bound[]` and `command`.
