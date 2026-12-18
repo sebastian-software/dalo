@@ -147,7 +147,7 @@ dalo store: ~/.dalo
 target[claude]: ~/.claude/skills
 existing noop       target[claude]:/dalo -> store:/local/skills/dalo
 synced: 1 skill across 1 target (1 unchanged)
-pending approval: sebastian:effective-web (run: dalo approve skill sebastian:effective-web)
+pending approval: sebastian:effective-web (run: dalo approve skill -- sebastian:effective-web)
 ```
 
 Review the exact skill, approve it, and sync again:
