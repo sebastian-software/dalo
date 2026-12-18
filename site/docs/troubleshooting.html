@@ -148,6 +148,16 @@ dalo --json doctor
 <td>Restore or re-clone the source checkout, or remove the source with <code>dalo source remove &lt;id&gt;</code>. Do not adopt or delete the preserved target link as an unmanaged blocker.</td>
 </tr>
 <tr>
+<td>output <code>degraded team catalog:</code></td>
+<td>A team catalog&#39;s <code>skills</code> filters do not resolve at its declared version or tracked branch, so sync skipped that catalog only. A previously synced catalog keeps its commit and selection, still subject to your approvals; a new one is not added.</td>
+<td>Fix the filters in the team repository with <code>dalo team catalog skills &lt;id&gt; &lt;filter&gt;...</code>, push <code>dalo.toml</code>, then run <code>dalo sync</code>.</td>
+</tr>
+<tr>
+<td>error <code>source checkout already exists at ... not a Git checkout Dalo created</code></td>
+<td>Something other than a Dalo checkout sits at a team catalog&#39;s managed checkout path. Sync neither clones over it nor removes it.</td>
+<td>Move the directory aside, then run <code>dalo sync</code>.</td>
+</tr>
+<tr>
 <td><code>waiting for sync</code></td>
 <td>A source, skill, approval, or plugin was added or removed since the last sync.</td>
 <td>Run <code>dalo sync</code> to record it.</td>
@@ -858,12 +868,12 @@ the JSON code in scripts.</p>
 <tr>
 <td><code>team_catalog_selector_unresolved</code></td>
 <td>error</td>
-<td>A team catalog&#39;s <code>skills</code> filters match no skill (or more than one) in its checkout, so sync skips that catalog and keeps its previous selection. Fix the filters in the team repository with <code>dalo team catalog skills &lt;id&gt; &lt;filter&gt;...</code>, push <code>dalo.toml</code>, then run <code>dalo sync</code>.</td>
+<td>A team catalog&#39;s <code>skills</code> filters match no skill (or more than one) in its checkout or in the candidate the last sync fetched, so sync skips that catalog and keeps its previous selection. Fix the filters in the team repository with <code>dalo team catalog skills &lt;id&gt; &lt;filter&gt;...</code>, push <code>dalo.toml</code>, then run <code>dalo sync</code>.</td>
 </tr>
 <tr>
 <td><code>team_catalog_not_synced</code></td>
 <td>warning</td>
-<td>A team manifest declares a catalog that no sync has added. Run <code>dalo sync</code>; if it reports the catalog as a degraded source, fix the reported filter in the team&#39;s <code>dalo.toml</code>.</td>
+<td>A team manifest declares a catalog that no sync has added. Run <code>dalo sync</code>; if it reports a <code>degraded team catalog</code>, fix the reported filter in the team&#39;s <code>dalo.toml</code>.</td>
 </tr>
 <tr>
 <td><code>source_store_debris</code></td>

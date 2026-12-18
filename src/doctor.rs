@@ -333,7 +333,7 @@ pub fn run_doctor(store_root: &Path) -> DoctorReport {
             &mut findings,
         );
         check_source_inventories(live_resolution.as_ref(), &mut findings);
-        check_team_catalog_selection(config, live_resolution.as_ref(), &mut findings);
+        check_team_catalog_selection(&paths, config, &mut findings);
         check_skill_commands(live_resolution.as_ref(), &mut findings);
         check_source_store_debris(&paths, config, &mut findings);
     }
@@ -1731,12 +1731,11 @@ fn check_source_inventories(
 /// Explain team catalogs that sync skips because their selectors do not
 /// resolve, and declared catalogs no sync has added yet.
 fn check_team_catalog_selection(
+    paths: &StorePaths,
     config: &UserConfig,
-    live_resolution: Option<&resolver::LiveResolution>,
     findings: &mut Vec<DoctorFinding>,
 ) {
-    let scans = live_resolution.map_or(&[][..], |live| live.scans.as_slice());
-    let health = crate::team_manifest::team_catalog_selection_health(config, scans);
+    let health = crate::team_manifest::team_catalog_selection_health(paths, config);
     for catalog in health.degraded {
         findings.push(finding_error(
             DoctorCode::TeamCatalogSelectorUnresolved,

@@ -173,8 +173,9 @@ different content. Use <code>--priority &lt;number&gt;</code> to override the de
 <p>For a monorepo, set <code>--path</code> to the directory containing the catalog, such as
 <code>.agents/skills</code>. Use <code>--skill +review</code> to select <code>review</code> within that directory.
 A path selector can be relative to that directory (<code>+group/review</code>) or to the
-repository root (<code>+.agents/skills/group/review</code>); a selector that would name two
-different skills is refused as ambiguous. Omit the filters to select every
+repository root (<code>+.agents/skills/group/review</code>). A selector that would name two
+different skills, including two directories that share a skill name, is
+ambiguous, and so is selecting two paths that share a skill name. Omit the filters to select every
 skill under that path. A repository that publishes a single skill directly in
 <code>skill/</code> can use <code>--path skill</code>.</p>
 <p>A scoped catalog requires a full lowercase commit ID and manifest schema
@@ -213,16 +214,20 @@ set-based and independent of order:</p>
 <li>exclusions always win over inclusions</li>
 <li>a bare name counts as an include</li>
 </ul>
-<p><code>team catalog add</code>, <code>team catalog skills</code>, and <code>team catalog version</code> resolve
-the filters against the declared version before writing <code>dalo.toml</code>, and refuse
-a filter that matches no skill, listing the skills that do exist. If the
-upstream cannot be reached, the change is written with a warning that the
-filters were not verified.</p>
-<p>If a filter still stops resolving on a teammate&#39;s machine, their <code>dalo sync</code>
-skips only that catalog and reports it as a degraded source. A catalog that
-synced before keeps its previous commit and selection; a new one is not added.
-Everything else, including local skills, still syncs. <code>dalo doctor</code> explains
-the skipped catalog until the filters are fixed and pushed.</p>
+<p><code>team catalog add</code>, <code>team catalog skills</code>, and <code>team catalog version</code> check
+the filters against the declared version (a tracked branch is fetched as a
+branch, like a teammate&#39;s sync does). A filter that matches no skill, or is
+ambiguous, prints a warning that lists the skills that do exist; the change is
+still written and the command still succeeds, so fix the filter before you push.
+If the upstream cannot be reached, the warning says the filters were not
+verified.</p>
+<p>If a filter stops resolving on a teammate&#39;s machine, their <code>dalo sync</code> skips
+only that catalog and reports it as a <code>degraded team catalog</code>. A catalog that
+synced before keeps its previous commit and selection, which still go through
+the usual approval check, so revoking an approval still removes the link; a new
+catalog is not added. Everything else, including local skills, still syncs.
+<code>dalo doctor</code> and <code>dalo status</code> keep explaining the skipped catalog, even when
+the old checkout still provides the skill, until a sync reconciles it.</p>
 <p>Check what the manifest says at any time:</p>
 <pre><code class="language-sh">dalo team show
 </code></pre>

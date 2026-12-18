@@ -100,6 +100,8 @@ pub struct StorePaths {
     pub source_lock_file: PathBuf,
     /// Durable recovery record for an interrupted catalog advance.
     pub catalog_advance_file: PathBuf,
+    /// Last team catalog declarations that sync had to skip, for diagnostics.
+    pub team_catalog_failures_file: PathBuf,
     /// Lock coordinating catalog checks with catalog mutations.
     pub catalog_lock_file: PathBuf,
     /// Content-addressed security audit reports.
@@ -141,6 +143,7 @@ impl StorePaths {
             sources_dir: root.join("sources"),
             source_lock_file: root.join("source-lock.toml"),
             catalog_advance_file: root.join("catalog-advance.toml"),
+            team_catalog_failures_file: root.join("team-catalog-failures.toml"),
             catalog_lock_file: root.join(".catalog.lock"),
             audits_dir: root.join("audits"),
             autosync_file: root.join("autosync.toml"),

@@ -372,9 +372,7 @@ fn build_status_report_with(
 
     // A team catalog whose declared selectors no longer resolve keeps its old
     // selection; flag its source so `status` points at the cause.
-    for catalog in
-        crate::team_manifest::team_catalog_selection_health(&config, &live.scans).degraded
-    {
+    for catalog in crate::team_manifest::team_catalog_selection_health(&paths, &config).degraded {
         if let Some(source) = sources
             .iter_mut()
             .find(|source| source.id == catalog.source_id)
@@ -3391,6 +3389,12 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
             "{prefix}degraded source: {} ({})",
             terminal_safe_text(&source.id),
             paths.text(&source.reason)
+        );
+    }
+    for catalog in &report.degraded_team_catalogs {
+        println!(
+            "{prefix}degraded team catalog: {} ({})",
+            catalog.source_id, catalog.reason
         );
     }
     if !report.inventory_warnings.is_empty() {
