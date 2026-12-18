@@ -14,10 +14,10 @@ use common::{
     create_git_catalog_repo_with_duplicate_slots, create_git_repo_without_skills,
     create_git_skill_repo, create_git_skill_repo_with_required_pair,
     create_git_skill_repo_with_skill, create_unmanaged_skill, create_unmanaged_skill_with_body,
-    dalo_command, dalo_command_with_git_search_path, git_command_succeeds, git_rev_parse_logger,
-    git_stdout, read_source_lock, read_user_lock, remove_source_update_policy, run_git,
-    set_source_untrusted, setup_store_with_skill_and_target, setup_store_with_target,
-    write_local_only_config, write_source_lock,
+    dalo_command, dalo_command_with_git_search_path, dalo_command_with_open_file_limit,
+    git_command_succeeds, git_rev_parse_logger, git_stdout, read_source_lock, read_user_lock,
+    remove_source_update_policy, run_git, set_source_untrusted, setup_store_with_skill_and_target,
+    setup_store_with_target, write_local_only_config, write_source_lock,
 };
 
 #[test]
@@ -23618,6 +23618,95 @@ fn dirty_tracking_source_should_surface_in_status_json_and_next() {
         next["message"].as_str().unwrap().contains("company"),
         "{next}"
     );
+}
+
+#[test]
+fn dirty_tracking_sources_should_all_surface_under_a_low_open_file_limit() {
+    // status and doctor read every checkout concurrently. Under a low
+    // open-file limit a read that cannot get a descriptor must not count as
+    // a clean checkout or an unknown HEAD; the result must match serial reads.
+    const LIMIT: u32 = 32;
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    setup_store_with_target(&store, &target);
+    let ids = (1..=8)
+        .map(|index| format!("team-{index}"))
+        .collect::<Vec<_>>();
+    for id in &ids {
+        let repo = temp_dir.path().join(format!("{id}-repo"));
+        create_git_skill_repo_with_skill(&repo, &format!("{id}-skill"), "# Skill\n");
+        dalo_command()
+            .args(["--store"])
+            .arg(&store)
+            .args(["source", "add", id])
+            .arg(&repo)
+            .assert()
+            .success();
+    }
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success();
+    let mut heads = std::collections::BTreeMap::new();
+    for id in &ids {
+        let checkout = store.join(format!("sources/{id}/checkout"));
+        std::fs::write(
+            checkout.join(format!("skills/{id}-skill/SKILL.md")),
+            "# Locally modified\n",
+        )
+        .expect("checkout skill should be edited");
+        heads.insert(
+            id.clone(),
+            git_stdout(&checkout, &["rev-parse", "HEAD"])
+                .trim()
+                .to_owned(),
+        );
+    }
+
+    // Repeat: the lost reads depended on which subprocesses overlapped.
+    for _ in 0..2 {
+        let status_json = dalo_command_with_open_file_limit(LIMIT)
+            .args(["--store"])
+            .arg(&store)
+            .args(["--json", "status"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let status: serde_json::Value = serde_json::from_slice(&status_json).unwrap();
+        assert_eq!(status["dirty_sources"], serde_json::json!(ids));
+        for source in status["sources"].as_array().unwrap() {
+            let id = source["id"].as_str().unwrap();
+            let Some(head) = heads.get(id) else {
+                continue;
+            };
+            assert_eq!(
+                source["provenance"]["checkout_commit"].as_str(),
+                Some(head.as_str()),
+                "{source}"
+            );
+        }
+
+        let doctor = dalo_command_with_open_file_limit(LIMIT)
+            .args(["--store"])
+            .arg(&store)
+            .args(["doctor", "--check"])
+            .assert()
+            .failure()
+            .get_output()
+            .clone();
+        let doctor_text = String::from_utf8_lossy(&doctor.stdout);
+        for id in &ids {
+            assert!(
+                doctor_text.contains(&format!("source `{id}` at ")),
+                "{id} should be reported dirty:\n{doctor_text}"
+            );
+        }
+    }
 }
 
 #[test]

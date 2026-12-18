@@ -244,6 +244,28 @@ fn dalo_command_with_environment(environment: TestEnvironment) -> DaloCommand {
     }
 }
 
+/// A Dalo command that starts under a lowered open-file limit.
+///
+/// `sh` lowers the soft and hard `RLIMIT_NOFILE` and then execs Dalo, so the
+/// whole Dalo process, and every Git subprocess it starts, runs within it.
+/// Arguments added to the returned command reach Dalo unchanged.
+pub fn dalo_command_with_open_file_limit(limit: u32) -> DaloCommand {
+    let environment = TestEnvironment::create();
+    let mut command = Command::new("/bin/sh");
+    command
+        .args([
+            "-c",
+            "ulimit -n \"$1\" || exit 125; shift; exec \"$0\" \"$@\"",
+            env!("CARGO_BIN_EXE_dalo"),
+        ])
+        .arg(limit.to_string());
+    apply_test_environment!(&mut command, &environment);
+    DaloCommand {
+        command,
+        environment,
+    }
+}
+
 pub fn setup_store_with_target(store: &Path, target: &Path) {
     init_store(store);
     link_target(store, target);

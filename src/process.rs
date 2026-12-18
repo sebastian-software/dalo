@@ -377,6 +377,35 @@ impl ProcessRunner {
     }
 }
 
+/// Descriptors one concurrent captured subprocess can hold in this process:
+/// two capture files, the duplicates handed to the child, its null stdin, and
+/// the pipe that reports a failed exec.
+const DESCRIPTORS_PER_SUBPROCESS: u64 = 8;
+
+/// How many captured subprocesses may run at once without exhausting the
+/// open-file limit, capped at `max` and never below one.
+///
+/// Half of the soft `RLIMIT_NOFILE` stays with the rest of the process, so a
+/// low limit (for example `ulimit -n 32`) degrades to serial work instead of
+/// failing reads with `EMFILE`.
+pub(crate) fn descriptor_bounded_concurrency(max: usize) -> usize {
+    concurrency_within_descriptor_limit(open_file_soft_limit(), max)
+}
+
+fn concurrency_within_descriptor_limit(soft_limit: Option<u64>, max: usize) -> usize {
+    let max = max.max(1);
+    let Some(limit) = soft_limit else {
+        return max;
+    };
+    usize::try_from(limit / 2 / DESCRIPTORS_PER_SUBPROCESS)
+        .map_or(max, |budget| budget.clamp(1, max))
+}
+
+/// The soft open-file limit, or `None` when it is unlimited.
+fn open_file_soft_limit() -> Option<u64> {
+    rustix::process::getrlimit(rustix::process::Resource::Nofile).current
+}
+
 /// Core Git reads its temporary files even on timeout, so their handles
 /// are owned by the caller.
 pub(crate) enum Capture<'a> {
@@ -494,6 +523,18 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subprocess_concurrency_should_fit_the_open_file_limit() {
+        // `ulimit -n 32` leaves room for two captured subprocesses at a time.
+        assert_eq!(concurrency_within_descriptor_limit(Some(32), 8), 2);
+        assert_eq!(concurrency_within_descriptor_limit(Some(8), 8), 1);
+        assert_eq!(concurrency_within_descriptor_limit(Some(0), 8), 1);
+        assert_eq!(concurrency_within_descriptor_limit(Some(256), 8), 8);
+        assert_eq!(concurrency_within_descriptor_limit(None, 8), 8);
+        assert_eq!(concurrency_within_descriptor_limit(None, 0), 1);
+        assert!(descriptor_bounded_concurrency(8) >= 1);
+    }
 
     #[test]
     fn exits_should_be_named_in_messages() {
