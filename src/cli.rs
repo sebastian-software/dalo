@@ -3747,7 +3747,6 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                     &paths,
                     &args.pack,
                     &destinations,
-                    lockfile::InstructionBinding::Target,
                     options.dry_run,
                 )
                 .map_err(suggest)?;
@@ -3776,22 +3775,28 @@ fn run_instructions(options: &GlobalOptions, command: InstructionsCommand) -> Da
                 Some(acquire_mutating_lock(&paths)?)
             };
             if let Some(file) = args.file {
-                if let Some(canonical) =
-                    instructions::global_pack_for_linked_file(&paths, &args.pack, &file)?
-                {
+                // Only a warning: this form has always succeeded, so it keeps
+                // its exit code. The lookup never fails the command.
+                let linked_global =
+                    instructions::global_pack_for_linked_file(&paths, &args.pack, &file)
+                        .ok()
+                        .flatten();
+                let mut report =
+                    instructions::disable_pack(&paths, &args.pack, &file, options.dry_run)?;
+                if let Some(canonical) = linked_global {
                     let disable_cmd = store::dalo_command(
                         &options.store,
                         &format!("instructions disable {}", args.pack),
                     );
-                    return Err(DaloError::StateError {
-                        reason: format!(
-                            "`{canonical}` is enabled globally and `{}` is the instruction file of a linked target; refusing to disable it for that file because `dalo sync` would restore it. Run `{disable_cmd}` without a file to disable it globally.",
-                            status::compact_human_path(&file)
-                        ),
+                    let note = format!(
+                        "`{canonical}` is enabled globally and `{}` is the instruction file of a linked target, so the next `dalo sync` restores the block; run `{disable_cmd}` without a file to disable it globally",
+                        status::compact_human_path(&file)
+                    );
+                    report.warning = Some(match report.warning.take() {
+                        Some(warning) => format!("{warning}; {note}"),
+                        None => note,
                     });
                 }
-                let report =
-                    instructions::disable_pack(&paths, &args.pack, &file, options.dry_run)?;
                 if options.json {
                     print_json(&report)?;
                 } else {
@@ -4821,26 +4826,6 @@ fn status_review_reason(report: &status::StatusReport) -> Option<String> {
         ));
     }
 
-    let kept_orphans = report
-        .orphaned_instruction_blocks
-        .iter()
-        .filter(|orphan| orphan.action == instructions::OrphanedInstructionAction::Keep)
-        .map(|orphan| format!("{}:{}", orphan.source_id, orphan.pack_id))
-        .collect::<Vec<_>>();
-    if !kept_orphans.is_empty() {
-        reasons.push(format!(
-            "{} instruction block{} left in place after {} target left config.toml ({})",
-            kept_orphans.len(),
-            if kept_orphans.len() == 1 { "" } else { "s" },
-            if kept_orphans.len() == 1 {
-                "its"
-            } else {
-                "their"
-            },
-            kept_orphans.join(", ")
-        ));
-    }
-
     if report.autosync.scheduler_error.is_some() {
         reasons.push("autosync scheduler inspection failed".to_owned());
     }
@@ -5502,15 +5487,25 @@ fn run_scheduled_sync(options: &GlobalOptions, paths: &store::StorePaths) -> Dal
 fn scheduled_sync_postflight(options: &GlobalOptions, paths: &store::StorePaths) -> DaloResult<()> {
     let config = store::read_config(paths)?;
     let lock = store::read_user_lock(paths)?;
-    let state = store::read_state(paths)?;
-    // Orphaned blocks were left alone on purpose and are reported by status.
-    let (instruction_drifts, _) = instructions::review_instruction_blocks(
-        paths,
-        &config.sources,
-        &config.instructions.global,
-        &state.targets,
-        &lock.active_instruction_packs,
-    );
+    // Sync leaves orphaned blocks alone on purpose; status reports them.
+    let (all_drifts, orphans) = match store::read_state(paths) {
+        Ok(state) => instructions::review_instruction_blocks(
+            paths,
+            &config.sources,
+            &config.instructions.global,
+            &state.targets,
+            &lock.active_instruction_packs,
+        ),
+        Err(_) => (
+            instructions::instruction_block_drifts(
+                paths,
+                &config.sources,
+                &lock.active_instruction_packs,
+            ),
+            Vec::new(),
+        ),
+    };
+    let instruction_drifts = instructions::maintained_block_drifts(&all_drifts, &orphans);
     if !instruction_drifts.is_empty() {
         return Err(DaloError::CheckFailed {
             reason: format!(
@@ -7724,7 +7719,6 @@ mod tests {
                 commit: None,
                 version: Some("1".to_owned()),
                 rendered_block_hash: None,
-                binding: None,
             }],
             ..lockfile::UserLock::default()
         };

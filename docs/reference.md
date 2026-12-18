@@ -1764,17 +1764,19 @@ dalo --json instructions disable team-style ./AGENTS.md
 
 If `<pack-ref>` is globally enabled in `[instructions].global`, `disable --target`
 refuses the operation before mutating any file or lock entry, because the next
-`dalo sync` would restore the block. `disable <pack-ref> <file>` refuses the
-same way when `<file>` is the native instruction file of a linked target, such
-as `~/.claude/CLAUDE.md`. Run `dalo instructions disable <pack-ref>`
+`dalo sync` would restore the block. Run `dalo instructions disable <pack-ref>`
 without a file or `--target` to disable it globally (or disable globally first before
-enabling only specific destinations). An explicit file that no linked target
-uses, such as a project `./AGENTS.md`, can still be disabled on its own.
+enabling only specific destinations). `disable <pack-ref> <file>` still removes
+the block from `<file>` when it is the native instruction file of a linked
+target, such as `~/.claude/CLAUDE.md`, but it warns that the next `dalo sync`
+restores the block there. An explicit file that no linked target uses, such as
+a project `./AGENTS.md`, is disabled on its own without a warning.
 
 JSON output shape: `InstructionPackReport` (for an explicit file) or
 `InstructionPackBatchReport` (global or `--target`), with `source_id`,
 `pack_id`, `target`/`operations[]`, `action`, `dry_run`, and an optional
-`warning` when recovery leaves a malformed target block untouched. Disabling a
+`warning` when recovery leaves a malformed target block untouched or when a
+global pack is disabled for one linked file. Disabling a
 pack removes its lock entry even when its managed markers are malformed; the
 target file is left unchanged and the warning explains the remaining drift.
 Mutations abort if the target changed on disk after it was read. Target updates
@@ -2538,27 +2540,29 @@ Each `StatusReport.instruction_block_drifts[]` entry contains `source_id`,
 binding), `kind` (`InstructionBlockDriftKind`), `refreshable`, and `message`.
 `refreshable` is `true` only for a `stale` block that still matches what Dalo
 rendered while the pack itself changed; the next `dalo sync` refreshes it. Any
-other drift, including a block edited in the instruction file, stops
-`dalo sync` until it is resolved. `status` lists each such block under
+other drift of a block sync maintains, including a block edited in the
+instruction file, stops `dalo sync` until it is resolved. `status` lists each such block under
 `needs you` with the ways out, and doctor's `next_command` for it never
 discards an edit: it is `dalo instructions adopt <source:pack> <file>` for an
 edited team or catalog block when `adopt` would accept it, and absent for an
 edited local block, whose edit you copy into `local/instructions/<pack>.md`
 yourself, or when `adopt` would refuse, for example because that local pack
 already exists. A missing block gets `dalo instructions enable <pack> <file>`.
-Every command that restores or discards a block names its file, so it never
-touches the pack's other files.
+A `malformed` block gets no command, only a manual repair, because no command
+can tell where a block with damaged or ambiguous markers ends. Every command
+that restores or discards a block names its file, so it never touches the
+pack's other files.
 
 `StatusReport.orphaned_instruction_blocks[]` (omitted when empty) lists the
-global blocks of targets removed from `config.toml`, with `source_id`,
-`pack_id`, `target`, `logical_targets[]`, `action`, and `reason`. `action` is
-what the next `dalo sync` does: `remove` (the block is exactly what Dalo
-rendered), `forget` (drop only the lock entry: the block is already gone, or
-another binding of the same pack shares the physical file), `detach` (keep the
-block as a file binding, because the file was bound explicitly too), or `keep`
-(leave the block and its lock entry alone and stop refreshing it). Sync never
-refreshes these blocks, so their drift is not repeated in
-`instruction_block_drifts[]`.
+blocks of global packs whose logical targets were all removed from
+`config.toml`, with `source_id`, `pack_id`, `target`, `logical_targets[]`, and
+`block_state`: `current`, `outdated` (unedited, but the pack changed since),
+`edited`, `missing`, `malformed`, or `source_missing`. Sync leaves these blocks
+and their lock entries in place, no longer refreshes them, and never removes
+them; only an explicit `dalo instructions disable <pack> <file>` does. An
+`outdated` block is not listed in `instruction_block_drifts[]`. Any other drift
+of an orphaned block stays there with `refreshable: false`, and it never stops
+`dalo sync`.
 
 Each `StatusReport.audit_failures[]` entry contains `source_ref`, `source_id`,
 and the technical `reason`. The failed skill is omitted from the active
@@ -2664,13 +2668,15 @@ sources of truth and do not delete them to "reset" a store:
 
 See [ADR 0014](adr/0014-unified-agent-stack-and-declarative-store.md).
 
-You can keep `config.toml`, `approvals.toml`, or another core store TOML file
-in a dotfiles repository and symlink it into the store. Dalo writes through
-such a link: it replaces the file the link points at atomically, in that
-file's directory, and leaves the link in place. A link whose target is missing,
-loops, or is not a regular file fails the write with an error and is never
-replaced by a regular file. Like any file Dalo rewrites, the new file gets mode
-`0600`.
+Core store TOML files (`config.toml`, `approvals.toml`, `state.toml`,
+`lock.toml`, and the other files Dalo rewrites in the store root) must be
+regular files. Dalo replaces them atomically in the store directory and never
+writes through a symlink. When one of them is a symlink, for example into a
+dotfiles repository, or another non-regular file, a command that needs to
+write it fails with an error and leaves it untouched. To version these files,
+copy them into your dotfiles repository instead of linking them, and restore
+them by copying them back. Like any file Dalo rewrites, a written store file
+gets mode `0600`.
 
 After `dalo init`, the store contains:
 
@@ -2901,15 +2907,14 @@ Fields:
 
 Unknown fields are rejected.
 
-Removing a `[[targets]]` entry by hand works like `dalo target unlink`: the
-next `dalo sync` removes the target's owned skill links and the managed blocks
-of global instruction packs from its instruction file, unless another linked
-target still uses that file. Prose outside the blocks stays. Sync removes a
-block only when the lock records Dalo delivered it for the global pack, its
-markers sit on lines of their own, and it is exactly what Dalo last rendered.
-Otherwise it leaves the file untouched, stops refreshing the block, keeps its
-lock entry, and reports `instruction left_in_place`; `status` and `doctor`
-name the manual ways out. See
+Removing a `[[targets]]` entry by hand removes the target's owned skill links
+on the next `dalo sync`. Unlike `dalo target unlink`, it never removes managed
+blocks of global instruction packs from the target's instruction file: sync
+leaves each such block and its lock entry in place, stops refreshing it, and
+reports `instruction left_in_place`, unless another linked target still uses
+that file. `status`, `next`, and doctor (`instruction_block_orphaned`) report
+the orphaned block with the manual ways out; only an explicit
+`dalo instructions` command removes it. See
 [Blocks of Removed Targets](troubleshooting.md#blocks-of-removed-targets).
 
 ## Team repository `dalo.toml`
@@ -3169,15 +3174,8 @@ Important record fields:
 | `LockedSource` | `id`, `kind`, `path`, optional `subpath`, optional `commit` |
 | `LockedSkill` | `source_ref`, `slot_name`, optional `id`, `source_id`, `source_kind`, optional `delivery` provenance/recipe/derivation/output fingerprints, optional `reason` |
 | `LockedTargetMaterialization` | `link_path`, optional `desired_path`, `kind`, `status`, optional `reason` |
-| `LockedInstructionPack` | `pack_id`, `target`, optional `logical_targets[]`, `source_id`, optional `commit`, optional `version`, optional `rendered_block_hash`, optional `binding` |
+| `LockedInstructionPack` | `pack_id`, `target`, optional `logical_targets[]`, `source_id`, optional `commit`, optional `version`, optional `rendered_block_hash` |
 | `LockedBinary` | `source_ref`, `contract_hash`, `platform`, `digest`, `staged_path`, `exposed_path` |
-
-`binding` records how a target-bound instruction entry was created: `global`
-for a delivery of `[instructions].global`, `target` for
-`dalo instructions enable --target`, and `file` when the file itself was bound
-explicitly as well. It is omitted for a plain file binding and in entries
-written before the field existed; sync removes the block of a removed target
-only when the entry says `global`. Like `binaries[]`, it is additive.
 
 `binaries[]` is additive, so the schema version stays at `6`. Dalo builds that
 predate the field refuse a lock that contains it, as described in
@@ -3655,6 +3653,11 @@ Managed blocks use these markers:
 ```
 
 Dalo only rewrites bytes inside the pack's own managed block. Content outside managed blocks is preserved.
+Each marker must sit alone on its own line, and a block must hold no other
+Dalo marker text. Otherwise its boundaries are ambiguous: Dalo reports the
+block as `malformed` and refuses to rewrite or remove it, so a damaged end
+marker followed by text that quotes a marker can never pull that text into
+the block.
 
 ## `dalo install`
 

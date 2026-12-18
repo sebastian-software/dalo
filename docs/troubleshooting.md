@@ -29,11 +29,12 @@ dalo --json doctor
 | `waiting for sync` | A source, skill, approval, or plugin was added or removed since the last sync. | Run `dalo sync` to record it. |
 | `lock drift` | Something recorded in the last `lock.toml` moved, such as a source commit or a delivered artifact. | Run `dalo status` to inspect the drift, then `dalo sync` when the change is expected. |
 | `source_provenance_mismatch` | A catalog's checkout HEAD and `source-lock.toml` pin disagree; a manifest-derived catalog can also disagree with its declaration or generated config. | Restore the expected checkout first. For an intentional direct-catalog update, review `dalo --dry-run source refresh <id> --advance`, then apply it without `--dry-run`. For a manifest catalog, review the declaring team's `dalo.toml` and run `dalo sync`. |
+| `InvalidStorePath`, error text `store file is a symlink` or `store file is not a regular file` | A core store TOML file such as `config.toml` or `lock.toml` is a symlink or a special file. Dalo never writes through a link or replaces it, so the command stopped before writing. | Replace the link with a regular copy of the file it points at, for example `cp "$(readlink <file>)" <file>.new && mv <file>.new <file>`, and keep the versioned copy in your dotfiles repository by copying it there. |
 | `StoreLocked`, error text `another dalo operation is running` | Another Dalo command currently holds the store lock. | Wait for the other command and retry. The lock is an advisory lock the operating system releases when that process exits, so the `.lock` file staying behind is normal and never the cause; do not delete it. |
 | `owned_path_real_entry` | Dalo has an ownership record, but a real file or directory now exists at that path. | A real skill folder there already shows up as an ordinary unmanaged skill, and `dalo resolve keep <id>` or `dalo adopt <id> --replace` settles it and drops the stale record; so does the next `dalo sync`. To drop only the record, run `dalo resolve remove-owned <id>`. It leaves the real entry intact, and it reports `blocked_real_entry` and exits `1` to say the link itself was not removed — that is the expected outcome here, not a failure. Rename or remove anything that is not a skill folder. |
 | `missing_owned_symlink`, `broken_owned_symlink`, `foreign_owned_symlink` | A recorded owned symlink is missing, broken, or points outside the store. | Run `dalo resolve remove-owned <id>`, then `dalo sync` if the skill should be linked again. |
 | `instruction_block_drift` | A managed instruction block is missing, malformed, stale, or points to a missing pack. | `dalo status` and `dalo doctor` print the command for each block. Restore a missing block, or discard an edit, with `dalo instructions enable <pack> <file>`: it re-renders only that file and keeps the binding as it was. To remove a global pack (listed under `global instruction packs` by `dalo instructions list`), run `dalo instructions disable <pack>`; the sync re-renders a global pack, so disabling it for one file does not stick. Remove a file or `--target` binding with `dalo instructions disable <pack> <file>` (or the same `--target` list). A block edited in the instruction file stops `dalo sync`; see [Instruction Block Drift](#instruction-block-drift) to keep or discard the edit. |
-| `instruction_block_orphaned` | A target was removed from `config.toml`, and `dalo sync` left its global instruction block in place because it could not prove the block is exactly what Dalo rendered. | Sync no longer refreshes the block and never removes it on its own. See [Blocks of Removed Targets](#blocks-of-removed-targets). |
+| `instruction_block_orphaned` | Every target of a global instruction block was removed from `config.toml`, so `dalo sync` leaves the block and its lock entry in place and no longer refreshes it. | Sync never removes it on its own. Keep the text without Dalo, remove the block, or keep it as a file binding; see [Blocks of Removed Targets](#blocks-of-removed-targets). |
 | `selected_removed` from catalog drift | A selected catalog skill disappeared upstream. | Unselect it with `dalo source unselect <catalog> <skill>`, or wait for a catalog fix before syncing. |
 | catalog drift | A catalog's upstream inventory differs from its pinned snapshot. | Run `dalo source refresh <id>` to inspect it. Add `--check` for CI, or preview the reviewed update with `dalo --dry-run source refresh <id> --advance` before applying it without `--dry-run`. |
 | `autosync_disabled` | Dalo has install metadata, but the native scheduler no longer reports the job enabled. | Reinstall idempotently with `dalo autosync install --schedule <hourly\|daily\|weekly>`, or remove it with `dalo autosync uninstall`. |
@@ -355,33 +356,36 @@ one. `dalo status` and `dalo doctor` print the exact command for each block.
 | Kind | What it means | Recovery |
 | --- | --- | --- |
 | `missing` | The target file or managed block is missing. | Restore it with `dalo instructions enable <pack> <file>`. This works while another block of the pack waits for sync or the target is disabled, where `dalo instructions reconcile` can refuse. If the pack is no longer wanted, disable it: `dalo instructions disable <pack>` for a global pack, `dalo instructions disable <pack> <file>` for a binding. |
-| `malformed` | Managed block markers are duplicated, reversed, unreadable, or malformed. | Fix or remove the broken markers by hand, then run `dalo sync`. To drop the pack instead, run `dalo instructions disable <pack>` for a global pack or `dalo instructions disable <pack> <file>` for a binding: Dalo removes the lock entry and leaves the malformed file untouched. |
+| `malformed` | Managed block markers are duplicated, reversed, unreadable, or ambiguous: a marker shares its line with other text, or the block holds other Dalo marker text, such as a damaged marker. | Repair the markers by hand so each sits alone on its own line with only the block between them, or delete the block by hand, then run `dalo sync`. No command rewrites or removes a block whose boundaries are in doubt: `dalo instructions enable` refuses, and `dalo instructions disable` drops only the lock entry and leaves the file untouched. |
 | `stale` | The block exists but no longer matches the pack body. | If the pack itself changed (an edited local pack file or an updated team source), `dalo sync` refreshes the block. If the block was edited in the instruction file, `dalo sync` stops until you decide. To keep the edit of a team or catalog pack, preview `dalo --dry-run instructions adopt <source:pack> <file>`, then run it without `--dry-run`; `adopt` refuses when `local/instructions/<pack>.md` already exists, and `status` and `doctor` then name no adopt command, so copy the edited text out by hand. To keep the edit of a local pack, copy it into `local/instructions/<pack>.md`. To discard the edit, run `dalo instructions enable <pack> <file>` for that file; `dalo instructions enable <pack>` without a file re-renders every file of the pack and would overwrite edits in the others too. |
 | `source_missing` | The active lock entry points to a pack that cannot be read. | Restore the pack file or its source, or disable the pack: `dalo instructions disable <pack>` for a global pack, `dalo instructions disable <pack> <file>` for a binding. |
 
 ### Blocks of Removed Targets
 
 When you remove a target from `[[targets]]` in `config.toml` by hand, the next
-`dalo sync` handles the blocks Dalo delivered there for global packs like
-`dalo target unlink` does, but only when that is provably safe. It removes a
-block only when Dalo recorded delivering it for the global pack, its markers
-sit on lines of their own, and the block is exactly what Dalo last rendered.
-A block of another binding of the same physical file, such as a project
-`AGENTS.md` the target's file links to, stays as a file binding.
+`dalo sync` removes its skill links but never removes the blocks of global
+instruction packs from its instruction file. The lock cannot always tell a
+block Dalo delivered for a global pack from one you requested with `--target`
+or for the file itself, so sync leaves each such block and its lock entry in
+place, stops refreshing it, and reports `instruction left_in_place`. A block
+whose file another linked target still uses stays maintained as before.
 
-Anything else stays as it is: an edited block, damaged or misplaced markers,
-or an entry from a Dalo version that did not record how the block was bound,
-which might be a `--target` request. Sync then leaves the file untouched,
-stops refreshing the block, and reports `instruction left_in_place`. `status`
-lists it under `needs you`, and `doctor` reports `instruction_block_orphaned`.
-Choose one:
+`status` lists an orphaned block under `needs you`, `next` points at it, and
+`doctor` reports `instruction_block_orphaned` as a warning. An unedited
+orphaned block does not make `status --check` fail, even after its pack
+changes; an edited, missing, or damaged one still counts as instruction block
+drift there, as before. Only you decide what happens to the block. Choose one:
 
 - Keep the text without Dalo: delete the two Dalo marker lines around it,
   then run `dalo instructions disable <pack> <file>` to drop the lock entry.
 - Remove the block, edits included: `dalo instructions disable <pack> <file>`.
-  A block with damaged markers is left as it is; only its lock entry goes.
-- Keep the block managed as a file binding:
+- Keep the block managed as a file binding that sync refreshes:
   `dalo instructions enable <pack> <file>` re-renders it, discarding edits.
+
+If the block's markers are damaged or ambiguous, `status` offers only a manual
+repair: delete the block or fix its markers by hand, then run
+`dalo instructions disable <pack> <file>`. `dalo target unlink <id>` is the
+command that removes a target together with its global blocks.
 
 ## Doctor Findings
 
@@ -448,7 +452,7 @@ Doctor includes `ok` and `info` codes as well as warnings/errors. Codes not list
 | `generated_delivery_staging_debris` | warning | Inspect and remove the reported `.delivery-stage-*` directory after confirming no sync is running; staging debris was never activated. |
 | `instruction_pack_topic_overlap` | warning | Rename topics or disable one overlapping pack if the overlap is not intended. |
 | `instruction_block_drift` | warning | Re-render or disable the pack. |
-| `instruction_block_orphaned` | warning | A removed target's block was left in place; keep its text without Dalo, remove it, or keep it as a file binding. See [Blocks of Removed Targets](#blocks-of-removed-targets). |
+| `instruction_block_orphaned` | warning | Sync leaves a removed target's block in place and no longer refreshes it; keep its text without Dalo, remove it, or keep it as a file binding. See [Blocks of Removed Targets](#blocks-of-removed-targets). |
 | `autosync_installed` | ok | The native scheduler is installed and enabled. |
 | `autosync_not_installed` | info | Install it with `dalo autosync install` if recurring synchronization is desired. |
 | `autosync_disabled` | warning | Reinstall with `dalo autosync install`, or remove stale metadata with `dalo autosync uninstall`. |
