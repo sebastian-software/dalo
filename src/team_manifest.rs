@@ -364,9 +364,6 @@ impl DegradedTeamCatalog {
         configured: bool,
         error: &DaloError,
     ) -> Self {
-        // The error quotes long selectors only in part; this bounds whatever
-        // else it carries, so the reason never grows with the declaration.
-        let error = bounded_text(&error.to_string(), MAX_FAILURE_ERROR_CHARS);
         let consequence = if configured {
             "the previous selection stays active"
         } else {
@@ -378,16 +375,44 @@ impl DegradedTeamCatalog {
             catalog_id: declaration.id.clone(),
             path,
             configured,
-            reason: format!(
-                "team `{}` catalog `{}` skill selectors do not resolve at `{}`, so sync skips it and {consequence}: {error}; fix the selectors with `dalo team catalog skills {} <filter>...` in the team repository, push `{TEAM_MANIFEST_FILE}`, then run `dalo sync`",
-                team.id, declaration.id, declaration.version, declaration.id
+            reason: degraded_reason(
+                &team.id,
+                &declaration.id,
+                &declaration.version,
+                consequence,
+                &error.to_string(),
             ),
         }
     }
 }
 
-/// Longest error text, in characters, that a skipped catalog's reason quotes.
-const MAX_FAILURE_ERROR_CHARS: usize = 2048;
+/// A skipped catalog's reason, at most [`MAX_FAILURE_REASON_CHARS`]
+/// characters. The error is cut first, so the next step stays readable; the
+/// error quotes long selectors only in part already.
+fn degraded_reason(
+    team_id: &str,
+    catalog_id: &str,
+    version: &str,
+    consequence: &str,
+    error: &str,
+) -> String {
+    let prefix = format!(
+        "team `{team_id}` catalog `{catalog_id}` skill selectors do not resolve at `{version}`, so sync skips it and {consequence}: "
+    );
+    let suffix = format!(
+        "; fix the selectors with `dalo team catalog skills {catalog_id} <filter>...` in the team repository, push `{TEAM_MANIFEST_FILE}`, then run `dalo sync`"
+    );
+    let budget = MAX_FAILURE_REASON_CHARS
+        .saturating_sub(prefix.chars().count() + suffix.chars().count())
+        .max(1);
+    bounded_text(
+        &format!("{prefix}{}{suffix}", bounded_text(error, budget)),
+        MAX_FAILURE_REASON_CHARS,
+    )
+}
+
+/// Longest reason, in characters, that a skipped catalog reports and records.
+const MAX_FAILURE_REASON_CHARS: usize = 2048;
 
 /// Schema version of `team-catalog-failures.toml`.
 const TEAM_CATALOG_FAILURES_SCHEMA_VERSION: u32 = 1;
@@ -712,8 +737,26 @@ pub fn cleanup_removed_checkouts_checked(
             continue;
         }
         let source_dir = paths.sources_dir.join(source_id);
-        let checkout = source_dir.join("checkout");
+        // A symlinked `sources/<id>/` or checkout may lead to another
+        // catalog's checkout or anywhere else, so it is never followed.
+        let checkout = match managed_catalog_checkout(paths, source_id) {
+            Ok(checkout) => checkout,
+            Err(error) => {
+                warnings.push(format!(
+                    "kept `{}` of removed catalog `{source_id}` because {error}; Dalo removes only its own unchanged checkout",
+                    source_dir.display()
+                ));
+                continue;
+            }
+        };
         if fs::symlink_metadata(&checkout).is_ok() {
+            if let Some(other) = checkout_of_other_source(paths, &checkout, remaining_source_ids) {
+                warnings.push(format!(
+                    "kept removed catalog checkout `{}` because it resolves to the checkout of source `{other}`",
+                    checkout.display()
+                ));
+                continue;
+            }
             if let Err(reason) = removed_checkout_is_owned(&checkout, evidence) {
                 warnings.push(format!(
                     "kept removed catalog checkout `{}` because {reason}; Dalo removes only its own unchanged checkout",
@@ -755,6 +798,22 @@ pub fn cleanup_removed_checkouts_checked(
     warnings
 }
 
+/// The remaining source whose managed checkout `checkout` resolves to, if any.
+fn checkout_of_other_source<'a>(
+    paths: &StorePaths,
+    checkout: &Path,
+    remaining_source_ids: &'a [String],
+) -> Option<&'a str> {
+    let resolved = fs::canonicalize(checkout).ok()?;
+    remaining_source_ids
+        .iter()
+        .find(|id| {
+            fs::canonicalize(paths.sources_dir.join(id).join("checkout"))
+                .is_ok_and(|other| other == resolved)
+        })
+        .map(String::as_str)
+}
+
 /// Prove that `checkout` is still the checkout Dalo created for a removed
 /// declaration, or explain why it cannot be.
 fn removed_checkout_is_owned(
@@ -787,8 +846,13 @@ fn removed_checkout_is_owned(
         Err(error) => return Err(format!("its HEAD could not be read: {error}")),
     }
     match git::has_checkout_local_content(checkout) {
-        Ok(false) => Ok(()),
-        Ok(true) => Err("it contains uncommitted, untracked, or ignored files".to_owned()),
+        Ok(false) => {}
+        Ok(true) => return Err("it contains uncommitted, untracked, or ignored files".to_owned()),
+        Err(error) => return Err(format!("its Git state could not be verified: {error}")),
+    }
+    match git::checkout_user_refs(checkout) {
+        Ok(None) => Ok(()),
+        Ok(Some(detail)) => Err(format!("it holds {detail}")),
         Err(error) => Err(format!("its Git state could not be verified: {error}")),
     }
 }
@@ -1345,9 +1409,11 @@ fn verify_catalog_selectors(
     let location = source::resolve_source_location(&declaration.url, manifest_root);
     let scope = declaration.path.as_deref();
     let tracking = declaration.update_policy == CatalogUpdatePolicy::Track;
-    let temp = tempfile::tempdir()?;
-    let checkout = temp.path().join("checkout");
-    let scanned = (|| -> DaloResult<(String, Vec<SkillRecord>)> {
+    // Any failure here, including creating the temporary directory, only
+    // means the selectors were not verified.
+    let scanned = (|| -> DaloResult<(tempfile::TempDir, String, Vec<SkillRecord>)> {
+        let temp = tempfile::tempdir()?;
+        let checkout = temp.path().join("checkout");
         git::clone_repo_with_scope(&location, &checkout, scope)?;
         let commit = if tracking {
             git::fetch_tracking_branch(&checkout, &declaration.version)?
@@ -1358,14 +1424,15 @@ fn verify_catalog_selectors(
         if let Some(path) = scope {
             git::resolve_project_skill_scope(&checkout, Some(path))?;
         }
-        Ok((commit, scan_team_catalog(&source_id, &checkout)?.skills))
+        let skills = scan_team_catalog(&source_id, &checkout)?.skills;
+        Ok((temp, commit, skills))
     })();
     let revision = if tracking {
         format!("branch `{}`", declaration.version)
     } else {
         format!("`{}`", declaration.version)
     };
-    let (commit, skills) = match scanned {
+    let (temp, commit, skills) = match scanned {
         Ok(scanned) => scanned,
         Err(error) => {
             return Ok(vec![format!(
@@ -1378,6 +1445,7 @@ fn verify_catalog_selectors(
     } else {
         "the change was written, but"
     };
+    let checkout = temp.path().join("checkout");
     match apply_skill_filters(&source_id, &checkout, &skills, &declaration.skills, scope) {
         Ok(selection) => Ok(selection.warnings),
         Err(error) => Ok(vec![format!(
@@ -2102,17 +2170,19 @@ fn catalog_checkout_state(
     })
 }
 
-/// Device and inode of a directory, so rollback can tell that the directory at
-/// a path is still the one sync published or moved.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// An open handle to a directory sync published or moved, so rollback can tell
+/// that the directory at a path is still that one.
+///
+/// The handle stays open for as long as sync may clean up, so the directory's
+/// inode cannot be freed and reused by a directory created meanwhile: matching
+/// device and inode then really mean the same directory.
+#[derive(Debug, Clone)]
 struct DirIdentity {
-    dev: u64,
-    ino: u64,
+    handle: std::sync::Arc<fs::File>,
 }
 
 impl DirIdentity {
     fn of(path: &Path) -> std::io::Result<Self> {
-        use std::os::unix::fs::MetadataExt;
         let metadata = fs::symlink_metadata(path)?;
         if !metadata.file_type().is_dir() {
             return Err(std::io::Error::other(format!(
@@ -2120,15 +2190,23 @@ impl DirIdentity {
                 path.display()
             )));
         }
-        Ok(Self {
-            dev: metadata.dev(),
-            ino: metadata.ino(),
-        })
+        let handle = fs::File::open(path)?;
+        let identity = Self {
+            handle: std::sync::Arc::new(handle),
+        };
+        // The path may have been swapped between the check and the open.
+        identity.verify(path)?;
+        Ok(identity)
     }
 
     /// Fail unless `path` is still this directory.
-    fn verify(self, path: &Path) -> std::io::Result<()> {
-        if Self::of(path)? == self {
+    fn verify(&self, path: &Path) -> std::io::Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let held = self.handle.metadata()?;
+        let current = fs::symlink_metadata(path)?;
+        if current.file_type().is_dir()
+            && (current.dev(), current.ino()) == (held.dev(), held.ino())
+        {
             Ok(())
         } else {
             Err(std::io::Error::other(format!(
@@ -3361,12 +3439,17 @@ fn bounded_selector(selector: &str) -> String {
     bounded_text(selector, MAX_QUOTED_SELECTOR_CHARS)
 }
 
-/// `text` limited to `max_chars` characters, ending in an ellipsis when cut.
+/// `text` limited to `max_chars` characters (at least one), ending in an
+/// ellipsis when cut; the ellipsis counts toward the limit.
 fn bounded_text(text: &str, max_chars: usize) -> String {
-    match text.char_indices().nth(max_chars) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_owned(),
+    if text.chars().nth(max_chars).is_none() {
+        return text.to_owned();
     }
+    let end = text
+        .char_indices()
+        .nth(max_chars.saturating_sub(1))
+        .map_or(text.len(), |(end, _)| end);
+    format!("{}…", &text[..end])
 }
 
 /// Replacing a checkout discards it, so it must still be the checkout Dalo
@@ -3400,6 +3483,9 @@ fn ensure_replaceable_checkout(checkout: &Path, pin: Option<&str>) -> DaloResult
             "it is no longer the shallow scoped checkout of `{recorded}` that Dalo created"
         )));
     }
+    if let Some(detail) = git::checkout_user_refs(checkout)? {
+        return Err(refuse(format!("it holds {detail}")));
+    }
     Ok(())
 }
 
@@ -3428,7 +3514,8 @@ struct SkillFilterSelection {
 ///
 /// Each returned reference is verified with [`catalog::skill_is_selected`]
 /// against every scanned record: the stable ID is preferred, then the path,
-/// then the slot name, whichever selects the intended record and no other.
+/// then the slot name, whichever selects the intended record and no record
+/// outside the selection.
 /// When none does, the selection is refused instead of delivering a second
 /// skill, so audit and delivery always see the same records.
 fn apply_skill_filters(
@@ -3576,19 +3663,37 @@ fn apply_skill_filters(
         }
     }
     let mut selection = BTreeSet::new();
-    for index in selected {
+    for &index in &selected {
         let (skill, path, _) = &candidates[index];
-        let reference = [skill.id.as_deref(), Some(path.as_str()), Some(skill.slot_name.as_str())]
+        let references = [
+            skill.id.as_deref(),
+            Some(path.as_str()),
+            Some(skill.slot_name.as_str()),
+        ];
+        let names_only = |reference: &str, allowed: &dyn Fn(usize) -> bool| {
+            let reference = [reference.to_owned()];
+            skills.iter().enumerate().all(|(other, record)| {
+                let names = catalog::skill_is_selected(record, &reference, checkout);
+                if other == index {
+                    names
+                } else {
+                    !names || allowed(other)
+                }
+            })
+        };
+        // A reference that names this record alone is preferred. Otherwise
+        // one may also name other records the selection includes anyway (for
+        // example a directory named after another selected skill), but never
+        // a record it leaves out.
+        let reference = references
             .into_iter()
             .flatten()
-            .find(|reference| {
-                let reference = [(*reference).to_owned()];
-                skills
-                    .iter()
-                    .enumerate()
-                    .all(|(other, record)| {
-                        catalog::skill_is_selected(record, &reference, checkout) == (other == index)
-                    })
+            .find(|reference| names_only(reference, &|_| false))
+            .or_else(|| {
+                references
+                    .into_iter()
+                    .flatten()
+                    .find(|reference| names_only(reference, &|other| selected.contains(&other)))
             })
             .ok_or_else(|| DaloError::StateError {
                 reason: format!(
@@ -3837,8 +3942,29 @@ mod tests {
         assert_eq!(bounded_selector("review"), "review");
         let long = "é".repeat(MAX_QUOTED_SELECTOR_CHARS + 5);
         let bounded = bounded_selector(&long);
-        assert_eq!(bounded.chars().count(), MAX_QUOTED_SELECTOR_CHARS + 1);
+        assert_eq!(bounded.chars().count(), MAX_QUOTED_SELECTOR_CHARS);
         assert!(bounded.ends_with('…'));
+        let exact = "x".repeat(MAX_QUOTED_SELECTOR_CHARS);
+        assert_eq!(bounded_selector(&exact), exact);
+    }
+
+    #[test]
+    fn degraded_reason_should_stay_within_its_limit_and_keep_the_next_step() {
+        let short = degraded_reason("company", "external", "main", "it is skipped", "boom");
+        assert!(short.contains(": boom; fix the selectors"), "{short}");
+        let long = degraded_reason(
+            "company",
+            "external",
+            "main",
+            "it is skipped",
+            &"é".repeat(MAX_FAILURE_REASON_CHARS * 2),
+        );
+        assert_eq!(long.chars().count(), MAX_FAILURE_REASON_CHARS);
+        assert!(long.ends_with("then run `dalo sync`"), "{long}");
+        // A declaration too long for the next step still bounds the reason.
+        let version = "v".repeat(MAX_FAILURE_REASON_CHARS * 2);
+        let longest = degraded_reason("company", "external", &version, "it is skipped", "boom");
+        assert_eq!(longest.chars().count(), MAX_FAILURE_REASON_CHARS);
     }
 
     fn skill(source: &str, slot: &str, id: Option<&str>, path: &str) -> SkillRecord {
@@ -4135,6 +4261,26 @@ mod tests {
             error.to_string().contains("cannot be selected on its own"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn swapped_directory_and_skill_names_are_selected_together() {
+        // `alpha/` is the skill `beta` and `beta/` is the skill `alpha`.
+        let skills = vec![
+            skill("team.ext", "beta", None, "alpha"),
+            skill("team.ext", "alpha", None, "beta"),
+            skill("team.ext", "gamma", None, "gamma"),
+        ];
+        for filters in [vec![], vec!["-gamma".to_owned()]] {
+            let selected =
+                apply_skill_filters("team.ext", Path::new("/catalog"), &skills, &filters, None)
+                    .expect("every record a reference names is selected");
+            assert_eq!(
+                delivered(&skills, &selected.selection).len(),
+                3 - filters.len(),
+                "{filters:?}"
+            );
+        }
     }
 
     #[test]

@@ -556,8 +556,8 @@ pin until the declaration changes. See <a href="/docs/team.html#follow-a-first-p
 <p>Replace the complete filter list. Calling the command without filters sets
 <code>skills = []</code>, which means all skills. Filters are checked against the
 declared version first; one that matches no skill, or is ambiguous, prints a
-warning with the list of known skills. The change is still written and the
-command still exits <code>0</code>.</p>
+warning, which lists the known skills when the catalog has at most eight. The
+change is still written and the command still exits <code>0</code>.</p>
 <pre><code class="language-sh">dalo team catalog skills marketing +copywriting +launch -seo-audit
 dalo team catalog skills marketing
 </code></pre>
@@ -565,7 +565,10 @@ dalo team catalog skills marketing
 <h3 id="dalo-team-catalog-version-id-revision---track"><a class="doc-anchor" href="#dalo-team-catalog-version-id-revision---track"><code>dalo team catalog version &lt;id&gt; &lt;revision&gt; [--track]</code></a></h3>
 <p>Change the requested commit, tag, or ref. The next <code>dalo sync</code> on each team
 member&#39;s machine stages, audits, and pins the resolved commit before publishing
-it.</p>
+it. When the catalog has skill filters, the command reads the new version
+upstream to check them (see
+<a href="#dalo-team-catalog-skills-id-filter"><code>dalo team catalog skills</code></a>); if the
+upstream cannot be read, it warns and still writes the change.</p>
 <pre><code class="language-sh">dalo team catalog version marketing v2.0.0
 </code></pre>
 <p>Without <code>--track</code>, this disables any existing branch tracking. Add <code>--track</code>
@@ -3396,7 +3399,8 @@ namespace = &quot;marketing&quot;
 <p><code>team catalog add</code>, <code>team catalog skills</code>, and <code>team catalog version</code> check
 non-empty filters against the declared version, fetching a tracked branch the
 way member sync does. The check is advisory: an unknown or ambiguous reference
-prints a warning that lists the known skills, the manifest is still written,
+prints a warning (listing the known skills when the catalog has at most
+eight), the manifest is still written,
 and the command exits <code>0</code>. With <code>--dry-run</code> nothing is written and the warning
 says so. When the upstream cannot be read, the warning says the filters were
 not verified, so team authoring remains usable offline.</p>

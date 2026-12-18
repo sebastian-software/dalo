@@ -678,6 +678,40 @@ pub(crate) fn has_unpushed_commits(path: &Path) -> DaloResult<bool> {
     Ok(!output.trim().is_empty())
 }
 
+/// Return a human-readable summary of refs a user created that deleting or
+/// replacing the checkout at `path` would lose: a stash, or a local branch or
+/// tag that reaches a commit neither `HEAD` nor any remote-tracking ref
+/// contains.
+///
+/// Unlike [`has_unpushed_commits`], this also applies to checkouts without
+/// remote-tracking refs, such as Dalo's scoped catalog clones, which have no
+/// branches or tags of their own. A branch `git clone` created stays on its
+/// remote-tracking ref and is not reported.
+pub(crate) fn checkout_user_refs(path: &Path) -> DaloResult<Option<String>> {
+    let stash = run_git(path, &["for-each-ref", "--format=%(refname)", "refs/stash"])?;
+    if !stash.trim().is_empty() {
+        return Ok(Some("a stash".to_owned()));
+    }
+    let local = run_git(
+        path,
+        &[
+            "rev-list",
+            "--max-count=1",
+            "--branches",
+            "--tags",
+            "--not",
+            "HEAD",
+            "--remotes",
+        ],
+    )?;
+    if !local.trim().is_empty() {
+        return Ok(Some(
+            "a local branch or tag with commits that are not upstream".to_owned(),
+        ));
+    }
+    Ok(None)
+}
+
 /// Return a human-readable summary if deleting the checkout at `path` would
 /// lose uncommitted/untracked files or unpushed local commits.
 pub(crate) fn checkout_has_unsaved_work(path: &Path) -> DaloResult<Option<String>> {
