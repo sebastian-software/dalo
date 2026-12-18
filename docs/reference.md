@@ -395,9 +395,12 @@ pin until the declaration changes. See [branch tracking](team.md#follow-a-first-
 
 Replace the complete filter list. Calling the command without filters sets
 `skills = []`, which means all skills. Filters are checked against the
-declared version first; one that matches no skill, or is ambiguous, prints a
-warning, which lists the known skills when the catalog has at most eight. The
-change is still written and the command still exits `0`.
+declared version first. A filter that matches no skill prints a warning, which
+lists the known skills when the catalog has at most eight; an ambiguous filter
+prints a warning that lists only the paths it matches. The change is still
+written and the command still exits `0`. If `dalo.toml` changes while the check
+runs, the command writes nothing, leaves the file as it was saved, and exits
+`1`; run it again.
 
 ```sh
 dalo team catalog skills marketing +copywriting +launch -seo-audit
@@ -2912,12 +2915,15 @@ Filter evaluation is set-based and independent of list order:
 
 `team catalog add`, `team catalog skills`, and `team catalog version` check
 non-empty filters against the declared version, fetching a tracked branch the
-way member sync does. The check is advisory: an unknown or ambiguous reference
-prints a warning (listing the known skills when the catalog has at most
-eight), the manifest is still written,
-and the command exits `0`. With `--dry-run` nothing is written and the warning
-says so. When the upstream cannot be read, the warning says the filters were
-not verified, so team authoring remains usable offline.
+way member sync does. The check is advisory: an unknown reference prints a
+warning that lists the known skills when the catalog has at most eight, and an
+ambiguous reference prints a warning that lists only the paths it matches,
+whatever the catalog's size. The manifest is still written and the command
+exits `0`. With `--dry-run` nothing is written and the warning says so. When
+the upstream cannot be read, the warning says the filters were not verified,
+so team authoring remains usable offline. If `dalo.toml` changes while the
+check runs, these commands write nothing, leave the file as it was saved, and
+exit `1`.
 
 Filters resolve against every skill directory. A filter that matches several
 directories sharing one skill name keeps selecting the first of them, as
@@ -2927,11 +2933,16 @@ name one path to make the choice explicit. A path matched relative to the
 repository root wins over a different skill matched relative to `path`, as in
 2.1, with the same warning. Any other filter that matches two
 skills is ambiguous, and so is a selection of two paths that share a skill
-name. The resolved selection names each skill by a reference that selects that
-skill and no other, checked against every directory: its stable ID, otherwise
-its path, otherwise its name. When no reference does, the catalog is skipped
-instead of delivering a second skill. Pin review therefore audits exactly the
-skills sync delivers.
+name. The resolved selection names each skill by its stable ID, otherwise its
+path, otherwise its name, checked against every directory; a reference that
+matches that skill alone is preferred. A reference may also match other
+directories when sync delivers nothing extra for them: skills the selection
+includes anyway (for example a directory named after another selected skill),
+or a directory sharing the skill's name whose path sorts later, since sync
+delivers one directory per skill name and prefers the earlier path. When no
+reference keeps the delivered skills exactly as selected, the catalog is
+skipped instead of delivering a second skill. Pin review and candidate audit
+therefore audit exactly the skills sync delivers.
 
 On a member's machine, sync skips a catalog whose filters do not resolve and
 reports it in `SyncReport.degraded_team_catalogs[]` (text: `degraded team
