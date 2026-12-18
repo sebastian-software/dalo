@@ -592,7 +592,7 @@ fn inventory_findings(
                             )
                             .hint(format!(
                                 "run {} to manage it at the current location",
-                                recovery.hint("sync --relocate")
+                                recovery.hint(&format!("sync --provider {name} --relocate"))
                             )),
                         ),
                         Class::Pending => Some(
@@ -704,14 +704,25 @@ const RE_ADD_HINT: &str = "the next `dalo mcp sync` re-adds a missing owned `den
 /// Rules recorded for another settings file: `status` and `doctor` do not
 /// read it, the next sync still re-adds a lost owned `deny` or `ask` there
 /// while the entry is frozen, and `sync --relocate` releases them there.
-const LOCATION_CHANGED_HINT: &str = "the rules are recorded for another Claude Code user settings file than the target's current one, which `status` and `doctor` do not read; the next `dalo mcp sync` still re-adds a missing owned `deny` or `ask` rule there, and `dalo mcp sync --relocate` leaves them there unowned and writes the rules at the current file";
+/// Both commands are scoped to Claude Code, the only provider with rules.
+fn location_changed_hint(recovery: &Recovery) -> String {
+    format!(
+        "the rules are recorded for another Claude Code user settings file than the target's current one, which `status` and `doctor` do not read; the next {} still re-adds a missing owned `deny` or `ask` rule there, and {} leaves them there unowned and writes the rules at the current file",
+        recovery.hint("sync --provider claude"),
+        recovery.hint("sync --provider claude --relocate"),
+    )
+}
 
 /// The `permission_rules` checks of the target's owned `deny` and `ask`
 /// rule records, one per server that has a finding, or one `ok`; `None`
 /// when the store holds no such record (the check is left out). Read-only:
 /// the settings file is read through the adapter's check and only owned
 /// rule strings and reason codes reach a message.
-fn permission_rule_checks(state: &State, env: &Environment) -> Option<Vec<Check>> {
+fn permission_rule_checks(
+    state: &State,
+    env: &Environment,
+    recovery: &Recovery,
+) -> Option<Vec<Check>> {
     let servers = crate::mcp::state::rule::verified_by_server(&state.rules);
     if servers.is_empty() {
         return None;
@@ -739,9 +750,9 @@ fn permission_rule_checks(state: &State, env: &Environment) -> Option<Vec<Check>
             }
             adapter::claude::RuleCheck::CannotVerify(reason) => {
                 let hint = if reason == adapter::claude::LOCATION_CHANGED {
-                    LOCATION_CHANGED_HINT
+                    location_changed_hint(recovery)
                 } else {
-                    "dalo mcp cannot read the Claude Code user settings file (it never rewrites a refused file); fix it by hand"
+                    "dalo mcp cannot read the Claude Code user settings file (it never rewrites a refused file); fix it by hand".to_owned()
                 };
                 Check::new(
                     CheckId::PermissionRules,
@@ -914,7 +925,8 @@ pub fn build(
             or_ok(&mut checks, group.collect(), *id, message);
         }
         if paths.accepts(Harness::Claude)
-            && let Some(found) = state.and_then(|state| permission_rule_checks(state, env))
+            && let Some(found) =
+                state.and_then(|state| permission_rule_checks(state, env, recovery))
         {
             checks.extend(found);
         }
