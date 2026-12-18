@@ -80,14 +80,15 @@ pub(crate) fn is_alias(id: &str) -> bool {
 
 /// The Dalo team source IDs that name inherited sources, as candidates of a
 /// "did you mean" hint next to the source IDs. Only IDs that
-/// [`resolve_alias`] expands are offered.
+/// [`resolve_alias`] expands are offered: not one a source of that ID
+/// shadows, which would select that source instead.
 pub fn aliases(config: &Config) -> impl Iterator<Item = &str> {
     config
         .sources
         .iter()
         .filter_map(|source| source.inherited())
         .map(|registration| registration.registration.as_str())
-        .filter(|id| is_alias(id))
+        .filter(|id| resolve_alias(config, id) != *id)
 }
 
 /// A text for people to read with every quoted inherited source ID, such
@@ -623,6 +624,17 @@ mod tests {
             "dalo-aaaaaaaaaaaaaaaaaaaaaaaaaaa"
         );
         assert_eq!(aliases(&config).collect::<Vec<_>>(), ["dalo-other"]);
+        // A source of the alias's own ID shadows it: typing the alias selects
+        // that source, so it is never suggested.
+        let mut shadowed = inherited_config(&[("dalo-aaaaaaaaaaaaaaaaaaaaaaaaaaa", "team")]);
+        let mut native = shadowed.sources[0].clone();
+        native.id = "team".to_owned();
+        native.origin = SourceOrigin::Directory {
+            path: PathBuf::from("/team-mcp"),
+        };
+        shadowed.sources.push(native);
+        assert_eq!(resolve_alias(&shadowed, "team"), "team");
+        assert_eq!(aliases(&shadowed).count(), 0);
         let prose = humanize(
             &config,
             &format!("`{new}` and `dalo-bbbbbbbbbbbbbbbbbbbbbbbbbbb`"),
