@@ -570,6 +570,7 @@ fn build_status_report_with(
             instructions::instruction_drift_recovery(
                 &paths,
                 drift,
+                &instruction_block_drifts,
                 &global_instruction_refs,
                 orphan,
             )

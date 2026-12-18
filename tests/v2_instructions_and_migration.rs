@@ -1213,6 +1213,125 @@ fn removed_target_keeps_a_block_another_binding_shares_through_a_symlink() {
             .unwrap()
             .contains("Updated rule.")
     );
+
+    // Status, next, and doctor offer no command for the orphan: every
+    // command naming the Claude file would act on the project file and drop
+    // the project binding's lock entry too.
+    let claude_disable = format!(
+        "instructions disable local:style {}",
+        claude.to_str().unwrap()
+    );
+    for args in [vec!["status"], vec!["next"], vec!["doctor"]] {
+        let output = dalo_in(&home, &store).args(&args).output().unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            args == ["next"] || text.contains("no command is safe"),
+            "{args:?}: {text}"
+        );
+        assert!(
+            !text
+                .lines()
+                .any(|line| line.trim_end().ends_with(&claude_disable)),
+            "{args:?}: {text}"
+        );
+        assert!(
+            !text.contains(&format!(
+                "instructions enable local:style {}",
+                claude.to_str().unwrap()
+            )),
+            "{args:?}: {text}"
+        );
+    }
+    // The manual steps drop only the orphan's entry. Status names the file
+    // as the lock records it.
+    let recorded_claude = fs::canonicalize(claude.parent().unwrap())
+        .unwrap()
+        .join("CLAUDE.md");
+    fs::remove_file(&claude).unwrap();
+    dalo_in(&home, &store)
+        .args([
+            "instructions",
+            "disable",
+            "local:style",
+            recorded_claude.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    assert!(
+        fs::read_to_string(&project)
+            .unwrap()
+            .contains("Updated rule.")
+    );
+    let lock = common::read_user_lock(&store);
+    assert_eq!(lock.active_instruction_packs.len(), 2, "{lock:?}");
+    assert!(
+        lock.active_instruction_packs
+            .iter()
+            .any(|entry| entry.logical_targets.is_empty()),
+        "the project binding stays"
+    );
+    dalo_in(&home, &store)
+        .arg("next")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("orphaned").not());
+}
+
+#[test]
+fn removing_a_global_pack_everywhere_warns_about_edits_in_other_files() {
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    let codex = home.join(".codex/AGENTS.md");
+    fs::write(&claude, "# Claude rules\n").unwrap();
+    let edited = fs::read_to_string(&codex)
+        .unwrap()
+        .replace("Original rule.", "My codex edit.");
+    fs::write(&codex, &edited).unwrap();
+
+    let status = String::from_utf8(
+        dalo_in(&home, &store)
+            .arg("status")
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let everywhere = status
+        .lines()
+        .find(|line| line.contains("remove the pack everywhere"))
+        .unwrap_or_else(|| panic!("{status}"));
+    assert!(
+        everywhere.contains(&format!(
+            "also deletes the edited block in {}, edits included",
+            shell_quote(&codex)
+        )),
+        "{everywhere}"
+    );
+    let doctor = dalo_in(&home, &store)
+        .args(["--json", "doctor"])
+        .output()
+        .unwrap();
+    let doctor: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    assert!(
+        doctor["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["code"] == "instruction_block_drift")
+            .filter(|finding| finding["message"]
+                .as_str()
+                .unwrap()
+                .contains("remove the pack everywhere"))
+            .all(|finding| finding["message"]
+                .as_str()
+                .unwrap()
+                .contains("edits included")),
+        "{doctor}"
+    );
 }
 
 #[test]
