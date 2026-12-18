@@ -765,7 +765,7 @@ pub fn unlink_target(
     dry_run: bool,
 ) -> DaloResult<TargetUnlinkReport> {
     let paths = StorePaths::new(store_root.to_path_buf());
-    let mut state = store::read_state_for_target_recovery(&paths)?;
+    let state = store::read_state_for_target_recovery(&paths)?;
     if !state.targets.iter().any(|target| target.id == target_id) {
         registry_entry(target_id)?;
     }
@@ -777,7 +777,7 @@ pub fn unlink_target(
         .cloned();
     let linked = removed_target.is_some();
 
-    let mut instruction_removals = Vec::new();
+    let mut planned_removal = None;
     if let Some(target_to_remove) = &removed_target
         && !crate::project::is_project_store(&paths.root)
         && paths.config_file.exists()
@@ -796,35 +796,59 @@ pub fn unlink_target(
         if !still_shared {
             let config = store::read_config(&paths)?;
             if !config.instructions.global.is_empty() {
-                instruction_removals = crate::instructions::remove_global_packs_from_target(
-                    &paths,
-                    &config.instructions.global,
-                    target_id,
-                    &native_file,
-                    dry_run,
-                )?;
+                planned_removal = Some((config.instructions.global, native_file));
             }
         }
     }
 
-    let status = if dry_run {
-        if linked {
-            TargetUnlinkStatus::Planned
-        } else {
-            TargetUnlinkStatus::Missing
-        }
+    // Everything that can fail without touching a file is settled first:
+    // the remaining targets must validate, and every store file this unlink
+    // writes must be writable. A blocked unlink then changes nothing.
+    let remaining_state = if dry_run {
+        None
     } else {
-        state.targets.retain(|target| target.id != target_id);
-        validate_target_state(&state, !crate::project::is_project_store(&paths.root))
+        let mut remaining = state;
+        remaining.targets.retain(|target| target.id != target_id);
+        validate_target_state(&remaining, !crate::project::is_project_store(&paths.root))
             .map_err(|reason| DaloError::StateError { reason })?;
-        state.rebuild_materialization_dirs_for_removal()?;
-        store::write_state(&paths, &state)?;
-        store::sync_config_targets_from_state(&paths, &state)?;
+        remaining.rebuild_materialization_dirs_for_removal()?;
+        let mut store_files = vec![paths.state_file.as_path()];
+        if paths.config_file.exists() && !crate::project::is_project_store(&paths.root) {
+            store_files.push(paths.config_file.as_path());
+        }
+        if planned_removal.is_some() {
+            store_files.push(paths.lock_file.as_path());
+        }
+        store::check_store_files_writable(&store_files)?;
+        Some(remaining)
+    };
 
-        if state.targets.len() == original_len {
-            TargetUnlinkStatus::Missing
-        } else {
-            TargetUnlinkStatus::Unlinked
+    let mut instruction_removals = Vec::new();
+    let mut instruction_rollback = None;
+    if let Some((global_packs, native_file)) = &planned_removal {
+        let removal = crate::instructions::remove_global_packs_from_target(
+            &paths,
+            global_packs,
+            target_id,
+            native_file,
+            dry_run,
+        )?;
+        instruction_removals = removal.operations;
+        instruction_rollback = removal.rollback;
+    }
+
+    let status = match remaining_state {
+        None if linked => TargetUnlinkStatus::Planned,
+        None => TargetUnlinkStatus::Missing,
+        Some(remaining) => {
+            if let Err(error) = commit_unlinked_state(&paths, &remaining) {
+                return Err(undo_instruction_removal(error, instruction_rollback));
+            }
+            if remaining.targets.len() == original_len {
+                TargetUnlinkStatus::Missing
+            } else {
+                TargetUnlinkStatus::Unlinked
+            }
         }
     };
 
@@ -833,6 +857,37 @@ pub fn unlink_target(
         status,
         instruction_removals,
     })
+}
+
+/// Writes the unlinked `state.toml`, then mirrors it into `config.toml`;
+/// if the config write fails, `state.toml` is put back.
+fn commit_unlinked_state(paths: &StorePaths, state: &StateFile) -> DaloResult<()> {
+    let state_undo = store::write_state_with_undo(paths, state)?;
+    match store::sync_config_targets_from_state(paths, state) {
+        Ok(()) => Ok(()),
+        Err(error) => match state_undo.restore() {
+            Ok(()) => Err(error),
+            Err(restore_error) => Err(DaloError::StateError {
+                reason: format!("{error}; state.toml could not be restored: {restore_error}"),
+            }),
+        },
+    }
+}
+
+/// Restores the instruction file and `lock.toml` an unlink changed before
+/// its `state.toml` or `config.toml` write failed.
+fn undo_instruction_removal(
+    error: DaloError,
+    rollback: Option<crate::instructions::GlobalPackRemovalRollback>,
+) -> DaloError {
+    match rollback.map(crate::instructions::GlobalPackRemovalRollback::restore) {
+        Some(Err(restore_error)) => DaloError::StateError {
+            reason: format!(
+                "{error}; the removed instruction blocks could not be restored: {restore_error}"
+            ),
+        },
+        _ => error,
+    }
 }
 
 fn detect_entry(
