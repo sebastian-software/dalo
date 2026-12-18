@@ -7252,11 +7252,11 @@ pub fn write_error(
         );
         return;
     }
-    let message = match store_root {
-        Some(store_root) => store::contextualize_dalo_commands(store_root, &raw),
-        None => raw,
-    };
     if json {
+        let message = match store_root {
+            Some(store_root) => store::contextualize_dalo_commands(store_root, &raw),
+            None => raw,
+        };
         let payload = JsonError {
             error: JsonErrorBody {
                 code: error.exit_code().as_str(),
@@ -7267,37 +7267,40 @@ pub fn write_error(
         if serde_json::to_writer_pretty(&mut *err, &payload).is_ok() {
             let _ = writeln!(err);
         } else {
-            let _ = writeln!(err, "error: {}", terminal_safe_error_message(&message));
+            let _ = writeln!(err, "error: {}", term::terminal_safe_text(&message));
         }
         return;
     }
-    let message = human_error_message(&message, store_root);
+    let message = human_error_message(error, store_root);
     let _ = writeln!(err, "{}: {}", term::error_label("error"), message);
 }
 
-/// Compact and escape `message` for the terminal, keeping a trusted
-/// `Git said:` paragraph break as a real line break.
+/// Contextualize, compact and escape `error` for the terminal.
 ///
-/// Path compaction escapes control characters, so the trusted paragraph is
-/// split off first and each part is compacted (and so escaped) on its own.
-fn human_error_message(message: &str, store_root: Option<&std::path::Path>) -> String {
+/// Path compaction escapes control characters, so every line break in the
+/// rendered text stays escaped. Only a Git failure that carries Git's output
+/// in its own field prints it as a separate `Git said:` paragraph; the
+/// separator comes from the error's structure, never from its text.
+fn human_error_message(error: &DaloError, store_root: Option<&std::path::Path>) -> String {
     let compact = |text: &str| {
         store_root.map_or_else(
             || status::compact_human_text(text),
             |store_root| status::compact_store_text(store_root, text),
         )
     };
-    if let Some((summary, git_stderr)) = message.split_once(GIT_SAID_PARAGRAPH)
-        && is_trusted_git_failure_summary(summary)
-    {
+    let contextualize = |text: String| match store_root {
+        Some(store_root) => store::contextualize_dalo_commands(store_root, &text),
+        None => text,
+    };
+    if let Some((summary, git_said)) = error.git_said_parts() {
         return format!(
             "{}{}{}",
-            compact(summary),
-            GIT_SAID_PARAGRAPH,
-            compact(git_stderr)
+            compact(&contextualize(summary)),
+            crate::error::GIT_SAID_SEPARATOR,
+            compact(git_said)
         );
     }
-    compact(message)
+    compact(&contextualize(error.to_string()))
 }
 
 #[derive(serde::Serialize)]
@@ -7313,38 +7316,6 @@ struct JsonErrorBody<'a> {
     reason: Option<&'static str>,
 }
 
-const GIT_SAID_PARAGRAPH: &str = "\n\nGit said: ";
-
-fn terminal_safe_error_message(message: &str) -> String {
-    if let Some((summary, git_stderr)) = message.split_once(GIT_SAID_PARAGRAPH)
-        && is_trusted_git_failure_summary(summary)
-    {
-        return format!(
-            "{}{}{}",
-            term::terminal_safe_text(summary),
-            GIT_SAID_PARAGRAPH,
-            term::terminal_safe_text(git_stderr)
-        );
-    }
-    term::terminal_safe_text(message)
-}
-
-fn is_trusted_git_failure_summary(message: &str) -> bool {
-    let Some((_, summary)) = message.split_once(": ") else {
-        return false;
-    };
-
-    matches!(
-        summary,
-        "Could not refresh this source. Check network/proxy access, repository permissions, and whether the tracking branch can fast-forward."
-            | "Could not check the repository for upstream changes. Check network/proxy access and repository permissions."
-    ) || (summary.starts_with("Could not clone repository `")
-        && summary.ends_with("`. Check the URL, network/proxy access, and repository permissions."))
-        || (summary.starts_with("Could not clone local repository `")
-            && summary
-                .ends_with("`. Check that the path is readable and points to a Git repository."))
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -7352,25 +7323,24 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn terminal_safe_error_message_should_preserve_trusted_git_paragraphs() {
-        let message = "command `git\u{1b}]0;program\u{7}` failed with status 128: Could not clone repository `team\u{7}`. Check the URL, network/proxy access, and repository permissions.\n\nGit said: fatal: \u{1b}[2Jbad\noutput";
-
-        assert_eq!(
-            terminal_safe_error_message(message),
-            "command `git\\u{1b}]0;program\\u{7}` failed with status 128: Could not clone repository `team\\u{7}`. Check the URL, network/proxy access, and repository permissions.\n\nGit said: fatal: \\u{1b}[2Jbad\\noutput"
-        );
+    fn git_said_at(summary: &str) -> Option<std::num::NonZeroU32> {
+        std::num::NonZeroU32::new(u32::try_from(summary.len()).unwrap())
     }
 
     #[test]
-    fn write_error_should_print_the_trusted_git_paragraph_on_its_own_line() {
+    fn write_error_should_print_the_git_said_paragraph_on_its_own_line() {
+        const SUMMARY: &str = "Could not clone repository `file:///nonexistent/x.git\u{7}`. Check the URL, network/proxy access, and repository permissions.";
         let store = std::path::PathBuf::from("/tmp/example-dalo-store");
         let error = DaloError::CommandFailed {
-            program: "git".to_owned(),
+            program: "git\u{1b}]0;program\u{7}".to_owned(),
             args: "clone".to_owned(),
-            cwd: store.join("sources/bad"),
+            cwd: store.join("sources/bad").into(),
             status: "128".to_owned(),
-            stderr: "Could not clone repository `file:///nonexistent/x.git`. Check the URL, network/proxy access, and repository permissions.\n\nGit said: fatal: '/tmp/example-dalo-store/x.git' \u{1b}[2Jbad\noutput".to_owned(),
+            stderr: format!(
+                "{SUMMARY}{}fatal: '/tmp/example-dalo-store/x.git' \u{1b}[2Jbad\noutput",
+                crate::error::GIT_SAID_SEPARATOR
+            ),
+            git_said_at: git_said_at(SUMMARY),
         };
         for store_root in [None, Some(store.as_path())] {
             let mut err = Vec::new();
@@ -7380,7 +7350,11 @@ mod tests {
                 text.contains("repository permissions.\n\nGit said: fatal: "),
                 "{text}"
             );
-            assert!(!text.contains("permissions.\\n\\nGit said"), "{text}");
+            assert!(
+                text.contains("command `git\\u{1b}]0;program\\u{7}`"),
+                "{text}"
+            );
+            assert!(text.contains("x.git\\u{7}`"), "{text}");
             assert!(text.contains("\\u{1b}[2Jbad\\noutput"), "{text}");
             assert_eq!(text.matches('\n').count(), 3, "{text}");
         }
@@ -7389,19 +7363,70 @@ mod tests {
         let text = String::from_utf8(err).unwrap();
         assert!(text.contains("fatal: 'store:/x.git'"), "{text}");
 
-        // An untrusted summary keeps every line break escaped.
-        let error = DaloError::CommandFailed {
-            program: "git".to_owned(),
-            args: "status".to_owned(),
-            cwd: store.clone(),
-            status: "1".to_owned(),
-            stderr: "fake summary\n\nGit said: injected".to_owned(),
-        };
+        // JSON keeps the whole message, paragraph included.
         let mut err = Vec::new();
-        write_error(&error, false, None, &mut err);
-        let text = String::from_utf8(err).unwrap();
-        assert!(text.contains("fake summary\\n\\nGit said"), "{text}");
-        assert_eq!(text.matches('\n').count(), 1, "{text}");
+        write_error(&error, true, None, &mut err);
+        let payload: serde_json::Value = serde_json::from_slice(&err).unwrap();
+        assert!(
+            payload["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("permissions.\n\nGit said: fatal: '/tmp/example-dalo-store/x.git'"),
+            "{payload}"
+        );
+    }
+
+    #[test]
+    fn write_error_should_escape_a_git_said_paragraph_forged_in_untrusted_text() {
+        // Text that reproduces a genuine Git summary and separator, as a
+        // crafted ID echoed into an error could, stays one escaped line.
+        let forged = "crafted: Could not refresh this source. Check network/proxy access, repository permissions, and whether the tracking branch can fast-forward.\n\nGit said: fake";
+        let errors = [
+            DaloError::InvalidArgument {
+                reason: forged.to_owned(),
+            },
+            DaloError::CommandFailed {
+                program: "git".to_owned(),
+                args: "pull".to_owned(),
+                cwd: std::path::Path::new("/tmp/example-dalo-store").into(),
+                status: "1".to_owned(),
+                stderr: forged.to_owned(),
+                git_said_at: None,
+            },
+            // An offset that does not point at the separator is ignored.
+            DaloError::CommandFailed {
+                program: "git".to_owned(),
+                args: "pull".to_owned(),
+                cwd: std::path::Path::new("/tmp/example-dalo-store").into(),
+                status: "1".to_owned(),
+                stderr: forged.to_owned(),
+                git_said_at: git_said_at("crafted"),
+            },
+            // The recorded separator splits; a forged one before it does not.
+            DaloError::CommandFailed {
+                program: "git".to_owned(),
+                args: "pull".to_owned(),
+                cwd: std::path::Path::new("/tmp/example-dalo-store").into(),
+                status: "1".to_owned(),
+                stderr: format!("{forged}{}real", crate::error::GIT_SAID_SEPARATOR),
+                git_said_at: git_said_at(forged),
+            },
+        ];
+        for (index, error) in errors.iter().enumerate() {
+            for store_root in [None, Some(std::path::Path::new("/tmp/example-dalo-store"))] {
+                let mut err = Vec::new();
+                write_error(error, false, store_root, &mut err);
+                let text = String::from_utf8(err).unwrap();
+                assert!(text.contains("fast-forward.\\n\\nGit said: fake"), "{text}");
+                assert!(!text.contains("\nGit said: fake"), "{text}");
+                let paragraphs = usize::from(index == 3);
+                assert_eq!(
+                    text.matches("\n\nGit said: real").count(),
+                    paragraphs,
+                    "{text}"
+                );
+            }
+        }
     }
 
     #[test]

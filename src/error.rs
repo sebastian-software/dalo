@@ -1,6 +1,7 @@
 //! Error types and process exit-code mapping.
 
 use std::io;
+use std::num::NonZeroU32;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -9,6 +10,9 @@ use thiserror::Error;
 
 /// Crate-wide result type.
 pub type DaloResult<T> = Result<T, DaloError>;
+
+/// Separator between Dalo's summary of a Git failure and Git's own output.
+pub const GIT_SAID_SEPARATOR: &str = "\n\nGit said: ";
 
 /// Errors returned by dalo library operations.
 #[derive(Debug, Error)]
@@ -279,12 +283,19 @@ pub enum DaloError {
         program: String,
         /// Shell-escaped-ish argument display for humans.
         args: String,
-        /// Working directory.
-        cwd: PathBuf,
+        /// Working directory. Boxed so the error stays small enough to return
+        /// by value with the paragraph offset below.
+        cwd: Box<Path>,
         /// Exit status.
         status: String,
-        /// Standard error output.
+        /// Standard error output, or Dalo's summary of a Git failure followed
+        /// by Git's own output as a `Git said:` paragraph.
         stderr: String,
+        /// Byte offset in `stderr` of the `Git said:` paragraph separator,
+        /// recorded where the separator is written. Only with it does the
+        /// human error print Git's output as its own paragraph; a separator
+        /// found anywhere else in the text stays escaped.
+        git_said_at: Option<NonZeroU32>,
     },
 
     /// The Git executable is not installed or not on `PATH`.
@@ -538,6 +549,32 @@ impl DaloError {
             Self::Io(_) | Self::IoAt { .. } => DaloExitCode::EnvironmentProblem,
             Self::Mcp(error) => error.exit_class(),
         }
+    }
+
+    /// Split a Git failure into Dalo's summary line and Git's raw output.
+    ///
+    /// Only a [`DaloError::CommandFailed`] whose `git_said_at` points at the
+    /// `Git said:` separator splits; the summary is the rendered error up to
+    /// that separator.
+    #[must_use]
+    pub fn git_said_parts(&self) -> Option<(String, &str)> {
+        let Self::CommandFailed {
+            program,
+            status,
+            stderr,
+            git_said_at: Some(at),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let at = usize::try_from(at.get()).ok()?;
+        let summary = stderr.get(..at)?;
+        let git_said = stderr.get(at..)?.strip_prefix(GIT_SAID_SEPARATOR)?;
+        Some((
+            format!("command `{program}` failed with status {status}: {summary}"),
+            git_said,
+        ))
     }
 
     /// The stable detail code of this error: the `reason` field of the JSON
@@ -942,9 +979,10 @@ mod tests {
         let error = err::<()>(Err(DaloError::CommandFailed {
             program: "git".to_owned(),
             args: "pull".to_owned(),
-            cwd: PathBuf::from("/tmp/checkout"),
+            cwd: Path::new("/tmp/checkout").into(),
             status: "exit status: 1".to_owned(),
             stderr: "boom".to_owned(),
+            git_said_at: None,
         }));
 
         assert_eq!(
@@ -958,11 +996,12 @@ mod tests {
         let error = DaloError::CommandFailed {
             program: "git\u{1b}]0;program\u{7}".to_owned(),
             args: "clone".to_owned(),
-            cwd: PathBuf::from("/tmp/checkout"),
+            cwd: Path::new("/tmp/checkout").into(),
             status: "128".to_owned(),
             stderr:
                 "Could not clone repository `team\u{7}`.\n\nGit said: fatal: \u{1b}[2Jbad\noutput"
                     .to_owned(),
+            git_said_at: NonZeroU32::new(35),
         };
 
         assert_eq!(
@@ -973,6 +1012,13 @@ mod tests {
             serde_json::to_value(error.to_string()).expect("error message should serialize"),
             "command `git\u{1b}]0;program\u{7}` failed with status 128: Could not clone repository `team\u{7}`.\n\nGit said: fatal: \u{1b}[2Jbad\noutput"
         );
+        assert_eq!(
+            error.git_said_parts(),
+            Some((
+                "command `git\u{1b}]0;program\u{7}` failed with status 128: Could not clone repository `team\u{7}`.".to_owned(),
+                "fatal: \u{1b}[2Jbad\noutput"
+            ))
+        );
     }
 
     #[test]
@@ -980,9 +1026,10 @@ mod tests {
         let error = DaloError::CommandFailed {
             program: "git".to_owned(),
             args: "clone".to_owned(),
-            cwd: PathBuf::from("/tmp/checkout"),
+            cwd: Path::new("/tmp/checkout").into(),
             status: "128".to_owned(),
             stderr: String::new(),
+            git_said_at: None,
         };
 
         assert_eq!(error.to_string(), "command `git` failed with status 128: ");
@@ -1117,9 +1164,10 @@ mod tests {
             DaloError::CommandFailed {
                 program: "git".to_owned(),
                 args: "pull".to_owned(),
-                cwd: PathBuf::from("/tmp/checkout"),
+                cwd: Path::new("/tmp/checkout").into(),
                 status: "exit status: 1".to_owned(),
                 stderr: "boom".to_owned(),
+                git_said_at: None,
             },
             DaloError::Io(io::Error::other("disk full")),
         ];
