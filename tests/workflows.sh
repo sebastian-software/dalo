@@ -177,7 +177,25 @@ printf '%s\n' "$release_targets_job" | grep -Fq 'tests/deb-package-ci.sh'
 printf '%s\n' "$release_targets_job" | grep -Fq '"$binary" init --store "$test_root/store"'
 printf '%s\n' "$release_targets_job" | grep -Fq '"$binary" sync --store "$test_root/store" --dry-run'
 sh "$root/scripts/check-workflow-pins.sh" "$root/.github/workflows" > /dev/null
-node --test "$root/tests/ci-supersession.mjs"
+
+# A newer pull request head cancels the CI runs of its older heads (#1038)
+# through a concurrency group scoped to the workflow and pull request number.
+# Reruns and non-PR events stay in groups of their own, so a rerun of an old
+# head never cancels the current one and main pushes are never cancelled.
+grep -Fqx "  group: \${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || format('{0}-run-{1}-{2}', github.workflow, github.run_id, github.run_attempt) }}" "$ci_workflow" || {
+  echo 'ci.yml must cancel superseded pull request runs per workflow and pull request' >&2
+  exit 1
+}
+grep -Fqx "  cancel-in-progress: \${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}" "$ci_workflow" || {
+  echo 'ci.yml may cancel in progress only for first-attempt pull request runs' >&2
+  exit 1
+}
+# GitHub restricts pull_request_target on public repositories by default, so
+# no workflow may depend on it.
+if grep -lq 'pull_request_target' "$root/.github/workflows"/*.yml; then
+  echo 'a workflow uses pull_request_target, which GitHub blocks on public repositories' >&2
+  exit 1
+fi
 
 # The macOS test entry and the comment above it kept contradicting each other.
 printf '%s\n' "$ci_test_job" | grep -Fq 'Keep macos-latest as the macOS test runner'
