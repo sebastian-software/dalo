@@ -506,8 +506,10 @@ or <code>existing</code>; <code>dry_run</code> distinguishes a preview from an a
 chooses initialization, target discovery, source addition, an exact pending
 approval, synchronization, or detailed status when the already-computed store
 facts contain errors or inventory warnings. Health problems take precedence
-over onboarding guidance. Only when no action is needed does it report
-<code>All synced</code>.</p>
+over onboarding guidance. Once the skills are synced and the MCP store is
+initialized, it asks <code>dalo mcp next</code> and suggests that command, with state
+<code>needs_attention</code>, while an MCP server is held for approval, drifted or needs
+a sync. Only when no action is needed does it report <code>All synced</code>.</p>
 <p>Running bare <code>dalo</code> shows this same summary only when stdout is a terminal;
 when output is piped it keeps printing the normal static help. Use <code>dalo next</code>
 in scripts or whenever you want the state-aware result explicitly.</p>
@@ -1800,15 +1802,29 @@ contain only MCP definitions. Register the repository with Dalo once. Put one
 definition per file under <code>servers/&lt;name&gt;.toml</code> relative to the registered
 source root. Each definition describes its transport and can also declare
 authentication, client overrides and tool permissions.</p>
-<p>Run <code>dalo mcp init</code> once for the global Dalo store. Use <code>dalo mcp source list</code>
-to find the inherited source ID. If multiple sources offer the same server,
-select the intended source explicitly with <code>dalo mcp select &lt;server&gt; --source &lt;id&gt;</code>. Preview its approval with <code>dalo mcp approve &lt;server&gt; --source &lt;id&gt; --dry-run</code> and use the exact hash it reports with <code>--expect</code>.</p>
+<p>Run <code>dalo mcp init</code> once for the global Dalo store. Until then, <code>dalo status</code>
+names each team source whose checkout has <code>servers/*.toml</code> files; it counts
+file names only and reads no definition. Use <code>dalo mcp source list</code>
+to find the inherited source ID. <code>--source</code> and <code>--all-from</code> also accept the
+ID of the Dalo team source, such as <code>company</code>, and resolve it to its inherited
+source ID, which stays what selections and approvals bind; an MCP source with
+the same ID takes precedence. Text output names an inherited source as
+<code>`company` (dalo-7476…)</code>, and suggested commands keep the full ID. If
+multiple sources offer the same server, select the intended source explicitly
+with <code>dalo mcp select &lt;server&gt; --source &lt;id&gt;</code>. Preview its approval with
+<code>dalo mcp approve &lt;server&gt; --source &lt;id&gt; --dry-run</code> and use the exact hash it
+reports with <code>--expect</code>.</p>
 <p>Run <code>dalo mcp sync</code> to apply the selected definitions, then complete any login
 with <a href="#dalo-mcp-login"><code>dalo mcp login</code></a>. Ordinary <code>dalo sync</code> can advance a tracking team repository.
 Applying its MCP definitions remains an explicit MCP operation. A definition
 that stays identical across commits keeps its approval for the same source.
 Approving a changed definition replaces the earlier approval for the same
 source and server. Restoring that earlier definition requires a new approval.
+<code>dalo status</code> cannot see such a held update without reading the checkouts, so
+its <code>mcp</code> summary counts the team sources it did not check and suggests
+<code>dalo mcp next</code>. <code>dalo next</code> asks <code>dalo mcp next</code> once the skills are synced
+and suggests it while a server is held, drifted or needs a sync; it does not
+push setup steps such as selecting more servers.
 If the selected team source becomes unavailable, MCP reports the affected
 servers and holds their existing entries in the client. A command that
 needs such a source fails with <code>inherited_source_unavailable</code> and a fixed
@@ -2648,7 +2664,7 @@ longer matches. The server is held as <code>risk_not_accepted</code> until the u
 <tr>
 <td><code>status</code></td>
 <td><code>StatusReport</code></td>
-<td><code>store</code>, <code>assistant</code>, <code>sources[]</code> with <code>skill_count</code>, <code>agent_count</code>, and <code>provenance</code>, <code>targets[]</code>, <code>inventory_warnings[]</code>, <code>agent_inventory_warnings[]</code>, <code>plugin_inventory_warnings[]</code>, <code>resolution</code>, dry-run <code>materialization[]</code>, <code>deliveries[]</code>, <code>plugins</code>, <code>plugin_targets[]</code>, <code>tools[]</code>, <code>hooks[]</code>, <code>hook_targets[]</code>, <code>blocking_audits[]</code>, <code>audit_failures[]</code>, <code>lock</code>, <code>unmanaged_skills[]</code>, <code>target_warnings[]</code>, <code>instruction_packs[]</code>, <code>instruction_pack_overlaps[]</code>, <code>instruction_block_drifts[]</code>, <code>autosync</code>, optional <code>dirty_sources[]</code>, optional <code>dirty_check_failures[]</code>, optional <code>mcp</code>, optional <code>v2_migration</code></td>
+<td><code>store</code>, <code>assistant</code>, <code>sources[]</code> with <code>skill_count</code>, <code>agent_count</code>, and <code>provenance</code>, <code>targets[]</code>, <code>inventory_warnings[]</code>, <code>agent_inventory_warnings[]</code>, <code>plugin_inventory_warnings[]</code>, <code>resolution</code>, dry-run <code>materialization[]</code>, <code>deliveries[]</code>, <code>plugins</code>, <code>plugin_targets[]</code>, <code>tools[]</code>, <code>hooks[]</code>, <code>hook_targets[]</code>, <code>blocking_audits[]</code>, <code>audit_failures[]</code>, <code>lock</code>, <code>unmanaged_skills[]</code>, <code>target_warnings[]</code>, <code>instruction_packs[]</code>, <code>instruction_pack_overlaps[]</code>, <code>instruction_block_drifts[]</code>, <code>autosync</code>, optional <code>dirty_sources[]</code>, optional <code>dirty_check_failures[]</code>, optional <code>mcp</code>, optional <code>mcp_team_offers[]</code> (<code>source</code>, <code>definitions</code>: team sources whose checkout has <code>servers/*.toml</code> files while the MCP store is not initialized), optional <code>v2_migration</code></td>
 </tr>
 <tr>
 <td><code>sync</code></td>

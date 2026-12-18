@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{EntryStatus, HarnessStatus, PermissionRules, Status};
 use crate::mcp::error::Error;
-use crate::mcp::output::{display, display_field, escape_field};
+use crate::mcp::output::{display, display_home_field, escape_field};
 
 /// `null`, or `{ "state", "missing", "reason" }`: only owned rule strings
 /// and a reason code, never anything else of the settings file.
@@ -127,11 +127,8 @@ fn entry_line(entry: &EntryStatus) -> String {
         line.push_str(&format!("\tlogin={}", login.as_str()));
     }
     if let Some(ownership) = entry.policy_ownership {
-        line.push_str(&format!(
-            "\tapproval ownership={} hash_domain={}",
-            ownership.as_str(),
-            ownership.hash_domain()
-        ));
+        // `hash_domain` is an internal detail; JSON keeps it.
+        line.push_str(&format!("\tapproval ownership={}", ownership.as_str()));
     }
     if let Some(local) = &entry.local_policy {
         line.push_str(&format!("\t{}", escape_field(&local.text())));
@@ -168,7 +165,7 @@ pub fn text(status: &Status) -> String {
         let file = harness
             .file
             .as_deref()
-            .map_or_else(|| "-".to_owned(), display_field);
+            .map_or_else(|| "-".to_owned(), display_home_field);
         lines.push(format!(
             "{} ({}): {file}: {}",
             harness.harness.as_str(),

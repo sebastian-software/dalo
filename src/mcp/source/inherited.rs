@@ -37,6 +37,56 @@ impl Registration {
     }
 }
 
+/// The source `id` names: itself when a source has that ID, otherwise the
+/// inherited source of the Dalo team source registered as `id`. The hashed
+/// ID stays what approvals and selections bind; the team source ID is only
+/// a way to type it.
+pub fn resolve_alias(config: &Config, id: &str) -> String {
+    if id == crate::mcp::config::LOCAL_SOURCE_ID || config.source(id).is_some() {
+        return id.to_owned();
+    }
+    let mut matching = config.sources.iter().filter(|source| {
+        source
+            .inherited()
+            .is_some_and(|registration| registration.registration == id)
+    });
+    match (matching.next(), matching.next()) {
+        (Some(source), None) => source.id.clone(),
+        _ => id.to_owned(),
+    }
+}
+
+/// The Dalo team source IDs that name inherited sources, as candidates of a
+/// "did you mean" hint next to the source IDs.
+pub fn aliases(config: &Config) -> impl Iterator<Item = &str> {
+    config
+        .sources
+        .iter()
+        .filter_map(|source| source.inherited())
+        .map(|registration| registration.registration.as_str())
+}
+
+/// A text for people to read with every quoted inherited source ID, such
+/// as `` `dalo-74762911378e93edf5863fad071` ``, shown as its team source ID
+/// and the start of the hash: `` `company` (dalo-7476…) ``. Use it on prose
+/// only: a command keeps the full ID, which binds approvals exactly.
+pub fn humanize(config: &Config, text: &str) -> String {
+    let mut text = text.to_owned();
+    for source in &config.sources {
+        if let Some(registration) = source.inherited() {
+            text = text.replace(
+                &format!("`{}`", source.id),
+                &format!(
+                    "`{}` ({}…)",
+                    registration.registration,
+                    source.id.get(..9).unwrap_or(&source.id)
+                ),
+            );
+        }
+    }
+    text
+}
+
 /// The source id of a Dalo team source, and the identity binding of
 /// everything `approvals.toml` records for it: a hash of the canonical
 /// parent store, the registration id, the URL and the normalized subpath.

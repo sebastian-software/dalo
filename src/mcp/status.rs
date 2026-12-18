@@ -36,7 +36,7 @@
 mod compact;
 mod render;
 
-pub use compact::{CompactMcpSummary, compact_summary};
+pub use compact::{CompactMcpSummary, TeamMcpOffer, compact_summary, team_mcp_offers};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

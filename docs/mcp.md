@@ -52,9 +52,10 @@ dalo mcp init
 dalo mcp source list
 ```
 
-The source list shows the inherited MCP source ID, which is distinct from the
-ID you used with `dalo source add`. In the commands below, replace `MCP_SOURCE`
-with that ID and `team-search` with the server name. Pass `--target <id>` to
+The source list shows the inherited MCP source ID, a hash that approvals bind
+to. You can pass the ID you used with `dalo source add` instead; Dalo resolves
+it to the inherited ID. In the commands below, replace `MCP_SOURCE` with either
+ID and `team-search` with the server name. Pass `--target <id>` to
 `select` if you only want the server on a specific [MCP target](reference.md#mcp-adapters-named-targets-and-sync-flags).
 
 ```sh
@@ -72,7 +73,8 @@ dalo mcp approve team-search --source MCP_SOURCE --expect HASH
 Selection records what you want. Approval binds the selected source and server
 to the exact definition hash. A team source's core skill trust does not grant
 MCP approval. If the preview reports a hold, check `dalo mcp next` before
-continuing.
+continuing. When a team update changes the definition later, `dalo next`
+points at `dalo mcp next` until you approve the new hash.
 
 ## Connect and verify
 

@@ -48,7 +48,7 @@ pub fn compact_summary(mcp_root: &Path, env: &Environment) -> Option<CompactMcpS
         return None;
     }
     let parent = mcp_root.parent().filter(|_| mcp_root.ends_with("mcp"));
-    let prefix = invocation(parent);
+    let prefix = invocation(parent, env);
     Some(
         summarize(&paths, env, prefix.as_deref()).unwrap_or_else(|_| CompactMcpSummary {
             warnings_or_errors: 1,
@@ -56,6 +56,71 @@ pub fn compact_summary(mcp_root: &Path, env: &Environment) -> Option<CompactMcpS
             ..CompactMcpSummary::default()
         }),
     )
+}
+
+/// A Dalo team source whose checkout carries MCP server definitions while
+/// the MCP store is not initialized.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TeamMcpOffer {
+    /// The Dalo team source ID.
+    pub source: String,
+    /// `servers/*.toml` files in its checkout, an upper bound of what it offers.
+    pub definitions: usize,
+}
+
+/// The team sources of the Dalo store at `dalo_root` whose checkout has
+/// `servers/*.toml` files, for a hint before `dalo mcp init`.
+///
+/// Like [`compact_summary`] it runs no Git and takes no lock: it only lists
+/// file names in the working tree and reads no definition. `dalo mcp` reads
+/// definitions from the committed tree and checks them; this count only
+/// says that there is something to look at.
+#[must_use]
+pub fn team_mcp_offers(dalo_root: &Path) -> Vec<TeamMcpOffer> {
+    let paths = crate::store::StorePaths::new(dalo_root.to_owned());
+    let Ok(config) = crate::store::read_config(&paths) else {
+        return Vec::new();
+    };
+    config
+        .sources
+        .iter()
+        .filter(|source| {
+            source.kind == crate::source::SourceKind::Team
+                && source.enabled
+                && source.url.as_deref().is_some_and(|url| !url.is_empty())
+        })
+        .filter_map(|source| {
+            let subpath = source.subpath.as_deref().unwrap_or(Path::new(""));
+            if !subpath.components().all(|part| {
+                matches!(
+                    part,
+                    std::path::Component::Normal(_) | std::path::Component::CurDir
+                )
+            }) {
+                return None;
+            }
+            let servers = source.path.join(subpath).join("servers");
+            if !std::fs::symlink_metadata(&servers).is_ok_and(|meta| meta.is_dir()) {
+                return None;
+            }
+            let definitions = std::fs::read_dir(&servers)
+                .ok()?
+                .take(crate::mcp::source::MAX_ENTRIES)
+                .filter_map(std::result::Result::ok)
+                .filter(|entry| {
+                    entry.file_name().to_str().is_some_and(|name| {
+                        !name.starts_with('.')
+                            && name.len() > ".toml".len()
+                            && name.ends_with(".toml")
+                    }) && entry.file_type().is_ok_and(|kind| kind.is_file())
+                })
+                .count();
+            (definitions > 0).then(|| TeamMcpOffer {
+                source: source.id.clone(),
+                definitions,
+            })
+        })
+        .collect()
 }
 
 fn summarize(
@@ -234,8 +299,12 @@ fn summarize(
         first_approval
     } else if let Some(target) = first_change {
         SuggestedCommand::Sync.render(invocation, Some(target))
-    } else if let Some(target) = problem_target.or_else(|| deferred_by_target.first().copied()) {
+    } else if let Some(target) = problem_target {
         SuggestedCommand::Resolve.render(invocation, Some(target))
+    } else if !deferred_by_target.is_empty() {
+        // A selection from an unchecked team source may hold a changed
+        // definition for approval; only the full inspection of `next` knows.
+        SuggestedCommand::Next.render(invocation, None)
     } else if !problems.is_empty() {
         SuggestedCommand::Resolve.render(invocation, None)
     } else {

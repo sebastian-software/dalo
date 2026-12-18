@@ -290,6 +290,8 @@ pub(super) enum SuggestedCommand<'a> {
         server: &'a str,
     },
     Inventory,
+    /// `dalo mcp next`, which reads what the compact summary cannot.
+    Next,
 }
 
 fn name(value: &str) -> Option<&str> {
@@ -327,6 +329,7 @@ impl SuggestedCommand<'_> {
                 target,
             ),
             Self::Inventory => ("inventory".to_owned(), target),
+            Self::Next => ("next".to_owned(), None),
         };
         let mut command = format!("{invocation} {words}");
         if let Some(target) = target {
@@ -821,14 +824,59 @@ fn inventory_facts(paths: &StorePaths, env: &Environment) -> Option<InventoryFac
 }
 
 /// `dalo mcp`, with the user's own `--store` shell-quoted; `None` when that
-/// path is not valid UTF-8, so no command can carry it.
-pub(super) fn invocation(store_flag: Option<&Path>) -> Option<String> {
+/// path is not valid UTF-8, so no command can carry it. The standard store,
+/// `~/.dalo`, needs no flag: `dalo mcp` never discovers a project store.
+pub(super) fn invocation(store_flag: Option<&Path>, env: &Environment) -> Option<String> {
+    let standard = |path: &Path| {
+        env.home().is_ok_and(|home| {
+            crate::store::comparable_path(&home.join(crate::store::DEFAULT_STORE_DIR))
+                == crate::store::comparable_path(path)
+        })
+    };
     match store_flag {
         None => Some("dalo mcp".to_owned()),
+        Some(path) if standard(path) => Some("dalo mcp".to_owned()),
         Some(path) => path
             .to_str()
             .map(|path| format!("dalo --store {} mcp", shell_quote_argument(path))),
     }
+}
+
+/// What `dalo mcp next` asks the user to act on, for the core `dalo next`.
+///
+/// The compact summary decides first, without Git or a lock, whether there
+/// can be anything; only then does the full `next` inspect the store and
+/// the team checkouts, read-only. `None` when the store is not initialized,
+/// nothing waits, or the next step only sets more up (selecting, adopting or
+/// adding a source), which the core command does not push.
+#[must_use]
+pub fn core_attention(mcp_root: &Path, env: &Environment) -> Option<String> {
+    super::compact_summary(mcp_root, env)?.next_command?;
+    let cli = super::Cli {
+        targets: Vec::new(),
+        all_targets: false,
+        store: Some(mcp_root.to_owned()),
+        json: true,
+        dry_run: false,
+        command: super::cli::Command::Next,
+    };
+    let mut out = Vec::new();
+    if super::cli::execute(&cli, env, &mut out, &mut std::io::sink()).is_err() {
+        return Some("dalo mcp next could not inspect the MCP store".to_owned());
+    }
+    let report: serde_json::Value = serde_json::from_slice(&out).ok()?;
+    let action = report["action"].as_str()?;
+    let setup = [
+        Action::None,
+        Action::Init,
+        Action::Select,
+        Action::Adopt,
+        Action::AddSource,
+    ];
+    if setup.iter().any(|setup| setup.as_str() == action) {
+        return None;
+    }
+    Some(report["reason"].as_str().unwrap_or(action).to_owned())
 }
 
 /// Runs `next`: loads the store view and the snapshots once, builds the
@@ -870,11 +918,12 @@ pub fn next(
         &offered,
         !store.config.selections.is_empty(),
     );
-    let prefix = invocation(store_flag);
+    let prefix = invocation(store_flag, env);
     let target = paths.target.as_ref().map(|target| target.id.as_str());
-    let advice = decide(&summary, prefix.as_deref(), target, || {
+    let mut advice = decide(&summary, prefix.as_deref(), target, || {
         inventory_facts(paths, env)
     });
+    advice.reason = crate::mcp::source::inherited::humanize(&store.config, &advice.reason);
     Ok(render(&advice))
 }
 
@@ -1331,7 +1380,10 @@ mod tests {
 
     #[test]
     fn commands_carry_only_valid_should_name_and_the_store() {
-        let quoted = invocation(Some(Path::new("my team's $(store)")));
+        let quoted = invocation(
+            Some(Path::new("my team's $(store)")),
+            &Environment::default(),
+        );
         let summary = Summary {
             sync: vec![operated("s", Harness::Codex, Operation::Add)],
             ..base()
@@ -1365,10 +1417,19 @@ mod tests {
             ..Summary::default()
         };
         assert_eq!(run(&summary).command, None);
-        assert_eq!(invocation(None).as_deref(), Some("dalo mcp"));
+        let env = Environment {
+            home: Some("/home/me".into()),
+            ..Environment::default()
+        };
+        assert_eq!(invocation(None, &env).as_deref(), Some("dalo mcp"));
         assert_eq!(
-            invocation(Some(Path::new("/my store/it's"))).as_deref(),
+            invocation(Some(Path::new("/my store/it's")), &env).as_deref(),
             Some(r#"dalo --store '/my store/it'"'"'s' mcp"#)
+        );
+        // The standard store needs no flag.
+        assert_eq!(
+            invocation(Some(Path::new("/home/me/.dalo")), &env).as_deref(),
+            Some("dalo mcp")
         );
     }
 
@@ -1377,7 +1438,10 @@ mod tests {
         let invocation = {
             use std::ffi::OsStr;
             use std::os::unix::ffi::OsStrExt;
-            invocation(Some(Path::new(OsStr::from_bytes(b"/tmp/store-\xff"))))
+            invocation(
+                Some(Path::new(OsStr::from_bytes(b"/tmp/store-\xff"))),
+                &Environment::default(),
+            )
         };
         assert!(invocation.is_none());
         let invocation = invocation.as_deref();

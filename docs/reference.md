@@ -327,8 +327,10 @@ Show a compact summary of the selected store and one copyable next action. It
 chooses initialization, target discovery, source addition, an exact pending
 approval, synchronization, or detailed status when the already-computed store
 facts contain errors or inventory warnings. Health problems take precedence
-over onboarding guidance. Only when no action is needed does it report
-`All synced`.
+over onboarding guidance. Once the skills are synced and the MCP store is
+initialized, it asks `dalo mcp next` and suggests that command, with state
+`needs_attention`, while an MCP server is held for approval, drifted or needs
+a sync. Only when no action is needed does it report `All synced`.
 
 Running bare `dalo` shows this same summary only when stdout is a terminal;
 when output is piped it keeps printing the normal static help. Use `dalo next`
@@ -1984,11 +1986,18 @@ definition per file under `servers/<name>.toml` relative to the registered
 source root. Each definition describes its transport and can also declare
 authentication, client overrides and tool permissions.
 
-Run `dalo mcp init` once for the global Dalo store. Use `dalo mcp source list`
-to find the inherited source ID. If multiple sources offer the same server,
-select the intended source explicitly with `dalo mcp select <server> --source
-<id>`. Preview its approval with `dalo mcp approve <server> --source <id>
---dry-run` and use the exact hash it reports with `--expect`.
+Run `dalo mcp init` once for the global Dalo store. Until then, `dalo status`
+names each team source whose checkout has `servers/*.toml` files; it counts
+file names only and reads no definition. Use `dalo mcp source list`
+to find the inherited source ID. `--source` and `--all-from` also accept the
+ID of the Dalo team source, such as `company`, and resolve it to its inherited
+source ID, which stays what selections and approvals bind; an MCP source with
+the same ID takes precedence. Text output names an inherited source as
+`` `company` (dalo-7476…) ``, and suggested commands keep the full ID. If
+multiple sources offer the same server, select the intended source explicitly
+with `dalo mcp select <server> --source <id>`. Preview its approval with
+`dalo mcp approve <server> --source <id> --dry-run` and use the exact hash it
+reports with `--expect`.
 
 Run `dalo mcp sync` to apply the selected definitions, then complete any login
 with [`dalo mcp login`](#dalo-mcp-login). Ordinary `dalo sync` can advance a tracking team repository.
@@ -1996,6 +2005,11 @@ Applying its MCP definitions remains an explicit MCP operation. A definition
 that stays identical across commits keeps its approval for the same source.
 Approving a changed definition replaces the earlier approval for the same
 source and server. Restoring that earlier definition requires a new approval.
+`dalo status` cannot see such a held update without reading the checkouts, so
+its `mcp` summary counts the team sources it did not check and suggests
+`dalo mcp next`. `dalo next` asks `dalo mcp next` once the skills are synced
+and suggests it while a server is held, drifted or needs a sync; it does not
+push setup steps such as selecting more servers.
 If the selected team source becomes unavailable, MCP reports the affected
 servers and holds their existing entries in the client. A command that
 needs such a source fails with `inherited_source_unavailable` and a fixed
@@ -2527,7 +2541,7 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `autosync install` / `uninstall` | `AutosyncMutationReport` | `action`, `dry_run`, resulting `status` |
 | `autosync status` | `AutosyncStatusReport` | `configured`, `installed`, `enabled`, backend, schedule, executable, store, artifacts, optional `scheduler_error`, optional `disabled_reason`, and optional `last_run` |
 | `autosync run` | `SyncReport` or `AutosyncRunState` | `SyncReport` when synchronization starts; `AutosyncRunState` with `outcome: "skipped"` and `reason` when another process holds the store lock. Catalog-drift and blocked failures keep the JSON sync report on stdout and emit the standard JSON error on stderr. |
-| `status` | `StatusReport` | `store`, `assistant`, `sources[]` with `skill_count`, `agent_count`, and `provenance`, `targets[]`, `inventory_warnings[]`, `agent_inventory_warnings[]`, `plugin_inventory_warnings[]`, `resolution`, dry-run `materialization[]`, `deliveries[]`, `plugins`, `plugin_targets[]`, `tools[]`, `hooks[]`, `hook_targets[]`, `blocking_audits[]`, `audit_failures[]`, `lock`, `unmanaged_skills[]`, `target_warnings[]`, `instruction_packs[]`, `instruction_pack_overlaps[]`, `instruction_block_drifts[]`, optional `orphaned_instruction_blocks[]`, `autosync`, optional `dirty_sources[]`, optional `dirty_check_failures[]`, optional `degraded_team_catalogs[]` (`source_id`, `team_id`, `catalog_id`, `path`, `configured`, `reason`), optional `mcp`, optional `v2_migration` |
+| `status` | `StatusReport` | `store`, `assistant`, `sources[]` with `skill_count`, `agent_count`, and `provenance`, `targets[]`, `inventory_warnings[]`, `agent_inventory_warnings[]`, `plugin_inventory_warnings[]`, `resolution`, dry-run `materialization[]`, `deliveries[]`, `plugins`, `plugin_targets[]`, `tools[]`, `hooks[]`, `hook_targets[]`, `blocking_audits[]`, `audit_failures[]`, `lock`, `unmanaged_skills[]`, `target_warnings[]`, `instruction_packs[]`, `instruction_pack_overlaps[]`, `instruction_block_drifts[]`, optional `orphaned_instruction_blocks[]`, `autosync`, optional `dirty_sources[]`, optional `dirty_check_failures[]`, optional `degraded_team_catalogs[]` (`source_id`, `team_id`, `catalog_id`, `path`, `configured`, `reason`), optional `mcp`, optional `mcp_team_offers[]` (`source`, `definitions`: team sources whose checkout has `servers/*.toml` files while the MCP store is not initialized), optional `v2_migration` |
 | `sync` | `SyncReport` | `store`, optional `assistant`, `dry_run`, `linked_targets`, skill `operations[]`, optional `instruction_operations[]` (`source_id`, `pack_id`, `target`, `action`, `previous_commit`, `commit`), optional `hook_targets[]`, `resolution`, `degraded_sources[]` (`id`, `path`, `reason`, optional `code`: `git_missing`), `degraded_sources[]` (`id`, `path`, `reason`), optional `degraded_team_catalogs[]` (`source_id`, `team_id`, `catalog_id`, `path`, `configured`, `reason`), optional `team_catalog_warnings[]`, optional `inventory_warnings[]` (`code`, `path`, `message`), optional `missing_commands[]` (`source_ref`, `command`, optional `compatibility`), optional `unrefreshed_tracking_sources[]`, optional `source_updates[]` (`source`, `previous_commit`, `commit`, `changed_skills[]` or `null` when Git could not compare the commits, `added[]`, `removed[]`; one entry per source whose recorded commit the sync advanced), `unselected_catalogs[]` (`source_id`, `available_skills`) |
 | `audit` | `AuditReport` | `schema_version`, `source_ref`, `skill_path`, `content_hash`, `static_engine_version`, `scanned_at_unix`, `coverage`, `status`, optional `max_severity`, `static_findings[]`, optional `spec_findings[]`, `static_scan_excludes_root_source_metadata`, optional `binaries[]` (`identity`, `repo`, `tag`, `platforms[]`, `contract_hash`), optional `agent_review`, optional `risk_acceptance`; `--candidate` adds `candidate` provenance |
 | `approve list` | `ApprovalListReport` | `schema_version`, `approvals[]` (optional `granted_at_unix`), `accepted_risks[]` (`source_ref`, `content_hash`, `reason`, `accepted_at_unix`, `scope_hash`, `active`, `audit_command`, optional `candidate` provenance) |

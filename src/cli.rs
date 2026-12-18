@@ -4518,7 +4518,18 @@ fn run_init(options: &GlobalOptions, discover_companions: bool) -> DaloResult<()
 }
 
 fn run_next(options: &GlobalOptions) -> DaloResult<()> {
-    let report = status::build_next_action_report(&options.store)?;
+    let mut report = status::build_next_action_report(&options.store)?;
+    // Skills come first; once they are synced, a held or drifted MCP server
+    // is the next thing to look at.
+    if report.state == status::NextActionState::Synced {
+        let paths = store::StorePaths::new(options.store.clone());
+        let env = crate::mcp::store::Environment::from_process();
+        if let Some(reason) = crate::mcp::next::core_attention(&paths.mcp.root, &env) {
+            report.state = status::NextActionState::NeedsAttention;
+            report.message = format!("MCP: {reason}.");
+            report.command = Some(store::dalo_command(&options.store, "mcp next"));
+        }
+    }
 
     if options.json {
         print_json(&report)?;
@@ -4544,6 +4555,9 @@ fn run_status(options: &GlobalOptions, args: StatusArgs, include_mcp: bool) -> D
     if include_mcp {
         let env = crate::mcp::store::Environment::from_process();
         report.mcp = crate::mcp::compact_summary(&paths.mcp.root, &env);
+        if report.mcp.is_none() {
+            report.mcp_team_offers = crate::mcp::team_mcp_offers(&paths.root);
+        }
     }
 
     if options.json {

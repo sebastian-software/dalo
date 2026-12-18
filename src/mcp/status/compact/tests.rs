@@ -158,4 +158,15 @@ fn compact_summary_should_count_missing_approvals_without_git_or_a_store_lock() 
             .ends_with(&format!("mcp approve one --source {source} --dry-run",))
     );
     assert!(!paths.approvals.exists());
+
+    // An earlier approval says nothing about the current team definition,
+    // which may be held for a new approval: only `mcp next` can tell.
+    let mut approvals = approval::load(&paths).unwrap();
+    approvals.approve(&ApprovalKey::new(source, "one"), &"a".repeat(64));
+    approval::save(&paths, &_mcp_lock, &approvals).unwrap();
+    let summary = compact_summary(&paths.root, &env).unwrap();
+    assert_eq!(summary.pending_approvals, 0);
+    assert_eq!(summary.inherited_sources_unchecked, 1);
+    let next = summary.next_command.unwrap();
+    assert!(next.ends_with(" mcp next"), "{next}");
 }
