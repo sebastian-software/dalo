@@ -486,6 +486,101 @@ fn unbind_should_list_a_target_named_twice_once() {
     assert_eq!(report["not_bound"], json!([]), "{report:#}");
 }
 
+/// The doctor's `bind` hint for a broken helper names only the binding's
+/// targets, and only the requested one under `--target`: run as printed
+/// (with a real helper for `<path>`), it previews only those targets, never
+/// the auth of a provider whose binding is fine.
+#[test]
+fn doctor_bind_hint_should_rebind_only_the_broken_binding_targets() {
+    let f = Fixture::new();
+    let select = [
+        "select",
+        "stellara",
+        "--harness",
+        "codex",
+        "--harness",
+        "claude",
+    ];
+    assert_eq!(f.run(&select).0, 0);
+    let codex_helper = f.helper("codex-headers");
+    let claude_helper = f.helper("claude-headers");
+    for (target, helper) in [
+        ("default-codex", &codex_helper),
+        ("default-claude", &claude_helper),
+    ] {
+        let (code, _, err) = f.run(&[
+            "--target",
+            target,
+            "bind",
+            "stellara",
+            "--headers-helper",
+            path(helper),
+        ]);
+        assert_eq!(code, 0, "{err}");
+    }
+    // The Codex-only helper breaks.
+    fs::remove_file(&codex_helper).unwrap();
+    let replacement = f.helper("fixed-headers");
+    // The `helper_missing` checks of one report, or of one per target
+    // without `--target`.
+    let broken = |doctor: &Value| -> Vec<Value> {
+        let reports: Vec<&Value> = doctor["targets"].as_array().map_or_else(
+            || vec![doctor],
+            |targets| targets.iter().map(|target| &target["data"]).collect(),
+        );
+        reports
+            .into_iter()
+            .flat_map(|report| checks(report, "credential_binding"))
+            .filter(|check| check["code"] == "helper_missing")
+            .cloned()
+            .collect()
+    };
+    for scope in [&["--target", "default-codex"][..], &[][..]] {
+        let mut args = scope.to_vec();
+        args.push("doctor");
+        let (_, doctor) = f.json(&args);
+        let found = broken(&doctor);
+        assert_eq!(found.len(), 1, "{scope:?}: {doctor:#}");
+        let hint = found[0]["hint"].as_str().unwrap();
+        let command = hint
+            .split('`')
+            .nth(1)
+            .unwrap_or_else(|| panic!("no command in {hint}"));
+        assert!(
+            command.ends_with(
+                " mcp bind stellara --headers-helper <path> --target default-codex --dry-run"
+            ),
+            "{scope:?}: {command}"
+        );
+        let words: Vec<String> = command
+            .split_once(" mcp ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .map(|word| {
+                if word == "<path>" {
+                    path(&replacement).to_owned()
+                } else {
+                    word.to_owned()
+                }
+            })
+            .collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let (code, preview) = f.json(&words);
+        assert_eq!(code, 0, "{preview:#}");
+        let targets: Vec<&str> = preview["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|target| target["target"].as_str().unwrap())
+            .collect();
+        assert_eq!(targets, ["default-codex"], "{scope:?}: {preview:#}");
+    }
+    // A broken helper on another target leaves the scoped doctor alone.
+    let (_, doctor) = f.json(&["--target", "default-claude", "doctor"]);
+    assert!(broken(&doctor).is_empty(), "{doctor:#}");
+}
+
 /// Every value under `key`, at any depth.
 fn collect(value: &Value, key: &str, found: &mut Vec<Value>) {
     match value {
