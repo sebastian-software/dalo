@@ -1336,14 +1336,7 @@ pub fn advance_catalog(
         cleanup_obsolete_catalog_staging(&source, &staging_root, &staging_path)?;
         staging_path
     };
-    if !crate::source::reusable_staging_worktree(&worktree, &upstream_commit) {
-        if worktree.exists() {
-            let _ = git::remove_worktree(&source.path, &worktree);
-            let _ = fs::remove_dir_all(&worktree);
-            git::prune_worktrees(&source.path)?;
-        }
-        git::add_detached_worktree(&source.path, &worktree, &upstream_commit)?;
-    }
+    crate::source::recreate_staging_worktree(&source.path, &worktree, &upstream_commit)?;
     let result = advance_catalog_candidate(
         paths,
         id,
@@ -1561,6 +1554,19 @@ fn advance_catalog_candidate(
                 )
             });
         }
+    }
+    let audited = audits
+        .iter()
+        .map(|audit| store::comparable_path(&audit.skill_path))
+        .collect::<Vec<_>>();
+    for reason in crate::source::linked_paths_blocked_in_candidate(
+        paths,
+        id,
+        &source.path,
+        worktree,
+        &audited,
+    )? {
+        blocking_reasons.push(format!("security audit blocks the advance: {reason}"));
     }
 
     let candidate_plugins = live.plugins;

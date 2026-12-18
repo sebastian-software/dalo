@@ -1347,7 +1347,15 @@ fn audit_and_fast_forward_fetched_source(
 ) -> DaloResult<()> {
     let upstream = git::rev_parse(&source.path, "@{upstream}")?;
     let incoming = git::revision_count(&source.path, "HEAD", &upstream)?;
+    let staging_root = paths.sources_dir.join(".audit-staging");
     if incoming == 0 {
+        // Nothing is pending, so any retained staging checkout for this source
+        // is obsolete (an update that was installed or withdrawn) and must not
+        // linger where `dalo audit` could bind an acceptance to it.
+        if staging_root.is_dir() {
+            cleanup_obsolete_staging_worktrees(source, &staging_root, &staging_root)?;
+            let _ = fs::remove_dir(&staging_root);
+        }
         return Ok(());
     }
     if git::revision_count(&source.path, &upstream, "HEAD")? != 0 {
@@ -1357,23 +1365,16 @@ fn audit_and_fast_forward_fetched_source(
         });
     }
 
-    let staging_root = paths.sources_dir.join(".audit-staging");
     fs::create_dir_all(&staging_root)?;
     let staging_path = staging_root.join(format!("{}-{upstream}", source.id));
     cleanup_obsolete_staging_worktrees(source, &staging_root, &staging_path)?;
-    if !reusable_staging_worktree(&staging_path, &upstream) {
-        if staging_path.exists() {
-            let _ = git::remove_worktree(&source.path, &staging_path);
-            let _ = fs::remove_dir_all(&staging_path);
-            git::prune_worktrees(&source.path)?;
-        }
-        git::add_detached_worktree(&source.path, &staging_path, &upstream)?;
-    }
+    recreate_staging_worktree(&source.path, &staging_path, &upstream)?;
 
     let audit_result = (|| -> DaloResult<()> {
         let source_root = scoped_source_root(&staging_path, source.subpath.as_deref())?;
         let inventory = crate::inventory::scan_source(&source.id, &source_root)?;
         let mut blocked = Vec::new();
+        let mut audited = Vec::new();
         for skill in inventory.skills {
             // Audit what the live gate will link after the fast-forward,
             // including prebuilt provider artifacts outside the logical
@@ -1391,33 +1392,51 @@ fn audit_and_fast_forward_fetched_source(
                         ..audit::AuditOptions::default()
                     },
                 )?;
+                audited.push(store::comparable_path(&artifact_path));
                 if report.is_blocking() {
                     blocked.push((audit_ref, artifact_path, audit_finding_summary(&report)));
                 }
             }
         }
-        if blocked.is_empty() {
+        let unsafe_links = linked_paths_blocked_in_candidate(
+            paths,
+            &source.id,
+            &source.path,
+            &staging_path,
+            &audited,
+        )?;
+        if blocked.is_empty() && unsafe_links.is_empty() {
             Ok(())
         } else {
+            let mut reasons = blocked
+                .iter()
+                .map(|(source_ref, path, finding_summary)| {
+                    // Provider-qualified decisions are reviewed by ref, because
+                    // providers may share one directory but never one acceptance.
+                    let inspect = if source_ref.contains('@') {
+                        crate::error::shell_quote_argument(source_ref)
+                    } else {
+                        crate::error::shell_quote_path(path)
+                    };
+                    format!(
+                        "{source_ref} ({finding_summary}); inspect with `dalo audit {inspect}`; then, only if the risk is accepted, add `--accept-risk ''` with your reason between the quotes"
+                    )
+                })
+                .collect::<Vec<_>>();
+            reasons.extend(unsafe_links);
             Err(DaloError::AuditBlocked {
                 reason: format!(
                     "staged security audit blocked upstream commit {upstream} ({})",
-                    blocked
-                        .iter()
-                        .map(|(source_ref, path, finding_summary)| format!(
-                            "{source_ref} ({finding_summary}); inspect with `dalo audit {}`; then, only if the risk is accepted, add `--accept-risk ''` with your reason between the quotes",
-                            crate::error::shell_quote_path(path)
-                        ))
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    reasons.join(", ")
                 ),
             })
         }
     })();
     if let Err(error) = audit_result {
         if matches!(error, DaloError::AuditBlocked { .. }) {
-            // Keep the immutable staged worktree so the user can inspect and
-            // explicitly accept this exact hash. The next sync reuses it.
+            // Keep the staged worktree so the user can inspect and explicitly
+            // accept this exact hash. The next sync recreates it from the
+            // commit before auditing again.
             return Err(error);
         }
         if let Err(cleanup) = git::remove_worktree(&source.path, &staging_path) {
@@ -1432,17 +1451,106 @@ fn audit_and_fast_forward_fetched_source(
     git::fast_forward_to(&source.path, &upstream)
 }
 
-/// Whether a retained staging worktree still holds exactly `commit`.
+/// Replace any retained staging checkout with a fresh one at `commit`.
 ///
 /// The staged audit reads working-tree files, but the live checkout later
-/// fast-forwards to the commit's Git objects. A retained worktree is therefore
-/// reused only when its HEAD matches and it has no local content at all
-/// (modified, untracked, or ignored files); anything else is recreated so the
-/// audited bytes are the bytes that will be published.
-pub(crate) fn reusable_staging_worktree(staging_path: &Path, commit: &str) -> bool {
-    staging_path.exists()
-        && git::rev_parse_head(staging_path).is_ok_and(|head| head == commit)
-        && git::has_checkout_local_content(staging_path).is_ok_and(|dirty| !dirty)
+/// fast-forwards to the commit's Git objects. Git status cannot prove a
+/// retained worktree still matches its commit (index flags such as
+/// `skip-worktree` hide local edits), so every audit starts from a fresh
+/// checkout and the audited bytes are the bytes that will be published.
+pub(crate) fn recreate_staging_worktree(
+    repo: &Path,
+    staging_path: &Path,
+    commit: &str,
+) -> DaloResult<()> {
+    if staging_path.exists() || fs::symlink_metadata(staging_path).is_ok() {
+        let _ = git::remove_worktree(repo, staging_path);
+        if fs::symlink_metadata(staging_path).is_ok() {
+            fs::remove_dir_all(staging_path)?;
+        }
+    }
+    git::prune_worktrees(repo)?;
+    git::add_detached_worktree(repo, staging_path, commit)
+}
+
+/// Check every currently owned link into `live_root` against the candidate.
+///
+/// Inventory only reports skills it can still deliver, but sync preserves an
+/// owned link whose delivery became invalid. After a fast-forward that link
+/// would expose the candidate's bytes at the same relative path, so each one
+/// must be either covered by the candidate audit, absent, or audited here.
+/// Returns one human reason per path that blocks the advance.
+pub(crate) fn linked_paths_blocked_in_candidate(
+    paths: &StorePaths,
+    source_id: &str,
+    live_root: &Path,
+    candidate_root: &Path,
+    audited: &[PathBuf],
+) -> DaloResult<Vec<String>> {
+    let state = store::read_state(paths)?;
+    let live_root = store::comparable_path(live_root);
+    let mut reasons = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for owned in &state.owned_skills {
+        let Ok(relative) = store::comparable_path(&owned.store_path)
+            .strip_prefix(&live_root)
+            .map(Path::to_path_buf)
+        else {
+            continue;
+        };
+        if !seen.insert(relative.clone()) {
+            continue;
+        }
+        // Walk the candidate path one component at a time so a symlink that
+        // redirects the linked directory is refused rather than followed.
+        let mut candidate = candidate_root.to_path_buf();
+        let mut redirected = false;
+        let mut missing = false;
+        for component in relative.components() {
+            candidate.push(component);
+            match fs::symlink_metadata(&candidate) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    redirected = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    missing = true;
+                    break;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        if redirected {
+            reasons.push(format!(
+                "linked `{}` would resolve through a symbolic link at `{}`; the upstream delivery must point at a real directory",
+                owned.slot_name,
+                relative.display()
+            ));
+            continue;
+        }
+        if missing || !candidate.is_dir() || audited.contains(&store::comparable_path(&candidate)) {
+            continue;
+        }
+        let report = audit::audit_skill(
+            paths,
+            &format!("{source_id}:{}", owned.slot_name),
+            &candidate,
+            &audit::AuditOptions {
+                persist: false,
+                ..audit::AuditOptions::default()
+            },
+        )?;
+        if report.is_blocking() {
+            reasons.push(format!(
+                "linked `{}` at `{}` is no longer a valid delivery in this commit and its content is blocked ({}); fix the upstream delivery before advancing",
+                owned.slot_name,
+                relative.display(),
+                audit_finding_summary(&report)
+            ));
+        }
+    }
+    Ok(reasons)
 }
 
 fn audit_finding_summary(report: &AuditReport) -> String {
