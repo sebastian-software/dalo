@@ -17748,6 +17748,70 @@ fn sync_should_report_changed_skills_of_a_scoped_source_behind_a_symlink() {
     );
 }
 
+/// A commit that only retargets the symlink a scoped source root names moves
+/// every skill without touching a skill directory: the change set is unknown.
+#[test]
+fn sync_should_not_report_no_skill_changes_when_the_scope_symlink_moves() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    let repo = temp_dir.path().join("team-repo");
+    create_git_skill_repo(&repo);
+    for (version, body) in [("v1", "# Team v1\n"), ("v2", "# Team v2\n")] {
+        std::fs::create_dir_all(repo.join(version).join("team")).unwrap();
+        std::fs::write(repo.join(version).join("team/SKILL.md"), body).unwrap();
+    }
+    std::os::unix::fs::symlink("v1", repo.join("current")).unwrap();
+    commit_all(&repo, "versioned skills");
+    setup_store_with_target(&store, &target);
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add", "company"])
+        .arg(&repo)
+        .args(["--path", "current"])
+        .assert()
+        .success();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success();
+    let retarget = |version: &str| {
+        std::fs::remove_file(repo.join("current")).unwrap();
+        std::os::unix::fs::symlink(version, repo.join("current")).unwrap();
+        commit_all(&repo, &format!("point current at {version}"));
+    };
+
+    retarget("v2");
+    let output = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .output()
+        .expect("sync should run");
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("updated company "), "{stdout}");
+    assert!(!stdout.contains("no skill changes"), "{stdout}");
+
+    retarget("v1");
+    let output = dalo_command()
+        .args(["--json", "--store"])
+        .arg(&store)
+        .arg("sync")
+        .output()
+        .expect("sync should run");
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["source_updates"][0]["changed_skills"],
+        serde_json::Value::Null,
+        "{report:#}"
+    );
+}
+
 /// A malformed commit in a hand-edited lock cannot forge lines of the sync
 /// summary.
 #[test]

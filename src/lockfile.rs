@@ -840,13 +840,30 @@ pub fn source_updates(
             };
             let changed_skills =
                 changed_paths(source, previous_commit, commit).and_then(|changed| {
+                    // A changed entry on the way to the scoped root (a
+                    // retargeted symlink, or a directory replaced by one)
+                    // moves the whole inventory without touching any skill
+                    // directory, so the change set is unknown.
+                    if let Some(subpath) = &source.subpath {
+                        let entries = scope_entries(&source.path, subpath)?;
+                        if changed
+                            .iter()
+                            .any(|changed| entries.iter().any(|entry| entry.starts_with(changed)))
+                        {
+                            return None;
+                        }
+                    }
                     let mut skills = Vec::new();
                     for source_ref in before.intersection(&after) {
                         // A skill whose directory cannot be placed in the checkout
                         // makes the change set unknown, never silently empty.
-                        let relative = skill_paths
-                            .get(source_ref)
-                            .and_then(|path| checkout_relative(path, &source.path))?;
+                        let path = skill_paths.get(source_ref)?;
+                        let relative = checkout_relative(path, &source.path)?;
+                        // A symlink leading out of the skill directory makes
+                        // its content change where the diff cannot see it.
+                        if !self_contained(path) {
+                            return None;
+                        }
                         if changed.iter().any(|changed| changed.starts_with(&relative)) {
                             skills.push(name(source_ref));
                         }
@@ -875,6 +892,62 @@ fn checkout_relative(path: &Path, checkout: &Path) -> Option<PathBuf> {
     let path = std::fs::canonicalize(path).ok()?;
     let checkout = std::fs::canonicalize(checkout).ok()?;
     path.strip_prefix(checkout).ok().map(Path::to_path_buf)
+}
+
+/// Checkout-relative paths of every entry traversed to reach `subpath`,
+/// following symlinks the way the scoped root resolves them. `None` when the
+/// root cannot be resolved inside the checkout.
+fn scope_entries(checkout: &Path, subpath: &Path) -> Option<Vec<PathBuf>> {
+    let checkout = std::fs::canonicalize(checkout).ok()?;
+    let mut resolved = checkout.clone();
+    let mut entries = Vec::new();
+    for component in subpath.components() {
+        let entry = resolved.join(component);
+        entries.push(entry.strip_prefix(&checkout).ok()?.to_path_buf());
+        resolved = std::fs::canonicalize(&entry).ok()?;
+        if !resolved.starts_with(&checkout) {
+            return None;
+        }
+    }
+    Some(entries)
+}
+
+/// Whether every symlink under the skill directory `dir` stays inside it.
+/// A directory too large to inspect counts as not self-contained.
+fn self_contained(dir: &Path) -> bool {
+    const MAX_ENTRIES: usize = 4096;
+    let Ok(root) = std::fs::canonicalize(dir) else {
+        return false;
+    };
+    let mut pending = vec![root.clone()];
+    let mut seen = 0_usize;
+    while let Some(current) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            return false;
+        };
+        for entry in entries {
+            seen += 1;
+            let Ok(entry) = entry else {
+                return false;
+            };
+            if seen > MAX_ENTRIES {
+                return false;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                return false;
+            };
+            if file_type.is_symlink() {
+                if !std::fs::canonicalize(entry.path())
+                    .is_ok_and(|target| target.starts_with(&root))
+                {
+                    return false;
+                }
+            } else if file_type.is_dir() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    true
 }
 
 fn locked_skill_refs<'a>(lock: &'a UserLock, source_id: &str) -> BTreeSet<&'a str> {
@@ -1228,10 +1301,13 @@ mod tests {
 
     #[test]
     fn source_updates_should_report_moved_sources_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let checkout = std::fs::canonicalize(temp.path()).unwrap().join("store");
+        std::fs::create_dir_all(checkout.join("kept")).unwrap();
         let source = |id: &str, commit: &str| LockedSource {
             id: id.to_owned(),
             kind: SourceKind::Team,
-            path: PathBuf::from("/store"),
+            path: checkout.clone(),
             subpath: None,
             commit: Some(commit.to_owned()),
         };
@@ -1254,7 +1330,10 @@ mod tests {
             ..UserLock::default()
         };
         let resolution = Resolution {
-            active_skills: vec![skill("team:kept", "kept")],
+            active_skills: vec![ResolvedSkill {
+                path: checkout.join("kept"),
+                ..skill("team:kept", "kept")
+            }],
             pending_approval_skills: Vec::new(),
             unlinked_skills: Vec::new(),
             blocked_skills: Vec::new(),
@@ -1334,6 +1413,62 @@ mod tests {
             Some(vec![PathBuf::from("team/kept/SKILL.md")])
         });
         assert_eq!(updates[0].changed_skills, Some(vec!["kept".to_owned()]));
+    }
+
+    #[test]
+    fn source_updates_should_not_attribute_a_retargeted_scope_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let checkout = std::fs::canonicalize(temp.path()).unwrap();
+        for version in ["v1", "v2"] {
+            std::fs::create_dir_all(checkout.join(version).join("kept")).unwrap();
+        }
+        // The scoped root `current` is a symlink inside the checkout.
+        std::os::unix::fs::symlink("v2", checkout.join("current")).unwrap();
+        let source = |commit: &str| LockedSource {
+            id: "team".to_owned(),
+            kind: SourceKind::Team,
+            path: checkout.clone(),
+            subpath: Some(PathBuf::from("current")),
+            commit: Some(commit.to_owned()),
+        };
+        let lock = |commit: &str| UserLock {
+            sources: vec![source(commit)],
+            active_skills: vec![LockedSkill {
+                source_id: "team".to_owned(),
+                ..locked_skill("team:kept")
+            }],
+            ..UserLock::default()
+        };
+        let resolution = Resolution {
+            active_skills: vec![ResolvedSkill {
+                path: checkout.join("v2/kept"),
+                ..skill("team:kept", "kept")
+            }],
+            pending_approval_skills: Vec::new(),
+            unlinked_skills: Vec::new(),
+            blocked_skills: Vec::new(),
+            diagnostics: Vec::new(),
+        };
+
+        // Only the symlink moved: the change set is unknown, not empty.
+        let updates = source_updates(&lock("a"), &lock("b"), &resolution, |_, _, _| {
+            Some(vec![PathBuf::from("current")])
+        });
+        assert_eq!(updates[0].changed_skills, None);
+
+        // Content behind an unchanged symlink is still attributed.
+        let updates = source_updates(&lock("a"), &lock("b"), &resolution, |_, _, _| {
+            Some(vec![PathBuf::from("v2/kept/SKILL.md")])
+        });
+        assert_eq!(updates[0].changed_skills, Some(vec!["kept".to_owned()]));
+
+        // A symlink leading out of the skill directory hides its changes.
+        std::fs::create_dir_all(checkout.join("shared")).unwrap();
+        std::os::unix::fs::symlink("../../shared", checkout.join("v2/kept/shared")).unwrap();
+        let updates = source_updates(&lock("a"), &lock("b"), &resolution, |_, _, _| {
+            Some(vec![PathBuf::from("shared/notes.md")])
+        });
+        assert_eq!(updates[0].changed_skills, None);
     }
 
     fn skill(source_ref: &str, slot_name: &str) -> ResolvedSkill {
