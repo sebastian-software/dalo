@@ -4495,7 +4495,11 @@ fn run_status(options: &GlobalOptions, args: StatusArgs, include_mcp: bool) -> D
     } else {
         None
     };
-    let mut report = status::build_status_report(&options.store)?;
+    let mut report = if options.json {
+        status::build_json_status_report(&options.store)?
+    } else {
+        status::build_status_report(&options.store)?
+    };
     if include_mcp {
         let env = crate::mcp::store::Environment::from_process();
         report.mcp = crate::mcp::compact_summary(&paths.mcp.root, &env);
@@ -5076,8 +5080,11 @@ where
             &report.resolution.active_skills,
             live.scans.iter().filter_map(|scan| scan.inventory.as_ref()),
         );
-        report.pending_blocking_audits =
-            audit::blocking_pending_skills(&paths, &report.resolution, &config);
+        // Only the human output names these hints, so JSON skips the work.
+        if !options.json {
+            report.pending_blocking_audits =
+                audit::blocking_pending_skills(&paths, &report.resolution, &config);
+        }
         let sync_state = store::read_state(&paths)?;
         let instruction_sync = match instructions::sync_global_and_active_packs(
             &paths,
@@ -7353,6 +7360,33 @@ mod tests {
 
     fn git_said_at(summary: &str) -> Option<std::num::NonZeroU32> {
         std::num::NonZeroU32::new(u32::try_from(summary.len()).unwrap())
+    }
+
+    #[test]
+    fn json_status_and_sync_should_skip_the_pending_approval_audit_hints() {
+        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let store_root = temp_dir.path().join("store");
+        store::init_store(store_root.clone(), false).expect("store should initialize");
+        let options = |json| GlobalOptions {
+            store: store_root.clone(),
+            json,
+            dry_run: false,
+        };
+        let status_args = || StatusArgs {
+            check: false,
+            all: false,
+        };
+
+        // The hints are human-only, so JSON output never pays for them.
+        crate::audit::reset_pending_audit_hint_invocations();
+        run_status(&options(true), status_args(), false).expect("JSON status should run");
+        run_sync_locked(&options(true), CheckArgs { check: false }).expect("JSON sync should run");
+        assert_eq!(crate::audit::pending_audit_hint_invocations(), 0);
+
+        run_status(&options(false), status_args(), false).expect("status should run");
+        assert_eq!(crate::audit::pending_audit_hint_invocations(), 1);
+        run_sync_locked(&options(false), CheckArgs { check: false }).expect("sync should run");
+        assert_eq!(crate::audit::pending_audit_hint_invocations(), 2);
     }
 
     #[test]

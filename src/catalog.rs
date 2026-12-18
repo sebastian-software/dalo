@@ -1507,11 +1507,32 @@ fn advance_catalog_candidate(
         .collect::<DaloResult<Vec<_>>>()?;
     for audit in &audits {
         if audit.is_blocking() {
-            blocking_reasons.push(format!(
-                "security audit blocks candidate skill `{}`; review with `dalo audit -- {}`; only if you accept the risk, rerun it with `--accept-risk ''` and your reason between the quotes",
-                audit.source_ref,
-                crate::error::shell_quote_path(&audit.skill_path)
-            ));
+            blocking_reasons.push(if dry_run {
+                // A dry run removes its candidate before returning, so a path
+                // into it would be dead; staging it needs a real run.
+                format!(
+                    "security audit blocks candidate skill `{}`; a dry run does not keep the candidate, so run `{}` to stage it and get its review command",
+                    audit.source_ref,
+                    store::dalo_command(
+                        &paths.root,
+                        &format!(
+                            "source refresh --advance -- {}",
+                            crate::error::shell_quote_argument(id)
+                        ),
+                    )
+                )
+            } else {
+                let staged = crate::error::shell_quote_path(&audit.skill_path);
+                format!(
+                    "security audit blocks candidate skill `{}`; review with `{}`; only if you accept the risk, run `{}` with your reason between the quotes",
+                    audit.source_ref,
+                    store::dalo_command(&paths.root, &format!("audit -- {staged}")),
+                    store::dalo_command(
+                        &paths.root,
+                        &format!("audit --accept-risk '' -- {staged}")
+                    ),
+                )
+            });
         }
     }
 
