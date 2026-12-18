@@ -773,13 +773,22 @@ pub fn contextualize_dalo_commands(store_root: &Path, text: &str) -> String {
 /// Resolve a possibly relative path to an absolute path without requiring the
 /// final path to exist.
 pub fn absolute_path(path: &Path) -> DaloResult<PathBuf> {
-    if let Ok(canonical) = path.canonicalize() {
-        return Ok(canonical);
-    }
-    if path.is_absolute() {
-        return Ok(path.to_path_buf());
-    }
-    Ok(env::current_dir()?.join(path))
+    Ok(absolute_path_from(path, env::current_dir)?)
+}
+
+/// [`absolute_path`] with the current directory supplied by `cwd`, which is
+/// read only for a relative path: canonical when the path exists, otherwise
+/// joined to `cwd` and left unnormalized.
+pub(crate) fn absolute_path_from(
+    path: &Path,
+    cwd: impl FnOnce() -> std::io::Result<PathBuf>,
+) -> std::io::Result<PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        cwd()?.join(path)
+    };
+    Ok(absolute.canonicalize().unwrap_or(absolute))
 }
 
 /// Resolve a symlink target using the same rules the OS uses for links.
