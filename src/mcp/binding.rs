@@ -548,7 +548,10 @@ pub(crate) fn blocking_code(gap: &Gap) -> Option<&'static str> {
 /// `bind` that confirms a moved origin, or the `unbind` of a binding that
 /// no longer applies, each through `recovery` (the user's store) and on the
 /// binding's own `target`, so it cannot touch the bindings of other targets
-/// or another store. `None` without such a gap.
+/// or another store. The `bind` takes the helper from the held entry
+/// (`--from-harness`), the helper the binding wrote there, so it runs as
+/// printed and shows no helper command or argument. `None` without such a
+/// gap.
 pub(crate) fn gap_hint(
     gaps: &[Gap],
     server: &str,
@@ -561,7 +564,7 @@ pub(crate) fn gap_hint(
     Some(if code == ORIGIN_CHANGED {
         format!(
             "run {} to confirm the new origin, or {} to remove the binding",
-            recovery.hint(&format!("bind {server} --target {target}")),
+            recovery.hint(&format!("bind {server} --from-harness --target {target}")),
             recovery.hint(&format!("unbind {server} --target {target}"))
         )
     } else {
