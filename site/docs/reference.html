@@ -2893,7 +2893,7 @@ sources of truth and do not delete them to &quot;reset&quot; a store:</p>
 <tr>
 <td><code>source-lock.toml</code></td>
 <td>The authoritative pin and inventory snapshot for each personal catalog source. The selections themselves persist in <code>config.toml</code>; this file keeps a copy.</td>
-<td>The exact pins. <code>sync</code> blocks the links of selected catalog skills whose pin is missing until the file is restored.</td>
+<td>The exact pins. <code>sync</code> blocks the links of selected catalog skills whose pin is missing until the file is restored. For a team catalog, <code>sync</code> exits 1 and neither reuses nor removes its checkout, because without the pin Dalo cannot prove it created it; restore the file, or move the checkout aside and sync to clone it again (a <a href="/docs/compatibility.html#a-team-catalog-checkout-without-a-pin-is-not-reused">compatibility exception</a> since 2.1.0).</td>
 </tr>
 </tbody></table></div>
 <p>See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-unified-agent-stack-and-declarative-store.md" rel="noopener">ADR 0014</a>.</p>
@@ -3418,16 +3418,23 @@ name one path to make the choice explicit. A path matched relative to the
 repository root wins over a different skill matched relative to <code>path</code>, as in
 2.1, with the same warning. Any other filter that matches two
 skills is ambiguous, and so is a selection of two paths that share a skill
-name. The resolved selection names each skill by its stable ID, otherwise its
-path, otherwise its name, checked against every directory; a reference that
+name. The resolved selection keeps the references 2.1 stored (each skill&#39;s
+stable ID, otherwise its path) whenever sync delivers exactly the selected
+skills for them, so the stored selection and its <code>selected_set_hash</code>, and with
+them recorded risk acceptances, stay valid. Only when those references would
+deliver something else does Dalo name each skill by its stable ID, otherwise
+its path, otherwise its name, checked against every directory; a reference that
 matches that skill alone is preferred. A reference may also match other
 directories when sync delivers nothing extra for them: skills the selection
 includes anyway (for example a directory named after another selected skill),
 or a directory sharing the skill&#39;s name whose path sorts later, since sync
 delivers one directory per skill name and prefers the earlier path. When no
-reference keeps the delivered skills exactly as selected, the catalog is
-skipped instead of delivering a second skill. Pin review and candidate audit
-therefore audit exactly the skills sync delivers.</p>
+reference names the selected skills exactly and 2.1 resolved the same filters,
+Dalo keeps the 2.1 references and their result, and authoring, pin review, and
+sync warn that they also deliver a skill the filters leave out; rename or move
+one of the skills upstream to make the choice exact. Any other selection that
+cannot be named exactly skips the catalog instead of delivering a second skill.
+Pin review and candidate audit audit exactly the skills sync delivers.</p>
 <p>On a member&#39;s machine, sync skips a catalog whose filters do not resolve and
 reports it in <code>SyncReport.degraded_team_catalogs[]</code> (text: <code>degraded team catalog:</code>): a previously synced catalog keeps its commit and selection, which
 still pass through approval, a new one is not added, and every other source

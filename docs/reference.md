@@ -2630,7 +2630,7 @@ sources of truth and do not delete them to "reset" a store:
 | --- | --- | --- |
 | `lock.toml` | File-specific and target-specific instruction bindings, such as `./AGENTS.md` enabled with an explicit file path. | On a `config.toml` at version 3 with a present, valid `approvals.toml`, `sync` rebuilds the file without them, and the managed block stays in the file, orphaned. Otherwise `sync` refuses to rebuild: it exits 1 with an uninitialized-store error or with the parse or schema error of a malformed or unsupported `approvals.toml`, and exits 4 when `approvals.toml` exists but cannot be read. A dangling `lock.toml` symlink counts as present, not missing: `sync` exits 4 with a read error that names it and neither rebuilds nor replaces it, so restore its target or remove the link yourself. A symlink to a readable lock is read normally, but when `sync` writes a changed lock, it replaces the symlink with a regular file and the link target keeps the old content. Re-enabling a binding with `dalo instructions enable <pack> <file>` rewrites its block, so inspect each orphaned block first and save any edits you made inside it. |
 | `state.toml` | Slots kept with `dalo resolve keep`, and, while `config.toml` is below version 3, the linked targets. | The protection ends silently; on a version 1 or 2 `config.toml`, the store reads as uninitialized until the file is restored. |
-| `source-lock.toml` | The authoritative pin and inventory snapshot for each personal catalog source. The selections themselves persist in `config.toml`; this file keeps a copy. | The exact pins. `sync` blocks the links of selected catalog skills whose pin is missing until the file is restored. |
+| `source-lock.toml` | The authoritative pin and inventory snapshot for each personal catalog source. The selections themselves persist in `config.toml`; this file keeps a copy. | The exact pins. `sync` blocks the links of selected catalog skills whose pin is missing until the file is restored. For a team catalog, `sync` exits 1 and neither reuses nor removes its checkout, because without the pin Dalo cannot prove it created it; restore the file, or move the checkout aside and sync to clone it again (a [compatibility exception](compatibility.md#a-team-catalog-checkout-without-a-pin-is-not-reused) since 2.1.0). |
 
 See [ADR 0014](adr/0014-unified-agent-stack-and-declarative-store.md).
 
@@ -2933,16 +2933,23 @@ name one path to make the choice explicit. A path matched relative to the
 repository root wins over a different skill matched relative to `path`, as in
 2.1, with the same warning. Any other filter that matches two
 skills is ambiguous, and so is a selection of two paths that share a skill
-name. The resolved selection names each skill by its stable ID, otherwise its
-path, otherwise its name, checked against every directory; a reference that
+name. The resolved selection keeps the references 2.1 stored (each skill's
+stable ID, otherwise its path) whenever sync delivers exactly the selected
+skills for them, so the stored selection and its `selected_set_hash`, and with
+them recorded risk acceptances, stay valid. Only when those references would
+deliver something else does Dalo name each skill by its stable ID, otherwise
+its path, otherwise its name, checked against every directory; a reference that
 matches that skill alone is preferred. A reference may also match other
 directories when sync delivers nothing extra for them: skills the selection
 includes anyway (for example a directory named after another selected skill),
 or a directory sharing the skill's name whose path sorts later, since sync
 delivers one directory per skill name and prefers the earlier path. When no
-reference keeps the delivered skills exactly as selected, the catalog is
-skipped instead of delivering a second skill. Pin review and candidate audit
-therefore audit exactly the skills sync delivers.
+reference names the selected skills exactly and 2.1 resolved the same filters,
+Dalo keeps the 2.1 references and their result, and authoring, pin review, and
+sync warn that they also deliver a skill the filters leave out; rename or move
+one of the skills upstream to make the choice exact. Any other selection that
+cannot be named exactly skips the catalog instead of delivering a second skill.
+Pin review and candidate audit audit exactly the skills sync delivers.
 
 On a member's machine, sync skips a catalog whose filters do not resolve and
 reports it in `SyncReport.degraded_team_catalogs[]` (text: `degraded team

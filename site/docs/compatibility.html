@@ -251,7 +251,7 @@ version it does not support instead of guessing.</p>
 <td><a href="/docs/reference.html#source-locktoml"><code>source-lock.toml</code></a></td>
 <td>store root</td>
 <td><code>schema_version</code></td>
-<td><code>3</code> (versions <code>1</code> and <code>2</code> are read and migrated forward; holds the authoritative personal catalog pins and inventory snapshots, so back it up; selections persist in <code>config.toml</code>)</td>
+<td><code>3</code> (versions <code>1</code> and <code>2</code> are read and migrated forward; holds the authoritative personal catalog pins and inventory snapshots, so back it up; selections persist in <code>config.toml</code>. Without its pin, a team catalog checkout is not reused: <code>sync</code> exits 1, see <a href="#compatibility-exceptions">Compatibility exceptions</a>)</td>
 </tr>
 <tr>
 <td><a href="/docs/reference.html#bundled-assistant-receipt"><code>.dalo-bundle.toml</code></a></td>
@@ -602,6 +602,24 @@ ambiguous user state. A script that relied on <code>sync</code> exiting <code>0<
 here was relying on silent data loss.</p>
 <p><strong>Recovery:</strong> restore the link target and rerun <code>dalo sync</code>. To rebuild the
 lock instead, remove the link first; <code>sync</code> then treats the lock as missing.</p>
+<h3 id="a-team-catalog-checkout-without-a-pin-is-not-reused"><a class="doc-anchor" href="#a-team-catalog-checkout-without-a-pin-is-not-reused">A team catalog checkout without a pin is not reused</a></h3>
+<p><strong>Before:</strong> through Dalo 2.1.0, when <code>source-lock.toml</code> held no pin for a team
+catalog, for example after the file was deleted, <code>dalo sync</code> reused whatever
+Git checkout sat at the catalog&#39;s managed path in the store
+(<code>sources/&lt;id&gt;/checkout</code>), moved it to the declared version, and exited <code>0</code>.</p>
+<p><strong>Now:</strong> <code>dalo sync</code> exits <code>1</code> with <code>source checkout already exists at ... Dalo has no record of creating it</code> and leaves that checkout and its links as
+they are. This holds even when the checkout is Dalo&#39;s own, intact, clean, and
+at the declared commit.</p>
+<p><strong>Why:</strong> the pin in <code>source-lock.toml</code> is how Dalo proves that the directory
+at that path is the checkout it cloned. Without it, the directory could be
+another repository, a restored backup, or local work, and reusing it means
+fetching into it, moving its <code>HEAD</code>, and later deleting it when the
+declaration goes away. Dalo does not reuse or remove content it cannot prove
+it created, so it stops and leaves the decision to a person.</p>
+<p><strong>Recovery:</strong> restore <code>source-lock.toml</code> from a backup and rerun <code>dalo sync</code>.
+Without a backup, move <code>sources/&lt;id&gt;/checkout</code> aside, run <code>dalo sync</code> to clone
+the declared version again, and delete the moved copy once it holds nothing
+you need.</p>
 <h2 id="upgrade-and-downgrade"><a class="doc-anchor" href="#upgrade-and-downgrade">Upgrade and downgrade</a></h2>
 <p>The <a href="/docs/upgrading.html">upgrade guide</a> covers the 1.x to 2.0 migration, removed CLI
 flags, and the backup files to keep. It also records the 0.x to 1.0 transition.</p>

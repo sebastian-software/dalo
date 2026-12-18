@@ -78,7 +78,7 @@ version it does not support instead of guessing.
 | [`state.toml`](reference.md#statetoml) | store root | `schema_version` | `2` (version `1` is read and migrated forward; partly irreplaceable, so back it up: it alone records slots kept with `dalo resolve keep`, and on a `config.toml` below version 3 the linked targets) |
 | [`lock.toml`](reference.md#locktoml) | store root | `schema_version` | `6` (versions `1`–`5` are read and migrated forward; partly irreplaceable, so back it up: file-specific and target-specific instruction bindings exist only here. When the file is missing, `dalo sync` rebuilds it only on a version 3 `config.toml` with a present, valid `approvals.toml`; otherwise it refuses and exits 1, or 4 when `approvals.toml` exists but cannot be read. A dangling `lock.toml` symlink is not missing: `sync` exits 4 instead of replacing it, see [Compatibility exceptions](#compatibility-exceptions)) |
 | [`approvals.toml`](reference.md#approvalstoml) | store root | `schema_version` | `1` |
-| [`source-lock.toml`](reference.md#source-locktoml) | store root | `schema_version` | `3` (versions `1` and `2` are read and migrated forward; holds the authoritative personal catalog pins and inventory snapshots, so back it up; selections persist in `config.toml`) |
+| [`source-lock.toml`](reference.md#source-locktoml) | store root | `schema_version` | `3` (versions `1` and `2` are read and migrated forward; holds the authoritative personal catalog pins and inventory snapshots, so back it up; selections persist in `config.toml`. Without its pin, a team catalog checkout is not reused: `sync` exits 1, see [Compatibility exceptions](#compatibility-exceptions)) |
 | [`.dalo-bundle.toml`](reference.md#bundled-assistant-receipt) | `local/skills/dalo/` | `schema_version` | `1` |
 | [`dalo.toml`](reference.md#team-repository-dalotoml) | team repository root | `schema_version` | `3` (versions `1` and `2` remain supported; `team init` writes version `1`) |
 | [`dalo-project.toml`](reference.md#dalo-projecttoml) | project root | `schema_version` | `3` (versions `1` and `2` remain supported; `init` writes version `1`) |
@@ -283,6 +283,30 @@ here was relying on silent data loss.
 
 **Recovery:** restore the link target and rerun `dalo sync`. To rebuild the
 lock instead, remove the link first; `sync` then treats the lock as missing.
+
+### A team catalog checkout without a pin is not reused
+
+**Before:** through Dalo 2.1.0, when `source-lock.toml` held no pin for a team
+catalog, for example after the file was deleted, `dalo sync` reused whatever
+Git checkout sat at the catalog's managed path in the store
+(`sources/<id>/checkout`), moved it to the declared version, and exited `0`.
+
+**Now:** `dalo sync` exits `1` with `source checkout already exists at ...
+Dalo has no record of creating it` and leaves that checkout and its links as
+they are. This holds even when the checkout is Dalo's own, intact, clean, and
+at the declared commit.
+
+**Why:** the pin in `source-lock.toml` is how Dalo proves that the directory
+at that path is the checkout it cloned. Without it, the directory could be
+another repository, a restored backup, or local work, and reusing it means
+fetching into it, moving its `HEAD`, and later deleting it when the
+declaration goes away. Dalo does not reuse or remove content it cannot prove
+it created, so it stops and leaves the decision to a person.
+
+**Recovery:** restore `source-lock.toml` from a backup and rerun `dalo sync`.
+Without a backup, move `sources/<id>/checkout` aside, run `dalo sync` to clone
+the declared version again, and delete the moved copy once it holds nothing
+you need.
 
 ## Upgrade and downgrade
 

@@ -154,13 +154,13 @@ dalo --json doctor
 </tr>
 <tr>
 <td>output <code>team catalog warning:</code></td>
-<td>A team catalog filter matches several directories that share one skill name, so sync keeps selecting the first, as earlier releases did. Or a skipped catalog could not be recorded for <code>doctor</code> and <code>status</code>.</td>
-<td>Name one path in the team&#39;s <code>dalo.toml</code> filters; for a recording warning, follow the message.</td>
+<td>A team catalog filter matches several directories that share one skill name, so sync keeps selecting the first, as earlier releases did. Or no reference can name exactly the selected skills, so the catalog keeps its 2.x selection, which also delivers a skill the filters leave out (<code>keeps its 2.x selection</code>). Or a skipped catalog could not be recorded for <code>doctor</code> and <code>status</code>.</td>
+<td>Name one path in the team&#39;s <code>dalo.toml</code> filters; for <code>keeps its 2.x selection</code>, rename or move one of the named skills upstream; for a recording warning, follow the message.</td>
 </tr>
 <tr>
 <td>error <code>source checkout already exists at ... Dalo has no record of creating it</code></td>
-<td>Something Dalo did not record, such as another Git repository or a directory with a broken <code>.git</code> link, sits at a team catalog&#39;s managed checkout path. Sync neither reuses, clones over, nor removes it; tracking team sources were refreshed before the check.</td>
-<td>Move the directory aside, then run <code>dalo sync</code>.</td>
+<td>Something Dalo did not record, such as another Git repository or a directory with a broken <code>.git</code> link, sits at a team catalog&#39;s managed checkout path. It can also be Dalo&#39;s own checkout after <code>source-lock.toml</code> was deleted or lost the catalog&#39;s pin: without the pin Dalo cannot prove it created the checkout (a <a href="/docs/compatibility.html#a-team-catalog-checkout-without-a-pin-is-not-reused">compatibility exception</a> since 2.1.0). Sync neither reuses, clones over, nor removes it; tracking team sources were refreshed before the check.</td>
+<td>If <code>source-lock.toml</code> went missing, restore it from a backup and run <code>dalo sync</code>. Otherwise move the directory aside, run <code>dalo sync</code>, and delete the moved copy once it holds nothing you need.</td>
 </tr>
 <tr>
 <td><code>waiting for sync</code></td>
