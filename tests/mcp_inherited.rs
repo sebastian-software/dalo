@@ -1233,6 +1233,32 @@ fn the_team_source_id_should_name_its_inherited_source() {
     assert!(list.contains("\t~/.dalo/sources/team"), "{list}");
 }
 
+/// A directory source of the team source's own ID shadows the alias: a
+/// typo of an approval source, which only a team source can be, suggests
+/// nothing rather than `team`, which names the directory source.
+#[test]
+fn a_shadowed_team_source_id_should_not_be_suggested() {
+    let env = setup();
+    inherited(&env);
+    let repo = env.home().join("native-repo");
+    fs::create_dir_all(repo.join("servers")).unwrap();
+    env.dalo()
+        .args(["mcp", "source", "add"])
+        .arg(&repo)
+        .args(["--id", "team", "--priority", "99"])
+        .assert()
+        .success();
+    let typo = env
+        .dalo()
+        .args(["mcp", "approve", "demo", "--source", "taem", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(!typo.status.success());
+    let stderr = String::from_utf8_lossy(&typo.stderr);
+    assert!(stderr.contains("taem"), "{stderr}");
+    assert!(!stderr.contains("did you mean `team`"), "{stderr}");
+}
+
 /// Before `dalo mcp init`, core status names the team source that ships
 /// definitions, from file names alone: no Git, no definition read.
 #[test]
