@@ -308,6 +308,48 @@ Without a backup, move `sources/<id>/checkout` aside, run `dalo sync` to clone
 the declared version again, and delete the moved copy once it holds nothing
 you need.
 
+### A scoped team catalog checkout with local work is not replaced
+
+**Before:** through Dalo 2.1.0, when the declared version of a scoped team
+catalog (one declared with `path`) changed, `dalo sync` replaced the
+checkout at the catalog's managed path with a fresh scoped clone and exited
+`0` whenever its working tree was clean. That also happened when the checkout
+held a stash, a local commit on a branch, or was another repository put at
+that path.
+
+**Now:** `dalo sync` exits `1` with `source checkout already exists at ...`
+and leaves the checkout as it is when it holds a stash, a local branch or tag
+with commits that are not upstream, or is not the scoped clone Dalo created
+at the previously pinned commit.
+
+**Why:** replacing the checkout deleted that work for good. A clean working
+tree does not prove that a repository holds nothing of the user's, so Dalo
+keeps it and leaves the decision to a person.
+
+**Recovery:** move what you need out of the checkout (push the branch, apply
+or drop the stash), or move `sources/<id>/checkout` aside, then rerun
+`dalo sync`.
+
+### A narrowed team catalog selection needs its accepted risk again
+
+**Before:** through Dalo 2.1.0, some selections in catalogs whose directory
+and skill names overlap, such as `+primary` where `extra/` declares skill
+`primary` and `other/` declares skill `extra`, also delivered a directory that
+was never selected. A risk accepted for such an update covered that wider
+selection.
+
+**Now:** Dalo delivers only the selected skills. The narrower selection has a
+different selection hash, so a risk acceptance recorded for the wider one no
+longer applies, and `dalo sync --check` exits `1` until the update is reviewed
+again.
+
+**Why:** delivering a skill nobody selected is a correctness and safety bug,
+and an acceptance must match exactly what it was given for. Carrying the old
+acceptance over to a different set of skills would weaken the audit boundary.
+
+**Recovery:** review the update again with the audit command `dalo sync`
+names, accept the risk if it is still acceptable, and rerun `dalo sync`.
+
 ## Upgrade and downgrade
 
 The [upgrade guide](upgrading.md) covers the 1.x to 2.0 migration, removed CLI

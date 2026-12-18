@@ -187,8 +187,9 @@ that path. A repository that publishes a single skill directly in
 version 2 or later. Sync uses a shallow, blob-filtered sparse checkout.
 The Git server must support fetching the exact commit and filtering.
 Existing clean catalog checkouts are replaced after the new content passes
-audit. Local changes, extra files, local commits, or a checkout that is no
-longer at its locked commit block replacement until reviewed; Dalo keeps them.</p>
+audit. Local changes, extra files, local commits, stashes, local branches or
+tags with commits that are not upstream, or a checkout that is no longer at its
+locked commit block replacement until reviewed; Dalo keeps them.</p>
 <p>The manifest now reads:</p>
 <pre><code class="language-toml">schema_version = 1
 
