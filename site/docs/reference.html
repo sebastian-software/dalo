@@ -950,7 +950,7 @@ for sync. Each item names the command that clears it, and the section is absent
 when nothing needs attention:</p>
 <pre><code class="language-text">needs you:
   review-helper (public): waiting for approval
-    run: dalo approve skill public:review-helper
+    run: dalo approve skill -- public:review-helper
   target[claude]:/standup-notes: a folder you own is already there
     keep yours:   dalo resolve keep standup-notes
     bring it in:  dalo adopt standup-notes --replace
@@ -1572,7 +1572,10 @@ output on the next sync. The revoke scope is one of <code>skill</code>, <code>ag
 <code>binary</code>, <code>delivery</code>, <code>hook</code>, <code>source</code>, <code>author</code>, or <code>org</code>; Clap validates this
 value and exposes the choices to shell completion.
 Skill approval always runs the deterministic preflight first and refuses a
-blocking result unless a reason is supplied with <code>--accept-risk</code>. <code>--reviewer</code>
+blocking result unless a reason is supplied with <code>--accept-risk</code>. Every
+command that records an <code>--accept-risk</code> reason rejects the literal hint
+placeholder <code>&lt;reason&gt;</code> as a usage error (exit code <code>2</code>), so a hint pasted
+unchanged records nothing. <code>--reviewer</code>
 adds the same isolated semantic review as <code>dalo audit</code>. When the preflight is
 clean and complete, the human output is
 <code>approved public:review-helper (checked, no findings)</code> followed by the next

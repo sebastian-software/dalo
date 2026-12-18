@@ -662,7 +662,10 @@ pub fn build_next_action_report(store_root: &Path) -> DaloResult<NextActionRepor
             format!("Approve {} before it can be linked.", skill.source_ref),
             Some(store::dalo_command(
                 store_root,
-                &format!("approve skill {}", skill.source_ref),
+                &format!(
+                    "approve skill -- {}",
+                    crate::error::shell_quote_argument(&skill.source_ref)
+                ),
             )),
         )
     } else if let Some(message) = next_blocker_attention_message(&report) {
@@ -762,7 +765,10 @@ pub fn build_project_next_action_report(
                 "Approve {} before it can be linked in this project.",
                 skill.source_ref
             ),
-            Some(scope.command(&format!("approve skill {}", skill.source_ref))),
+            Some(scope.command(&format!(
+                "approve skill -- {}",
+                crate::error::shell_quote_argument(&skill.source_ref)
+            ))),
         )
     } else if let Some(message) = next_blocker_attention_message(&report) {
         (
@@ -2096,7 +2102,13 @@ fn needs_you_items(report: &StatusReport, paths: &HumanPathContext) -> Vec<Needs
                 "{}: waiting for approval",
                 source_ref_label(&skill.source_ref)
             ),
-            store::dalo_command(store, &format!("approve skill {}", skill.source_ref)),
+            store::dalo_command(
+                store,
+                &format!(
+                    "approve skill -- {}",
+                    crate::error::shell_quote_argument(&skill.source_ref)
+                ),
+            ),
         ));
     }
 
@@ -3244,7 +3256,10 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
             skill.source_ref,
             store::dalo_command(
                 &report.store,
-                &format!("approve skill {}", skill.source_ref)
+                &format!(
+                    "approve skill -- {}",
+                    crate::error::shell_quote_argument(&skill.source_ref)
+                )
             )
         );
         if let Some(compatibility) = &skill.compatibility {

@@ -876,7 +876,7 @@ when nothing needs attention:
 ```text
 needs you:
   review-helper (public): waiting for approval
-    run: dalo approve skill public:review-helper
+    run: dalo approve skill -- public:review-helper
   target[claude]:/standup-notes: a folder you own is already there
     keep yours:   dalo resolve keep standup-notes
     bring it in:  dalo adopt standup-notes --replace

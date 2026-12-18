@@ -3617,7 +3617,10 @@ fn project_next_and_recovery_hints_preserve_project_scope() {
         .clone();
     let pending_next: serde_json::Value = serde_json::from_slice(&pending_next).unwrap();
     assert_eq!(pending_next["state"], "pending_approval");
-    assert_eq!(pending_next["command"], "dalo approve skill shared:review");
+    assert_eq!(
+        pending_next["command"],
+        "dalo approve skill -- shared:review"
+    );
 
     // 3. Approving the skill inside the project recommends `dalo install`, NOT `--store ... sync`.
     let approve_in_project = dalo_command()

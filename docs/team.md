@@ -333,8 +333,8 @@ skills and leaves the catalog skills pending:
 existing noop       target[claude]:/dalo -> store:/local/skills/dalo
 applied  create     target[claude]:/release-notes -> store:/sources/company/checkout/skills/release-notes
 synced: 2 skills across 1 target (1 created, 1 unchanged)
-pending approval: company.marketing:copywriting (run: dalo approve skill company.marketing:copywriting)
-pending approval: company.marketing:launch (run: dalo approve skill company.marketing:launch)
+pending approval: company.marketing:copywriting (run: dalo approve skill -- company.marketing:copywriting)
+pending approval: company.marketing:launch (run: dalo approve skill -- company.marketing:launch)
 catalog: company.marketing policy=pin requested=1f2a994cff06746624a97ce073d3e15e859a45bb none -> 1f2a994cff06746624a97ce073d3e15e859a45bb (upstream checked)
 security preflight: deterministic checks only
 ```
