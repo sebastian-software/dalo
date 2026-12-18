@@ -1366,12 +1366,40 @@ fn plan_undesired_recorded(
         .iter()
         .find(|source| recorded.store_path.starts_with(&source.path))
     {
+        // The record is kept either way, but only a slot that still holds the
+        // recorded link counts as a preserved owned link. Anything else in the
+        // slot is a conflict that needs attention once the source is back.
+        let reason = match actual_link_state(&recorded.link_path) {
+            Ok(ActualLinkState::Symlink(target))
+                if link_target_matches(&recorded.link_path, &target, &recorded.store_path) =>
+            {
+                degraded_preserve_reason(&source.id)
+            }
+            Ok(ActualLinkState::Symlink(target)) => format!(
+                "source `{}` scan degraded; recorded slot now contains foreign symlink to `{}`",
+                source.id,
+                target.display()
+            ),
+            Ok(ActualLinkState::Absent) => format!(
+                "source `{}` scan degraded; recorded symlink is missing",
+                source.id
+            ),
+            Ok(ActualLinkState::RealEntry) => format!(
+                "source `{}` scan degraded; real unmanaged entry exists at recorded slot",
+                source.id
+            ),
+            Err(error) => format!(
+                "source `{}` scan degraded; could not inspect recorded slot `{}`: {error}",
+                source.id,
+                recorded.link_path.display()
+            ),
+        };
         return Ok(MaterializeOperation {
             kind: MaterializeOperationKind::Conflict,
             link_path: recorded.link_path.clone(),
             desired_path: Some(recorded.store_path.clone()),
             status: MaterializeOperationStatus::Blocked,
-            reason: Some(degraded_preserve_reason(&source.id)),
+            reason: Some(reason),
         });
     }
 
