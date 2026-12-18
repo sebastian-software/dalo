@@ -2544,19 +2544,24 @@ Resolution diagnostics use these codes when present in `status.resolution.diagno
 Dalo 2.0 separates the core store into **three declarative source-of-truth
 entries** (`config.toml`, `approvals.toml`, and `local/`) — plus
 **`mcp/`** (`mcp/config.toml`, `mcp/approvals.toml`, `mcp/bindings.toml`, `mcp/local/`) if you use
-`dalo mcp` — and **derived caches** (`sources/`, `audits/`, `generated/`,
-`tools/`, `hooks/`, `plugins/`) that `dalo sync` rebuilds from your config and
-approvals.
+`dalo mcp` — and **derived caches** (`audits/`, `generated/`, `tools/`,
+`hooks/`, `plugins/`) that `dalo sync` rebuilds from your config and approvals.
+
+`sources/` holds the Git checkouts of your sources and is not rebuilt.
+`dalo sync` does not re-clone a missing checkout: it reports links to that
+source's skills as blocked. Restore the checkout from a backup, or re-clone it
+by removing and re-adding the source. Edits made inside a checkout exist only
+there, so back them up before you move or delete `sources/`.
 
 Three files sit in between. `dalo sync` rewrites most of what they hold, but
-each also holds user intent that exists nowhere else, so back them up with the
+each also holds state that exists nowhere else, so back them up with the
 sources of truth and do not delete them to "reset" a store:
 
 | File | Holds only here | Lost when deleted |
 | --- | --- | --- |
-| `lock.toml` | File-specific and target-specific instruction bindings, such as `./AGENTS.md` enabled with an explicit file path. | `sync` succeeds without them, and the managed block stays in the file, orphaned. Re-run `dalo instructions enable <pack> <file>` for each one. |
+| `lock.toml` | File-specific and target-specific instruction bindings, such as `./AGENTS.md` enabled with an explicit file path. | `sync` succeeds without them, and the managed block stays in the file, orphaned. Re-enabling a binding with `dalo instructions enable <pack> <file>` rewrites its block, so inspect each orphaned block first and save any edits you made inside it. |
 | `state.toml` | Slots kept with `dalo resolve keep`, and, while `config.toml` is below version 3, the linked targets. | The protection ends silently; on a version 1 or 2 `config.toml`, the store reads as uninitialized until the file is restored. |
-| `source-lock.toml` | Personal catalog pins and selections. | Selected catalog skills and their exact pins. |
+| `source-lock.toml` | The authoritative pin and inventory snapshot for each personal catalog source. The selections themselves persist in `config.toml`; this file keeps a copy. | The exact pins. `sync` blocks the links of selected catalog skills whose pin is missing until the file is restored. |
 
 See [ADR 0014](adr/0014-unified-agent-stack-and-declarative-store.md).
 

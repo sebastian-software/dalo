@@ -301,7 +301,7 @@ the JSON code in scripts.
 | --- | --- | --- | --- |
 | `invalid_package` | `invalid_plugin_package` | `PLUGIN.toml` has an invalid schema, identity, or reference, or the package exceeds a safety bound. | Fix the manifest named in the message, then rerun `dalo status`. |
 | `unsafe_package_entry` | `unsafe_plugin_package_entry` | The package contains a symlink or unsupported special filesystem entry. | Replace it with a real in-tree file or directory. |
-| `duplicate_stable_id` | `duplicate_plugin_stable_id` | Two valid packages declare the same stable plugin identity. | Rename one plugin or split the source. |
+| `duplicate_stable_id` | `duplicate_plugin_stable_id` | Two valid packages declare the same stable plugin identity. | Change `plugin.id` in one `PLUGIN.toml`, or remove it there, or split the source. Renaming the directory or `plugin.name` does not clear the warning. |
 | `unreadable_path` | `unreadable_plugin_path` | Dalo could not read a plugin package or one of its entries. | Restore the checkout or fix permissions, then rerun `dalo status`. |
 | `unsupported_active_component_schema` | `unsupported_active_component_schema` | A tool or hook descriptor uses a schema version this Dalo does not support (only `1` is). | Use descriptor `schema_version = 1`, or upgrade Dalo if the plugin needs a newer descriptor schema. |
 
