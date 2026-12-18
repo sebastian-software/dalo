@@ -856,20 +856,26 @@ pub fn disable_pack_for_targets(
             warning: removal.warning,
         });
     }
-    let lock_changed = lock.active_instruction_packs.iter().any(|entry| {
+    // `physical_destinations` merged paths by the file they name, which for
+    // a missing file is its resolved folder plus its name. Entries are matched
+    // the same way, or the entry of a merged path that cannot be
+    // canonicalized would outlive its block.
+    let files = prepared
+        .iter()
+        .map(|mutation| store::comparable_path(&mutation.target))
+        .collect::<Vec<_>>();
+    let disabled = |entry: &LockedInstructionPack| {
         entry.source_id == source_id
             && entry.pack_id == pack_id
-            && prepared
+            && (prepared
                 .iter()
                 .any(|mutation| targets_match(entry, &mutation.target))
-    });
-    lock.active_instruction_packs.retain(|entry| {
-        !(entry.source_id == source_id
-            && entry.pack_id == pack_id
-            && prepared
-                .iter()
-                .any(|mutation| targets_match(entry, &mutation.target)))
-    });
+                || normalize_target_path(&entry.target)
+                    .is_ok_and(|target| files.contains(&store::comparable_path(&target))))
+    };
+    let lock_changed = lock.active_instruction_packs.iter().any(&disabled);
+    lock.active_instruction_packs
+        .retain(|entry| !disabled(entry));
     if !dry_run {
         if lock_changed {
             apply_prepared_instruction_mutations(paths, prepared.as_mut_slice(), &lock)?;

@@ -3083,6 +3083,64 @@ fn global_disable_handles_a_file_two_targets_share_through_a_symlink_once() {
 }
 
 #[test]
+fn global_disable_clears_every_lock_entry_of_a_missing_file_shared_through_a_linked_folder() {
+    // Antigravity's folder links to Codex's, so both targets name one
+    // instruction file, and that file is gone. Disabling the pack must drop
+    // the lock entries of both paths, or the next sync looks for a managed
+    // block that is no longer there.
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("home");
+    let store = temp.path().join("store");
+    fs::create_dir_all(&home).unwrap();
+    dalo_in(&home, &store).arg("init").assert().success();
+    for agent in ["codex", "antigravity"] {
+        dalo_in(&home, &store)
+            .args(["target", "link", agent])
+            .assert()
+            .success();
+    }
+    fs::create_dir_all(store.join("local/instructions")).unwrap();
+    fs::write(
+        store.join("local/instructions/style.md"),
+        "Original rule.\n",
+    )
+    .unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    assert_eq!(
+        common::read_user_lock(&store)
+            .active_instruction_packs
+            .len(),
+        2
+    );
+    let gemini = home.join(".gemini");
+    fs::remove_dir_all(&gemini).unwrap();
+    std::os::unix::fs::symlink(home.join(".codex"), &gemini).unwrap();
+    fs::remove_file(home.join(".codex/AGENTS.md")).unwrap();
+
+    let output = dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .timeout(std::time::Duration::from_secs(20))
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let lock = common::read_user_lock(&store);
+    assert!(
+        lock.active_instruction_packs.is_empty(),
+        "{:?}",
+        lock.active_instruction_packs
+    );
+    dalo_in(&home, &store).arg("sync").assert().success();
+}
+
+#[test]
 fn global_disable_retires_orphaned_blocks_of_removed_named_targets() {
     // A named target leaves config.toml and its block becomes an orphan.
     // Disabling the pack everywhere must also retire that block, or the
