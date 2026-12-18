@@ -3081,3 +3081,88 @@ fn global_disable_handles_a_file_two_targets_share_through_a_symlink_once() {
     dalo_in(&home, &store).arg("sync").assert().success();
     assert_eq!(fs::read_to_string(&codex).unwrap(), after);
 }
+
+#[test]
+fn global_disable_retires_orphaned_blocks_of_removed_named_targets() {
+    // A named target leaves config.toml and its block becomes an orphan.
+    // Disabling the pack everywhere must also retire that block, or the
+    // lock entry outlives the global pack and sync refreshes it again.
+    for edited in [false, true] {
+        let (temp, home, store) = instruction_store();
+        let work_skills = temp.path().join("work/skills");
+        fs::create_dir_all(&work_skills).unwrap();
+        dalo_in(&home, &store)
+            .args(["target", "link", "claude"])
+            .arg(&work_skills)
+            .args(["--name", "work-claude"])
+            .assert()
+            .success();
+        let work_claude = temp.path().join("work/CLAUDE.md");
+        fs::write(&work_claude, "# Work rules\n").unwrap();
+        let project = temp.path().join("project/AGENTS.md");
+        fs::create_dir_all(project.parent().unwrap()).unwrap();
+        fs::write(&project, "# Project rules\n").unwrap();
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style"])
+            .assert()
+            .success();
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style", project.to_str().unwrap()])
+            .assert()
+            .success();
+        remove_config_target(&store, "work-claude");
+        dalo_in(&home, &store).arg("sync").assert().success();
+        let kept = if edited {
+            let text = fs::read_to_string(&work_claude)
+                .unwrap()
+                .replace("Original rule.", "My work edit.");
+            fs::write(&work_claude, &text).unwrap();
+            text
+        } else {
+            "# Work rules\n".to_owned()
+        };
+
+        let disable = dalo_in(&home, &store)
+            .args(["instructions", "disable", "style"])
+            .assert()
+            .success();
+        if edited {
+            disable.stdout(predicates::str::contains("target left untouched"));
+        }
+        assert_eq!(
+            fs::read_to_string(&work_claude).unwrap(),
+            kept,
+            "edited={edited}"
+        );
+        let entries = common::read_user_lock(&store).active_instruction_packs;
+        assert_eq!(entries.len(), 1, "edited={edited}: {entries:?}");
+        assert!(entries[0].logical_targets.is_empty(), "{entries:?}");
+        assert!(
+            fs::read_to_string(&project)
+                .unwrap()
+                .contains("Original rule.")
+        );
+
+        // A later pack change reaches the file binding, never the removed
+        // target's file.
+        fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+        for _ in 0..2 {
+            dalo_in(&home, &store).arg("sync").assert().success();
+        }
+        assert_eq!(
+            fs::read_to_string(&work_claude).unwrap(),
+            kept,
+            "edited={edited}"
+        );
+        assert!(
+            fs::read_to_string(&project)
+                .unwrap()
+                .contains("Updated rule.")
+        );
+        assert!(
+            !fs::read_to_string(home.join(".claude/CLAUDE.md"))
+                .unwrap()
+                .contains("rule.")
+        );
+    }
+}
