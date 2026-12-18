@@ -125,6 +125,11 @@ pub struct StatusReport {
     /// reported as clean.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dirty_check_failures: Vec<DirtyCheckFailure>,
+    /// Team catalog declarations whose skill selectors do not resolve, so
+    /// sync skips them: synced catalogs keep their previous selection, new
+    /// ones are not added. Advisory; `status --check` does not count them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub degraded_team_catalogs: Vec<crate::team_manifest::DegradedTeamCatalog>,
     /// Compact read-only MCP summary when the sibling MCP store is initialized.
     ///
     /// Populated only for global/explicit-store `dalo status` invocations;
@@ -370,23 +375,11 @@ fn build_status_report_with(
         sources.push(status);
     }
 
-    // A team catalog whose declared selectors no longer resolve keeps its old
-    // selection; flag its source so `status` points at the cause.
-    for catalog in crate::team_manifest::team_catalog_selection_health(&paths, &config).degraded {
-        if let Some(source) = sources
-            .iter_mut()
-            .find(|source| source.id == catalog.source_id)
-        {
-            source.error = Some(
-                source
-                    .error
-                    .take()
-                    .map_or(catalog.reason.clone(), |existing| {
-                        format!("{existing}; {}", catalog.reason)
-                    }),
-            );
-        }
-    }
+    // Skipped team catalogs are reported on their own, including new ones
+    // that have no source entry yet. They are advisory here and never change
+    // a source's scan error, so `status --check` keeps its 2.x result.
+    let degraded_team_catalogs =
+        crate::team_manifest::team_catalog_selection_health(&paths, &config).degraded;
     sources.sort_by(|left, right| {
         left.priority
             .cmp(&right.priority)
@@ -606,6 +599,7 @@ fn build_status_report_with(
         autosync,
         dirty_sources,
         dirty_check_failures,
+        degraded_team_catalogs,
         mcp: None,
     })
 }
@@ -2309,6 +2303,22 @@ fn needs_you_items(report: &StatusReport, paths: &HumanPathContext) -> Vec<Needs
             store::dalo_command(store, "doctor"),
         ));
     }
+    for catalog in &report.degraded_team_catalogs {
+        items.push(NeedsYouItem::run(
+            format!(
+                "{} (team `{}` catalog `{}`): skill selectors do not resolve, so sync skips it and {}",
+                terminal_safe_text(&catalog.source_id),
+                terminal_safe_text(&catalog.team_id),
+                terminal_safe_text(&catalog.catalog_id),
+                if catalog.configured {
+                    "keeps the previous selection"
+                } else {
+                    "does not add it"
+                }
+            ),
+            store::dalo_command(store, "doctor"),
+        ));
+    }
     for source_id in &report.dirty_sources {
         if let Some(source) = report.sources.iter().find(|source| &source.id == source_id) {
             items.push(NeedsYouItem {
@@ -3396,6 +3406,9 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
             "{prefix}degraded team catalog: {} ({})",
             catalog.source_id, catalog.reason
         );
+    }
+    for warning in &report.team_catalog_warnings {
+        println!("{prefix}team catalog warning: {warning}");
     }
     if !report.inventory_warnings.is_empty() {
         print_inventory_warnings(
@@ -5309,6 +5322,10 @@ pub(crate) fn team_catalog_update_summary(report: &TeamCatalogUpdateReport) -> S
     }
     for reason in &report.blocking_reasons {
         writeln!(text, "  blocked: {}", compact_human_text(reason))
+            .expect("writing to a string cannot fail");
+    }
+    for warning in &report.warnings {
+        writeln!(text, "  warning: {}", compact_human_text(warning))
             .expect("writing to a string cannot fail");
     }
     let result = if !report.blocking_reasons.is_empty() {

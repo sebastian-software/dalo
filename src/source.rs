@@ -877,6 +877,37 @@ pub fn clone_source_checkout(url: &str, checkout: &Path) -> DaloResult<()> {
     clone_source_checkout_with(url, checkout, git::clone_repo)
 }
 
+/// Clone a new checkout without touching anything already at `checkout`.
+///
+/// Unlike [`clone_source_checkout`], an existing entry at `checkout` is never
+/// treated as interrupted-clone debris: the clone is refused instead. The
+/// clone is staged in a temporary directory this call owns and then renamed
+/// into place, so a failure removes only that temporary directory.
+pub(crate) fn clone_new_source_checkout(url: &str, checkout: &Path) -> DaloResult<()> {
+    if std::fs::symlink_metadata(checkout).is_ok() {
+        return Err(DaloError::SourceCheckoutExists {
+            path: checkout.to_path_buf(),
+            reason: "sync neither clones over nor removes it; move it aside, then run `dalo sync`"
+                .to_owned(),
+        });
+    }
+    let Some(parent) = checkout.parent() else {
+        return Err(DaloError::InvalidStorePath {
+            path: checkout.to_path_buf(),
+            reason: "source checkout has no parent directory".to_owned(),
+        });
+    };
+    std::fs::create_dir_all(parent)?;
+    let staging = tempfile::Builder::new()
+        .prefix(".catalog-clone-")
+        .tempdir_in(parent)?;
+    let staged = staging.path().join("checkout");
+    git::clone_repo(url, &staged)?;
+    // `rename` refuses a non-empty directory that appeared meanwhile.
+    std::fs::rename(&staged, checkout)?;
+    Ok(())
+}
+
 /// Acquire only a manifest catalog's selected directory and exact commit.
 /// The ordinary clone staging rules still protect an existing checkout.
 pub(crate) fn clone_scoped_catalog_checkout(
