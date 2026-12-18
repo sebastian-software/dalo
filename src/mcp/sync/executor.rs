@@ -815,14 +815,20 @@ fn sync_harness(
             &entry.name,
             lookup.target_id(harness),
             || {
-                lookup.get(&entry.name, harness).is_some_and(|bound| {
-                    binding::capture::target_holds_bound_helper(
-                        context.paths,
-                        context.env,
-                        lookup.target_id(harness),
-                        bound,
-                    )
-                })
+                lookup.get(&entry.name, harness).map_or(
+                    binding::RebindHelper::Explicit { args: 0 },
+                    |bound| {
+                        binding::RebindHelper::for_binding(
+                            binding::capture::target_holds_bound_helper(
+                                context.paths,
+                                context.env,
+                                lookup.target_id(harness),
+                                bound,
+                            ),
+                            bound,
+                        )
+                    },
+                )
             },
             &context.options.recovery,
         );

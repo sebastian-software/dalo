@@ -488,14 +488,20 @@ fn location_status(context: &Context<'_>, adapter: &dyn Adapter, scope: Scope) -
                 name,
                 target,
                 || {
-                    context.bindings.get(name, harness).is_some_and(|binding| {
-                        crate::mcp::binding::capture::target_holds_bound_helper(
-                            context.paths,
-                            context.env,
-                            target,
-                            binding,
-                        )
-                    })
+                    context.bindings.get(name, harness).map_or(
+                        crate::mcp::binding::RebindHelper::Explicit { args: 0 },
+                        |binding| {
+                            crate::mcp::binding::RebindHelper::for_binding(
+                                crate::mcp::binding::capture::target_holds_bound_helper(
+                                    context.paths,
+                                    context.env,
+                                    target,
+                                    binding,
+                                ),
+                                binding,
+                            )
+                        },
+                    )
                 },
                 &context.options.recovery,
             )

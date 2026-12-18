@@ -545,28 +545,70 @@ pub(crate) fn blocking_code(gap: &Gap) -> Option<&'static str> {
         .find(|code| gap.reason.starts_with(&format!("`{code}`")))
 }
 
+/// How the `bind` of a hint names the helper ([`rebind_hint`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RebindHelper {
+    /// `--from-harness`: the held entry carries exactly the stored helper
+    /// ([`capture::holds_bound_helper`]), so capturing re-confirms it.
+    FromHarness,
+    /// `--headers-helper <path>` with one `--arg` placeholder for each of
+    /// the stored helper's `args` arguments, since capturing would take
+    /// another helper, or none, from the entry.
+    Explicit {
+        /// How many arguments the stored helper has.
+        args: usize,
+    },
+}
+
+impl RebindHelper {
+    /// The form for `binding`, given whether the held entry carries exactly
+    /// its helper.
+    pub(crate) fn for_binding(holds_bound_helper: bool, binding: &Binding) -> Self {
+        if holds_bound_helper {
+            Self::FromHarness
+        } else {
+            Self::explicit(&binding.helper)
+        }
+    }
+
+    /// The explicit form for `helper`: one `--arg` placeholder per argument.
+    pub(crate) fn explicit(helper: &HeaderHelper) -> Self {
+        Self::Explicit {
+            args: helper.args.len(),
+        }
+    }
+
+    /// The words that name the helper in the command. The placeholders
+    /// never show the stored helper's `command` or `args`: hints may be
+    /// shared, and arguments can select a profile.
+    pub(crate) fn words(self) -> String {
+        match self {
+            Self::FromHarness => "--from-harness".to_owned(),
+            Self::Explicit { args: 0 } => "--headers-helper <path>".to_owned(),
+            Self::Explicit { args: 1 } => "--headers-helper <path> --arg <arg>".to_owned(),
+            Self::Explicit { args } => {
+                let mut words = "--headers-helper <path>".to_owned();
+                for index in 1..=args {
+                    words.push_str(&format!(" --arg <arg-{index}>"));
+                }
+                words
+            }
+        }
+    }
+}
+
 /// The command, for a hint, that confirms the binding of `server` on
-/// `target` for a moved origin, through `recovery`: `bind --from-harness`
-/// when the held entry still carries exactly the stored helper
-/// (`holds_bound_helper`, see [`capture::holds_bound_helper`]), so it
-/// re-confirms that helper; otherwise
-/// `bind --headers-helper <path>` with the placeholder for the user's
-/// helper, since capturing would take another helper, or none, from the
-/// entry. No reconfirming command shows the stored helper's `command` or
-/// `args`, so neither form does. `--dry-run` is appended for a preview.
+/// `target` for a moved origin, through `recovery`, naming the helper as
+/// `helper` says ([`RebindHelper`]). `--dry-run` is appended for a preview.
 pub(crate) fn rebind_hint(
     server: &str,
     target: &str,
-    holds_bound_helper: bool,
+    helper: RebindHelper,
     dry_run: bool,
     recovery: &crate::mcp::next::Recovery,
 ) -> String {
     let target = crate::error::shell_quote_argument(target);
-    let helper = if holds_bound_helper {
-        "--from-harness"
-    } else {
-        "--headers-helper <path>"
-    };
+    let helper = helper.words();
     let dry_run = if dry_run { " --dry-run" } else { "" };
     recovery.untargeted().hint(&format!(
         "bind {server} {helper} --target {target}{dry_run}"
@@ -577,14 +619,14 @@ pub(crate) fn rebind_hint(
 /// `bind` that confirms a moved origin ([`rebind_hint`]), or the `unbind` of
 /// a binding that no longer applies, each through `recovery` (the user's
 /// store) and on the binding's own `target`, so it cannot touch the bindings
-/// of other targets or another store. `holds_bound_helper` tells whether the
-/// held entry carries exactly the stored helper; it is asked only for a
-/// moved origin. `None` without such a gap.
+/// of other targets or another store. `helper` tells how the `bind` names
+/// the helper ([`RebindHelper`]); it is asked only for a moved origin.
+/// `None` without such a gap.
 pub(crate) fn gap_hint(
     gaps: &[Gap],
     server: &str,
     target: &str,
-    holds_bound_helper: impl FnOnce() -> bool,
+    helper: impl FnOnce() -> RebindHelper,
     recovery: &crate::mcp::next::Recovery,
 ) -> Option<String> {
     let code = gaps.iter().find_map(blocking_code)?;
@@ -595,7 +637,7 @@ pub(crate) fn gap_hint(
     Some(if code == ORIGIN_CHANGED {
         format!(
             "run {} to confirm the new origin, or {unbind} to remove the binding",
-            rebind_hint(server, target, holds_bound_helper(), false, recovery)
+            rebind_hint(server, target, helper(), false, recovery)
         )
     } else {
         format!("run {unbind} to remove the credential binding")

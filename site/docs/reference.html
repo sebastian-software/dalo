@@ -2260,8 +2260,9 @@ removes no binding of another target or store. The suggested <code>bind</code> u
 (the same command and arguments); otherwise, for example after a <code>bind</code> that
 no <code>sync</code> wrote yet or when the entry is gone, it reads
 <code>bind &lt;server&gt; --headers-helper &lt;path&gt; --target &lt;id&gt;</code>, with <code>&lt;path&gt;</code> standing
-for the helper to confirm. <code>doctor</code> suggests the same command with
-<code>--dry-run</code>. A change of the path on the
+for the helper to confirm and one <code>--arg &lt;arg&gt;</code> placeholder for each argument
+of the stored helper (the arguments themselves are never shown). <code>doctor</code>
+suggests the same command with <code>--dry-run</code>. A change of the path on the
 same origin, of a tool policy or of the description needs no new <code>bind</code>.</p>
 <h4 id="bindingstoml"><a class="doc-anchor" href="#bindingstoml"><code>bindings.toml</code></a></h4>
 <p><code>mcp/bindings.toml</code> in the store is created by the first <code>bind</code>. It holds only
