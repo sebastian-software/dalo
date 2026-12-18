@@ -314,6 +314,23 @@ pub struct ManifestReconcileReport {
     /// same-name alternatives and kept selecting the first one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// What config and the source lock recorded for each removed catalog
+    /// before this pass dropped them, so cleanup can prove a checkout is
+    /// Dalo's own before it deletes it.
+    #[serde(skip)]
+    pub removed_checkouts: Vec<RemovedCatalogCheckout>,
+}
+
+/// Ownership evidence for the checkout of a removed catalog declaration,
+/// captured before its source entry and pin are dropped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovedCatalogCheckout {
+    /// Namespaced source ID of the removed catalog.
+    pub source_id: String,
+    /// Checkout path config recorded for the source.
+    pub configured_path: PathBuf,
+    /// Commit the source lock pinned for the source, if any.
+    pub locked_commit: Option<String>,
 }
 
 /// Team catalog whose declared skill selectors do not resolve.
@@ -347,6 +364,9 @@ impl DegradedTeamCatalog {
         configured: bool,
         error: &DaloError,
     ) -> Self {
+        // The error quotes long selectors only in part; this bounds whatever
+        // else it carries, so the reason never grows with the declaration.
+        let error = bounded_text(&error.to_string(), MAX_FAILURE_ERROR_CHARS);
         let consequence = if configured {
             "the previous selection stays active"
         } else {
@@ -365,6 +385,9 @@ impl DegradedTeamCatalog {
         }
     }
 }
+
+/// Longest error text, in characters, that a skipped catalog's reason quotes.
+const MAX_FAILURE_ERROR_CHARS: usize = 2048;
 
 /// Schema version of `team-catalog-failures.toml`.
 const TEAM_CATALOG_FAILURES_SCHEMA_VERSION: u32 = 1;
@@ -469,26 +492,70 @@ fn write_team_catalog_failures(
             "skipped team catalogs were not recorded for `dalo doctor` and `dalo status` because {problem}; Dalo neither replaces nor removes it; move it aside, then run `dalo sync`"
         ));
     }
+    let mut dropped = None;
     let result = if failures.is_empty() {
         match fs::remove_file(path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
         }
     } else {
-        store::write_toml_atomic(
-            path,
-            &TeamCatalogFailures {
-                schema_version: TEAM_CATALOG_FAILURES_SCHEMA_VERSION,
-                failures: failures.to_vec(),
-            },
-        )
+        let (record, unrecorded) = bounded_team_catalog_failures(failures);
+        if !unrecorded.is_empty() {
+            dropped = Some(format!(
+                "skipped team catalog declarations too large for `{}` were not recorded for `dalo doctor` and `dalo status`: {}; `dalo sync` still reports them",
+                path.display(),
+                unrecorded
+                    .iter()
+                    .map(|source_id| format!("`{source_id}`"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ));
+        }
+        store::write_toml_atomic(path, &record)
     };
-    result.err().map(|error| {
-        format!(
+    match result {
+        Ok(()) => dropped,
+        Err(error) => Some(format!(
             "could not update `{}`, so `dalo doctor` and `dalo status` may describe skipped team catalogs from an earlier sync: {error}",
             path.display()
-        )
-    })
+        )),
+    }
+}
+
+/// The failure record for `failures`, kept below the size its reader accepts.
+///
+/// Reasons are already bounded, so this only matters for very large
+/// declarations: entries then fall back to a minimal reason, and any entry
+/// that still does not fit is left out. Returns the source IDs left out.
+fn bounded_team_catalog_failures(
+    failures: &[TeamCatalogFailure],
+) -> (TeamCatalogFailures, Vec<String>) {
+    let fits = |record: &TeamCatalogFailures| {
+        toml::to_string_pretty(record)
+            .is_ok_and(|content| content.len() as u64 <= MAX_TEAM_CATALOG_FAILURES_BYTES)
+    };
+    let mut record = TeamCatalogFailures {
+        schema_version: TEAM_CATALOG_FAILURES_SCHEMA_VERSION,
+        failures: failures.to_vec(),
+    };
+    if fits(&record) {
+        return (record, Vec::new());
+    }
+    record.failures.clear();
+    let mut unrecorded = Vec::new();
+    for failure in failures {
+        let mut minimal = failure.clone();
+        minimal.reason = format!(
+            "team `{}` catalog `{}` skill selectors do not resolve, so sync skips it; run `dalo sync` for details",
+            failure.team_id, failure.declaration.id
+        );
+        record.failures.push(minimal);
+        if !fits(&record) {
+            record.failures.pop();
+            unrecorded.push(failure.source_id.clone());
+        }
+    }
+    (record, unrecorded)
 }
 
 /// Exact local result of resolving one manifest catalog.
@@ -611,18 +678,24 @@ impl ManifestRollback {
 /// Best-effort garbage collection for checkouts whose declarations disappeared.
 ///
 /// Durable config, lock, approval, and materialization state is committed before
-/// this runs. Checkouts with uncommitted/untracked files or unpushed commits, or
-/// directories that collide case-insensitively with a still-configured source,
-/// are kept intact as inspectable debris and reported in the returned warnings.
-pub fn cleanup_removed_checkouts(paths: &StorePaths, source_ids: &[String]) {
-    let _ = cleanup_removed_checkouts_checked(paths, source_ids, &[]);
+/// this runs. A checkout is removed only while it is provably the unchanged
+/// checkout Dalo created for that declaration (see
+/// [`cleanup_removed_checkouts_checked`]); anything else is kept.
+pub fn cleanup_removed_checkouts(paths: &StorePaths, removed: &[RemovedCatalogCheckout]) {
+    let _ = cleanup_removed_checkouts_checked(paths, removed, &[]);
 }
 
-/// Checked variant of [`cleanup_removed_checkouts`] that preserves dirty or
-/// unpushed checkouts and returns human-readable warnings for each kept path.
+/// Checked variant of [`cleanup_removed_checkouts`] that returns a
+/// human-readable warning for each path it keeps.
+///
+/// The checkout is deleted only when config recorded it at the managed path,
+/// it has a real `.git` directory, its `HEAD` is the commit the source lock
+/// pinned before the declaration was dropped, and it has no local content or
+/// unpushed commits. Anything else (another repository, a dangling `.git`
+/// link, plain files, local commits or edits) may be the user's and is kept.
 pub fn cleanup_removed_checkouts_checked(
     paths: &StorePaths,
-    source_ids: &[String],
+    removed: &[RemovedCatalogCheckout],
     remaining_source_ids: &[String],
 ) -> Vec<String> {
     let mut warnings = Vec::new();
@@ -630,7 +703,8 @@ pub fn cleanup_removed_checkouts_checked(
         .iter()
         .map(|id| id.to_ascii_lowercase())
         .collect::<BTreeSet<_>>();
-    for source_id in source_ids {
+    for evidence in removed {
+        let source_id = &evidence.source_id;
         if remaining_folded.contains(&source_id.to_ascii_lowercase()) {
             warnings.push(format!(
                 "kept checkout directory for removed catalog `{source_id}` because another active source shares its case-folded path"
@@ -639,26 +713,34 @@ pub fn cleanup_removed_checkouts_checked(
         }
         let source_dir = paths.sources_dir.join(source_id);
         let checkout = source_dir.join("checkout");
-        match git::checkout_has_unsaved_work(&checkout) {
-            Ok(Some(detail)) => {
+        if fs::symlink_metadata(&checkout).is_ok() {
+            if let Err(reason) = removed_checkout_is_owned(&checkout, evidence) {
                 warnings.push(format!(
-                    "kept removed catalog checkout `{}` because it contains {detail}",
+                    "kept removed catalog checkout `{}` because {reason}; Dalo removes only its own unchanged checkout",
                     checkout.display()
                 ));
                 continue;
             }
-            Err(error) => {
-                warnings.push(format!(
-                    "kept removed catalog checkout `{}` because its Git state could not be verified: {error}",
-                    checkout.display()
-                ));
-                continue;
+            match git::checkout_has_unsaved_work(&checkout) {
+                Ok(Some(detail)) => {
+                    warnings.push(format!(
+                        "kept removed catalog checkout `{}` because it contains {detail}",
+                        checkout.display()
+                    ));
+                    continue;
+                }
+                Err(error) => {
+                    warnings.push(format!(
+                        "kept removed catalog checkout `{}` because its Git state could not be verified: {error}",
+                        checkout.display()
+                    ));
+                    continue;
+                }
+                Ok(None) => {}
             }
-            Ok(None) => {}
-        }
-        // Remove only the checkout Dalo cloned, then the source directory if
-        // nothing else is in it: anything put next to the checkout stays.
-        if fs::symlink_metadata(&checkout).is_ok_and(|metadata| metadata.file_type().is_dir()) {
+            // Remove only the checkout Dalo cloned, then the source directory
+            // if nothing else is in it: anything put next to the checkout
+            // stays.
             let _ = fs::remove_dir_all(&checkout);
         }
         if let Err(error) = fs::remove_dir(&source_dir)
@@ -671,6 +753,44 @@ pub fn cleanup_removed_checkouts_checked(
         }
     }
     warnings
+}
+
+/// Prove that `checkout` is still the checkout Dalo created for a removed
+/// declaration, or explain why it cannot be.
+fn removed_checkout_is_owned(
+    checkout: &Path,
+    evidence: &RemovedCatalogCheckout,
+) -> Result<(), String> {
+    let same_path = evidence.configured_path == checkout
+        || fs::canonicalize(&evidence.configured_path)
+            .ok()
+            .zip(fs::canonicalize(checkout).ok())
+            .is_some_and(|(left, right)| left == right);
+    if !same_path {
+        return Err("config did not record it as the catalog's checkout".to_owned());
+    }
+    if !fs::symlink_metadata(checkout.join(".git"))
+        .is_ok_and(|metadata| metadata.file_type().is_dir())
+    {
+        return Err("it holds no Git checkout of its own".to_owned());
+    }
+    let Some(pin) = evidence.locked_commit.as_deref() else {
+        return Err("the source lock recorded no commit for it".to_owned());
+    };
+    match git::rev_parse_head(checkout) {
+        Ok(head) if head == pin => {}
+        Ok(head) => {
+            return Err(format!(
+                "its HEAD is {head}, not the locked commit {pin}; it may hold local commits or another repository"
+            ));
+        }
+        Err(error) => return Err(format!("its HEAD could not be read: {error}")),
+    }
+    match git::has_checkout_local_content(checkout) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err("it contains uncommitted, untracked, or ignored files".to_owned()),
+        Err(error) => Err(format!("its Git state could not be verified: {error}")),
+    }
 }
 
 /// Create a `dalo.toml` in a team repository.
@@ -1836,6 +1956,22 @@ pub fn reconcile_team_manifests(
         .filter(|candidate| candidate.declared_by.is_some() && !expected.contains(&candidate.id))
         .map(|candidate| candidate.id.clone())
         .collect::<Vec<_>>();
+    // Captured before the entries are dropped: cleanup deletes a checkout
+    // only while it is still exactly what these recorded.
+    let removed_checkouts = removed
+        .iter()
+        .filter_map(|source_id| {
+            let source = config
+                .sources
+                .iter()
+                .find(|source| source.id == *source_id)?;
+            Some(RemovedCatalogCheckout {
+                source_id: source_id.clone(),
+                configured_path: source.path.clone(),
+                locked_commit: lock.catalog(source_id).map(|entry| entry.commit.clone()),
+            })
+        })
+        .collect::<Vec<_>>();
     if !removed.is_empty() {
         let removed_set = removed.iter().cloned().collect::<BTreeSet<_>>();
         config
@@ -1883,6 +2019,7 @@ pub fn reconcile_team_manifests(
             catalogs,
             degraded: degraded.into_iter().map(|(catalog, _)| catalog).collect(),
             warnings,
+            removed_checkouts,
         },
         ManifestRollback {
             original_config,
@@ -2919,7 +3056,7 @@ fn reconcile_catalog(
             &checkout,
             declaration,
             scope,
-            new_checkout,
+            (!new_checkout).then_some(old_commit.as_deref()),
         )? {
             Ok(reconciled) => reconciled,
             Err(error) => return Ok(CatalogReconcile::SelectionFailed(error)),
@@ -3155,20 +3292,26 @@ fn reconcile_scoped_catalog(
     checkout: &Path,
     declaration: &ManifestCatalog,
     scope: &str,
-    new_checkout: bool,
+    // `None` for a new checkout; otherwise the commit the source lock pins
+    // for the owned checkout at `checkout`, if any.
+    existing_pin: Option<Option<&str>>,
 ) -> DaloResult<ScopedCatalogSelection> {
     let commit = &declaration.version;
+    let new_checkout = existing_pin.is_none();
     if !new_checkout && git::scoped_catalog_checkout_matches(checkout, commit, scope)? {
         return Ok(
             scan_catalog_selection(paths, team, source_id, checkout, declaration, commit)?
                 .map(|scanned| (scanned, None)),
         );
     }
-    if !new_checkout && git::has_checkout_local_content(checkout)? {
-        return Err(DaloError::DirtySource {
-            source_id: source_id.to_owned(),
-            path: checkout.to_path_buf(),
-        });
+    if let Some(pin) = existing_pin {
+        if git::has_checkout_local_content(checkout)? {
+            return Err(DaloError::DirtySource {
+                source_id: source_id.to_owned(),
+                path: checkout.to_path_buf(),
+            });
+        }
+        ensure_replaceable_checkout(checkout, pin)?;
     }
 
     let parent = checkout.parent().expect("managed checkout has a parent");
@@ -3207,6 +3350,57 @@ fn reconcile_scoped_catalog(
             identity: DirIdentity::of(checkout)?,
         }),
     )))
+}
+
+/// Longest selector, in characters, that messages and the failure record quote.
+const MAX_QUOTED_SELECTOR_CHARS: usize = 120;
+
+/// A selector for messages, cut with an ellipsis when it is long, so a long
+/// selector cannot make a reason or record grow with it.
+fn bounded_selector(selector: &str) -> String {
+    bounded_text(selector, MAX_QUOTED_SELECTOR_CHARS)
+}
+
+/// `text` limited to `max_chars` characters, ending in an ellipsis when cut.
+fn bounded_text(text: &str, max_chars: usize) -> String {
+    match text.char_indices().nth(max_chars) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
+/// Replacing a checkout discards it, so it must still be the checkout Dalo
+/// left: `HEAD` at the locked commit (no local commits, not another
+/// repository) and, when it carries Dalo's scope marker, still a shallow
+/// clone. A changed sparse pattern is repaired, since everything it shows is
+/// tracked at that commit. Anything else is refused and kept.
+fn ensure_replaceable_checkout(checkout: &Path, pin: Option<&str>) -> DaloResult<()> {
+    let refuse = |detail: String| DaloError::SourceCheckoutExists {
+        path: checkout.to_path_buf(),
+        reason: format!(
+            "{detail}, so sync neither replaces nor removes it; move it aside, then run `dalo sync`"
+        ),
+    };
+    let Some(pin) = pin else {
+        return Err(refuse(
+            "the source lock records no commit for it, so Dalo cannot prove it is its own checkout"
+                .to_owned(),
+        ));
+    };
+    let head = git::rev_parse_head(checkout)?;
+    if head != pin {
+        return Err(refuse(format!(
+            "its HEAD is {head}, not the locked commit {pin}; it may hold local commits or another repository"
+        )));
+    }
+    if let Some(recorded) = git::scoped_catalog_checkout_path(checkout)?
+        && !git::is_shallow_repository(checkout)?
+    {
+        return Err(refuse(format!(
+            "it is no longer the shallow scoped checkout of `{recorded}` that Dalo created"
+        )));
+    }
+    Ok(())
 }
 
 /// Selection resolved from a catalog declaration's filters.
@@ -3281,22 +3475,49 @@ fn apply_skill_filters(
             .strip_prefix('+')
             .or_else(|| filter.strip_prefix('-'))
             .unwrap_or(filter);
-        let matches = candidates
-            .iter()
-            .enumerate()
-            .filter(|(_, (skill, path, scoped))| {
-                skill.slot_name == reference
-                    || skill.source_ref == reference
-                    || skill.id.as_deref() == Some(reference)
-                    || path == reference
-                    || scoped.as_deref() == Some(Path::new(reference))
-            })
-            .map(|(index, _)| index)
+        // Names, IDs, and repository-relative paths are what earlier
+        // releases matched, so they win; a path relative to the declared
+        // `path` is used only when none of them matches.
+        let matching = |scoped_only: bool| {
+            candidates
+                .iter()
+                .enumerate()
+                .filter(|(_, (skill, path, scoped))| {
+                    if scoped_only {
+                        scoped.as_deref() == Some(Path::new(reference))
+                    } else {
+                        skill.slot_name == reference
+                            || skill.source_ref == reference
+                            || skill.id.as_deref() == Some(reference)
+                            || path == reference
+                    }
+                })
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>()
+        };
+        let mut matches = matching(false);
+        let scoped_matches = matching(true)
+            .into_iter()
+            .filter(|index| !matches.contains(index))
             .collect::<Vec<_>>();
+        if matches.is_empty() {
+            matches = scoped_matches;
+        } else if !scoped_matches.is_empty() {
+            warnings.push(format!(
+                "catalog `{source_id}` filter `{}` keeps selecting the repository-relative match; relative to the declared `path` it would also name {}; name one path in {TEAM_MANIFEST_FILE} to make the choice explicit",
+                bounded_selector(filter),
+                scoped_matches
+                    .iter()
+                    .map(|index| format!("`{}`", candidates[*index].1))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
         let index = match matches.as_slice() {
             [] => {
-                return Err(DaloError::skill_not_found(
-                    format!("{source_id}:{reference}"),
+                return Err(DaloError::skill_not_found_for_reference(
+                    format!("{source_id}:{}", bounded_selector(reference)),
+                    &format!("{source_id}:{reference}"),
                     candidates
                         .iter()
                         .map(|(skill, path, _)| {
@@ -3323,12 +3544,13 @@ fn apply_skill_filters(
                     .collect::<Vec<_>>();
                 let [index] = first.as_slice() else {
                     return Err(DaloError::AmbiguousSkillReference {
-                        reference: reference.to_owned(),
+                        reference: bounded_selector(reference),
                         matches: paths,
                     });
                 };
                 warnings.push(format!(
-                    "catalog `{source_id}` filter `{filter}` matches more than one skill ({paths}); it keeps selecting `{}`, the first match; name one path in {TEAM_MANIFEST_FILE} to make the choice explicit",
+                    "catalog `{source_id}` filter `{}` matches more than one skill ({paths}); it keeps selecting `{}`, the first match; name one path in {TEAM_MANIFEST_FILE} to make the choice explicit",
+                    bounded_selector(filter),
                     candidates[*index].1
                 ));
                 *index
@@ -3561,6 +3783,64 @@ mod tests {
     use super::*;
     use crate::store::ApprovalRecord;
 
+    #[test]
+    fn failure_record_should_stay_within_its_reader_limit() {
+        let failure = |catalog: &str, selector_len: usize, reason_len: usize| TeamCatalogFailure {
+            team_id: "company".to_owned(),
+            source_id: format!("company.{catalog}"),
+            configured: false,
+            reason: "r".repeat(reason_len),
+            declaration: ManifestCatalog {
+                id: catalog.to_owned(),
+                url: "https://example.invalid/catalog.git".to_owned(),
+                version: "main".to_owned(),
+                update_policy: CatalogUpdatePolicy::Pin,
+                path: None,
+                skills: vec![format!("+{}", "x".repeat(selector_len))],
+                priority: None,
+                namespace: None,
+            },
+        };
+        let fits = |record: &TeamCatalogFailures| {
+            toml::to_string_pretty(record).unwrap().len() as u64 <= MAX_TEAM_CATALOG_FAILURES_BYTES
+        };
+
+        // Small entries are kept as they are.
+        let small = [failure("a", 10, 10)];
+        let (record, unrecorded) = bounded_team_catalog_failures(&small);
+        assert_eq!(record.failures, small);
+        assert!(unrecorded.is_empty());
+
+        // Long reasons fall back to a minimal one.
+        let long_reasons = [failure("a", 10, 600_000), failure("b", 10, 600_000)];
+        let (record, unrecorded) = bounded_team_catalog_failures(&long_reasons);
+        assert!(fits(&record));
+        assert!(unrecorded.is_empty());
+        assert_eq!(record.failures.len(), 2);
+        assert!(
+            record.failures[0]
+                .reason
+                .contains("run `dalo sync` for details")
+        );
+        assert_eq!(record.failures[1].declaration, long_reasons[1].declaration);
+
+        // A declaration that still does not fit is left out and named.
+        let long_declarations = [failure("a", 600_000, 10), failure("b", 600_000, 10)];
+        let (record, unrecorded) = bounded_team_catalog_failures(&long_declarations);
+        assert!(fits(&record));
+        assert_eq!(record.failures.len(), 1);
+        assert_eq!(unrecorded, ["company.b"]);
+    }
+
+    #[test]
+    fn bounded_selector_should_cut_long_selectors_with_an_ellipsis() {
+        assert_eq!(bounded_selector("review"), "review");
+        let long = "é".repeat(MAX_QUOTED_SELECTOR_CHARS + 5);
+        let bounded = bounded_selector(&long);
+        assert_eq!(bounded.chars().count(), MAX_QUOTED_SELECTOR_CHARS + 1);
+        assert!(bounded.ends_with('…'));
+    }
+
     fn skill(source: &str, slot: &str, id: Option<&str>, path: &str) -> SkillRecord {
         SkillRecord {
             source_id: source.to_owned(),
@@ -3692,20 +3972,28 @@ mod tests {
     }
 
     #[test]
-    fn a_path_selector_matching_two_skills_across_roots_is_ambiguous() {
+    fn a_path_selector_matching_two_skills_across_roots_keeps_the_repository_match() {
         let skills = vec![
             skill("team.ext", "a", None, "skills/x"),
             skill("team.ext", "b", None, "skills/skills/x"),
         ];
-        let error = apply_skill_filters(
+        // 2.1 matched `skills/x` relative to the repository; that still wins,
+        // and the scoped alternative is only reported.
+        let selection = apply_skill_filters(
             "team.ext",
             Path::new("/catalog"),
             &skills,
             &["+skills/x".to_owned()],
             Some("skills"),
         )
-        .expect_err("a selector naming two skills must not be guessed");
-        assert!(matches!(error, DaloError::AmbiguousSkillReference { .. }));
+        .expect("the repository-relative match is kept");
+        assert_eq!(selection.selection, ["skills/x"]);
+        assert_eq!(selection.warnings.len(), 1);
+        assert!(
+            selection.warnings[0].contains("`skills/skills/x`"),
+            "{:?}",
+            selection.warnings
+        );
     }
 
     #[test]

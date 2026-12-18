@@ -173,7 +173,10 @@ different content. Use <code>--priority &lt;number&gt;</code> to override the de
 <p>For a monorepo, set <code>--path</code> to the directory containing the catalog, such as
 <code>.agents/skills</code>. Use <code>--skill +review</code> to select <code>review</code> within that directory.
 A path selector can be relative to that directory (<code>+group/review</code>) or to the
-repository root (<code>+.agents/skills/group/review</code>). If a selector matches two
+repository root (<code>+.agents/skills/group/review</code>). When a selector names one
+skill relative to the repository root and another relative to <code>path</code>, the
+repository-relative match wins, as in earlier releases, and Dalo warns about
+the other. If a selector matches two
 directories that share a skill name, Dalo keeps selecting the first one, as
 earlier releases did, and warns; name one path to make the choice explicit. A
 selector that names two different skills is ambiguous, and so is selecting two
@@ -184,7 +187,8 @@ that path. A repository that publishes a single skill directly in
 version 2 or later. Sync uses a shallow, blob-filtered sparse checkout.
 The Git server must support fetching the exact commit and filtering.
 Existing clean catalog checkouts are replaced after the new content passes
-audit. Local changes or extra files block replacement until reviewed.</p>
+audit. Local changes, extra files, local commits, or a checkout that is no
+longer at its locked commit block replacement until reviewed; Dalo keeps them.</p>
 <p>The manifest now reads:</p>
 <pre><code class="language-toml">schema_version = 1
 
@@ -275,7 +279,10 @@ candidate only; it does not override the structural blockers.</p>
 <p>To set a version without consulting upstream, use
 <code>dalo team catalog version marketing v2.0.0</code>. To drop a catalog entirely, use
 <code>dalo team catalog remove marketing</code>; the next teammate sync removes that
-catalog&#39;s generated source state, approvals, owned links, and checkout.</p>
+catalog&#39;s generated source state, approvals, owned links, and checkout. The
+checkout is deleted only while it is still the unchanged checkout Dalo cloned,
+at its locked commit; anything else at that path is kept, and sync prints a
+warning with its path.</p>
 <p>Changing a catalog&#39;s URL is a deliberate two-step replacement: remove the
 declaration and sync, then add the reviewed replacement URL and sync again.</p>
 <p>For review in GitHub, start from a clean team checkout at the current default

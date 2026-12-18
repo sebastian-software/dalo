@@ -4979,7 +4979,7 @@ fn member_sync_should_skip_only_the_team_catalog_whose_selector_does_not_resolve
             .unwrap_or_else(|| panic!("doctor should explain skipped `{catalog}`: {findings:?}"))
     };
     let external = unresolved("external");
-    assert_eq!(external["severity"], "error");
+    assert_eq!(external["severity"], "warning");
     let message = external["message"].as_str().unwrap();
     assert!(message.contains("company.external:reviw"), "{message}");
     assert!(
@@ -5501,7 +5501,8 @@ fn a_path_selector_matching_two_same_slot_records_keeps_the_first_match_everywhe
 
     let stdout = fixture.sync_stdout();
     assert!(
-        stdout.contains("team catalog warning:") && stdout.contains("matches more than one skill"),
+        stdout.contains("team catalog warning:")
+            && stdout.contains("keeps selecting the repository-relative match"),
         "{stdout}"
     );
     assert!(!stdout.contains("degraded team catalog"), "{stdout}");
@@ -5680,6 +5681,219 @@ fn team_catalog_failure_record_should_never_trust_or_replace_a_foreign_entry() {
 }
 
 #[test]
+fn removing_a_catalog_declaration_should_keep_a_checkout_dalo_cannot_prove_is_its_own() {
+    for scope in [Some("skills"), None] {
+        for replacement in ["plain", "dangling-git", "unrelated-repo", "local-commit"] {
+            let fixture = ScopedTeamCatalog::with_scope(
+                &[("skills/review", "# Review\n")],
+                &["+review"],
+                scope,
+            );
+            fixture.sync_stdout();
+            let checkout = fixture.store.join("sources/company.external/checkout");
+            assert!(checkout.join(".git").is_dir());
+            if replacement == "local-commit" {
+                std::fs::write(checkout.join("skills/review/notes"), "mine").unwrap();
+                run_git(&checkout, &["add", "skills/review/notes"]);
+                commit_test_repo(&checkout, "my work");
+            } else {
+                std::fs::remove_dir_all(&checkout).unwrap();
+                std::fs::create_dir_all(&checkout).unwrap();
+                std::fs::write(checkout.join("notes"), "mine").unwrap();
+                match replacement {
+                    "dangling-git" => {
+                        std::os::unix::fs::symlink("missing-git-dir", checkout.join(".git"))
+                            .unwrap();
+                    }
+                    "unrelated-repo" => {
+                        run_git(&checkout, &["init", "-q"]);
+                        run_git(&checkout, &["add", "notes"]);
+                        commit_test_repo(&checkout, "my work");
+                    }
+                    _ => {}
+                }
+            }
+            let notes = if replacement == "local-commit" {
+                checkout.join("skills/review/notes")
+            } else {
+                checkout.join("notes")
+            };
+
+            dalo_command()
+                .current_dir(&fixture.team)
+                .args(["team", "catalog", "remove", "external"])
+                .assert()
+                .success();
+            run_git(&fixture.team, &["add", "dalo.toml"]);
+            commit_test_repo(&fixture.team, "drop the catalog");
+            fixture
+                .store_command()
+                .arg("sync")
+                .assert()
+                .success()
+                .stderr(predicate::str::contains(
+                    "company.external/checkout` because",
+                ))
+                .stderr(predicate::str::contains("kept removed catalog checkout"));
+            assert_eq!(
+                std::fs::read_to_string(&notes).unwrap(),
+                "mine",
+                "{scope:?} {replacement}"
+            );
+        }
+    }
+}
+
+#[test]
+fn scoped_catalog_replacement_should_keep_a_checkout_that_moved_off_its_pin() {
+    for replacement in ["local-commit", "unrelated-repo"] {
+        let fixture = ScopedTeamCatalog::new(&[("skills/review", "# Review\n")], &["+review"]);
+        fixture.sync_stdout();
+        let checkout = fixture.store.join("sources/company.external/checkout");
+        let notes = if replacement == "local-commit" {
+            std::fs::write(checkout.join("skills/review/notes"), "mine").unwrap();
+            run_git(&checkout, &["add", "skills/review/notes"]);
+            commit_test_repo(&checkout, "my work");
+            checkout.join("skills/review/notes")
+        } else {
+            std::fs::remove_dir_all(&checkout).unwrap();
+            std::fs::create_dir_all(&checkout).unwrap();
+            std::fs::write(checkout.join("notes"), "mine").unwrap();
+            run_git(&checkout, &["init", "-q"]);
+            run_git(&checkout, &["add", "notes"]);
+            commit_test_repo(&checkout, "my work");
+            checkout.join("notes")
+        };
+        let head = test_git_head(&checkout);
+
+        // A new pin needs a new scoped checkout.
+        let upstream = fixture.team.parent().unwrap().join("upstream");
+        std::fs::write(upstream.join("skills/review/CHANGELOG"), "next\n").unwrap();
+        run_git(&upstream, &["add", "."]);
+        commit_test_repo(&upstream, "next");
+        let next = test_git_head(&upstream);
+        dalo_command()
+            .current_dir(&fixture.team)
+            .args(["team", "catalog", "version", "external", &next])
+            .assert()
+            .success();
+        run_git(&fixture.team, &["add", "dalo.toml"]);
+        commit_test_repo(&fixture.team, "advance");
+        fixture
+            .store_command()
+            .arg("sync")
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("not the locked commit"));
+        assert_eq!(test_git_head(&checkout), head, "{replacement}");
+        assert_eq!(
+            std::fs::read_to_string(&notes).unwrap(),
+            "mine",
+            "{replacement}"
+        );
+    }
+}
+
+#[test]
+fn a_repository_relative_selector_keeps_its_match_over_a_scoped_one() {
+    // With `path = "skills"`, `skills/group/review` names `review` relative to
+    // the repository, as in 2.1, and `nested` relative to the declared path.
+    let fixture = ScopedTeamCatalog::new(
+        &[
+            ("skills/group/review", "# Review\n"),
+            (
+                "skills/skills/group/review",
+                "---\nname: nested\n---\n# Nested\n",
+            ),
+        ],
+        &["+skills/group/review"],
+    );
+    fixture.sync_stdout();
+    fixture
+        .store_command()
+        .args(["approve", "source", "company.external"])
+        .assert()
+        .success();
+    let output = fixture
+        .store_command()
+        .args(["sync", "--check"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "sync --check keeps its 2.1 exit code\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains("keeps selecting the repository-relative match")
+            && stdout.contains("skills/skills/group/review"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("degraded team catalog"), "{stdout}");
+    assert_eq!(
+        read_source_lock(&fixture.store).catalogs[0].selected,
+        ["skills/group/review"]
+    );
+    assert!(fixture.target.join("review").is_symlink());
+    assert!(!fixture.target.join("nested").exists());
+}
+
+#[test]
+fn a_long_unmatched_selector_should_keep_the_failure_record_readable() {
+    let fixture = ScopedTeamCatalog::new(&[("skills/review", "# Review\n")], &["+review"]);
+    let manifest = fixture.team.join("dalo.toml");
+    let long = format!("+{}", "x".repeat(700_000));
+    let content = std::fs::read_to_string(&manifest).unwrap();
+    assert!(content.contains("\"+review\""), "{content}");
+    std::fs::write(
+        &manifest,
+        content.replace("\"+review\"", &format!("\"{long}\"")),
+    )
+    .unwrap();
+    run_git(&fixture.team, &["add", "dalo.toml"]);
+    commit_test_repo(&fixture.team, "a very long selector");
+
+    let stdout = fixture.sync_stdout();
+    assert!(
+        stdout.contains("degraded team catalog: company.external"),
+        "{}",
+        &stdout[..stdout.len().min(2000)]
+    );
+    assert!(
+        stdout.len() < 100_000,
+        "the selector is quoted only in part"
+    );
+    let record = fixture.store.join("team-catalog-failures.toml");
+    assert!(std::fs::metadata(&record).unwrap().len() < 1024 * 1024);
+
+    let output = fixture
+        .store_command()
+        .args(["--json", "doctor"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding["code"] != "team_catalog_record_invalid"),
+        "{findings:?}"
+    );
+    let unresolved = findings
+        .iter()
+        .find(|finding| finding["code"] == "team_catalog_selector_unresolved")
+        .unwrap_or_else(|| panic!("doctor should read the record: {findings:?}"));
+    let message = unresolved["message"].as_str().unwrap();
+    assert!(message.len() < 10_000, "{}", &message[..2000]);
+    assert!(
+        message.contains("xxx…"),
+        "{}",
+        &message[..message.len().min(2000)]
+    );
+}
+
+#[test]
 fn team_catalog_authoring_should_warn_when_a_path_selector_names_two_same_slot_records() {
     let temp = tempfile::tempdir().unwrap();
     let upstream = temp.path().join("upstream");
@@ -5714,7 +5928,7 @@ fn team_catalog_authoring_should_warn_when_a_path_selector_names_two_same_slot_r
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "filter `+skills/group/review` matches more than one skill",
+            "filter `+skills/group/review` keeps selecting the repository-relative match",
         ))
         .stdout(predicate::str::contains("skills/skills/group/review"));
 }

@@ -3404,7 +3404,9 @@ not verified, so team authoring remains usable offline.</p>
 directories sharing one skill name keeps selecting the first of them, as
 earlier 2.x releases did, and authoring, pin review, and sync print a warning
 (sync text: <code>team catalog warning:</code>, JSON: <code>SyncReport.team_catalog_warnings[]</code>);
-name one path to make the choice explicit. Any other filter that matches two
+name one path to make the choice explicit. A path matched relative to the
+repository root wins over a different skill matched relative to <code>path</code>, as in
+2.1, with the same warning. Any other filter that matches two
 skills is ambiguous, and so is a selection of two paths that share a skill
 name. The resolved selection names each skill by a reference that selects that
 skill and no other, checked against every directory: its stable ID, otherwise
@@ -3415,7 +3417,8 @@ skills sync delivers.</p>
 reports it in <code>SyncReport.degraded_team_catalogs[]</code> (text: <code>degraded team catalog:</code>): a previously synced catalog keeps its commit and selection, which
 still pass through approval, a new one is not added, and every other source
 still syncs. <code>sync --check</code> exits <code>1</code> while a catalog is skipped. <code>dalo doctor</code>
-reports <code>team_catalog_selector_unresolved</code> or <code>team_catalog_not_synced</code>, and
+reports <code>team_catalog_selector_unresolved</code> or <code>team_catalog_not_synced</code> as
+warnings, so <code>doctor --check</code> keeps its exit code, and
 <code>dalo status</code> lists the skipped catalog in <code>StatusReport.degraded_team_catalogs[]</code>
 and under the items that need you, until a sync reconciles the declaration.
 In <code>status</code> the entry is advisory and does not change <code>status --check</code>. A sync
@@ -3430,9 +3433,13 @@ path, including another Git repository or a directory with a broken <code>.git</
 link, stops sync with an error before any catalog checkout moves (tracking team
 sources have already been refreshed at that point) and is never removed. An
 empty directory is used for the clone. A failed or skipped catalog removes only
-the checkout this sync cloned, while it is still that directory, and removing a
-declaration removes only the catalog&#39;s checkout, keeping anything else in
-<code>sources/&lt;id&gt;/</code>.
+the checkout this sync cloned, while it is still that directory. A scoped
+checkout is replaced only while its <code>HEAD</code> is the locked commit and it has no
+local content. Removing a declaration removes only the catalog&#39;s checkout,
+keeping anything else in <code>sources/&lt;id&gt;/</code>, and only while that checkout has a
+real <code>.git</code> directory, its <code>HEAD</code> is the commit the source lock pinned, and it
+has no local content; otherwise sync keeps it and prints a warning with its
+path.
 <code>team catalog add</code> rejects missing or non-Git local paths before writing the
 manifest, warns for absolute paths because they are not portable to another
 checkout, and defers remote access checks without filters to <code>sync</code>. Manifest-derived catalogs

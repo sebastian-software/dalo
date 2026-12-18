@@ -446,10 +446,11 @@ fn tracking_catalog_selector_failure_stays_visible_until_it_reconciles() {
     assert!(target.join("review").is_symlink());
 
     // The local checkout alone looks healthy; the recorded failure does not.
+    // It is a warning, so `doctor --check` keeps the exit code it had in 2.1.
     store_command()
         .args(["doctor", "--check"])
         .assert()
-        .failure()
+        .success()
         .stdout(predicate::str::contains("team_catalog_selector_unresolved"));
     store_command()
         .args(["status", "--all"])
