@@ -17734,6 +17734,93 @@ fn sync_without_git_should_keep_real_conflicts_and_other_causes_visible() {
     assert!(stderr.contains("skills/team"), "{stderr}");
 }
 
+#[test]
+fn sync_without_git_should_block_a_pinned_catalog_slot_that_lost_its_link() {
+    for replacement in ["foreign symlink", "absent", "directory"] {
+        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let store = temp_dir.path().join("store");
+        let target = temp_dir.path().join("skills");
+        let repo = temp_dir.path().join("catalog-repo");
+        let foreign = temp_dir.path().join("foreign-skill");
+        create_git_catalog_repo(&repo);
+        std::fs::create_dir_all(&foreign).expect("foreign skill should be created");
+        setup_store_with_target(&store, &target);
+        for args in [
+            vec!["source", "add-catalog", "marketing"],
+            vec!["source", "select", "marketing", "copy-editing"],
+            vec!["approve", "skill", "marketing:copy-editing"],
+            vec!["sync"],
+        ] {
+            let mut command = dalo_command();
+            command.args(["--store"]).arg(&store).args(&args);
+            if args.get(1) == Some(&"add-catalog") {
+                command.arg(&repo);
+            }
+            command.assert().success();
+        }
+        let slot = target.join("copy-editing");
+        std::fs::remove_file(&slot).expect("catalog link should be removed");
+        match replacement {
+            "foreign symlink" => {
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&foreign, &slot)
+                    .expect("foreign symlink should be created");
+                #[cfg(windows)]
+                std::os::windows::fs::symlink_dir(&foreign, &slot)
+                    .expect("foreign symlink should be created");
+            }
+            "directory" => std::fs::create_dir(&slot).expect("directory should be created"),
+            _ => {}
+        }
+
+        let output = dalo_command()
+            .env("PATH", "")
+            .args(["--store"])
+            .arg(&store)
+            .arg("sync")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let stdout = String::from_utf8(output).expect("stdout should be utf-8");
+        let slot_line = stdout
+            .lines()
+            .find(|line| line.contains("skills/copy-editing ->"))
+            .unwrap_or_else(|| panic!("{replacement}: slot line missing: {stdout}"));
+        assert!(slot_line.contains("conflict"), "{replacement}: {stdout}");
+        assert!(!stdout.contains("unverified"), "{replacement}: {stdout}");
+
+        let output = dalo_command()
+            .env("PATH", "")
+            .args(["--store"])
+            .arg(&store)
+            .args(["sync", "--check"])
+            .assert()
+            .failure()
+            .get_output()
+            .stderr
+            .clone();
+        let stderr = String::from_utf8(output).expect("stderr should be utf-8");
+        assert!(
+            stderr.contains("1 blocked operation ("),
+            "{replacement}: {stderr}"
+        );
+        assert!(
+            stderr.contains(&target.join("copy-editing").display().to_string()),
+            "{replacement}: {stderr}"
+        );
+
+        // The record survives, so the slot is still recognized once Git is back.
+        let state =
+            std::fs::read_to_string(store.join("state.toml")).expect("state should be readable");
+        assert!(state.contains("copy-editing"), "{replacement}: {state}");
+        if replacement == "directory" {
+            assert!(slot.is_dir(), "{replacement}: directory should stay");
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn sync_should_escape_git_output_in_degraded_source_reasons() {
