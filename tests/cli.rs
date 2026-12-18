@@ -2252,33 +2252,6 @@ matcher = { tool_names = ["Bash"] }
         .arg("sync")
         .assert()
         .success();
-
-    // A version probe that cannot even start learns nothing about Codex, so
-    // the projected required hook stays instead of being removed.
-    let projected = std::fs::read(&sidecar).unwrap();
-    assert!(
-        String::from_utf8_lossy(&projected).contains("PreToolUse"),
-        "the required hook should be projected"
-    );
-    let working_codex = std::fs::read(&codex).unwrap();
-    std::fs::write(&codex, "#!/dalo-test-missing-interpreter\n").unwrap();
-    let mut unprobed = dalo_command();
-    unprobed
-        .env("PATH", &path)
-        .env("HOME", temp.path())
-        .env("CODEX_HOME", &codex_home)
-        .args(["--store"])
-        .arg(&store)
-        .args(["--json", "sync"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains(
-            "\"state\": \"unverified_version\"",
-        ))
-        .stdout(predicate::str::contains("could not be probed"));
-    assert_eq!(std::fs::read(&sidecar).unwrap(), projected);
-    std::fs::write(&codex, working_codex).unwrap();
-
     let tampered = String::from_utf8(std::fs::read(&sidecar).unwrap())
         .unwrap()
         .replace("^(?:Bash)$", "^(?:user-modified)$");
@@ -2313,6 +2286,316 @@ matcher = { tool_names = ["Bash"] }
     for path in [tools.join("sha256"), tools] {
         let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
     }
+}
+
+/// Writes a local plugin with one approved tool and one approved required
+/// `PreToolUse` hook, then selects it.
+fn select_approved_local_hook_plugin(
+    store: &std::path::Path,
+    plugin: &str,
+    marker: &std::path::Path,
+) {
+    let package = store.join("local/plugins").join(plugin);
+    std::fs::create_dir_all(package.join("bin")).unwrap();
+    std::fs::write(
+        package.join("PLUGIN.toml"),
+        format!(
+            r#"schema_version = 1
+[plugin]
+name = "{plugin}"
+description = "Hook projection fixture"
+
+[[tool]]
+schema_version = 1
+id = "check"
+entry = "bin/check"
+runtime = "executable"
+platforms = ["macos", "linux"]
+argv = []
+cwd = "tool_root"
+capabilities = []
+availability = "required"
+
+[[hook]]
+schema_version = 1
+id = "guard-shell"
+tool = "check"
+subject = "tool_call"
+phase = "before"
+effect = "allow_deny"
+requirement = "required"
+timeout_ms = 2000
+failure_policy = "fail_closed"
+retry = "never"
+error_visibility = "model_and_user"
+blocking_scope = "matched_event"
+matcher = {{ tool_names = ["Bash"] }}
+"#
+        ),
+    )
+    .unwrap();
+    let entry = package.join("bin/check");
+    std::fs::write(
+        &entry,
+        format!(
+            "#!/bin/sh\nprintf '%s' '{plugin}' > '{}'\nprintf '%s' '{{\"kind\":\"allow\"}}'\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&entry, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for args in [
+        vec!["plugin", "select", &format!("local:{plugin}")],
+        vec!["approve", "tool", &format!("local:{plugin}#tool:check")],
+        vec![
+            "approve",
+            "hook",
+            &format!("local:{plugin}#hook:guard-shell"),
+        ],
+    ] {
+        dalo_command()
+            .args(["--store"])
+            .arg(store)
+            .args(args)
+            .assert()
+            .success();
+    }
+}
+
+/// Writes a fake provider CLI that reports `version` when its `--version`
+/// probe runs alone. A probe that overlaps another one finds the shared lock
+/// taken, records the overlap, and answers `warning: cache locked` with exit
+/// status 0, as a provider whose cache another invocation holds might.
+fn write_overlap_sensitive_provider(
+    bin: &std::path::Path,
+    program: &str,
+    version: &str,
+    lock: &std::path::Path,
+    overlaps: &std::path::Path,
+) {
+    let provider = bin.join(program);
+    std::fs::write(
+        &provider,
+        format!(
+            "#!/bin/sh\n\
+             if /bin/mkdir '{lock}' 2>/dev/null; then\n\
+             \t/bin/sleep 0.2\n\
+             \t/bin/rmdir '{lock}'\n\
+             \tprintf '%s\\n' '{version}'\n\
+             \texit 0\n\
+             fi\n\
+             printf '%s\\n' '{program}' >> '{overlaps}'\n\
+             printf '%s\\n' 'warning: cache locked'\n",
+            lock = lock.display(),
+            overlaps = overlaps.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&provider, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn provider_version_probes_should_never_overlap_and_keep_every_required_hook() {
+    // Version probes run one after another. A provider that answers
+    // `warning: cache locked` (exit 0) when another probe overlaps it must
+    // never be asked concurrently, so neither required hook is removed, even
+    // under a low open-file limit.
+    let temp = tempfile::tempdir().unwrap();
+    let store = store::comparable_path(&temp.path().join("store"));
+    let codex_home = temp.path().join("codex-home");
+    let claude_home = temp.path().join("claude-home");
+    let bin = temp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&claude_home).unwrap();
+    let lock = temp.path().join("probe.lock");
+    let overlaps = temp.path().join("overlaps.log");
+    write_overlap_sensitive_provider(
+        &bin,
+        "codex",
+        &format!("codex-cli {}", dalo::hook::CODEX_HOOK_BASELINE),
+        &lock,
+        &overlaps,
+    );
+    write_overlap_sensitive_provider(
+        &bin,
+        "claude",
+        &format!("{} (Claude Code)", dalo::hook::CLAUDE_HOOK_BASELINE),
+        &lock,
+        &overlaps,
+    );
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("init")
+        .assert()
+        .success();
+    for (provider, directory) in [("codex", "codex-skills"), ("claude", "claude-skills")] {
+        dalo_command()
+            .args(["--store"])
+            .arg(&store)
+            .args(["target", "link", provider])
+            .arg(temp.path().join(directory))
+            .assert()
+            .success();
+    }
+    select_approved_local_hook_plugin(&store, "policy", &temp.path().join("handler.marker"));
+
+    let codex_sidecar = codex_home.join("hooks.json");
+    let claude_sidecar = claude_home.join("settings.json");
+    let sync = |limit: Option<u32>| {
+        let mut command = match limit {
+            Some(limit) => dalo_command_with_open_file_limit(limit),
+            None => dalo_command(),
+        };
+        let output = command
+            .env("PATH", &bin)
+            .env("HOME", temp.path())
+            .env("CODEX_HOME", &codex_home)
+            .env("CLAUDE_CONFIG_DIR", &claude_home)
+            .args(["--store"])
+            .arg(&store)
+            .args(["--json", "sync"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        let mut states = report["hook_targets"]
+            .as_array()
+            .expect("sync should report hook targets")
+            .iter()
+            .map(|target| {
+                (
+                    target["target"].as_str().unwrap().to_owned(),
+                    target["state"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        states.sort();
+        assert_eq!(
+            states,
+            [
+                ("claude".to_owned(), "ready".to_owned()),
+                ("codex".to_owned(), "ready".to_owned()),
+            ],
+            "{report:#}"
+        );
+    };
+
+    sync(None);
+    let projected = |sidecar: &std::path::Path| {
+        let bytes = std::fs::read(sidecar).unwrap();
+        let native: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            native["hooks"]["PreToolUse"][0]["matcher"], "^(?:Bash)$",
+            "{native:#}"
+        );
+        bytes
+    };
+    let codex_projection = projected(&codex_sidecar);
+    let claude_projection = projected(&claude_sidecar);
+
+    for _ in 0..3 {
+        sync(Some(32));
+        assert_eq!(std::fs::read(&codex_sidecar).unwrap(), codex_projection);
+        assert_eq!(std::fs::read(&claude_sidecar).unwrap(), claude_projection);
+    }
+    assert!(
+        !overlaps.exists(),
+        "provider probes overlapped: {}",
+        std::fs::read_to_string(&overlaps).unwrap_or_default()
+    );
+}
+
+#[test]
+fn a_provider_probe_that_cannot_start_should_remove_a_stale_projection() {
+    // A probe that never starts yields no provider version, so Dalo cannot
+    // compile a projection for the current selection. The previous projection
+    // belongs to a plugin that is no longer selected; it must be removed
+    // rather than kept, so the provider cannot dispatch its handler.
+    let temp = tempfile::tempdir().unwrap();
+    let store = store::comparable_path(&temp.path().join("store"));
+    let codex_home = temp.path().join("codex-home");
+    let bin = temp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let codex = bin.join("codex");
+    std::fs::write(
+        &codex,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' 'codex-cli {}'\n",
+            dalo::hook::CODEX_HOOK_BASELINE
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("init")
+        .assert()
+        .success();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["target", "link", "codex"])
+        .arg(temp.path().join("skills"))
+        .assert()
+        .success();
+    let marker = temp.path().join("handler.marker");
+    select_approved_local_hook_plugin(&store, "stale", &marker);
+    let sync = || {
+        let mut command = dalo_command();
+        command
+            .env("PATH", &bin)
+            .env("HOME", temp.path())
+            .env("CODEX_HOME", &codex_home)
+            .args(["--store"])
+            .arg(&store)
+            .args(["--json", "sync"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone()
+    };
+    sync();
+    let sidecar = codex_home.join("hooks.json");
+    let native: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&sidecar).unwrap()).unwrap();
+    assert_eq!(native["hooks"]["PreToolUse"][0]["matcher"], "^(?:Bash)$");
+
+    // Replace the selection, then make the next probe fail before it starts.
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["plugin", "unselect", "local:stale"])
+        .assert()
+        .success();
+    select_approved_local_hook_plugin(&store, "fresh", &marker);
+    std::fs::write(&codex, "#!/dalo-test-missing-interpreter\n").unwrap();
+
+    let report: serde_json::Value = serde_json::from_slice(&sync()).unwrap();
+    let codex_report = report["hook_targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|target| target["target"] == "codex")
+        .expect("codex should be reported");
+    assert_eq!(codex_report["state"], "unverified_version", "{report:#}");
+    assert!(
+        codex_report["diagnostic"]
+            .as_str()
+            .is_some_and(|diagnostic| diagnostic.contains("could not be determined")),
+        "{report:#}"
+    );
+    let remaining = std::fs::read(&sidecar).unwrap_or_default();
+    let remaining = String::from_utf8_lossy(&remaining);
+    assert!(
+        !remaining.contains("PreToolUse") && !remaining.contains("dispatch"),
+        "the stale projection should be removed:\n{remaining}"
+    );
+    assert!(!marker.exists(), "no handler should have run");
 }
 
 #[test]
