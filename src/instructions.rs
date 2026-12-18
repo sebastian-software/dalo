@@ -1625,7 +1625,25 @@ fn untracked_global_block_drifts(
                 untracked: true,
                 message,
             };
-            match find_block(&content, &marker) {
+            // As in sync, a span that equals what the pack renders now is
+            // never malformed: its content proves its boundaries.
+            let found = find_block(&content, &marker).or_else(|error| {
+                let Some(pack) = resolved
+                    .get_or_insert_with(|| resolve_pack(paths, selector).ok())
+                    .as_ref()
+                else {
+                    return Err(error);
+                };
+                let Ok(current) = render_pack_managed_block_with_line_ending(
+                    &marker,
+                    &pack.pack.body,
+                    line_ending_for(&content),
+                ) else {
+                    return Err(error);
+                };
+                find_block_known(&content, &marker, &|existing| existing == current)
+            });
+            match found {
                 Ok(None) => continue,
                 Err(error) => {
                     drifts.push(drift(
