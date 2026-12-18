@@ -237,6 +237,15 @@ pub(crate) struct SourceHeadError {
     pub(crate) git_missing: bool,
 }
 
+impl From<DaloError> for SourceHeadError {
+    fn from(error: DaloError) -> Self {
+        Self {
+            git_missing: matches!(error, DaloError::GitMissing { .. }),
+            message: error.to_string(),
+        }
+    }
+}
+
 impl SourceHeadCache {
     pub(crate) fn resolve(&mut self, source: &SourceConfig) -> Option<String> {
         self.resolve_result(source).ok()
@@ -248,12 +257,7 @@ impl SourceHeadCache {
     ) -> Result<String, SourceHeadError> {
         self.commits
             .entry(source.path.clone())
-            .or_insert_with(|| {
-                git::rev_parse_head(&source.path).map_err(|error| SourceHeadError {
-                    git_missing: matches!(error, DaloError::GitMissing { .. }),
-                    message: error.to_string(),
-                })
-            })
+            .or_insert_with(|| git::rev_parse_head(&source.path).map_err(SourceHeadError::from))
             .clone()
     }
 
@@ -275,7 +279,7 @@ impl SourceHeadCache {
         let heads = git::run_local_reads_bounded(&paths, |path| git::rev_parse_head(path));
         for (path, head) in paths.into_iter().zip(heads) {
             self.commits
-                .insert(path.to_path_buf(), head.map_err(|error| error.to_string()));
+                .insert(path.to_path_buf(), head.map_err(SourceHeadError::from));
         }
     }
 
@@ -2069,8 +2073,13 @@ mod tests {
         for checkout in [&alpha, &beta, &missing] {
             assert!(cache.has_resolved(&checkout.path));
             assert_eq!(
-                cache.resolve_result(checkout),
-                git::rev_parse_head(&checkout.path).map_err(|error| error.to_string())
+                cache
+                    .resolve_result(checkout)
+                    .map_err(|error| (error.message, error.git_missing)),
+                git::rev_parse_head(&checkout.path).map_err(|error| {
+                    let error = SourceHeadError::from(error);
+                    (error.message, error.git_missing)
+                })
             );
         }
     }
