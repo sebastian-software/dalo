@@ -713,7 +713,12 @@ can still be read, and the file stays byte for byte as it was.
 <code>0</code> and write nothing, and so does a <code>dalo sync</code> that removes a source.
 <code>dalo instructions disable</code> and <code>dalo target unlink</code> keep exit code <code>0</code>, drop
 only the lock entry, and report the file as left untouched instead of
-removing the block. A global pack&#39;s block whose targets all left
+removing the block. When <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> leaves an
+edited block of a global pack in the instruction file of a linked target, the
+next sync no longer restores the block there: <code>dalo sync</code> and
+<code>dalo sync --check</code> exit <code>1</code> instead of <code>0</code> until the edit is resolved, and
+<code>dalo status --check</code> reports the untracked block as instruction block drift
+and exits <code>1</code> instead of <code>0</code> as well, so it agrees with sync. A global pack&#39;s block whose targets all left
 <code>config.toml</code> is no longer removed by <code>dalo sync</code> at all: Dalo keeps the block
 and its lock entry, stops refreshing it, and reports it as orphaned. With
 another target still linked, an orphaned block never stops sync:
@@ -733,7 +738,10 @@ on silent data loss.</p>
 edit with <code>dalo instructions adopt &lt;source:pack&gt; &lt;file&gt;</code>, or copy it into a
 pack of your own, or discard it with <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code>;
 then rerun the command. To remove the block with the edit, delete it from the
-file by hand.</p>
+file by hand. For an untracked edited block of a global pack, <code>dalo status</code>
+also offers to delete the block by hand and run <code>dalo sync</code>, which renders the
+pack there again, or to stop delivering the pack everywhere with
+<code>dalo instructions disable &lt;pack&gt;</code>, which leaves the edited block in place.</p>
 <h2 id="upgrade-and-downgrade"><a class="doc-anchor" href="#upgrade-and-downgrade">Upgrade and downgrade</a></h2>
 <p>The <a href="/docs/upgrading.html">upgrade guide</a> covers the 1.x to 2.0 migration, removed CLI
 flags, and the backup files to keep. It also records the 0.x to 1.0 transition.</p>

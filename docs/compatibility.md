@@ -466,7 +466,12 @@ can still be read, and the file stays byte for byte as it was.
 `0` and write nothing, and so does a `dalo sync` that removes a source.
 `dalo instructions disable` and `dalo target unlink` keep exit code `0`, drop
 only the lock entry, and report the file as left untouched instead of
-removing the block. A global pack's block whose targets all left
+removing the block. When `dalo instructions disable <pack> <file>` leaves an
+edited block of a global pack in the instruction file of a linked target, the
+next sync no longer restores the block there: `dalo sync` and
+`dalo sync --check` exit `1` instead of `0` until the edit is resolved, and
+`dalo status --check` reports the untracked block as instruction block drift
+and exits `1` instead of `0` as well, so it agrees with sync. A global pack's block whose targets all left
 `config.toml` is no longer removed by `dalo sync` at all: Dalo keeps the block
 and its lock entry, stops refreshing it, and reports it as orphaned. With
 another target still linked, an orphaned block never stops sync:
@@ -488,7 +493,10 @@ on silent data loss.
 edit with `dalo instructions adopt <source:pack> <file>`, or copy it into a
 pack of your own, or discard it with `dalo instructions enable <pack> <file>`;
 then rerun the command. To remove the block with the edit, delete it from the
-file by hand.
+file by hand. For an untracked edited block of a global pack, `dalo status`
+also offers to delete the block by hand and run `dalo sync`, which renders the
+pack there again, or to stop delivering the pack everywhere with
+`dalo instructions disable <pack>`, which leaves the edited block in place.
 
 ## Upgrade and downgrade
 
