@@ -99,6 +99,7 @@ impl LiveResolution {
                     .error
                     .clone()
                     .unwrap_or_else(|| "inventory warnings make removals unsafe".to_owned()),
+                code: None,
             })
             .collect::<Vec<_>>();
 
@@ -121,6 +122,7 @@ impl LiveResolution {
                     id: failure.source_id.clone(),
                     path: scan.source.path.clone(),
                     reason,
+                    code: None,
                 });
             }
         }

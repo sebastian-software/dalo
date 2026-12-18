@@ -17350,67 +17350,128 @@ fn catalog_select_next_step_should_name_only_approvals_this_selection_needs() {
 }
 
 #[test]
-fn sync_should_stop_when_git_is_missing_instead_of_degrading_catalogs() {
+fn sync_should_report_a_missing_git_once_and_keep_its_exit_code() {
     let temp_dir = tempfile::tempdir().expect("tempdir should be created");
     let store = temp_dir.path().join("store");
     let target = temp_dir.path().join("skills");
     let repo = temp_dir.path().join("catalog-repo");
+    let team_repo = temp_dir.path().join("team-repo");
     create_git_catalog_repo(&repo);
+    create_git_skill_repo(&team_repo);
     setup_store_with_target(&store, &target);
-    dalo_command()
-        .args(["--store"])
-        .arg(&store)
-        .args(["source", "add-catalog", "marketing"])
-        .arg(&repo)
-        .assert()
-        .success();
-    dalo_command()
-        .args(["--store"])
-        .arg(&store)
-        .args(["source", "select", "marketing", "copy-editing"])
-        .assert()
-        .success();
-    dalo_command()
-        .args(["--store"])
-        .arg(&store)
-        .args(["approve", "skill", "marketing:copy-editing"])
-        .assert()
-        .success();
-    dalo_command()
-        .args(["--store"])
-        .arg(&store)
-        .arg("sync")
-        .assert()
-        .success();
-    let lock_before = std::fs::read(store.join("lock.toml")).expect("lock should exist");
+    for args in [
+        vec!["source", "add-catalog", "marketing"],
+        vec!["source", "add", "company"],
+    ] {
+        dalo_command()
+            .args(["--store"])
+            .arg(&store)
+            .args(&args)
+            .arg(if args[1] == "add" { &team_repo } else { &repo })
+            .assert()
+            .success();
+    }
+    for args in [
+        vec!["source", "select", "marketing", "copy-editing"],
+        vec!["approve", "skill", "marketing:copy-editing"],
+        vec!["approve", "source", "company"],
+        vec!["sync"],
+    ] {
+        dalo_command()
+            .args(["--store"])
+            .arg(&store)
+            .args(&args)
+            .assert()
+            .success();
+    }
+    let git_missing = "git is not installed or not on PATH; install Git, then rerun the command";
 
     for dry_run in [false, true] {
-        let mut command = dalo_command();
-        command.env("PATH", "").args(["--store"]).arg(&store);
-        if dry_run {
-            command.arg("--dry-run");
-        }
-        command
+        let global = if dry_run {
+            vec!["--dry-run"]
+        } else {
+            Vec::new()
+        };
+        // Within 2.x, sync without Git keeps exiting 0 with a report.
+        let output = dalo_command()
+            .env("PATH", "")
+            .args(["--store"])
+            .arg(&store)
+            .args(&global)
             .arg("sync")
             .assert()
-            .code(4)
-            .stdout(predicate::str::contains("degraded").not())
-            .stdout(predicate::str::contains("--advance").not())
-            .stderr(predicate::str::contains(
-                "git is not installed or not on PATH; install Git, then rerun the command",
-            ))
-            .stderr(predicate::str::contains("--advance").not());
+            .success()
+            .get_output()
+            .clone();
+        let stdout = String::from_utf8(output.stdout).expect("stdout should be utf-8");
+        assert_eq!(stdout.matches(git_missing).count(), 1, "{stdout}");
+        assert!(
+            stdout.contains(
+                "kept     unverified target[generic]:/copy-editing -> store:/sources/marketing/checkout/skills/copy-editing (source `marketing` not checked without Git)"
+            ),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(if dry_run {
+                "  not checked: marketing (recorded links kept)"
+            } else {
+                "  not checked: company, marketing (recorded links kept)"
+            }),
+            "{stdout}"
+        );
+        for absent in [
+            "conflict",
+            "degraded source",
+            "--advance",
+            "restore",
+            "os error",
+        ] {
+            assert!(!stdout.contains(absent), "{absent}: {stdout}");
+        }
+
+        let output = dalo_command()
+            .env("PATH", "")
+            .args(["--json", "--store"])
+            .arg(&store)
+            .args(&global)
+            .arg("sync")
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let report: serde_json::Value =
+            serde_json::from_slice(&output).expect("sync JSON should parse");
+        let degraded = report["degraded_sources"]
+            .as_array()
+            .expect("degraded sources should be an array");
+        let expected = if dry_run {
+            vec!["marketing"]
+        } else {
+            vec!["company", "marketing"]
+        };
+        assert_eq!(
+            degraded
+                .iter()
+                .map(|source| source["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        for source in degraded {
+            assert_eq!(source["code"], "git_missing", "{source}");
+            let reason = source["reason"].as_str().unwrap();
+            assert!(reason.contains(git_missing), "{reason}");
+            assert!(!reason.contains("--advance") && !reason.contains("restore"));
+        }
     }
-    assert_eq!(
-        std::fs::read(store.join("lock.toml")).expect("lock should exist"),
-        lock_before
-    );
-    assert!(
-        std::fs::symlink_metadata(target.join("copy-editing"))
-            .expect("linked skill should stay")
-            .file_type()
-            .is_symlink()
-    );
+    for slot in ["copy-editing", "team"] {
+        assert!(
+            std::fs::symlink_metadata(target.join(slot))
+                .expect("linked skill should stay")
+                .file_type()
+                .is_symlink()
+        );
+    }
 }
 
 #[test]
