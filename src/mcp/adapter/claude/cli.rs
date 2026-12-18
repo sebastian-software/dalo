@@ -38,7 +38,6 @@ use crate::mcp::adapter::{
     ApplyContext, ApplyResult, EntryOutcome, EntryResult, Gap, HarnessPlan, HarnessRead, Hooks,
     Intent, Journal, LoginCall, LoginState, WriteKind, WriteOp,
 };
-use crate::mcp::config::Harness;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::store::Environment;
 use crate::process::{Invocation, ProcessRunner, RunError, find_program};
@@ -47,6 +46,10 @@ use crate::process::{Invocation, ProcessRunner, RunError, find_program};
 pub const PROGRAM: &str = "claude";
 /// The harness name, for errors.
 const HARNESS: &str = "claude";
+/// The reason of the `auth` note when replacing an OAuth entry cleared its
+/// login. It names no command: the sync report adds the login for the
+/// user's store and the entry's target.
+pub const RELOGIN: &str = "re-login needed: replacing the entry cleared Claude Code's stored OAuth tokens and client secret";
 /// The timeout of a CLI write. A timeout means "unknown": the file is
 /// re-read and the pending record settled; nothing is rolled back blindly.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -457,15 +460,9 @@ impl Writer<'_> {
                 return Ok(EntryResult::other(&op.name, EntryOutcome::Failed(error)));
             }
             if uses_oauth(old) {
-                gaps.push(Gap::note(
-                    "auth",
-                    format!(
-                        "re-login needed: replacing the entry cleared Claude Code's stored OAuth \
-                         tokens and client secret; run `{}` \
-                         (with `--target <id>` for a named target)",
-                        crate::mcp::login::start_command(None, Harness::Claude, &op.name)
-                    ),
-                ));
+                // The sync report adds the login command for its store
+                // and target (see `RELOGIN`).
+                gaps.push(Gap::note("auth", RELOGIN));
             }
         }
         if let Some(hook) = self.hooks.after_remove {

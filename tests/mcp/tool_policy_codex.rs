@@ -195,7 +195,10 @@ fn every_other_difference_should_stay_drift() {
         assert_eq!(config(&env), edited, "{to}");
         let notice = notice(&value);
         assert!(!notice.contains(RESTORED), "{to}: {notice}");
-        assert!(notice.contains("dalo mcp sync --take-over gh"), "{notice}");
+        assert!(
+            notice.contains("dalo mcp sync --provider codex --take-over gh"),
+            "{notice}"
+        );
         assert_eq!(
             notice.contains("in its approval policy only"),
             policy_only,

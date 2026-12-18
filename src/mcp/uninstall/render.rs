@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::{EntryUninstall, HarnessUninstall, Uninstall};
 use crate::mcp::error::Error;
-use crate::mcp::output::{display, escape_field};
+use crate::mcp::output::{display, display_field, escape_field};
 use crate::mcp::redact::safe_key;
 
 fn entry_json(entry: &EntryUninstall) -> Value {
@@ -71,7 +71,7 @@ pub fn text(uninstall: &Uninstall) -> String {
         let file = harness
             .file
             .as_deref()
-            .map_or_else(|| "-".to_owned(), display);
+            .map_or_else(|| "-".to_owned(), display_field);
         lines.push(format!(
             "{} ({}): {file}: {}",
             harness.harness.as_str(),
@@ -106,7 +106,11 @@ pub fn text(uninstall: &Uninstall) -> String {
     }
     let purge = &uninstall.purge;
     if purge.requested {
-        let entries: Vec<String> = purge.entries.iter().map(|path| display(path)).collect();
+        let entries: Vec<String> = purge
+            .entries
+            .iter()
+            .map(|path| display_field(path))
+            .collect();
         if !purge.blocked.is_empty() {
             let reasons: Vec<String> = purge
                 .blocked

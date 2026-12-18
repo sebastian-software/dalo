@@ -522,10 +522,18 @@ fn decide(
     }
     // 8.
     if let Some(item) = first_by(&summary.risk_not_accepted, held_key) {
-        let template = render(SuggestedCommand::AcceptRisk(&item.server)).map_or_else(
-            || ", then accept them with your own reason".to_owned(),
-            |template| format!(", then preview `{template}` with your own reason"),
-        );
+        // In prose only when it prints as itself on one line; the text
+        // output escapes the reason, and an escaped copy is another path.
+        let template = match render(SuggestedCommand::AcceptRisk(&item.server)) {
+            Some(template) if crate::term::printable_command(&template).is_some() => {
+                format!(", then preview `{template}` with your own reason")
+            }
+            Some(_) => format!(
+                ", then accept them with your own reason {}",
+                crate::term::UNPRINTABLE_COMMAND
+            ),
+            None => ", then accept them with your own reason".to_owned(),
+        };
         return Advice::new(
             Action::AcceptRisk,
             None,
@@ -655,7 +663,13 @@ fn decide(
     let mut reason = "nothing is selected, offered or adoptable yet. See docs/reference.md#dalo-mcp to add a source.".to_owned();
     if facts.project_entries {
         reason.push_str(&match render(SuggestedCommand::Inventory) {
-            Some(command) => format!(" This project's entries are listed by `{command}`"),
+            Some(command) if crate::term::printable_command(&command).is_some() => {
+                format!(" This project's entries are listed by `{command}`")
+            }
+            Some(_) => format!(
+                " This project's entries are listed by the inventory command {}",
+                crate::term::UNPRINTABLE_COMMAND
+            ),
             None => " This project's entries are listed by the inventory command".to_owned(),
         });
     }
@@ -941,6 +955,41 @@ impl Recovery {
             invocation: self.invocation.clone(),
             target: target.map(|target| target.id.clone()),
         }
+    }
+
+    /// The same store on the target `id`, or the default targets for `None`.
+    #[must_use]
+    pub(crate) fn on_target(&self, id: Option<&str>) -> Self {
+        Self {
+            invocation: self.invocation.clone(),
+            target: id.map(str::to_owned),
+        }
+    }
+
+    /// `dalo mcp login` for `server` on `harness`, with the store flag and
+    /// the target, raw: a flag-like name stays last, behind `--`, so the
+    /// target goes before it. `None` when the store path cannot be carried.
+    pub(crate) fn login(
+        &self,
+        harness: crate::mcp::config::Harness,
+        server: &str,
+    ) -> Option<String> {
+        self.invocation().map(|invocation| {
+            format!(
+                "{invocation} {}",
+                crate::mcp::login::start_words(self.target(), harness, server)
+            )
+        })
+    }
+
+    /// [`Recovery::login`] for prose, as [`Recovery::hint`] gives a command.
+    pub(crate) fn login_hint(&self, harness: crate::mcp::config::Harness, server: &str) -> String {
+        self.login(harness, server)
+            .filter(|command| crate::term::printable_command(command).is_some())
+            .map_or_else(
+                || crate::term::UNPRINTABLE_COMMAND.to_owned(),
+                |command| format!("`{command}`"),
+            )
     }
 
     /// `dalo mcp` with the store flag, without words; `None` when the
@@ -1792,6 +1841,84 @@ mod tests {
             })
         });
         assert_eq!((advice.action, advice.command), (Action::Adopt, None));
+    }
+
+    /// A store path with a line break gives commands that do not print as
+    /// themselves: the reason names none, so its escaped copy (another
+    /// path) is never offered to paste.
+    #[test]
+    fn a_store_path_with_a_line_break_should_keep_commands_out_of_the_reason() {
+        let invocation = Some("dalo --store '/tmp/a\nnext: forged' mcp");
+        let summary = Summary {
+            risk_not_accepted: vec![held("risky", HoldReason::RiskNotAccepted, Some("personal"))],
+            ..base()
+        };
+        let advice = decide(&summary, invocation, None, no_inventory);
+        assert_eq!(advice.action, Action::AcceptRisk);
+        assert!(!advice.reason.contains("--store"), "{}", advice.reason);
+        assert!(
+            advice.reason.ends_with(&format!(
+                "then accept them with your own reason {}",
+                crate::term::UNPRINTABLE_COMMAND
+            )),
+            "{}",
+            advice.reason
+        );
+        let empty = Summary {
+            initialized: true,
+            ..Summary::default()
+        };
+        let advice = decide(&empty, invocation, None, || {
+            Some(InventoryFacts {
+                adoptable: Vec::new(),
+                project_entries: true,
+            })
+        });
+        assert_eq!(advice.action, Action::AddSource);
+        assert!(!advice.reason.contains("--store"), "{}", advice.reason);
+        assert!(
+            advice.reason.ends_with(crate::term::UNPRINTABLE_COMMAND),
+            "{}",
+            advice.reason
+        );
+        let text = render(&advice).text;
+        assert!(!text.contains("\\n"), "{text}");
+    }
+
+    /// `login` hints carry the store flag and the target, and keep a
+    /// flag-like name last, behind `--`.
+    #[test]
+    fn login_hints_should_name_the_store_and_the_target() {
+        let recovery = Recovery {
+            invocation: Some("dalo --store /tmp/s mcp".to_owned()),
+            target: None,
+        };
+        assert_eq!(
+            recovery.login_hint(Harness::Claude, "linear"),
+            "`dalo --store /tmp/s mcp login linear --provider claude`"
+        );
+        let work = recovery.on_target(Some("work"));
+        assert_eq!(
+            work.login(Harness::Claude, "linear").as_deref(),
+            Some("dalo --store /tmp/s mcp login linear --provider claude --target work")
+        );
+        assert_eq!(
+            work.login(Harness::Claude, "-x").as_deref(),
+            Some("dalo --store /tmp/s mcp login --provider claude --target work -- -x")
+        );
+        let unprintable = Recovery {
+            invocation: Some("dalo --store '/tmp/a\nb' mcp".to_owned()),
+            target: None,
+        };
+        assert_eq!(
+            unprintable.login_hint(Harness::Codex, "linear"),
+            crate::term::UNPRINTABLE_COMMAND
+        );
+        let none = Recovery {
+            invocation: None,
+            target: None,
+        };
+        assert_eq!(none.login(Harness::Codex, "linear"), None);
     }
 
     fn entry(name: &str, recorded: RecordedState, operation: Option<Operation>) -> EntryStatus {

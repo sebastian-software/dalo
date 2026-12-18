@@ -946,13 +946,12 @@ fn plan_targets(
         {
             if options.accept_relogin {
                 notices.push(format!(
-                    "`{}`: rewriting the Claude Code entry clears its stored OAuth tokens and client secret; run `{}` afterwards",
+                    "`{}`: rewriting the Claude Code entry clears its stored OAuth tokens and client secret; run {} afterwards",
                     server.name,
-                    crate::mcp::login::start_command(
-                        origin.target.as_deref(),
-                        harness,
-                        &server.name
-                    )
+                    options
+                        .recovery
+                        .on_target(origin.target.as_deref())
+                        .login_hint(harness, &server.name)
                 ));
             } else {
                 refusals.push(Refusal::new(label.clone(), "oauth", "relogin_required"));

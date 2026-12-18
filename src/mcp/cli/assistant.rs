@@ -17,7 +17,7 @@ use crate::assistant::{
 use crate::error::DaloError;
 use crate::mcp::error::{Error, Result};
 use crate::mcp::next::Recovery;
-use crate::mcp::output::{Report, display};
+use crate::mcp::output::{Report, display, escape_field};
 use crate::mcp::store::StorePaths;
 
 use super::{AssistantSubcommand, Command};
@@ -148,13 +148,16 @@ pub(super) fn run(
         "next_command": next,
         "pending_removal": pending_removal,
     });
-    let mut text = format!("dalo-mcp skill: {state} at {skill_path}");
+    // The paths are escaped as fields: a store path with a line break
+    // cannot forge a line such as `next:`.
+    let mut text = format!("dalo-mcp skill: {state} at {}", escape_field(&skill_path));
     if let Some(installed) = &installed {
         text.push_str(&format!(" (Dalo {installed})"));
     }
     if let Some(pending_removal) = &pending_removal {
         text.push_str(&format!(
-            "\nan interrupted removal left {pending_removal}; the next install or uninstall deletes it"
+            "\nan interrupted removal left {}; the next install or uninstall deletes it",
+            escape_field(pending_removal)
         ));
     }
     if action != "none" {
@@ -218,6 +221,45 @@ mod tests {
         let report = serde_json::from_slice(document)
             .unwrap_or_else(|_| panic!("{args:?}: {}", String::from_utf8_lossy(&err)));
         (code, report)
+    }
+
+    /// A store path with a line break is escaped in the text output, so it
+    /// cannot forge a `next:` line, and the command is left out.
+    #[test]
+    fn a_store_path_with_a_line_break_should_not_forge_a_line() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = StorePaths::new(temp.path().join("s\nnext: forged"));
+        init_store(paths.root.clone(), false).unwrap();
+        drop(StoreLock::acquire(&paths).unwrap());
+        let mcp = paths.root.join("mcp");
+        let env = Environment {
+            home: Some(OsString::from(temp.path().join("home"))),
+            ..Environment::default()
+        };
+        for args in [
+            &["assistant", "status"][..],
+            &["--dry-run", "assistant", "install"],
+        ] {
+            let cli = Cli::try_parse_from(
+                ["dalo-mcp", "--store", mcp.to_str().unwrap()]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+            .unwrap();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = run_in_process(&cli, &env, &mut out, &mut err);
+            let out = String::from_utf8(out).unwrap();
+            assert_eq!(code, 0, "{args:?}: {out}{}", String::from_utf8_lossy(&err));
+            assert!(
+                !out.lines().any(|line| line.starts_with("next: forged")),
+                "{args:?}: {out}"
+            );
+            assert!(out.contains("s\\nnext: forged"), "{args:?}: {out}");
+            assert!(
+                out.contains(crate::term::UNPRINTABLE_COMMAND),
+                "{args:?}: {out}"
+            );
+        }
     }
 
     #[test]

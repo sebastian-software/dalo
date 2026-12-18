@@ -158,14 +158,19 @@ pub(crate) fn check_all(dir: &Path) -> Result<()> {
     record::all(dir).map(|_| ())
 }
 
-/// The command that logs `server` in, for a hint of another command.
-/// `target` is given for an explicitly selected target.
-pub(crate) fn start_command(target: Option<&str>, harness: Harness, server: &str) -> String {
-    format!("dalo {}", arguments(target, harness, server, Action::Start))
+/// The words after `dalo mcp` that log `server` in, for a hint of another
+/// command; [`crate::mcp::next::Recovery::login`] puts the command
+/// together. A flag-like name stays last, behind `--`.
+pub(crate) fn start_words(target: Option<&str>, harness: Harness, server: &str) -> String {
+    login_words(target, harness, server, Action::Start)
 }
 
 fn arguments(target: Option<&str>, harness: Harness, server: &str, action: Action) -> String {
-    let mut text = "mcp login".to_owned();
+    format!("mcp {}", login_words(target, harness, server, action))
+}
+
+fn login_words(target: Option<&str>, harness: Harness, server: &str, action: Action) -> String {
+    let mut text = "login".to_owned();
     // A name that looks like a flag goes last, behind `--`. The shell removes
     // the quotes, so they do not hide the dash.
     let flag_like = server.starts_with('-');

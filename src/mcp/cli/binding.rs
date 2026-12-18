@@ -43,7 +43,7 @@ pub(super) const BIND_EXAMPLES: &str = "Examples:\n  \
     dalo mcp bind stellara --from-harness --dry-run\n  \
     dalo mcp bind stellara --headers-helper ~/.local/bin/mcp-headers --arg stellara\n  \
     dalo mcp bind stellara --headers-helper ~/bin/claude-headers --target default-claude\n  \
-    dalo mcp sync --take-over stellara";
+    dalo mcp sync --take-over stellara --target default-claude";
 
 /// The help examples of `unbind`.
 pub(super) const UNBIND_EXAMPLES: &str = "Examples:\n  \
@@ -455,12 +455,14 @@ fn printable(command: Option<&str>) -> &str {
 }
 
 /// The sync command that applies a binding change to the targets; `None`
-/// when the store path cannot be carried.
+/// when the store path cannot be carried. `explicit` tells whether the
+/// user named the targets.
 fn sync_hint(
     recovery: &Recovery,
     server: &str,
     targets: &[&Target],
     take_over: bool,
+    explicit: bool,
 ) -> Option<String> {
     let mut words = if take_over {
         format!("sync --take-over {server}")
@@ -468,9 +470,15 @@ fn sync_hint(
         "sync".to_owned()
     };
     // A named target is synced only when it is named; then every target is.
-    if targets.iter().any(|target| target.config_dir.is_some()) {
+    // Targets the user named stay named, default ones included, and a
+    // take-over always names its targets: without them it would also take
+    // over the entries of the targets this command did not change.
+    if take_over || explicit || targets.iter().any(|target| target.config_dir.is_some()) {
         for target in targets {
-            words.push_str(&format!(" --target {}", target.id));
+            words.push_str(&format!(
+                " --target {}",
+                crate::error::shell_quote_argument(&target.id)
+            ));
         }
     }
     recovery.command(&words)
@@ -667,7 +675,13 @@ fn bind(
     }
     let targets: Vec<&Target> = planned.iter().map(|plan| &plan.target).collect();
     let take_over = planned.iter().any(|plan| plan.next == Next::TakeOver);
-    let hint = sync_hint(&recovery(cli, env), server, &targets, take_over);
+    let hint = sync_hint(
+        &recovery(cli, env),
+        server,
+        &targets,
+        take_over,
+        !cli.targets.is_empty(),
+    );
     Ok(Report::new(
         json!({
             "action": "bind",
@@ -701,7 +715,10 @@ fn bind(
             "skipped": skipped,
             "notices": notices,
             "helper_time_limit_seconds": HELPER_TIME_LIMIT_SECONDS,
-            "command": hint,
+            // A string as in 2.1.0: empty when no command can carry the
+            // store path, which `command_available` tells.
+            "command": hint.clone().unwrap_or_default(),
+            "command_available": hint.is_some(),
         }),
         bind_text(
             server,
@@ -841,7 +858,15 @@ fn unbind(
         .filter_map(|(id, _)| registry.targets.get(id))
         .collect();
     let hint = (!synced.is_empty())
-        .then(|| sync_hint(&recovery(cli, env), server, &synced, false))
+        .then(|| {
+            sync_hint(
+                &recovery(cli, env),
+                server,
+                &synced,
+                false,
+                !cli.targets.is_empty(),
+            )
+        })
         .flatten();
     let mut text = if removed.is_empty() {
         format!("`{server}` has no credential binding to remove.")

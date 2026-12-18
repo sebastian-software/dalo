@@ -480,6 +480,16 @@ fn location_status(context: &Context<'_>, adapter: &dyn Adapter, scope: Scope) -
             .get(name)
             .map(|entry| entry.gaps.iter().map(|gap| gap.reason.clone()).collect())
             .unwrap_or_default();
+        if let Some(hint) = planned.get(name).and_then(|entry| {
+            crate::mcp::binding::gap_hint(
+                &entry.gaps,
+                name,
+                context.bindings.target_id(harness),
+                &context.options.recovery,
+            )
+        }) {
+            management_notices.push(hint);
+        }
         if let Some(problem) = credential_binding.as_ref().and_then(|view| view.problem) {
             management_notices.push(format!(
                 "the header helper of the credential binding cannot run here ({problem}); sync still writes it; run {}",

@@ -1407,7 +1407,7 @@ fn recovery_commands_should_name_the_target_and_the_store() {
 
     let doctor = strings(&json(&env, &["mcp", "doctor", "--target", "work"]).1);
     for command in [
-        "`dalo mcp sync --take-over demo --target work`",
+        "`dalo mcp sync --provider codex --take-over demo --target work`",
         "`dalo mcp unmanage demo --provider codex --target work`",
     ] {
         assert!(
@@ -1577,7 +1577,7 @@ fn sync_notices_should_name_the_target_and_the_store() {
         .unwrap_or_else(|| panic!("{sync:#?}"));
     assert_eq!(
         notice,
-        "changed outside dalo mcp and no longer selected; run `dalo mcp sync --take-over demo --target work` to remove it; `dalo mcp unmanage demo --provider codex --target work` keeps it"
+        "changed outside dalo mcp and no longer selected; run `dalo mcp sync --provider codex --take-over demo --target work` to remove it; `dalo mcp unmanage demo --provider codex --target work` keeps it"
     );
     let other = root.join("other-store");
     let output = env

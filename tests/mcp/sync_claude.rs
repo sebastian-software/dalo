@@ -1175,6 +1175,77 @@ fn gap_reasons(value: &Value, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// Every JSON string in `value`.
+fn strings(value: &Value) -> Vec<String> {
+    match value {
+        Value::String(text) => vec![text.clone()],
+        Value::Array(items) => items.iter().flat_map(strings).collect(),
+        Value::Object(map) => map.values().flat_map(strings).collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn a_replaced_oauth_entry_on_a_named_target_should_suggest_its_own_login() {
+    let env = setup();
+    let root = env.root().join("work-root");
+    fs::create_dir_all(&root).unwrap();
+    env.cmd()
+        .args([
+            "target",
+            "add",
+            "work",
+            "--harness",
+            "claude",
+            "--config-dir",
+        ])
+        .arg(&root)
+        .assert()
+        .success();
+    env.write_local("oauth", &oauth("\"read\""));
+    env.cmd()
+        .args(["select", "oauth", "--target", "work"])
+        .assert()
+        .success();
+    let sync = |env: &TestEnv| {
+        let output = env
+            .cmd()
+            .env("OAUTH_SECRET", "CANARY_SECRET")
+            .args(["--json", "--target", "work", "sync"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(!stdout.contains("CANARY"), "{stdout}");
+        let value: Value = serde_json::from_str(&stdout).unwrap();
+        (output.status.code().unwrap(), value)
+    };
+    let (code, value) = sync(&env);
+    assert_eq!(code, 0, "{value:#}");
+    env.write_local("oauth", &oauth("\"read\", \"write\""));
+    let (code, value) = sync(&env);
+    assert_eq!(code, 0, "{value:#}");
+    let strings = strings(&value);
+    // The gap names no command; the notice names the login of `work`.
+    assert!(
+        strings
+            .iter()
+            .any(|text| text.starts_with("re-login needed") && !text.contains("dalo")),
+        "{strings:#?}"
+    );
+    assert!(
+        strings.iter().any(|text| text.contains(
+            "run `dalo mcp login oauth --provider claude --target work` to log in again"
+        )),
+        "{strings:#?}"
+    );
+    assert!(
+        !strings
+            .iter()
+            .any(|text| text.contains("login oauth --provider claude`")),
+        "{strings:#?}"
+    );
+}
+
 #[test]
 fn a_rolled_back_oauth_entry_should_report_the_missing_client_secret_only() {
     // Without the variable: the add reports the manual step; the rollback

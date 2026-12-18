@@ -1540,7 +1540,7 @@ mod tests {
         let command = preview["command"].as_str().unwrap();
         assert!(
             command.starts_with("dalo --store ")
-                && command.ends_with(" mcp sync --take-over stellara"),
+                && command.ends_with(" mcp sync --take-over stellara --target default-codex"),
             "{command}"
         );
         assert_eq!(preview["helper_time_limit_seconds"], 10);
@@ -1665,6 +1665,174 @@ mod tests {
         fs::write(&bindings, "schema_version = 1\nx = 1\n").unwrap();
         assert_eq!(reason(&["sync"]), "bindings_corrupt");
         assert_eq!(reason(&["status"]), "bindings_corrupt");
+    }
+
+    /// Every JSON string in `value`, for a search across a report.
+    fn all_strings(value: &Value) -> Vec<String> {
+        match value {
+            Value::String(text) => vec![text.clone()],
+            Value::Array(items) => items.iter().flat_map(all_strings).collect(),
+            Value::Object(map) => map.values().flat_map(all_strings).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The words of a suggested `dalo --store <store> mcp ...` command after
+    /// `mcp`, to run them through the fixture (which adds the store).
+    fn words(command: &str) -> Vec<String> {
+        let (_, words) = command.split_once(" mcp ").unwrap();
+        words.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn bind_and_sync_should_scope_take_over_and_binding_commands_to_the_target() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = Fixture::new();
+        f.run(&["init"]);
+        let team = f.source_dir("team");
+        let definition = |url: &str| {
+            format!(
+                "name = \"wiki\"\n[transport]\ntype = \"http\"\nurl = \"{url}\"\n\
+                 [auth]\ntype = \"bearer_env\"\nvar = \"WIKI_TOKEN\"\n"
+            )
+        };
+        let server = team.join("servers/wiki.toml");
+        fs::write(&server, definition("https://wiki.example/mcp")).unwrap();
+        f.run(&[
+            "source",
+            "add",
+            team.to_str().unwrap(),
+            "--id",
+            "team",
+            "--priority",
+            "5",
+        ]);
+        let select = [
+            "select",
+            "wiki",
+            "--harness",
+            "codex",
+            "--harness",
+            "claude",
+        ];
+        assert_eq!(f.run(&select).0, 0);
+        // Unmanaged same-name entries in both harnesses.
+        let home = f.temp.path().join("home");
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        let config = home.join(".codex/config.toml");
+        fs::write(
+            &config,
+            "[mcp_servers.wiki]\nurl = \"https://wiki.example/mcp\"\n\
+             http_headers_helper = \"/old/helper\"\n",
+        )
+        .unwrap();
+        let claude = home.join(".claude.json");
+        let claude_text = "{\"mcpServers\":{\"wiki\":{\"type\":\"http\",\
+             \"url\":\"https://wiki.example/mcp\",\"headersHelper\":\"/old/helper\"}}}\n";
+        fs::write(&claude, claude_text).unwrap();
+        let bin = f.temp.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        let helper = bin.join("wiki-headers");
+        fs::write(&helper, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+        let helper = helper.to_str().unwrap();
+        // The fixture's `--store` names the `mcp` store of the Dalo store
+        // above it, which the commands name.
+        let invocation = format!("dalo --store {} mcp", f.temp.path().display());
+
+        // A provider-filtered sync scopes its take-over to the provider.
+        let (code, value) = f.json(&["--dry-run", "sync", "--provider", "codex"]);
+        assert_eq!(code, 1, "{value:#}");
+        let take_over = format!("`{invocation} sync --provider codex --take-over wiki`");
+        assert!(
+            codex_notice(&value, "wiki").contains(&take_over),
+            "{value:#}"
+        );
+
+        // `bind` on an explicit default target keeps it in the take-over.
+        let (code, value) = f.json(&[
+            "--target",
+            "default-codex",
+            "bind",
+            "wiki",
+            "--headers-helper",
+            helper,
+        ]);
+        assert_eq!(code, 0, "{value:#}");
+        assert_eq!(value["targets"][0]["next"], "take_over");
+        let command = value["command"].as_str().unwrap();
+        assert_eq!(
+            command,
+            format!("{invocation} sync --take-over wiki --target default-codex")
+        );
+        assert_eq!(value["command_available"], true);
+        // Run with `--dry-run`, it takes over the Codex entry only.
+        let mut args = vec!["--dry-run".to_owned()];
+        args.extend(words(command));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (code, value) = f.json(&args);
+        assert_eq!(code, 0, "{value:#}");
+        let text = value.to_string();
+        assert!(text.contains("default-codex"), "{value:#}");
+        assert!(!text.contains("default-claude"), "{value:#}");
+        assert!(!text.contains(".claude.json"), "{value:#}");
+        assert!(
+            all_strings(&value).iter().any(|text| text == "taken over"),
+            "{value:#}"
+        );
+        assert_eq!(fs::read_to_string(&claude).unwrap(), claude_text);
+
+        // A binding gap names no command; the notices of sync and status
+        // add the `unbind` of this target in this store.
+        assert_eq!(
+            f.run(&["--target", "default-codex", "sync", "--take-over", "wiki"])
+                .0,
+            0
+        );
+        fs::write(&server, definition("https://moved.example/mcp")).unwrap();
+        let unbind = format!("`{invocation} unbind wiki --target default-codex`");
+        let bind = format!("`{invocation} bind wiki --target default-codex`");
+        for args in [
+            &["--target", "default-codex", "sync", "--dry-run"][..],
+            &["--target", "default-codex", "status"][..],
+            &["sync", "--dry-run", "--provider", "codex"][..],
+            &["status", "--provider", "codex"][..],
+        ] {
+            let (_, value) = f.json(args);
+            let strings = all_strings(&value);
+            assert!(
+                strings
+                    .iter()
+                    .any(|text| text.contains(&unbind) && text.contains(&bind)),
+                "{args:?}: {value:#}"
+            );
+            assert!(
+                !strings
+                    .iter()
+                    .any(|text| text.contains("unbind wiki`") || text.contains("mcp unbind wiki\"")),
+                "{args:?}: {value:#}"
+            );
+            let gap = strings
+                .iter()
+                .find(|text| text.starts_with("`binding_origin_changed`"))
+                .unwrap_or_else(|| panic!("{args:?}: {value:#}"));
+            assert!(!gap.contains("dalo"), "{gap}");
+        }
+        let (_, text, _) = f.run(&["--target", "default-codex", "sync", "--dry-run"]);
+        assert!(text.contains(&unbind), "{text}");
+    }
+
+    fn codex_notice(value: &Value, name: &str) -> String {
+        value["harnesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|harness| harness["harness"] == "codex")
+            .flat_map(|harness| harness["entries"].as_array().cloned().unwrap_or_default())
+            .find(|entry| entry["name"] == name)
+            .and_then(|entry| entry["notice"].as_str().map(str::to_owned))
+            .unwrap_or_default()
     }
 
     #[test]

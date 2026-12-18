@@ -39,7 +39,7 @@ use crate::mcp::adapter::{AdapterTexts, Gap, GapSeverity, Scope};
 use crate::mcp::config::Harness;
 use crate::mcp::error::{EXIT_ENVIRONMENT, EXIT_FAILURE, EXIT_UNSAFE, Error};
 use crate::mcp::next::Recovery;
-use crate::mcp::output::escape_field;
+use crate::mcp::output::{display_field, escape_field};
 
 /// The outcome of one entry in the report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,10 +202,12 @@ impl HarnessReport {
     }
 
     fn text(&self, out: &mut String) {
-        let file = self.file.as_ref().map_or_else(
-            || "-".to_owned(),
-            |file| file.to_string_lossy().into_owned(),
-        );
+        // Escaped as a field: a configuration directory with a line break
+        // cannot forge a line such as `next:`.
+        let file = self
+            .file
+            .as_ref()
+            .map_or_else(|| "-".to_owned(), |file| display_field(file));
         out.push_str(&format!(
             "{} ({}): {file}: {}",
             self.harness.as_str(),
@@ -300,7 +302,9 @@ pub(super) fn notice(
     recovery: &Recovery,
 ) -> Option<String> {
     let harness = harness.as_str();
-    let take_over = || recovery.hint(&format!("sync --take-over {name}"));
+    // Scoped to the provider: a bare take-over would also take over the
+    // same-name entries of the other providers.
+    let take_over = || recovery.hint(&format!("sync --provider {harness} --take-over {name}"));
     let unmanage = || recovery.hint(&format!("unmanage {name} --provider {harness}"));
     let text = match operation {
         // A take-over of an entry that is no longer desired removes it;
@@ -444,7 +448,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             unselected,
-            "changed outside dalo mcp and no longer selected; run `dalo mcp sync --take-over a` to remove it; `dalo mcp unmanage a --provider codex` keeps it"
+            "changed outside dalo mcp and no longer selected; run `dalo mcp sync --provider codex --take-over a` to remove it; `dalo mcp unmanage a --provider codex` keeps it"
         );
         let carried = DriftPolicy {
             carried: true,
@@ -539,7 +543,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             targeted,
-            "changed outside dalo mcp and no longer selected; run `dalo --store /s mcp sync --take-over a --target work` to remove it; `dalo --store /s mcp unmanage a --provider codex --target work` keeps it"
+            "changed outside dalo mcp and no longer selected; run `dalo --store /s mcp sync --provider codex --take-over a --target work` to remove it; `dalo --store /s mcp unmanage a --provider codex --target work` keeps it"
         );
         let forged = Recovery::new(Some(std::path::Path::new("/s\nnext: forged")), &env, None);
         let unprintable = notice(

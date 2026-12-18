@@ -292,7 +292,10 @@ fn entry(
         Action::Forget => "the entry is gone; its record is dropped".to_owned(),
         Action::Drifted => format!(
             "changed outside Dalo MCP, so it is left and its record kept (unless --purge); run {} and uninstall again to remove it, or {} to keep it",
-            recovery.hint(&format!("sync --take-over {name}")),
+            recovery.hint(&format!(
+                "sync --provider {} --take-over {name}",
+                harness.as_str()
+            )),
             recovery.hint(&format!("unmanage {name} --provider {}", harness.as_str())),
         ),
         Action::LocationChanged => format!(
