@@ -361,10 +361,11 @@ pub fn enable_pack_for_targets(
     }
     let resolved = resolve_pack(paths, selector)?;
     let marker_id = marker_id(&resolved.source_id, &resolved.pack.id);
+    let destinations = physical_destinations(destinations)?;
     let mut lock = store::read_user_lock(paths)?;
     let mut prepared = Vec::with_capacity(destinations.len());
     let mut target_locks = Vec::with_capacity(destinations.len());
-    for destination in destinations {
+    for destination in &destinations {
         let target = normalize_target_path(&destination.path)?;
         if !dry_run {
             target_locks.push(acquire_target_lock(paths, &target)?);
@@ -539,6 +540,9 @@ pub fn disable_pack_globally(
             }
         })
         .collect::<Vec<_>>();
+    // Two of these paths can name one file, for example a target's file
+    // linked to another target's; it is handled once.
+    let destinations = physical_destinations(&destinations)?;
 
     let config_undo = if dry_run {
         None
@@ -793,10 +797,11 @@ pub fn disable_pack_for_targets(
         });
     }
     let (source_id, pack_id) = parse_pack_selector(selector)?;
+    let destinations = physical_destinations(destinations)?;
     let mut lock = store::read_user_lock(paths)?;
     let mut prepared = Vec::with_capacity(destinations.len());
     let mut target_locks = Vec::with_capacity(destinations.len());
-    for destination in destinations {
+    for destination in &destinations {
         let target = normalize_target_path(&destination.path)?;
         if !dry_run {
             target_locks.push(acquire_target_lock(paths, &target)?);
@@ -886,6 +891,33 @@ struct PendingInstructionTargetSync {
     deliveries: Vec<(ResolvedInstructionPack, Vec<String>, PathBuf)>,
     refreshes: Vec<PendingPackRefresh>,
     removal_entry_indexes: Vec<usize>,
+}
+
+/// Merges destinations that name one physical file, such as a target's
+/// instruction file linked to another target's, keeping the first path and
+/// every logical target. Each file is then locked, read and written once: a
+/// second lock on the same lock file would wait for the first forever.
+fn physical_destinations(
+    destinations: &[crate::target::InstructionFileDestination],
+) -> DaloResult<Vec<crate::target::InstructionFileDestination>> {
+    let mut merged = Vec::<(PathBuf, crate::target::InstructionFileDestination)>::new();
+    for destination in destinations {
+        let file = store::comparable_path(&normalize_target_path(&destination.path)?);
+        match merged.iter_mut().find(|(other, _)| *other == file) {
+            Some((_, existing)) => {
+                existing
+                    .logical_targets
+                    .extend(destination.logical_targets.iter().cloned());
+                existing.logical_targets.sort();
+                existing.logical_targets.dedup();
+            }
+            None => merged.push((file, destination.clone())),
+        }
+    }
+    Ok(merged
+        .into_iter()
+        .map(|(_, destination)| destination)
+        .collect())
 }
 
 /// The file `path` resolves to, which groups writes to one file reached
