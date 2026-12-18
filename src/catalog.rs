@@ -18,7 +18,7 @@ use crate::digest::{hash_framed, hex as hex_digest};
 
 use crate::audit::{self, AuditOptions, AuditReport};
 use crate::config::UserConfig;
-use crate::error::{DaloError, DaloResult};
+use crate::error::{DaloError, DaloResult, IoResultExt};
 use crate::git;
 use crate::inventory::{
     self, InventoryWarning, InventoryWarningCode, SkillRecord, SourceInventory,
@@ -791,7 +791,8 @@ pub fn read_source_lock(paths: &StorePaths) -> DaloResult<SourceLock> {
         }
         Err(error) => return Err(error.into()),
     }
-    let content = fs::read_to_string(&paths.source_lock_file)?;
+    let content = crate::store_io::read_regular_text(&paths.source_lock_file)
+        .io_context("read", &paths.source_lock_file)?;
     let lock: SourceLock = toml::from_str(&content).map_err(|error| DaloError::FileParse {
         path: paths.source_lock_file.clone(),
         reason: error.to_string(),

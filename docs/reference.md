@@ -2682,7 +2682,10 @@ directory, and leaves the link in place. Right before that replacement it
 checks that the link still resolves to the same file it read; if the link or
 the file was swapped in between, the command fails and changes nothing. A link
 whose target is missing, loops, or is a directory, a FIFO, or another special
-file fails the write with an error and is never replaced by a regular file. A
+file fails the write with an error and is never replaced by a regular file.
+Reads open a store file without blocking and check that it is a regular file
+first, so a store file that is, or links to, a FIFO fails the command with
+exit code `4` instead of waiting for a writer. A
 store file that is itself a regular file is replaced at its own path, and the
 replacement never follows a link created in its place. Like any file Dalo
 rewrites, a written store file gets mode `0600`.

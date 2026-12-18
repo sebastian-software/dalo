@@ -178,8 +178,8 @@ dalo --json doctor
 <td>Restore the expected checkout first. For an intentional direct-catalog update, review <code>dalo --dry-run source refresh &lt;id&gt; --advance</code>, then apply it without <code>--dry-run</code>. For a manifest catalog, review the declaring team&#39;s <code>dalo.toml</code> and run <code>dalo sync</code>.</td>
 </tr>
 <tr>
-<td><code>InvalidStorePath</code>, error text <code>store file is a symlink whose target cannot be resolved</code>, <code>store file is a symlink to ..., which is not a regular file</code>, or <code>store file is not a regular file</code></td>
-<td>A core store TOML file such as <code>config.toml</code> or <code>lock.toml</code> is a dangling symlink, a link to a directory or special file, or itself a special file such as a FIFO. Dalo writes through a link only to an existing regular file, so the command stopped before writing.</td>
+<td><code>InvalidStorePath</code>, error text <code>store file is a symlink whose target cannot be resolved</code>, <code>store file is a symlink to ..., which is not a regular file</code>, or <code>store file is not a regular file</code>; or a read error ending in <code>not a regular file</code></td>
+<td>A core store TOML file such as <code>config.toml</code> or <code>lock.toml</code> is a dangling symlink, a link to a directory or special file, or itself a special file such as a FIFO. Dalo reads and writes through a link only to an existing regular file, so the command stopped before writing.</td>
 <td>Restore the file the link points at, for example by checking it out again in your dotfiles repository, or replace the entry with a regular file.</td>
 </tr>
 <tr>
