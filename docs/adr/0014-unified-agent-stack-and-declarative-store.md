@@ -107,8 +107,11 @@ materialization cache. That is true for most of their content, but not all of
 it, and `source-lock.toml` is in the same position:
 
 - `lock.toml` is the only record of file-specific and target-specific
-  instruction bindings. Without it, `dalo sync` succeeds, the binding is gone,
-  and its managed block stays in the file.
+  instruction bindings. Without it, `dalo sync` rebuilds the file only on a
+  version 3 `config.toml` with a present, valid `approvals.toml`; the binding
+  is then gone, and its managed block stays in the file. Any other store
+  without the file, including one whose `lock.toml` is a dangling symlink,
+  makes `dalo sync` fail instead of rebuilding.
 - `state.toml` is the only record of slots kept with `dalo resolve keep`, and
   of the linked targets while `config.toml` is below version 3.
 - `source-lock.toml` is the only record of the authoritative pin and
@@ -119,11 +122,23 @@ it, and `source-lock.toml` is in the same position:
 These three files are therefore **partly irreplaceable**. Backups and recovery
 guidance include them next to `config.toml`, `approvals.toml`, `local/`, and
 `mcp/`, and no documentation tells a user to delete them to rebuild a store.
-The "Consequences" claim that derived state rebuilds deterministically from
-`config.toml`, `approvals.toml`, and `local/` applies to the remaining caches:
-`audits/`, `generated/`, `tools/`, `hooks/`, and `plugins/`.
 
-`sources/` is not rebuilt either. `dalo sync` does not re-clone a missing team
-or catalog checkout; it reports the affected links as blocked. A missing
-checkout has to be restored from a backup or re-cloned by re-adding the source,
-and edits made inside a checkout exist only there and need their own backup.
+`audits/` is in the same position for risk acceptances. A report accepted with
+`--accept-risk` is the only record of that acceptance; `approvals.toml` holds
+no copy. Without the report, the acceptance disappears from
+`dalo approve list` and the skill is blocked again, so backup guidance
+includes `audits/` too. The "Consequences" claim that derived state rebuilds
+deterministically from `config.toml`, `approvals.toml`, and `local/` applies to
+the remaining caches: `generated/`, `tools/`, `hooks/`, and `plugins/`, and to
+audit reports without a risk acceptance.
+
+`sources/` is not rebuilt in general. For a directly added team or catalog
+source, `dalo sync` does not re-clone a missing checkout; it reports the
+affected links as blocked, and the checkout has to be restored from a backup or
+re-cloned by re-adding the source. A catalog declared by a team's `dalo.toml`
+is the exception: `dalo sync` clones its missing checkout again from the
+declared location, and `dalo source remove` refuses it as team-managed. Its
+declaration lives in the parent team checkout, so a missing team checkout has
+to be restored before the next sync; without the team's `dalo.toml`, sync
+drops the derived catalog with its links and approvals. Edits made inside any
+checkout exist only there and need their own backup.
