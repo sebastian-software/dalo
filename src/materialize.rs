@@ -1371,10 +1371,7 @@ fn plan_undesired_recorded(
             link_path: recorded.link_path.clone(),
             desired_path: Some(recorded.store_path.clone()),
             status: MaterializeOperationStatus::Blocked,
-            reason: Some(format!(
-                "source `{}` scan degraded; preserving recorded owned link",
-                source.id
-            )),
+            reason: Some(degraded_preserve_reason(&source.id)),
         });
     }
 
@@ -1681,6 +1678,29 @@ fn is_owned_link_target(
             &store::resolve_link_target(link_path, target),
             &paths.root,
         )
+}
+
+fn degraded_preserve_reason(source_id: &str) -> String {
+    format!("source `{source_id}` scan degraded; preserving recorded owned link")
+}
+
+/// The degraded source whose recorded owned link `operation` preserves, when
+/// sync planned it that way: the link was kept because the source could not
+/// be scanned, not because its slot conflicts. A blocked conflict for any
+/// other reason, such as a foreign symlink in the slot, returns `None`.
+pub(crate) fn degraded_preserved_link_source<'a>(
+    operation: &MaterializeOperation,
+    degraded_sources: &'a [DegradedSource],
+) -> Option<&'a DegradedSource> {
+    if !is_degraded_source_preserve(operation) {
+        return None;
+    }
+    let desired = operation.desired_path.as_ref()?;
+    let reason = operation.reason.as_deref()?;
+    degraded_sources
+        .iter()
+        .find(|source| desired.starts_with(&source.path))
+        .filter(|source| reason == degraded_preserve_reason(&source.id))
 }
 
 fn is_degraded_source_preserve(operation: &MaterializeOperation) -> bool {

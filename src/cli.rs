@@ -4933,14 +4933,6 @@ where
     let assistant_setup =
         automatic_assistant_report_with_companions(options, None, discover_companions);
     let config_before_manifests = store::read_config(&paths)?;
-    // Without Git no team or catalog checkout can be verified. Sync still
-    // degrades those sources and keeps their recorded links, as it always
-    // has, but says why once instead of as a pin or checkout problem.
-    let git_missing = config_before_manifests
-        .sources
-        .iter()
-        .any(|source| source.enabled && source.kind != source::SourceKind::Local)
-        && crate::git::git_is_missing(&paths.root);
     let unrefreshed_tracking_sources = if options.dry_run {
         tracking_team_source_ids(&config_before_manifests)
     } else {
@@ -5028,33 +5020,42 @@ where
             &live.agents,
             &active_instruction_refs,
         );
+        // Without Git a team or catalog checkout cannot be verified. Sync
+        // still degrades the source and keeps its recorded links, but says
+        // why once instead of as a pin or checkout problem. Only a source
+        // whose every cause is a missing Git gets that code; any other cause
+        // keeps the source's full reason visible.
         let mut degraded_sources = live.degraded_sources(&audits.failures);
+        for degraded in &mut degraded_sources {
+            let pin_git_missing = direct_catalog_pin_mismatches
+                .iter()
+                .any(|mismatch| mismatch.source_id == degraded.id && mismatch.git_missing);
+            let audit_failed = audits
+                .failures
+                .iter()
+                .any(|failure| failure.source_id == degraded.id);
+            if pin_git_missing && !audit_failed {
+                degraded.code = Some(materialize::DEGRADED_GIT_MISSING);
+            }
+        }
         for failure in refresh_failures {
             if let Some(existing) = degraded_sources
                 .iter_mut()
                 .find(|source| source.id == failure.id)
             {
                 existing.reason = format!("{}; {}", existing.reason, failure.reason);
+                if !failure.git_missing {
+                    existing.code = None;
+                }
             } else {
                 degraded_sources.push(materialize::DegradedSource {
                     id: failure.id,
                     path: failure.path,
                     reason: failure.reason,
-                    code: None,
+                    code: failure
+                        .git_missing
+                        .then_some(materialize::DEGRADED_GIT_MISSING),
                 });
-            }
-        }
-        if git_missing {
-            for degraded in &mut degraded_sources {
-                let git_checkout = config
-                    .sources
-                    .iter()
-                    .chain(&config_before_manifests.sources)
-                    .find(|source| source.id == degraded.id)
-                    .is_some_and(|source| source.kind != source::SourceKind::Local);
-                if git_checkout {
-                    degraded.code = Some(materialize::DEGRADED_GIT_MISSING);
-                }
             }
         }
         degraded_sources.sort_by(|left, right| left.id.cmp(&right.id));

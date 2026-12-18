@@ -853,8 +853,10 @@ approved. A skill that still needs approval gets
 <code>next: dalo audit -- &lt;ref&gt;, then dalo approve skill -- &lt;ref&gt;</code> instead. When its
 preflight blocks, the step asks you to review the findings with
 <code>dalo audit -- &lt;ref&gt;</code> and to approve with
-<code>dalo approve skill --accept-risk &lt;reason&gt; -- &lt;ref&gt;</code> only if you accept the
-risk. Otherwise the human output names
+<code>dalo approve skill --accept-risk &#39;&lt;reason&gt;&#39; -- &lt;ref&gt;</code>, your reason in place of
+<code>&lt;reason&gt;</code>, only if you accept the risk. A required skill the selection did not
+audit gets only <code>dalo audit -- &lt;ref&gt;</code>, whose findings decide how to approve it.
+Otherwise the human output names
 the skills added or removed, reports no-op requests explicitly, shows the
 complete resulting selection as secondary detail, and prints the full audit for
 each result that needs a look.</p>
@@ -1070,10 +1072,13 @@ preserved target link as if it were an unmanaged conflict. Machine-readable
 consumers can inspect each affected source in <code>SyncReport.degraded_sources[]</code>.</p>
 <p>When Git is not installed or not on <code>PATH</code>, Dalo cannot verify any team or
 catalog checkout. <code>sync</code> keeps its exit code and degrades those sources, but
-says why once: <code>git is not installed or not on PATH; install Git, then rerun the command</code>, followed by the sources it could not check. Their recorded links show
-as <code>kept unverified</code>, not as conflicts, and no checkout restore or pin advance
-is suggested. Each such entry in <code>SyncReport.degraded_sources[]</code> carries
-<code>code: &quot;git_missing&quot;</code>.
+says why once: <code>git is not installed or not on PATH; install Git, then rerun the command</code>, followed by the sources it could not check. The recorded links sync
+keeps for them show as <code>kept unverified</code>, not as conflicts, and no checkout
+restore or pin advance is suggested; a real conflict in such a source&#39;s slot,
+such as a foreign symlink, stays a conflict. Each entry in
+<code>SyncReport.degraded_sources[]</code> that degraded only because Git is missing
+carries <code>code: &quot;git_missing&quot;</code>; a source with any other cause, such as a missing
+catalog pin, keeps its full reason instead.
 <code>sync</code> also prints the individual inventory warnings that caused a degraded
 scan, including the affected path and reason, so the removal-safety message is
 not the only diagnosis. JSON consumers can inspect the same typed entries in
