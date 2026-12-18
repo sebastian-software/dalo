@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::IsTerminal;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -28,7 +29,7 @@ use std::time::Instant;
 
 use tempfile::NamedTempFile;
 
-use crate::error::{DaloError, DaloResult};
+use crate::error::{DaloError, DaloResult, GIT_SAID_SEPARATOR};
 use crate::process::{Capture, KillScope, run_command};
 
 pub(crate) mod read_only;
@@ -1207,12 +1208,14 @@ fn run_git_program_with_options(
     )
     .map_err(|error| missing_git_error(error, program, path))?
     else {
+        let (stderr, git_said_at) = humanize_git_failure(args, &timeout_stderr(&stderr));
         return Err(DaloError::CommandFailed {
             program: program.to_owned(),
             args: display_git_args(args),
-            cwd: path.to_path_buf(),
+            cwd: path.into(),
             status: format!("timed out after {}", format_duration(timeout)),
-            stderr: humanize_git_failure(args, &timeout_stderr(&stderr)),
+            stderr,
+            git_said_at,
         });
     };
     let status = completed.status;
@@ -1223,14 +1226,16 @@ fn run_git_program_with_options(
     }
     let stderr_text = read_tempfile_lossy(&stderr).trim().to_owned();
 
+    let (stderr, git_said_at) = humanize_git_failure(args, &stderr_text);
     Err(DaloError::CommandFailed {
         program: program.to_owned(),
         args: display_git_args(args),
-        cwd: path.to_path_buf(),
+        cwd: path.into(),
         status: status
             .code()
             .map_or_else(|| "signal".to_owned(), |code| code.to_string()),
-        stderr: humanize_git_failure(args, &stderr_text),
+        stderr,
+        git_said_at,
     })
 }
 
@@ -1274,15 +1279,22 @@ fn print_network_progress(message: &str) {
     }
 }
 
-fn humanize_git_failure(args: &[&str], stderr: &str) -> String {
+/// Dalo's summary of a failed Git command followed by Git's own (redacted)
+/// output as a `Git said:` paragraph, and where that paragraph starts.
+///
+/// The offset is recorded here, where the separator is written, so the human
+/// error never has to search text that may echo untrusted input for it.
+/// Without a summary, or without output, there is no paragraph.
+fn humanize_git_failure(args: &[&str], stderr: &str) -> (String, Option<NonZeroU32>) {
     let raw = redact_urls_in_text(stderr.trim());
     let Some(summary) = git_failure_summary(args) else {
-        return raw;
+        return (raw, None);
     };
     if raw.is_empty() {
-        return summary;
+        return (summary, None);
     }
-    format!("{summary}\n\nGit said: {raw}")
+    let git_said_at = u32::try_from(summary.len()).ok().and_then(NonZeroU32::new);
+    (format!("{summary}{GIT_SAID_SEPARATOR}{raw}"), git_said_at)
 }
 
 fn git_failure_summary(args: &[&str]) -> Option<String> {
@@ -2109,7 +2121,7 @@ mod tests {
 
     #[test]
     fn humanize_git_failure_should_explain_clone_errors() {
-        let message = humanize_git_failure(
+        let (message, _) = humanize_git_failure(
             &[
                 "clone",
                 "--quiet",
@@ -2127,7 +2139,7 @@ mod tests {
 
     #[test]
     fn humanize_git_failure_should_not_give_network_advice_for_local_clones() {
-        let message = humanize_git_failure(
+        let (message, _) = humanize_git_failure(
             &["clone", "--quiet", "--", "/tmp/team", "/tmp/checkout"],
             "Schwerwiegend: kein Git-Repository",
         );
@@ -2212,7 +2224,7 @@ mod tests {
     #[test]
     fn humanize_git_failure_should_redact_url_userinfo() {
         let secret_url = "https://octo:token-value@example.invalid/repo.git";
-        let message = humanize_git_failure(
+        let (message, _) = humanize_git_failure(
             &["clone", "--quiet", "--", secret_url, "/tmp/checkout"],
             &format!("fatal: unable to access '{secret_url}': denied"),
         );
@@ -2574,12 +2586,33 @@ mod tests {
     }
 
     #[test]
+    fn run_git_should_record_where_the_git_said_paragraph_starts() {
+        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+
+        let error = run_git(temp_dir.path(), &["pull", "--ff-only", "--quiet"])
+            .expect_err("pull outside a repository should fail");
+
+        let (summary, git_said) = error
+            .git_said_parts()
+            .expect("a summarized Git failure splits off Git's output");
+        assert!(
+            summary.ends_with(": Could not refresh this source. Check network/proxy access, repository permissions, and whether the tracking branch can fast-forward."),
+            "{summary}"
+        );
+        assert!(git_said.contains("not a git repository"), "{git_said}");
+        assert!(!git_said.starts_with('\n'), "{git_said}");
+    }
+
+    #[test]
     fn humanize_git_failure_should_explain_tracking_refresh_errors() {
-        let message =
+        let (message, git_said_at) =
             humanize_git_failure(&["pull", "--ff-only", "--quiet"], "fatal: not possible");
 
         assert!(message.contains("Could not refresh this source"));
         assert!(message.contains("Git said: fatal: not possible"));
+        let at = usize::try_from(git_said_at.expect("the paragraph offset is recorded").get())
+            .expect("offset fits");
+        assert_eq!(&message[at..], "\n\nGit said: fatal: not possible");
     }
 
     #[test]

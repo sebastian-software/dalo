@@ -1647,9 +1647,10 @@ mod tests {
                     cwd: checkout
                         .parent()
                         .unwrap_or_else(|| std::path::Path::new("."))
-                        .to_path_buf(),
+                        .into(),
                     status: "timed out after 1s".to_owned(),
                     stderr: "git command timed out".to_owned(),
+                    git_said_at: None,
                 })
             },
         )

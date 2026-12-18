@@ -1172,9 +1172,12 @@ fn disable_scheduler(state: &AutosyncInstallState, runner: &dyn CommandRunner) -
                 return Err(DaloError::CommandFailed {
                     program: "systemctl".to_owned(),
                     args: format!("--user disable --now {}.timer", state.identifier),
-                    cwd: env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+                    cwd: env::current_dir()
+                        .unwrap_or_else(|_| PathBuf::from("."))
+                        .into(),
                     status: disable.status,
                     stderr: disable.stderr.trim().to_owned(),
+                    git_said_at: None,
                 });
             }
             require_success(
@@ -1290,9 +1293,12 @@ fn read_crontab(runner: &dyn CommandRunner) -> DaloResult<String> {
         Err(DaloError::CommandFailed {
             program: "crontab".to_owned(),
             args: "-l".to_owned(),
-            cwd: env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            cwd: env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .into(),
             status: result.status,
             stderr: result.stderr.trim().to_owned(),
+            git_said_at: None,
         })
     }
 }
@@ -1310,9 +1316,12 @@ fn require_success(
         Err(DaloError::CommandFailed {
             program: program.to_owned(),
             args: args.join(" "),
-            cwd: env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            cwd: env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .into(),
             status: result.status,
             stderr: result.stderr.trim().to_owned(),
+            git_said_at: None,
         })
     }
 }
