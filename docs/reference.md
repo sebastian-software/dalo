@@ -3558,8 +3558,9 @@ opencode = ".opencode/skills/impeccable"
 ```
 
 Provider paths are relative to the source checkout. Each artifact must be a
-real directory inside that checkout, contain `SKILL.md`, and contain no
-symlinks or special filesystem entries. Dalo fingerprints every artifact,
+real directory inside that checkout, reached without passing through a
+symlinked directory, contain `SKILL.md`, and contain no symlinks or special
+filesystem entries. Dalo fingerprints every artifact,
 audits it, and links the matching artifact for each logical target. Artifact
 directories referenced by a delivery manifest are not inventoried again as
 independent logical skills. The provider ID `universal` is reserved for the

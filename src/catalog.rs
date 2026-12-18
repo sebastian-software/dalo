@@ -1542,7 +1542,13 @@ fn advance_catalog_candidate(
                     )
                 )
             } else {
-                let staged = crate::error::shell_quote_path(&audit.skill_path);
+                // Providers may share one directory but never one acceptance,
+                // so provider-qualified decisions are reviewed by reference.
+                let staged = if audit.source_ref.contains('@') {
+                    crate::error::shell_quote_argument(&audit.source_ref)
+                } else {
+                    crate::error::shell_quote_path(&audit.skill_path)
+                };
                 format!(
                     "security audit blocks candidate skill `{}`; review with `{}`; only if you accept the risk, run `{}` with your reason between the quotes",
                     audit.source_ref,
@@ -1557,7 +1563,12 @@ fn advance_catalog_candidate(
     }
     let audited = audits
         .iter()
-        .map(|audit| store::comparable_path(&audit.skill_path))
+        .map(|audit| {
+            (
+                store::comparable_path(&audit.skill_path),
+                audit.source_ref.clone(),
+            )
+        })
         .collect::<Vec<_>>();
     for reason in crate::source::linked_paths_blocked_in_candidate(
         paths,

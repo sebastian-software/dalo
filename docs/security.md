@@ -104,10 +104,12 @@ enforce the same checks and record their durable outcome separately.
 fetches into a detached worktree below `sources/.audit-staging/` and is audited
 there. The audit covers every directory a skill delivers, including each
 prebuilt provider artifact, under the same `<source>:<skill>@<provider>` refs
-the sync gate uses, and a retained staging worktree is reused only while it
-still matches its commit exactly. The live checkout fast-forwards only after the
-audit passes, so target links keep exposing the last accepted commit while an
-update is blocked. Accept a reviewed provider artifact with
+the sync gate uses. A directory that is linked today but would no longer be a
+valid delivery in the incoming commit is audited under the decision of the
+provider that links it, so accepting one provider never covers another. Each
+sync recreates the staging worktree from its commit instead of reusing local
+content. The live checkout fast-forwards only after the audit passes, so target
+links keep exposing the last accepted commit while an update is blocked. Accept a reviewed provider artifact with
 `dalo audit <source>:<skill>@<provider> --accept-risk <reason>`.
 
 For a team-derived catalog whose pending pin is blocked, a consumer can review

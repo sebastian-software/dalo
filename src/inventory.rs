@@ -1267,6 +1267,20 @@ fn scan_prebuilt_delivery(
             ));
         }
         let artifact_path = source_root.join(&relative_path);
+        // Every component must be a real directory: a symlink anywhere on the
+        // path could later be retargeted without changing the mapping, which
+        // would let an installed link expose bytes the audit never saw.
+        let mut walked = source_root.to_path_buf();
+        for component in relative_path.components() {
+            walked.push(component);
+            if fs::symlink_metadata(&walked).is_ok_and(|metadata| metadata.file_type().is_symlink())
+            {
+                return Err(format!(
+                    "provider `{provider}` path `{}` must not pass through a symbolic link",
+                    relative_path.display()
+                ));
+            }
+        }
         let canonical_artifact = fs::canonicalize(&artifact_path).map_err(|error| {
             format!(
                 "provider `{provider}` artifact `{}` cannot be resolved: {error}",
@@ -3048,7 +3062,44 @@ required = true
         assert!(inventory.skills.is_empty());
         assert!(inventory.warnings.iter().any(|warning| {
             warning.code == InventoryWarningCode::InvalidDelivery
-                && warning.message.contains("inside the source checkout")
+                && warning
+                    .message
+                    .contains("must not pass through a symbolic link")
+        }));
+    }
+
+    #[test]
+    fn scan_source_should_reject_a_prebuilt_artifact_behind_an_intermediate_symlink() {
+        let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+        let logical = temp_dir.path().join("review");
+        fs::create_dir_all(&logical).expect("skill directory should be created");
+        fs::write(logical.join(SKILL_FILE), "# Review\n").expect("skill should be written");
+        let artifact = temp_dir.path().join("build/v1/review");
+        fs::create_dir_all(&artifact).expect("artifact directory should be created");
+        fs::write(artifact.join(SKILL_FILE), "# Review build\n")
+            .expect("artifact should be written");
+        std::os::unix::fs::symlink("v1", temp_dir.path().join("build/current"))
+            .expect("intermediate symlink should be created");
+        fs::write(
+            logical.join(DELIVERY_FILE),
+            "schema_version = 1\nkind = \"prebuilt\"\n\n[providers]\ngeneric = \"build/current/review\"\n",
+        )
+        .expect("delivery manifest should be written");
+
+        let inventory = scan_source("team", temp_dir.path()).expect("scan should succeed");
+
+        assert!(
+            inventory
+                .skills
+                .iter()
+                .all(|skill| !matches!(skill.delivery, SkillDelivery::Prebuilt { .. })),
+            "a prebuilt delivery through a symlink must not be offered"
+        );
+        assert!(inventory.warnings.iter().any(|warning| {
+            warning.code == InventoryWarningCode::InvalidDelivery
+                && warning
+                    .message
+                    .contains("must not pass through a symbolic link")
         }));
     }
 
