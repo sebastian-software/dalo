@@ -376,6 +376,64 @@ damaged marker by hand, or delete the block by hand, then run `dalo sync`; see
 [Instruction Block Drift](troubleshooting.md#instruction-block-drift). Remove text that looks like a
 Dalo marker from a pack body before enabling it.
 
+### Edited instruction blocks are never removed
+
+**Before:** through Dalo 2.1.0, commands that remove a managed block removed
+everything between its markers without comparing it to what Dalo rendered.
+An edited block, or a block whose end marker was deleted so that the span ran
+to a quoted end marker further down, lost the text between the markers. These
+commands exited `0` and deleted that text:
+
+- `dalo source remove <source>` and `dalo --dry-run source remove <source>`
+  with an edited block of one of the source's packs.
+- `dalo sync` that removes a source its team manifest no longer lists, with an
+  edited block of one of that source's packs.
+- `dalo instructions disable <pack> <file>`, `dalo instructions disable <pack>`
+  for a global pack, and `dalo target unlink <target>` with an edited block.
+
+**Now:** before Dalo removes a block, it compares the block's text, markers
+included, with the render hash recorded in `lock.toml` for it, and accepts a
+block without a matching hash only when it equals what the pack renders now.
+The hash treats CRLF and LF line endings alike and every other byte as is, so
+an edit counts unless it only changes line endings. Anything else is refused for that file, whether or not the pack
+can still be read, and the file stays byte for byte as it was.
+`dalo source remove` and `dalo --dry-run source remove` exit `3` instead of
+`0` and write nothing, and so does a `dalo sync` that removes a source.
+`dalo instructions disable` and `dalo target unlink` keep exit code `0`, drop
+only the lock entry, and report the file as left untouched instead of
+removing the block. When `dalo instructions disable <pack> <file>` leaves an
+edited block of a global pack in the instruction file of a linked target, the
+next sync no longer restores the block there: `dalo sync`,
+`dalo sync --check`, and `dalo --dry-run sync` exit `1` instead of `0` until
+the edit is resolved, and
+`dalo status --check` reports the untracked block as instruction block drift
+and exits `1` instead of `0` as well, so it agrees with sync. A global pack's block whose targets all left
+`config.toml` is no longer removed by `dalo sync` at all: Dalo keeps the block
+and its lock entry, stops refreshing it, and reports it as orphaned. With
+another target still linked, an orphaned block never stops sync:
+`dalo sync`, `dalo sync --check`, and `dalo --dry-run sync` exit `0` instead
+of `1` when the block is edited or already gone from the file, and `0`
+instead of `3` when its markers are damaged or ambiguous. `dalo status --check`
+still exits `1` for those three. An orphaned block that is only outdated,
+because its pack changed after its targets left, no longer counts as drift:
+when it is the only one, `dalo status --check` exits `0` instead of `1`.
+`dalo status` lists each orphaned block with the ways out.
+
+**Why:** Dalo owns only the text it rendered. A block that no longer matches
+that rendering holds text the user wrote, either inside the block or after a
+removed end marker, and markers alone cannot tell the two apart. Removing it
+silently deleted that text. A script that relied on exit `0` here was relying
+on silent data loss.
+
+**Recovery:** `dalo status` lists the edited block with the ways out. Keep the
+edit with `dalo instructions adopt <source:pack> <file>`, or copy it into a
+pack of your own, or discard it with `dalo instructions enable <pack> <file>`;
+then rerun the command. To remove the block with the edit, delete it from the
+file by hand. For an untracked edited block of a global pack, `dalo status`
+also offers to delete the block by hand and run `dalo sync`, which renders the
+pack there again, or to stop delivering the pack everywhere with
+`dalo instructions disable <pack>`, which leaves the edited block in place.
+
 ### A team catalog checkout without a pin is not reused
 
 **Before:** through Dalo 2.1.0, when `source-lock.toml` held no pin for a team
@@ -441,63 +499,6 @@ acceptance over to a different set of skills would weaken the audit boundary.
 
 **Recovery:** review the update again with the audit command `dalo sync`
 names, accept the risk if it is still acceptable, and rerun `dalo sync`.
-### Edited instruction blocks are never removed
-
-**Before:** through Dalo 2.1.0, commands that remove a managed block removed
-everything between its markers without comparing it to what Dalo rendered.
-An edited block, or a block whose end marker was deleted so that the span ran
-to a quoted end marker further down, lost the text between the markers. These
-commands exited `0` and deleted that text:
-
-- `dalo source remove <source>` and `dalo --dry-run source remove <source>`
-  with an edited block of one of the source's packs.
-- `dalo sync` that removes a source its team manifest no longer lists, with an
-  edited block of one of that source's packs.
-- `dalo instructions disable <pack> <file>`, `dalo instructions disable <pack>`
-  for a global pack, and `dalo target unlink <target>` with an edited block.
-
-**Now:** before Dalo removes a block, it compares the block's text, markers
-included, with the render hash recorded in `lock.toml` for it, and accepts a
-block without a matching hash only when it equals what the pack renders now.
-The hash treats CRLF and LF line endings alike and every other byte as is, so
-an edit counts unless it only changes line endings. Anything else is refused for that file, whether or not the pack
-can still be read, and the file stays byte for byte as it was.
-`dalo source remove` and `dalo --dry-run source remove` exit `3` instead of
-`0` and write nothing, and so does a `dalo sync` that removes a source.
-`dalo instructions disable` and `dalo target unlink` keep exit code `0`, drop
-only the lock entry, and report the file as left untouched instead of
-removing the block. When `dalo instructions disable <pack> <file>` leaves an
-edited block of a global pack in the instruction file of a linked target, the
-next sync no longer restores the block there: `dalo sync`,
-`dalo sync --check`, and `dalo --dry-run sync` exit `1` instead of `0` until
-the edit is resolved, and
-`dalo status --check` reports the untracked block as instruction block drift
-and exits `1` instead of `0` as well, so it agrees with sync. A global pack's block whose targets all left
-`config.toml` is no longer removed by `dalo sync` at all: Dalo keeps the block
-and its lock entry, stops refreshing it, and reports it as orphaned. With
-another target still linked, an orphaned block never stops sync:
-`dalo sync`, `dalo sync --check`, and `dalo --dry-run sync` exit `0` instead
-of `1` when the block is edited or already gone from the file, and `0`
-instead of `3` when its markers are damaged or ambiguous. `dalo status --check`
-still exits `1` for those three. An orphaned block that is only outdated,
-because its pack changed after its targets left, no longer counts as drift:
-when it is the only one, `dalo status --check` exits `0` instead of `1`.
-`dalo status` lists each orphaned block with the ways out.
-
-**Why:** Dalo owns only the text it rendered. A block that no longer matches
-that rendering holds text the user wrote, either inside the block or after a
-removed end marker, and markers alone cannot tell the two apart. Removing it
-silently deleted that text. A script that relied on exit `0` here was relying
-on silent data loss.
-
-**Recovery:** `dalo status` lists the edited block with the ways out. Keep the
-edit with `dalo instructions adopt <source:pack> <file>`, or copy it into a
-pack of your own, or discard it with `dalo instructions enable <pack> <file>`;
-then rerun the command. To remove the block with the edit, delete it from the
-file by hand. For an untracked edited block of a global pack, `dalo status`
-also offers to delete the block by hand and run `dalo sync`, which renders the
-pack there again, or to stop delivering the pack everywhere with
-`dalo instructions disable <pack>`, which leaves the edited block in place.
 
 ## Upgrade and downgrade
 
