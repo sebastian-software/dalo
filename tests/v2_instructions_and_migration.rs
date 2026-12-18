@@ -603,6 +603,55 @@ fn sync_rebuild_accepts_matching_blocks_but_preserves_edits() {
 }
 
 #[test]
+fn store_files_symlinked_into_dotfiles_are_written_through() {
+    let (temp, home, store) = instruction_store();
+    let dotfiles = temp.path().join("dotfiles");
+    fs::create_dir_all(&dotfiles).unwrap();
+    for name in ["config.toml", "lock.toml"] {
+        fs::rename(store.join(name), dotfiles.join(name)).unwrap();
+        std::os::unix::fs::symlink(dotfiles.join(name), store.join(name)).unwrap();
+    }
+
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store).arg("sync").assert().success();
+
+    for name in ["config.toml", "lock.toml"] {
+        assert_eq!(
+            fs::read_link(store.join(name)).unwrap(),
+            dotfiles.join(name),
+            "{name} stays a link into the dotfiles directory"
+        );
+    }
+    let config = fs::read_to_string(dotfiles.join("config.toml")).unwrap();
+    assert!(config.contains("\"local:style\""), "{config}");
+    let lock = fs::read_to_string(dotfiles.join("lock.toml")).unwrap();
+    assert!(lock.contains("style"), "{lock}");
+    assert_eq!(
+        fs::read_dir(&dotfiles).unwrap().count(),
+        2,
+        "no temp file is left in the dotfiles directory"
+    );
+
+    // A dangling link is refused and never replaced by a regular file.
+    fs::remove_file(dotfiles.join("lock.toml")).unwrap();
+    dalo_in(&home, &store)
+        .arg("sync")
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("lock.toml"));
+    assert!(
+        fs::symlink_metadata(store.join("lock.toml"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(!dotfiles.join("lock.toml").exists());
+}
+
+#[test]
 fn scoped_packs_stay_scoped_and_reconcile_repairs_missing_global_blocks() {
     let (_temp, home, store) = instruction_store();
     dalo_in(&home, &store)
