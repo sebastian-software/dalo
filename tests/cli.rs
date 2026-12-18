@@ -17702,6 +17702,104 @@ fn sync_should_report_which_skills_a_tracking_source_advanced() {
     assert!(stdout.contains("(links: 3 unchanged)"), "{stdout}");
 }
 
+/// A store reached through a symlinked directory and a scoped source root:
+/// the lock records the checkout as configured, the skill directories
+/// resolve canonically, and changed skills are still found.
+#[test]
+fn sync_should_report_changed_skills_of_a_scoped_source_behind_a_symlink() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let real = temp_dir.path().join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, temp_dir.path().join("link")).unwrap();
+    let store = temp_dir.path().join("link/store");
+    let target = temp_dir.path().join("skills");
+    let repo = temp_dir.path().join("team-repo");
+    create_git_skill_repo(&repo);
+    setup_store_with_target(&store, &target);
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add", "company"])
+        .arg(&repo)
+        .args(["--path", "skills"])
+        .assert()
+        .success();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success();
+    std::fs::write(repo.join("skills/team/SKILL.md"), "# Team v2\n").unwrap();
+    commit_all(&repo, "update team");
+
+    let output = dalo_command()
+        .args(["--json", "--store"])
+        .arg(&store)
+        .arg("sync")
+        .output()
+        .expect("sync should run");
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report["source_updates"][0]["changed_skills"],
+        serde_json::json!(["team"]),
+        "{report:#}"
+    );
+}
+
+/// A malformed commit in a hand-edited lock cannot forge lines of the sync
+/// summary.
+#[test]
+fn sync_summary_should_escape_a_malformed_previous_lock_commit() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    let repo = temp_dir.path().join("team-repo");
+    create_git_skill_repo(&repo);
+    setup_store_with_target(&store, &target);
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add", "company"])
+        .arg(&repo)
+        .assert()
+        .success();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success();
+    let previous = git_stdout(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    let lock_file = store.join("lock.toml");
+    let lock = std::fs::read_to_string(&lock_file).unwrap();
+    let recorded = format!("commit = \"{previous}\"");
+    assert!(lock.contains(&recorded), "{lock}");
+    std::fs::write(
+        &lock_file,
+        lock.replace(&recorded, "commit = \"\\u001b[2K\\nnext:x\""),
+    )
+    .unwrap();
+    std::fs::write(repo.join("skills/team/SKILL.md"), "# Team v2\n").unwrap();
+    commit_all(&repo, "update team");
+
+    let output = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .output()
+        .expect("sync should run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}");
+    assert!(!stdout.contains("\nnext:x"), "{stdout}");
+    assert!(!stdout.contains('\u{1b}'), "{stdout}");
+    assert!(
+        stdout.contains("updated company \\u{1b}[2K\\nnext:x -> "),
+        "{stdout}"
+    );
+}
+
 #[test]
 fn sync_should_audit_tracking_update_before_publishing_it_to_existing_links() {
     let temp_dir = tempfile::tempdir().expect("tempdir should be created");
