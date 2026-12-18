@@ -4835,27 +4835,33 @@ fn status_review_reason(report: &status::StatusReport) -> Option<String> {
     (!reasons.is_empty()).then(|| reasons.join(", "))
 }
 
-/// Source references that the resolver still holds for approval among the
-/// skills this selection newly added and the same-source skills they
-/// transitively require, so the next step names each approval instead of a
-/// sync that would not link them (or would block their dependents).
+/// The skills that the resolver still holds for approval among those this
+/// selection newly added and the same-source skills they transitively
+/// require, one per source reference in reference order, so the next step
+/// names each approval instead of a sync that would not link them (or would
+/// block their dependents).
 fn pending_selected_approvals(
     config: &crate::config::UserConfig,
     approvals: Vec<store::ApprovalRecord>,
     added_source_refs: &[String],
-) -> Vec<String> {
+) -> resolver::Resolution {
     let live = resolver::resolve_from_config(config, approvals);
     let closure = live.same_source_requires_closure(added_source_refs);
     let mut pending = live
         .resolution
         .pending_approval_skills
         .into_iter()
-        .map(|skill| skill.source_ref)
-        .filter(|source_ref| closure.contains(source_ref))
+        .filter(|skill| closure.contains(&skill.source_ref))
         .collect::<Vec<_>>();
-    pending.sort();
-    pending.dedup();
-    pending
+    pending.sort_by(|left, right| left.source_ref.cmp(&right.source_ref));
+    pending.dedup_by(|left, right| left.source_ref == right.source_ref);
+    resolver::Resolution {
+        active_skills: Vec::new(),
+        pending_approval_skills: pending,
+        unlinked_skills: Vec::new(),
+        blocked_skills: Vec::new(),
+        diagnostics: Vec::new(),
+    }
 }
 
 fn run_sync(options: &GlobalOptions, args: CheckArgs, discover_companions: bool) -> DaloResult<()> {
@@ -6053,11 +6059,22 @@ fn run_source(options: &GlobalOptions, command: SourceCommand) -> DaloResult<()>
                 report.removed_binary_paths = cleanup.removed_paths;
                 report.binary_cleanup_warnings = cleanup.warnings;
                 if !report.added_source_refs.is_empty() {
-                    report.pending_approval = pending_selected_approvals(
+                    let pending = pending_selected_approvals(
                         &config,
                         approvals.approvals,
                         &report.added_source_refs,
                     );
+                    // Only the human next steps read the approval audits, so
+                    // JSON skips the work.
+                    if !options.json {
+                        report.pending_approval_audits =
+                            audit::pending_skill_approval_audits(&paths, &pending, &config);
+                    }
+                    report.pending_approval = pending
+                        .pending_approval_skills
+                        .into_iter()
+                        .map(|skill| skill.source_ref)
+                        .collect();
                 }
             }
             if options.json {
