@@ -4831,24 +4831,23 @@ fn status_review_reason(report: &status::StatusReport) -> Option<String> {
     (!reasons.is_empty()).then(|| reasons.join(", "))
 }
 
-/// Source references among the just-selected skills (`audits`) that the
-/// resolver still holds for approval, so the next step names the approval
-/// instead of a sync that would not link them.
+/// Source references that the resolver still holds for approval among the
+/// skills this selection newly added and the same-source skills they
+/// transitively require, so the next step names each approval instead of a
+/// sync that would not link them (or would block their dependents).
 fn pending_selected_approvals(
     config: &crate::config::UserConfig,
     approvals: Vec<store::ApprovalRecord>,
-    audits: &[audit::AuditReport],
+    added_source_refs: &[String],
 ) -> Vec<String> {
-    let selected = audits
-        .iter()
-        .map(|audit| audit.source_ref.as_str())
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut pending = resolver::resolve_from_config(config, approvals)
+    let live = resolver::resolve_from_config(config, approvals);
+    let closure = live.same_source_requires_closure(added_source_refs);
+    let mut pending = live
         .resolution
         .pending_approval_skills
         .into_iter()
         .map(|skill| skill.source_ref)
-        .filter(|source_ref| selected.contains(source_ref.as_str()))
+        .filter(|source_ref| closure.contains(source_ref))
         .collect::<Vec<_>>();
     pending.sort();
     pending.dedup();
@@ -6020,9 +6019,12 @@ fn run_source(options: &GlobalOptions, command: SourceCommand) -> DaloResult<()>
                 );
                 report.removed_binary_paths = cleanup.removed_paths;
                 report.binary_cleanup_warnings = cleanup.warnings;
-                if !report.added.is_empty() {
-                    report.pending_approval =
-                        pending_selected_approvals(&config, approvals.approvals, &report.audits);
+                if !report.added_source_refs.is_empty() {
+                    report.pending_approval = pending_selected_approvals(
+                        &config,
+                        approvals.approvals,
+                        &report.added_source_refs,
+                    );
                 }
             }
             if options.json {

@@ -1355,6 +1355,41 @@ pub fn closure_block_reason_name(reason: ClosureBlockReason) -> &'static str {
     }
 }
 
+impl LiveResolution {
+    /// Source references of `roots` and of every skill they transitively
+    /// `require` from their own source, as sync's closure preflight reads them.
+    ///
+    /// Cross-source requires are never installed, so they are not followed.
+    #[must_use]
+    pub(crate) fn same_source_requires_closure(&self, roots: &[String]) -> BTreeSet<String> {
+        let skills = self
+            .scans
+            .iter()
+            .filter_map(|scan| scan.inventory.as_ref())
+            .flat_map(|inventory| inventory.skills.iter())
+            .collect::<Vec<_>>();
+        let mut closure = BTreeSet::new();
+        let mut queue = roots.iter().cloned().collect::<VecDeque<_>>();
+        while let Some(source_ref) = queue.pop_front() {
+            if !closure.insert(source_ref.clone()) {
+                continue;
+            }
+            let Some(skill) = skills.iter().find(|skill| skill.source_ref == source_ref) else {
+                continue;
+            };
+            for requirement in &skill.requires {
+                if let Some(required) = skills.iter().find(|candidate| {
+                    candidate.source_id == skill.source_id
+                        && ref_matches_skill(requirement, candidate)
+                }) {
+                    queue.push_back(required.source_ref.clone());
+                }
+            }
+        }
+        closure
+    }
+}
+
 /// Whether a `requires` reference matches a skill by slot, ref, or stable ID.
 fn ref_matches_skill(reference: &str, skill: &SkillRecord) -> bool {
     skill.slot_name == reference
