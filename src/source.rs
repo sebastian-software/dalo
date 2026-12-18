@@ -240,8 +240,10 @@ impl SourceHeadCache {
     ///
     /// HEADs of `head_sources` that are not cached yet land in this cache, so
     /// later provenance and lock passes reuse them. Dirty results come back
-    /// in the order of `dirty_sources`, with errors rendered as text. Every
-    /// Git command still runs exactly once; only the waiting overlaps.
+    /// in the order of `dirty_sources`, with errors rendered as text. A read
+    /// that only failed for lack of descriptors or processes runs again alone,
+    /// so every result, failures included, matches a serial read; otherwise
+    /// each Git command runs exactly once and only the waiting overlaps.
     pub(crate) fn prefetch_with_dirty_state(
         &mut self,
         head_sources: &[&SourceConfig],
@@ -252,8 +254,8 @@ impl SourceHeadCache {
             Dirty(&'a Path),
         }
         enum Outcome {
-            Head(Result<String, String>),
-            Dirty(Result<bool, String>),
+            Head(String),
+            Dirty(bool),
         }
         let mut pending_heads = BTreeSet::new();
         let mut reads = head_sources
@@ -266,21 +268,24 @@ impl SourceHeadCache {
             .collect::<Vec<_>>();
         reads.extend(dirty_sources.iter().map(|source| Read::Dirty(&source.path)));
         let outcomes = git::run_local_reads_bounded(&reads, |read| match read {
-            Read::Head(path) => {
-                Outcome::Head(git::rev_parse_head(path).map_err(|error| error.to_string()))
-            }
-            Read::Dirty(path) => {
-                Outcome::Dirty(git::is_dirty(path).map_err(|error| error.to_string()))
-            }
+            Read::Head(path) => git::rev_parse_head(path).map(Outcome::Head),
+            Read::Dirty(path) => git::is_dirty(path).map(Outcome::Dirty),
         });
         let mut dirty = Vec::with_capacity(dirty_sources.len());
         for (read, outcome) in reads.iter().zip(outcomes) {
-            match (read, outcome) {
-                (Read::Head(path), Outcome::Head(result)) => {
-                    self.commits.insert(path.to_path_buf(), result);
+            let outcome = outcome.map_err(|error| error.to_string());
+            match read {
+                Read::Head(path) => {
+                    let head = outcome.map(|outcome| match outcome {
+                        Outcome::Head(head) => head,
+                        Outcome::Dirty(_) => unreachable!("a HEAD read yields a HEAD"),
+                    });
+                    self.commits.insert(path.to_path_buf(), head);
                 }
-                (Read::Dirty(_), Outcome::Dirty(result)) => dirty.push(result),
-                _ => unreachable!("each read produces its own outcome kind"),
+                Read::Dirty(_) => dirty.push(outcome.map(|outcome| match outcome {
+                    Outcome::Dirty(dirty) => dirty,
+                    Outcome::Head(_) => unreachable!("a dirty check yields dirty state"),
+                })),
             }
         }
         dirty

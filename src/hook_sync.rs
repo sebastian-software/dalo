@@ -615,7 +615,11 @@ impl ProviderVersions {
     fn probe_planned(&mut self) {
         self.planning = false;
         let planned = std::mem::take(&mut self.planned);
-        if planned.len() < 2 {
+        // Probe serially when the open-file limit cannot hold every probe at
+        // once: a probe that cannot get a descriptor reports no version.
+        if planned.len() < 2
+            || crate::process::descriptor_bounded_concurrency(planned.len()) < planned.len()
+        {
             for (provider, (program, prefix)) in planned {
                 self.known
                     .insert(provider, provider_version(program, prefix));

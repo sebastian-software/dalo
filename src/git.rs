@@ -836,14 +836,48 @@ pub(crate) fn fetch_upstreams_bounded(paths: &[PathBuf]) -> Vec<DaloResult<()>> 
 /// Run independent local read-only Git work concurrently.
 ///
 /// Results keep the input order, so callers render deterministic output no
-/// matter which subprocess finishes first.
-pub(crate) fn run_local_reads_bounded<T, R, F>(items: &[T], operation: F) -> Vec<R>
+/// matter which subprocess finishes first. Concurrency stays within the
+/// open-file limit, and a read that failed because the process ran out of
+/// descriptors or process slots runs again alone afterwards. Its result then
+/// matches what a serial read would have reported, so a resource failure is
+/// never mistaken for an answer about the checkout.
+pub(crate) fn run_local_reads_bounded<T, V, F>(items: &[T], operation: F) -> Vec<DaloResult<V>>
 where
     T: Sync,
-    R: Send,
-    F: Fn(&T) -> R + Sync,
+    V: Send,
+    F: Fn(&T) -> DaloResult<V> + Sync,
 {
-    run_bounded(items, MAX_CONCURRENT_LOCAL_READS, operation)
+    let limit = crate::process::descriptor_bounded_concurrency(MAX_CONCURRENT_LOCAL_READS);
+    let mut results = run_bounded(items, limit, &operation);
+    for (item, result) in items.iter().zip(&mut results) {
+        if result.as_ref().is_err_and(should_retry_alone) {
+            *result = operation(item);
+        }
+    }
+    results
+}
+
+/// Git's own wording when it runs out of descriptors, process slots, or
+/// memory, as it appears in captured stderr.
+const RESOURCE_EXHAUSTION_MESSAGES: [&str; 5] = [
+    "Too many open files",
+    "Resource temporarily unavailable",
+    "Cannot allocate memory",
+    "cannot fork",
+    "unable to fork",
+];
+
+/// Whether a concurrent local Git read failed in this process (no capture
+/// file, no descriptor, Git not started, output unreadable) or Git itself ran
+/// out of resources, rather than answering about the checkout.
+fn should_retry_alone(error: &DaloError) -> bool {
+    match error {
+        DaloError::Io(_) | DaloError::IoAt { .. } => true,
+        DaloError::CommandFailed { stderr, .. } => RESOURCE_EXHAUSTION_MESSAGES
+            .iter()
+            .any(|message| stderr.contains(message)),
+        _ => false,
+    }
 }
 
 fn run_bounded<T, R, F>(items: &[T], limit: usize, operation: F) -> Vec<R>
@@ -852,12 +886,9 @@ where
     R: Send,
     F: Fn(&T) -> R + Sync,
 {
-    // A single item gains nothing from a worker thread.
-    if items.len() == 1 {
-        return vec![operation(&items[0])];
-    }
-    if items.is_empty() {
-        return Vec::new();
+    // A single item, or a limit of one, gains nothing from worker threads.
+    if items.len() == 1 || limit <= 1 {
+        return items.iter().map(operation).collect();
     }
     let worker_count = limit.max(1).min(items.len());
     let next = AtomicUsize::new(0);
@@ -1173,12 +1204,12 @@ fn run_git_program_with_options(
         });
     };
     let status = completed.status;
-    let stdout_text = read_tempfile_lossy(&stdout);
-    let stderr_text = read_tempfile_lossy(&stderr).trim().to_owned();
-
     if status.success() {
-        return Ok(stdout_text);
+        // Empty output is an answer for `status` and `rev-parse`, so a capture
+        // that cannot be read must fail rather than read as empty.
+        return read_tempfile(&stdout).map_err(DaloError::from);
     }
+    let stderr_text = read_tempfile_lossy(&stderr).trim().to_owned();
 
     Err(DaloError::CommandFailed {
         program: program.to_owned(),
@@ -1468,10 +1499,19 @@ fn git_timeout(default: Duration) -> Duration {
         .unwrap_or(default)
 }
 
+/// Read a capture file through the handle this process already holds, so
+/// reading needs no new descriptor.
+fn read_tempfile(file: &NamedTempFile) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut handle = file.as_file();
+    handle.seek(SeekFrom::Start(0))?;
+    let mut bytes = Vec::new();
+    handle.read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 fn read_tempfile_lossy(file: &NamedTempFile) -> String {
-    fs::read(file.path())
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .unwrap_or_default()
+    read_tempfile(file).unwrap_or_default()
 }
 
 fn timeout_stderr(stderr: &NamedTempFile) -> String {
@@ -1886,18 +1926,77 @@ mod tests {
 
     #[test]
     fn bounded_local_reads_should_return_values_in_input_order() {
+        let values = |results: Vec<DaloResult<u64>>| {
+            results
+                .into_iter()
+                .map(|result| result.expect("read should succeed"))
+                .collect::<Vec<_>>()
+        };
         let items = (0..20_u64).collect::<Vec<_>>();
         let results = run_local_reads_bounded(&items, |item| {
             // Finish later items first to prove ordering does not depend on timing.
             thread::sleep(Duration::from_millis(20 - item));
-            item * 2
+            Ok(item * 2)
         });
         assert_eq!(
-            results,
+            values(results),
             items.iter().map(|item| item * 2).collect::<Vec<_>>()
         );
-        assert_eq!(run_local_reads_bounded(&[7_u64], |item| item + 1), vec![8]);
-        assert!(run_local_reads_bounded(&[] as &[u64], |item| *item).is_empty());
+        assert_eq!(
+            values(run_local_reads_bounded(&[7_u64], |item| Ok(item + 1))),
+            vec![8]
+        );
+        assert!(run_local_reads_bounded(&[] as &[u64], |item| Ok(*item)).is_empty());
+    }
+
+    #[test]
+    fn bounded_local_reads_should_retry_resource_failures_alone() {
+        let failed = |stderr: &str| DaloError::CommandFailed {
+            program: "git".to_owned(),
+            args: "status".to_owned(),
+            cwd: PathBuf::from("/checkout"),
+            status: "128".to_owned(),
+            stderr: stderr.to_owned(),
+        };
+        let attempts = (0..4).map(|_| AtomicUsize::new(0)).collect::<Vec<_>>();
+        let items = (0..4_usize).collect::<Vec<_>>();
+        let results = run_local_reads_bounded(&items, |item| {
+            let attempt = attempts[*item].fetch_add(1, Ordering::SeqCst);
+            match (item, attempt) {
+                // Could not start Git or read its output, then succeeds alone.
+                (0, 0) => Err(DaloError::Io(std::io::Error::from_raw_os_error(
+                    rustix::io::Errno::MFILE.raw_os_error(),
+                ))),
+                // Git itself ran out of descriptors, then succeeds alone.
+                (1, 0) => Err(failed("fatal: Too many open files")),
+                // An answer about the checkout is never repeated.
+                (2, _) => Err(failed("fatal: not a git repository")),
+                _ => Ok(*item),
+            }
+        });
+        assert_eq!(results[0].as_ref().ok(), Some(&0));
+        assert_eq!(results[1].as_ref().ok(), Some(&1));
+        assert!(matches!(
+            &results[2],
+            Err(DaloError::CommandFailed { stderr, .. }) if stderr.contains("not a git repository")
+        ));
+        assert_eq!(results[3].as_ref().ok(), Some(&3));
+        let attempts = attempts
+            .iter()
+            .map(|count| count.load(Ordering::SeqCst))
+            .collect::<Vec<_>>();
+        assert_eq!(attempts, vec![2, 2, 1, 1]);
+    }
+
+    #[test]
+    fn git_capture_should_be_read_through_its_open_handle() {
+        let capture = NamedTempFile::new().expect("capture file should be created");
+        std::fs::write(capture.path(), "abc\n").expect("capture should be written");
+        assert_eq!(read_tempfile(&capture).unwrap(), "abc\n");
+        // Reading uses the open handle, so a removed path still reads.
+        let path = capture.path().to_path_buf();
+        std::fs::remove_file(&path).expect("capture path should be removable");
+        assert_eq!(read_tempfile(&capture).unwrap(), "abc\n");
     }
 
     #[test]
