@@ -152,12 +152,14 @@ set-based and independent of order:
 
 `team catalog add`, `team catalog skills`, and `team catalog version` check
 the filters against the declared version (a tracked branch is fetched as a
-branch, like a teammate's sync does). A filter that matches no skill, or is
-ambiguous, prints a warning; for a catalog with at most eight skills it lists
-the skills that do exist. The change is still written (unless you pass
-`--dry-run`) and the command still succeeds, so fix the filter before you push.
-If the upstream cannot be reached, the warning says the filters were not
-verified.
+branch, like a teammate's sync does). A filter that matches no skill prints a
+warning; for a catalog with at most eight skills it lists the skills that do
+exist. An ambiguous filter prints a warning that lists the paths it matches.
+The change is still written (unless you pass `--dry-run`) and the command
+still succeeds, so fix the filter before you push. If the upstream cannot be
+reached, the warning says the filters were not verified. If `dalo.toml`
+changes while the check runs, the command writes nothing and leaves your edit
+in place; run it again.
 
 If a filter stops resolving on a teammate's machine, their `dalo sync` skips
 only that catalog and reports it as a `degraded team catalog`. A catalog that
