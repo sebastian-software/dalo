@@ -255,9 +255,8 @@ impl Doctor {
 pub struct DoctorOptions {
     /// Query the login state of managed entries.
     pub auth: bool,
-    /// `dalo mcp` with the user's store flag, for the recovery commands
-    /// of the hints; `None` for a bare `dalo mcp`.
-    pub invocation: Option<String>,
+    /// The store flag and target of the recovery commands of the hints.
+    pub recovery: Recovery,
 }
 
 /// What the store checks could load.
@@ -272,12 +271,14 @@ struct Loaded {
     bindings: Option<crate::mcp::binding::Bindings>,
 }
 
-fn store_checks(paths: &StorePaths, checks: &mut Vec<Check>) -> Loaded {
+fn store_checks(paths: &StorePaths, recovery: &Recovery, checks: &mut Vec<Check>) -> Loaded {
+    // `init` takes no target.
+    let init = recovery.untargeted().hint("init");
     if !paths.is_initialized() {
         let error = Error::StoreNotInitialized {
             path: paths.root.clone(),
         };
-        checks.push(Check::error(CheckId::Store, &error).hint("run `dalo mcp init`"));
+        checks.push(Check::error(CheckId::Store, &error).hint(format!("run {init}")));
         return Loaded {
             config: None,
             state: None,
@@ -364,9 +365,10 @@ fn store_checks(paths: &StorePaths, checks: &mut Vec<Check>) -> Loaded {
             CheckId::HashKey,
             "the store has no .hash-key, so no display hashes are shown",
         )
-        .hint("run `dalo mcp init` to create it"),
-        Err(error) => Check::error(CheckId::HashKey, &error)
-            .hint("remove .hash-key and run `dalo mcp init` to create a new one"),
+        .hint(format!("run {init} to create it")),
+        Err(error) => Check::error(CheckId::HashKey, &error).hint(format!(
+            "remove .hash-key and run {init} to create a new one"
+        )),
     });
     let approvals = sources::file_checks(paths, config.as_ref(), checks);
     let bindings = match crate::mcp::binding::load(paths) {
@@ -419,7 +421,12 @@ fn expected(adapter: &dyn Adapter, env: &Environment, loaded: &Loaded) -> bool {
     file || recorded || selected
 }
 
-fn version_check(adapter: &dyn Adapter, env: &Environment, loaded: &Loaded) -> Check {
+fn version_check(
+    adapter: &dyn Adapter,
+    env: &Environment,
+    loaded: &Loaded,
+    recovery: &Recovery,
+) -> Check {
     let harness = adapter.harness();
     let program = adapter.program();
     let verified = adapter.verified_versions().join(", ");
@@ -457,7 +464,10 @@ fn version_check(adapter: &dyn Adapter, env: &Environment, loaded: &Loaded) -> C
                 format!("`{program} --version` reports {found}, which dalo mcp was not verified against (verified: {verified})"),
             ),
         }
-        .hint("dalo mcp may still work; check `dalo mcp sync --dry-run` before writing")
+        .hint(format!(
+            "dalo mcp may still work; check {} before writing",
+            recovery.hint("sync --dry-run")
+        ))
         .verified(false),
         Probe::Unrecognized => Check::warn(
             CheckId::HarnessVersion,
@@ -567,10 +577,10 @@ fn inventory_findings(
                                 format!("`{}` was changed outside Dalo MCP", entry.name),
                             )
                             .hint(format!(
-                                "run `{}` to accept the change, or `{}` to keep it unmanaged",
-                                recovery.command(&format!("sync --take-over {}", entry.name)),
+                                "run {} to accept the change, or {} to keep it unmanaged",
+                                recovery.hint(&format!("sync --take-over {}", entry.name)),
                                 recovery
-                                    .command(&format!("unmanage {} --provider {name}", entry.name)),
+                                    .hint(&format!("unmanage {} --provider {name}", entry.name)),
                             )),
                         ),
                         Class::LocationChanged => Some(
@@ -579,8 +589,8 @@ fn inventory_findings(
                                 format!("`{}` is recorded for another {name} file", entry.name),
                             )
                             .hint(format!(
-                                "run `{}` to manage it at the current location",
-                                recovery.command("sync --relocate")
+                                "run {} to manage it at the current location",
+                                recovery.hint("sync --relocate")
                             )),
                         ),
                         Class::Pending => Some(
@@ -588,7 +598,7 @@ fn inventory_findings(
                                 CheckId::Pending,
                                 format!("a write of `{}` was interrupted", entry.name),
                             )
-                            .hint(format!("run `{}` to settle it", recovery.command("sync"))),
+                            .hint(format!("run {} to settle it", recovery.hint("sync"))),
                         ),
                         _ => None,
                     };
@@ -670,9 +680,9 @@ fn vanish_checks(state: &State, recovery: &Recovery) -> Vec<Check> {
                 ),
             )
             .hint(format!(
-                "something keeps removing it (a running {} session can rewrite its configuration from memory); close it before syncing, or run `{}`",
+                "something keeps removing it (a running {} session can rewrite its configuration from memory); close it before syncing, or run {}",
                 key.harness.as_str(),
-                recovery.command(&format!("unmanage {} --provider {}", key.name, key.harness.as_str())),
+                recovery.hint(&format!("unmanage {} --provider {}", key.name, key.harness.as_str())),
             ))
             .harness(key.harness)
             .server(&key.name)
@@ -836,12 +846,12 @@ pub fn build(
     warnings: &mut Vec<String>,
 ) -> Result<Doctor> {
     let mut checks = Vec::new();
-    let loaded = store_checks(paths, &mut checks);
+    let loaded = store_checks(paths, &options.recovery, &mut checks);
     for adapter in adapter::registry() {
         if !paths.accepts(adapter.harness()) {
             continue;
         }
-        checks.push(version_check(*adapter, env, &loaded));
+        checks.push(version_check(*adapter, env, &loaded, &options.recovery));
     }
     if !paths.is_initialized() {
         checks.push(sources::git_check(&Config::default(), env));
@@ -866,9 +876,10 @@ pub fn build(
         match inventory::build(paths, env, &InventoryOptions::default(), &mut ignored) {
             Ok(inventory) => Some(inventory),
             Err(error) => {
-                checks.push(Check::error(CheckId::Discovery, &error).hint(
-                    "the harness files could not be discovered, so the checks that build on them are skipped; fix the error and run `dalo mcp doctor` again",
-                ));
+                checks.push(Check::error(CheckId::Discovery, &error).hint(format!(
+                    "the harness files could not be discovered, so the checks that build on them are skipped; fix the error and run {} again",
+                    options.recovery.hint("doctor")
+                )));
                 None
             }
         }
@@ -877,21 +888,21 @@ pub fn build(
     };
     if store_ok {
         let state = loaded.state.as_ref();
-        let recovery = Recovery::new(options.invocation.as_deref(), paths.target.as_ref());
+        let recovery = &options.recovery;
         // Every finding on the loaded store; the kinds of the inventory are
         // left out without one, the others need the loaded store only.
         let mut found = inventory
             .as_ref()
-            .map(|inventory| inventory_findings(inventory, state, &recovery))
+            .map(|inventory| inventory_findings(inventory, state, recovery))
             .unwrap_or_default();
         found.extend(
             state
-                .map(|state| vanish_checks(state, &recovery))
+                .map(|state| vanish_checks(state, recovery))
                 .unwrap_or_default(),
         );
         if let Some(resolution) = &resolution {
             found.extend(static_token_checks(resolution));
-            found.extend(sources::pending_checks(resolution));
+            found.extend(sources::pending_checks(resolution, recovery));
             found.extend(sources::insecure_http_checks(resolution));
         }
         for (id, of_inventory, message) in STORE_GROUPS {
@@ -907,7 +918,7 @@ pub fn build(
             checks.extend(found);
         }
         if let (Some(bindings), Some(approvals)) = (&loaded.bindings, &loaded.approvals)
-            && let Some(found) = bindings::checks(paths, bindings, approvals)
+            && let Some(found) = bindings::checks(paths, bindings, approvals, recovery)
         {
             checks.extend(found);
         }

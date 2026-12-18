@@ -72,9 +72,10 @@ impl std::str::FromStr for TargetPlace {
 }
 
 pub(super) fn adoption_options(
-    command: &Command,
-    dry_run: bool,
+    cli: &Cli,
+    env: &Environment,
 ) -> crate::mcp::adopt::AdoptOptions<'static> {
+    let (command, dry_run) = (&cli.command, cli.dry_run);
     let Command::Adopt {
         local_policy,
         entries,
@@ -113,6 +114,12 @@ pub(super) fn adoption_options(
         allow_missing_env: *allow_missing_env,
         allow_insecure_http: *allow_insecure_http,
         var: None,
+        // Each target's run adds its own `--target`.
+        recovery: crate::mcp::next::Recovery::new(
+            cli.store.as_deref().and_then(std::path::Path::parent),
+            env,
+            None,
+        ),
     }
 }
 
@@ -599,7 +606,7 @@ pub(super) fn dispatch(
                 Ok(targets[index].id.as_str())
             })
             .transpose()?;
-        let options = adoption_options(&cli.command, cli.dry_run);
+        let options = adoption_options(cli, env);
         let mut warnings = Vec::new();
         let result = crate::mcp::adopt::adopt_targets(
             &paths,

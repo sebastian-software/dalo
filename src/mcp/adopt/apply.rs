@@ -11,6 +11,7 @@ use super::{Adoption, Context, Refusal, ScopeKind, ServerPlan, Written};
 use crate::mcp::config::{Config, Harness, HarnessSet, Selection};
 use crate::mcp::definition::to_toml;
 use crate::mcp::error::Error;
+use crate::mcp::next::Recovery;
 use crate::mcp::state::{AdoptedFrom, OriginScope};
 use crate::mcp::store::{self, StoreLock};
 use crate::mcp::sync::{BoundTakeOver, ExpectedHash, SyncOptions, sync_under_lock};
@@ -186,6 +187,7 @@ pub(super) fn select_and_sync(
             .map(|server| server.name.clone())
             .collect(),
         var: context.options.var,
+        recovery: context.options.recovery.for_target(paths.target.as_ref()),
         ..SyncOptions::default()
     };
     for server in &adoption.servers {
@@ -227,7 +229,7 @@ pub(super) fn select_and_sync(
             return Some(error);
         }
     };
-    record_outcomes(adoption, &report.data);
+    record_outcomes(adoption, &report.data, &options.recovery);
     adoption.sync = Some(report.data);
     error
 }
@@ -260,7 +262,7 @@ fn outcome_of(data: &Value, harness: Harness, name: &str) -> Option<(String, Opt
 
 /// Copies the scoped sync's outcomes into the origins and explains every
 /// failure after the definition write.
-fn record_outcomes(adoption: &mut Adoption, data: &Value) {
+fn record_outcomes(adoption: &mut Adoption, data: &Value, recovery: &Recovery) {
     let mut notices = Vec::new();
     for server in &mut adoption.servers {
         let variables: Vec<String> = server
@@ -285,20 +287,22 @@ fn record_outcomes(adoption: &mut Adoption, data: &Value) {
         for (harness, outcome) in failed {
             if harness == Harness::Claude && outcome == "lost" {
                 notices.push(format!(
-                    "`{}` was removed from Claude Code and could not be added again; the original literals were never stored, so set {} in the environment Claude Code starts from and run `dalo mcp sync` to re-add it in reference form",
+                    "`{}` was removed from Claude Code and could not be added again; the original literals were never stored, so set {} in the environment Claude Code starts from and run {} to re-add it in reference form",
                     server.name,
                     if variables.is_empty() {
                         "its variables".to_owned()
                     } else {
                         variables.iter().map(|var| format!("`{var}`")).collect::<Vec<_>>().join(", ")
-                    }
+                    },
+                    recovery.hint("sync")
                 ));
             } else {
                 notices.push(format!(
-                    "`{}` was not taken over in {} ({outcome}); {} and its selection stay in place, so fix the cause and run `dalo mcp sync` (with `--take-over {}` if it reports a collision)",
+                    "`{}` was not taken over in {} ({outcome}); {} and its selection stay in place, so fix the cause and run {} (with `--take-over {}` if it reports a collision)",
                     server.name,
                     harness.as_str(),
                     server.file.display(),
+                    recovery.hint("sync"),
                     server.name
                 ));
             }

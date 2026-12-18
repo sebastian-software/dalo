@@ -1045,3 +1045,46 @@ fn accept_risk_should_show_the_policy_and_the_warning() {
     approve(&env, "fetch");
     assert_eq!(state(&env, "fetch"), ("resolved".to_owned(), Value::Null));
 }
+
+/// With an explicit store and `DALO_STORE` naming another one, the
+/// commands `approve` and `accept-risk` print carry the store flag, so
+/// they act on the store the findings are in.
+#[test]
+fn approval_commands_should_keep_the_store_flag() {
+    let (env, _team) = setup();
+    select_codex(&env, "fetch");
+    let hash = resolved(&env, "fetch")["definition_hash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other = env.root().join("other-store");
+    let run = |args: &[&str]| {
+        let output = env
+            .dalo()
+            .env("DALO_STORE", &other)
+            .args(["--global", "mcp"])
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let approve = run(&["approve", "fetch", "--expect", &hash]);
+    assert!(
+        approve.contains(
+            "accept the findings first: dalo --global mcp accept-risk fetch --reason <text> --expect "
+        ),
+        "{approve}"
+    );
+    let accept = run(&[
+        "accept-risk",
+        "fetch",
+        "--reason",
+        "upstream is ours",
+        "--expect",
+        &hash,
+    ]);
+    assert!(
+        accept.contains("this does not approve it: dalo --global mcp approve fetch --source "),
+        "{accept}"
+    );
+}

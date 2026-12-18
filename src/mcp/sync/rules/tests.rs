@@ -1,4 +1,5 @@
 use super::*;
+use crate::mcp::next::Recovery;
 
 use RuleArray::{Allow, Ask, Deny};
 use RuleChangeKind::{Add, Keep, ReAdd, Remove, TakeOver};
@@ -372,11 +373,11 @@ fn notice_parts_should_follow_the_documented_order() {
         rule(Deny, DELETE, ReAdd, RuleOutcome::Applied),
     ];
     assert_eq!(
-        notice_parts("gh", &rules),
+        notice_parts("gh", &rules, &Recovery::default()),
         [
-            re_add_hint("gh"),
-            drift_hint("gh"),
-            collision_hint("gh"),
+            re_add_hint("gh", &Recovery::default()),
+            drift_hint("gh", &Recovery::default()),
+            collision_hint("gh", &Recovery::default()),
             CLAUDE_INHERITED.to_owned()
         ]
     );
@@ -385,13 +386,13 @@ fn notice_parts_should_follow_the_documented_order() {
         rule(Allow, READ, Remove, RuleOutcome::Applied),
         rule(Deny, READ, Add, RuleOutcome::Applied),
     ];
-    assert!(notice_parts("gh", &moved).is_empty());
+    assert!(notice_parts("gh", &moved, &Recovery::default()).is_empty());
     // Frozen or failed changes add no part.
     let frozen = [
         rule(Ask, WRITE, Remove, RuleOutcome::Frozen),
         rule(Deny, DELETE, ReAdd, RuleOutcome::Failed),
     ];
-    assert!(notice_parts("gh", &frozen).is_empty());
+    assert!(notice_parts("gh", &frozen, &Recovery::default()).is_empty());
     let report = rules[3].report();
     assert_eq!(report.phase, Some(RulePhase::Tightening));
 }

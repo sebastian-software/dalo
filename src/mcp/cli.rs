@@ -576,8 +576,15 @@ fn dispatch_one(
     if read_only && cli.dry_run {
         ui.warn("--dry-run has no effect on read-only commands");
     }
+    // Every command a report suggests carries the user's store flag and the
+    // target this run is on.
+    let recovery = crate::mcp::next::Recovery::new(
+        cli.store.as_deref().and_then(Path::parent),
+        env,
+        paths.target.as_ref(),
+    );
     if let Command::Assistant { command } = command {
-        return assistant::run(&paths, *command, cli.dry_run);
+        return assistant::run(&paths, &recovery.untargeted(), *command, cli.dry_run);
     }
     let dry_run = cli.dry_run;
     let report = match command {
@@ -597,12 +604,13 @@ fn dispatch_one(
                 harnesses: harnesses.iter().copied().collect(),
                 take_over: take_over.iter().cloned().collect(),
                 relocate: *relocate,
+                recovery,
                 ..SyncOptions::default()
             };
             return with_warnings(ui, |warnings| sync(&paths, env, &options, warnings));
         }
         Command::Adopt { .. } => {
-            let options = target::adoption_options(&cli.command, dry_run);
+            let options = target::adoption_options(cli, env);
             return with_warnings(ui, |warnings| adopt(&paths, env, &options, warnings));
         }
         Command::Status {
@@ -615,6 +623,7 @@ fn dispatch_one(
                 names: names.iter().cloned().collect(),
                 auth: *auth,
                 var: None,
+                recovery: recovery.clone(),
             };
             with_warnings(ui, |warnings| status(&paths, env, &options, warnings))
         }
@@ -622,10 +631,7 @@ fn dispatch_one(
             return with_warnings(ui, |warnings| {
                 let options = DoctorOptions {
                     auth: *auth,
-                    invocation: crate::mcp::next::invocation(
-                        cli.store.as_deref().and_then(Path::parent),
-                        env,
-                    ),
+                    recovery: recovery.clone(),
                 };
                 doctor(&paths, env, &options, warnings)
             });
@@ -648,10 +654,7 @@ fn dispatch_one(
                 dry_run,
                 purge: *purge,
                 include_local_repo: *include_local_repo,
-                invocation: crate::mcp::next::invocation(
-                    cli.store.as_deref().and_then(Path::parent),
-                    env,
-                ),
+                recovery: recovery.clone(),
             };
             return with_warnings(ui, |warnings| uninstall(&paths, env, &options, warnings));
         }
@@ -664,6 +667,7 @@ fn dispatch_one(
         Command::Inventory { harnesses } => {
             let options = InventoryOptions {
                 harnesses: harnesses.iter().copied().collect(),
+                recovery: recovery.clone(),
             };
             with_warnings(ui, |warnings| inventory(&paths, env, &options, warnings))
         }
@@ -698,6 +702,7 @@ fn dispatch_one(
                 &paths,
                 env,
                 ui,
+                &recovery,
                 server,
                 source.as_deref(),
                 expect.as_deref(),
@@ -708,7 +713,15 @@ fn dispatch_one(
             server,
             reason,
             expect,
-        } => approval::accept_risk(&paths, ui, server, reason, expect.as_deref(), dry_run),
+        } => approval::accept_risk(
+            &paths,
+            ui,
+            &recovery,
+            server,
+            reason,
+            expect.as_deref(),
+            dry_run,
+        ),
         Command::Revoke { server, source } => {
             let source = source_id(&paths, source.as_deref());
             approval::revoke(&paths, ui, server, source.as_deref(), dry_run)
@@ -1523,7 +1536,13 @@ mod tests {
         assert_eq!(target["current_helper"]["command"], "/old/helper");
         assert_eq!(target["dropped_timeout"], "startup_timeout_sec");
         assert_eq!(target["next"], "take_over");
-        assert_eq!(preview["command"], "dalo mcp sync --take-over stellara");
+        // The sync command carries the store flag of the call.
+        let command = preview["command"].as_str().unwrap();
+        assert!(
+            command.starts_with("dalo --store ")
+                && command.ends_with(" mcp sync --take-over stellara"),
+            "{command}"
+        );
         assert_eq!(preview["helper_time_limit_seconds"], 10);
         assert_eq!(preview["credential_binding"]["command"], helper_arg);
 
@@ -1564,7 +1583,10 @@ mod tests {
         ]);
         assert_eq!(preview["targets"][0]["previous"]["command"], helper_arg);
         assert_eq!(preview["targets"][0]["next"], "sync");
-        assert_eq!(preview["command"], "dalo mcp sync");
+        assert!(
+            preview["command"].as_str().unwrap().ends_with(" mcp sync"),
+            "{preview:#}"
+        );
 
         // An origin change blocks the entry and leaves the file as it is.
         fs::write(&server, definition("https://moved.example/mcp")).unwrap();
@@ -1597,7 +1619,7 @@ mod tests {
         );
         let (code, out, _) = f.run(&["unbind", "stellara"]);
         assert_eq!(code, 0, "{out}");
-        assert!(out.contains("Next: dalo mcp sync"), "{out}");
+        assert!(out.contains("Next: dalo --store "), "{out}");
         assert_eq!(
             fs::read_to_string(&bindings).unwrap(),
             "schema_version = 1\n"

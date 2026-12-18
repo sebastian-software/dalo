@@ -243,3 +243,64 @@ fn drifted_entries_should_be_left_with_exit_1_and_keep_their_records() {
             .contains("edited")
     );
 }
+
+/// The preview names the `--apply` for the same store and the same purge:
+/// with `DALO_STORE` naming another store, it keeps `--global`.
+#[test]
+fn the_preview_should_suggest_the_apply_on_the_same_store() {
+    let env = setup();
+    let other = env.root().join("other-store");
+    let output = env
+        .dalo()
+        .env("DALO_STORE", &other)
+        .args(["--global", "mcp", "uninstall", "--purge"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{stdout}");
+    assert!(
+        stdout.contains(
+            "Preview: nothing was written; run `dalo --global mcp uninstall --purge --apply` to uninstall."
+        ),
+        "{stdout}"
+    );
+}
+
+/// A store path with a newline cannot forge a line in the drift notice of
+/// `uninstall` or the hint of `doctor`, and neither offers an escaped copy
+/// of the command, which names another path: the command is left out.
+#[test]
+fn recovery_commands_should_be_left_out_for_an_unprintable_store_path() {
+    let env = setup();
+    env.write_local("wiki", &stdio("wiki", "w"));
+    ok(&env, &["select", "wiki", "--harness", "codex"]);
+    ok(&env, &["sync"]);
+    let text = fs::read_to_string(env.codex_config()).unwrap();
+    fs::write(
+        env.codex_config(),
+        text.replace("command = \"w\"", "command = \"edited\""),
+    )
+    .unwrap();
+    let forged = env.root().join("s\nnext: forged");
+    fs::rename(env.home().join(".dalo"), &forged).unwrap();
+    for command in [&["uninstall"][..], &["doctor"][..]] {
+        let output = env
+            .dalo()
+            .arg("--store")
+            .arg(&forged)
+            .arg("mcp")
+            .args(command)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(!stdout.contains("\nnext: forged"), "{command:?}: {stdout}");
+        assert!(
+            !stdout.contains("next: forged' mcp"),
+            "{command:?}: {stdout}"
+        );
+        assert!(
+            stdout.contains("(no copyable command for this store path)"),
+            "{command:?}: {stdout}"
+        );
+    }
+}

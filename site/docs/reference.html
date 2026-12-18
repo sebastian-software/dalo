@@ -2321,8 +2321,9 @@ binding whose server is unselected or no longer offered stays until you run
 <code>value</code>, <code>captured_from</code> (<code>user</code>, <code>local</code> or <code>null</code>), <code>replaces</code>, <code>previous</code>,
 <code>current_helper</code>, <code>dropped_timeout</code>, <code>next</code> (<code>sync</code> or <code>take_over</code>)),
 <code>skipped[]</code> (<code>target</code>, <code>harness</code>, <code>reason</code>, <code>why</code>, <code>command</code>), <code>notices[]</code>,
-<code>helper_time_limit_seconds</code> (<code>10</code>) and <code>command</code>, the sync command to run next.
-With <code>--headers-helper</code>, <code>credential_binding</code> repeats <code>kind</code>, <code>command</code> and
+<code>helper_time_limit_seconds</code> (<code>10</code>) and <code>command</code>, the sync command to run next
+with the store flag the call used (<code>null</code> when the store path is not valid
+UTF-8, so no command can carry it). With <code>--headers-helper</code>, <code>credential_binding</code> repeats <code>kind</code>, <code>command</code> and
 <code>args</code>. These previews are the only reports that show <code>command</code> and <code>args</code>.</li>
 <li><code>unbind --json</code> prints <code>action</code> (<code>unbind</code>), <code>server</code>, <code>dry_run</code>, <code>removed[]</code>
 (<code>target</code>, <code>harness</code>, <code>command</code>, <code>args</code>, <code>origin</code>), <code>not_bound[]</code> and <code>command</code>.</li>

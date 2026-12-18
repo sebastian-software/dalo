@@ -33,6 +33,7 @@ use serde::{Serialize, Serializer};
 
 use crate::mcp::adapter::claude::RuleArray;
 use crate::mcp::config::Harness;
+use crate::mcp::next::Recovery;
 
 /// What dalo mcp does, or would do, with one rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -313,23 +314,26 @@ pub(super) const CODEX_INHERITED: &str =
 pub(super) const DENY_RESTORED: &str = "a denied tool was removed from `disabled_tools` outside dalo mcp and is denied again; change `tool_policy` to allow it";
 
 /// The entry notice part for a re-added lost owned `deny` / `ask`.
-pub(super) fn re_add_hint(server: &str) -> String {
+pub(super) fn re_add_hint(server: &str, recovery: &Recovery) -> String {
     format!(
-        "a managed `deny` or `ask` rule was removed outside dalo mcp and re-added; run `dalo mcp unmanage {server} --provider claude` to stop managing its rules"
+        "a managed `deny` or `ask` rule was removed outside dalo mcp and re-added; run {} to stop managing its rules",
+        recovery.hint(&format!("unmanage {server} --provider claude"))
     )
 }
 
 /// The entry notice part for a lost owned `allow` (per-rule drift).
-pub(super) fn drift_hint(server: &str) -> String {
+pub(super) fn drift_hint(server: &str, recovery: &Recovery) -> String {
     format!(
-        "a managed `allow` rule was removed outside dalo-mcp; run `dalo mcp sync --provider claude --take-over {server}` to restore it"
+        "a managed `allow` rule was removed outside dalo-mcp; run {} to restore it",
+        recovery.hint(&format!("sync --provider claude --take-over {server}"))
     )
 }
 
 /// The entry notice part for a rule-level collision.
-pub(super) fn collision_hint(server: &str) -> String {
+pub(super) fn collision_hint(server: &str, recovery: &Recovery) -> String {
     format!(
-        "an identical permission rule exists and is not managed by dalo-mcp; run `dalo mcp sync --provider claude --take-over {server}` to manage it"
+        "an identical permission rule exists and is not managed by dalo-mcp; run {} to manage it",
+        recovery.hint(&format!("sync --provider claude --take-over {server}"))
     )
 }
 
@@ -520,9 +524,32 @@ mod tests {
 
     #[test]
     fn hints_should_name_the_server_and_the_command() {
-        assert!(re_add_hint("gh").contains("`dalo mcp unmanage gh --provider claude`"));
-        assert!(drift_hint("gh").contains("`dalo mcp sync --provider claude --take-over gh`"));
-        assert!(collision_hint("gh").contains("`dalo mcp sync --provider claude --take-over gh`"));
+        let bare = Recovery::default();
+        assert!(re_add_hint("gh", &bare).contains("`dalo mcp unmanage gh --provider claude`"));
+        assert!(
+            drift_hint("gh", &bare).contains("`dalo mcp sync --provider claude --take-over gh`")
+        );
+        assert!(
+            collision_hint("gh", &bare)
+                .contains("`dalo mcp sync --provider claude --take-over gh`")
+        );
+        // On a named target, every hint names it and the store flag.
+        let work = crate::mcp::target::Target {
+            id: "work".to_owned(),
+            harness: crate::mcp::config::Harness::Claude,
+            config_dir: Some(std::path::PathBuf::from("/w")),
+        };
+        let env = crate::mcp::store::Environment::default();
+        let targeted = Recovery::new(Some(std::path::Path::new("/s")), &env, Some(&work));
+        assert!(
+            re_add_hint("gh", &targeted)
+                .contains("`dalo --store /s mcp unmanage gh --provider claude --target work`")
+        );
+        assert!(
+            drift_hint("gh", &targeted).contains(
+                "`dalo --store /s mcp sync --provider claude --take-over gh --target work`"
+            )
+        );
         assert!(CLAUDE_INHERITED.contains("own prompting"));
         assert!(CODEX_INHERITED.contains("server default mode"));
     }

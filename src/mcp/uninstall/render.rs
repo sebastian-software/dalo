@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::{EntryUninstall, HarnessUninstall, Uninstall};
 use crate::mcp::error::Error;
-use crate::mcp::output::display;
+use crate::mcp::output::{display, escape_field};
 use crate::mcp::redact::safe_key;
 
 fn entry_json(entry: &EntryUninstall) -> Value {
@@ -62,7 +62,9 @@ pub fn json(uninstall: &Uninstall) -> Value {
 
 /// The text rendering: per harness a heading, its error and notices, and
 /// one line per entry (action, name, outcome) with its notice; then the
-/// purge and the notices.
+/// purge and the notices. A notice is escaped as a field, so a path in it
+/// cannot forge a line; the commands in it are printable already
+/// ([`crate::mcp::next::Recovery::hint`]), so escaping leaves them as they are.
 pub fn text(uninstall: &Uninstall) -> String {
     let mut lines = Vec::new();
     for harness in &uninstall.harnesses {
@@ -83,7 +85,7 @@ pub fn text(uninstall: &Uninstall) -> String {
             harness
                 .notices
                 .iter()
-                .map(|notice| format!("  notice: {notice}")),
+                .map(|notice| format!("  notice: {}", escape_field(notice))),
         );
         if harness.entries.is_empty() {
             lines.push("  (no managed entries)".to_owned());
@@ -99,7 +101,7 @@ pub fn text(uninstall: &Uninstall) -> String {
                 line.push_str(&format!("\tadopted from {origin}"));
             }
             lines.push(line);
-            lines.push(format!("    {}", entry.notice));
+            lines.push(format!("    {}", escape_field(&entry.notice)));
         }
     }
     let purge = &uninstall.purge;
@@ -121,6 +123,6 @@ pub fn text(uninstall: &Uninstall) -> String {
             lines.push(format!("Purge would delete: {}", entries.join(", ")));
         }
     }
-    lines.extend(uninstall.notices.iter().cloned());
+    lines.extend(uninstall.notices.iter().map(|notice| escape_field(notice)));
     lines.join("\n")
 }
