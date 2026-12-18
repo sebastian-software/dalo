@@ -1435,6 +1435,42 @@ pub(crate) fn write_config_with_undo(
     write_toml_with_undo(&paths.config_file, config)
 }
 
+/// Write the resolved user lock like [`write_user_lock`] and return how to
+/// undo exactly that write if a later step of the same command fails.
+pub(crate) fn write_user_lock_with_undo(
+    paths: &StorePaths,
+    lock: &UserLock,
+) -> DaloResult<StoreFileUndo> {
+    if !paths.root.exists() {
+        return Err(DaloError::StoreNotInitialized {
+            path: paths.root.clone(),
+        });
+    }
+
+    write_toml_with_undo(&paths.lock_file, lock)
+}
+
+/// Checks, before a command changes anything, that each store file can be
+/// written: a symlinked file must resolve to a regular file, an existing
+/// file must be regular, and the directory the atomic rename publishes in
+/// must accept a new file. A command that writes several store files calls
+/// this first, so an unwritable one stops it with nothing changed.
+pub(crate) fn check_store_files_writable(files: &[&Path]) -> DaloResult<()> {
+    for path in files {
+        let destination = StoreFileDestination::resolve(path)?;
+        let write_path = destination.write_path(path);
+        let parent = write_path.parent().unwrap_or(Path::new("."));
+        // Creating and dropping a temporary file is the same operation the
+        // atomic write starts with, so it fails exactly when that would.
+        tempfile::NamedTempFile::new_in(parent).map_err(|source| DaloError::IoAt {
+            op: "write",
+            path: write_path.to_path_buf(),
+            source,
+        })?;
+    }
+    Ok(())
+}
+
 /// Write the resolved user lock atomically.
 pub fn write_user_lock(paths: &StorePaths, lock: &UserLock) -> DaloResult<()> {
     if !paths.root.exists() {
@@ -1529,6 +1565,21 @@ pub(crate) fn write_state_with_declared_targets(
 ) -> DaloResult<()> {
     sync_config_targets_from_state(paths, state)?;
     write_state(paths, state)
+}
+
+/// Write the store state file like [`write_state`] and return how to undo
+/// exactly that write if a later step of the same command fails.
+pub(crate) fn write_state_with_undo(
+    paths: &StorePaths,
+    state: &StateFile,
+) -> DaloResult<StoreFileUndo> {
+    if !paths.root.exists() {
+        return Err(DaloError::StoreNotInitialized {
+            path: paths.root.clone(),
+        });
+    }
+
+    write_toml_with_undo(&paths.state_file, state)
 }
 
 /// Write the store state file atomically.

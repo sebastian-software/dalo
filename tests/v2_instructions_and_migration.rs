@@ -835,6 +835,86 @@ fn global_disable_with_an_unwritable_config_changes_nothing() {
 }
 
 #[test]
+fn target_unlink_with_an_unwritable_store_file_changes_nothing() {
+    // `target unlink` removes the instruction block and lock entry before it
+    // writes state.toml and config.toml, so it checks every store file it
+    // writes first: a dangling state link or a config link into a read-only
+    // directory stops it with every file as it was.
+    use std::os::unix::fs::PermissionsExt;
+
+    for case in ["dangling state", "read-only config"] {
+        let (temp, home, store) = instruction_store();
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style"])
+            .assert()
+            .success();
+        let dotfiles = temp.path().join("dotfiles");
+        fs::create_dir_all(&dotfiles).unwrap();
+        let config = if case == "dangling state" {
+            fs::remove_file(store.join("state.toml")).unwrap();
+            std::os::unix::fs::symlink(dotfiles.join("state.toml"), store.join("state.toml"))
+                .unwrap();
+            store.join("config.toml")
+        } else {
+            fs::rename(store.join("config.toml"), dotfiles.join("config.toml")).unwrap();
+            std::os::unix::fs::symlink(dotfiles.join("config.toml"), store.join("config.toml"))
+                .unwrap();
+            dotfiles.join("config.toml")
+        };
+        let mut files = vec![
+            home.join(".claude/CLAUDE.md"),
+            home.join(".codex/AGENTS.md"),
+            store.join("lock.toml"),
+            config,
+        ];
+        if case == "read-only config" {
+            files.push(store.join("state.toml"));
+        }
+        let before = files
+            .iter()
+            .map(|file| fs::read(file).unwrap())
+            .collect::<Vec<_>>();
+        if case == "read-only config" && !make_read_only(&dotfiles) {
+            fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o755)).unwrap();
+            continue;
+        }
+
+        let output = dalo_in(&home, &store)
+            .args(["target", "unlink", "codex"])
+            .output()
+            .unwrap();
+        fs::set_permissions(&dotfiles, fs::Permissions::from_mode(0o755)).unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(4), "{case}: {stderr}");
+        for (file, before) in files.iter().zip(&before) {
+            assert_eq!(
+                &fs::read(file).unwrap(),
+                before,
+                "{case}: {}",
+                file.display()
+            );
+        }
+        if case == "dangling state" {
+            assert!(!dotfiles.join("state.toml").exists(), "{case}");
+            assert!(
+                fs::symlink_metadata(store.join("state.toml"))
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+        }
+        let status = dalo_in(&home, &store)
+            .args(["--json", "target", "list"])
+            .output()
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&status.stdout).contains("codex"),
+            "{case}: the target stays declared"
+        );
+    }
+}
+
+#[test]
 fn scoped_packs_stay_scoped_and_reconcile_repairs_missing_global_blocks() {
     let (_temp, home, store) = instruction_store();
     dalo_in(&home, &store)
@@ -1528,9 +1608,16 @@ fn removing_a_global_pack_everywhere_warns_about_edits_in_other_files() {
 
 #[test]
 fn an_edit_is_found_by_its_render_hash_while_the_pack_cannot_be_read() {
-    // The pack file is gone, so no rendering can be compared. The recorded
-    // render hash still tells the edited block from the untouched one, and
-    // removing the pack everywhere keeps the edit.
+    // The pack file is gone, or its body now holds marker text and cannot be
+    // rendered, so no rendering can be compared. The recorded render hash
+    // still tells the edited block from the untouched one, and removing the
+    // pack everywhere keeps the edit.
+    for unreadable in ["removed", "marker text"] {
+        an_edit_is_found_by_its_render_hash(unreadable);
+    }
+}
+
+fn an_edit_is_found_by_its_render_hash(unreadable: &str) {
     let (_temp, home, store) = instruction_store();
     dalo_in(&home, &store)
         .args(["instructions", "enable", "style"])
@@ -1543,7 +1630,12 @@ fn an_edit_is_found_by_its_render_hash_while_the_pack_cannot_be_read() {
         .unwrap()
         .replace("Original rule.", "My codex edit.");
     fs::write(&codex, &edited).unwrap();
-    fs::remove_file(store.join("local/instructions/style.md")).unwrap();
+    let pack = store.join("local/instructions/style.md");
+    if unreadable == "removed" {
+        fs::remove_file(pack).unwrap();
+    } else {
+        fs::write(pack, "Changed rule with dalo:begin inside.\n").unwrap();
+    }
 
     let status = dalo_in(&home, &store)
         .args(["--json", "status"])
@@ -1551,14 +1643,14 @@ fn an_edit_is_found_by_its_render_hash_while_the_pack_cannot_be_read() {
         .unwrap();
     let status: Value = serde_json::from_slice(&status.stdout).unwrap();
     let drifts = status["instruction_block_drifts"].as_array().unwrap();
-    assert_eq!(drifts.len(), 2, "{drifts:?}");
+    assert_eq!(drifts.len(), 2, "{unreadable}: {drifts:?}");
     for drift in drifts {
-        assert_eq!(drift["kind"], "source_missing", "{drift}");
+        assert_eq!(drift["kind"], "source_missing", "{unreadable}: {drift}");
         let edited_file = drift["target"].as_str().unwrap().ends_with("AGENTS.md");
         assert_eq!(
             drift["edited"].as_bool().unwrap_or(false),
             edited_file,
-            "{drift}"
+            "{unreadable}: {drift}"
         );
     }
     let human = String::from_utf8(
@@ -1573,14 +1665,14 @@ fn an_edit_is_found_by_its_render_hash_while_the_pack_cannot_be_read() {
         .lines()
         .filter(|line| line.contains("remove the pack everywhere"))
         .collect::<Vec<_>>();
-    assert_eq!(everywhere.len(), 2, "{human}");
+    assert_eq!(everywhere.len(), 2, "{unreadable}: {human}");
     for line in everywhere {
         assert!(
             line.contains(&format!(
                 "the edited block in {} stays in place, edits included",
                 shell_quote(&codex)
             )),
-            "{line}"
+            "{unreadable}: {line}"
         );
     }
 
@@ -1595,11 +1687,96 @@ fn an_edit_is_found_by_its_render_hash_while_the_pack_cannot_be_read() {
 }
 
 #[test]
+fn inspecting_an_instruction_file_replaced_by_a_fifo_never_hangs() {
+    // Reading a FIFO waits for a writer. Drift inspection opens instruction
+    // files nonblocking, so status and doctor finish at once, whether or not
+    // the pack can still be read.
+    use std::os::unix::fs::FileTypeExt;
+
+    for pack_missing in [true, false] {
+        let (_temp, home, store) = instruction_store();
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style"])
+            .assert()
+            .success();
+        if pack_missing {
+            fs::remove_file(store.join("local/instructions/style.md")).unwrap();
+        }
+        let codex = home.join(".codex/AGENTS.md");
+        fs::remove_file(&codex).unwrap();
+        let status = std::process::Command::new("mkfifo")
+            .arg(&codex)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        for args in [vec!["status"], vec!["--json", "status"], vec!["doctor"]] {
+            let output = dalo_in(&home, &store)
+                .args(&args)
+                .timeout(std::time::Duration::from_secs(20))
+                .output()
+                .unwrap();
+            assert!(
+                output.status.code().is_some(),
+                "{args:?} pack_missing={pack_missing} must finish, not hang"
+            );
+        }
+        assert!(
+            fs::symlink_metadata(&codex).unwrap().file_type().is_fifo(),
+            "the FIFO is left in place"
+        );
+    }
+}
+
+#[test]
+fn a_list_fence_in_a_pack_body_is_not_mistaken_for_a_moved_end_marker() {
+    // The pack body holds a fenced example inside a list item, closed by an
+    // indented fence, and the file has another fenced example after the
+    // block. Read line by line without list items, the indented closer would
+    // open a fence the later example closes, so the end marker would look
+    // fenced. A body that ends inside an unclosed fence, followed by a
+    // closer after the block, is refused by that heuristic alone; its exact
+    // rendering is still accepted.
+    for body in [
+        "Run checks:\n\n- ```sh\n  cargo test\n  ```\n",
+        "Intro.\n```sh\nunclosed\n",
+    ] {
+        let (_temp, home, store) = instruction_store();
+        fs::write(store.join("local/instructions/style.md"), body).unwrap();
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style"])
+            .assert()
+            .success();
+        let codex = home.join(".codex/AGENTS.md");
+        let mut content = fs::read_to_string(&codex).unwrap();
+        content.push_str("\nExample:\n\n```sh\necho after\n```\n");
+        fs::write(&codex, &content).unwrap();
+
+        dalo_in(&home, &store).arg("sync").assert().success();
+        dalo_in(&home, &store)
+            .args(["status", "--check"])
+            .assert()
+            .success();
+        assert_eq!(fs::read_to_string(&codex).unwrap(), content, "{body}");
+
+        dalo_in(&home, &store)
+            .args(["instructions", "disable", "style"])
+            .assert()
+            .success()
+            .stdout(predicates::str::contains("target left untouched").not());
+        let after = fs::read_to_string(&codex).unwrap();
+        assert!(!after.contains("dalo:"), "{body}: {after}");
+        assert!(after.contains("echo after"), "{body}: {after}");
+    }
+}
+
+#[test]
 fn removing_a_block_whose_end_marker_was_moved_into_a_list_fence_keeps_the_file() {
     // The real end marker is deleted, personal notes follow, and the end
     // marker is quoted inside a fenced code block of a list item. The span
-    // from the start marker to that quote is not what Dalo rendered, so no
-    // command removes it, whether or not the pack can still be read.
+    // from the start marker to that quote is not what Dalo rendered, and the
+    // list fence around the quote is recognized, so no command removes it,
+    // whether or not the pack can still be read.
     for pack_missing in [false, true] {
         let (temp, home, store) = instruction_store();
         let file = temp.path().join("project/AGENTS.md");
@@ -1631,7 +1808,7 @@ fn removing_a_block_whose_end_marker_was_moved_into_a_list_fence_keeps_the_file(
             .assert()
             .success()
             .stdout(predicates::str::contains(
-                "no longer matches what Dalo rendered",
+                "the end marker sits inside a fenced code block",
             ))
             .stdout(predicates::str::contains("target left untouched"));
         dalo_in(&home, &store)
