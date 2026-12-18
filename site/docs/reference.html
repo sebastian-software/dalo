@@ -2255,7 +2255,13 @@ reason <code>binding_origin_changed</code>, <code>binding_unsupported</code> or
 to confirm the new origin, or <code>dalo mcp unbind</code>. The gap reason names no
 command; the entry notice of <code>sync</code> and the notices of <code>status</code> add it, with the
 store flag of the call and <code>--target</code> for the binding&#39;s own target, so it
-removes no binding of another target or store. A change of the path on the
+removes no binding of another target or store. The suggested <code>bind</code> uses
+<code>--from-harness</code> only while the held entry carries exactly the stored helper
+(the same command and arguments); otherwise, for example after a <code>bind</code> that
+no <code>sync</code> wrote yet or when the entry is gone, it reads
+<code>bind &lt;server&gt; --headers-helper &lt;path&gt; --target &lt;id&gt;</code>, with <code>&lt;path&gt;</code> standing
+for the helper to confirm. <code>doctor</code> suggests the same command with
+<code>--dry-run</code>. A change of the path on the
 same origin, of a tool policy or of the description needs no new <code>bind</code>.</p>
 <h4 id="bindingstoml"><a class="doc-anchor" href="#bindingstoml"><code>bindings.toml</code></a></h4>
 <p><code>mcp/bindings.toml</code> in the store is created by the first <code>bind</code>. It holds only

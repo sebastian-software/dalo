@@ -809,10 +809,21 @@ fn sync_harness(
         };
         // The command that resolves a blocking binding gap, on the
         // binding's own target in the user's store.
+        let lookup = BindingLookup::new(context.bindings, context.paths);
         let binding_hint = binding::gap_hint(
             &gaps,
             &entry.name,
-            BindingLookup::new(context.bindings, context.paths).target_id(harness),
+            lookup.target_id(harness),
+            || {
+                lookup.get(&entry.name, harness).is_some_and(|bound| {
+                    binding::capture::target_holds_bound_helper(
+                        context.paths,
+                        context.env,
+                        lookup.target_id(harness),
+                        bound,
+                    )
+                })
+            },
             &context.options.recovery,
         );
         // The login a replaced OAuth entry needs again, in the same way.

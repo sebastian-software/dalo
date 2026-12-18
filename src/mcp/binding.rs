@@ -40,6 +40,7 @@
 //! makes it corrupt (`bindings_corrupt`), and it is never rewritten. [`save`]
 //! refuses to write what [`Bindings::parse`] would reject.
 
+pub(crate) mod capture;
 mod command;
 pub mod shell;
 
@@ -544,34 +545,60 @@ pub(crate) fn blocking_code(gap: &Gap) -> Option<&'static str> {
         .find(|code| gap.reason.starts_with(&format!("`{code}`")))
 }
 
+/// The command, for a hint, that confirms the binding of `server` on
+/// `target` for a moved origin, through `recovery`: `bind --from-harness`
+/// when the held entry still carries exactly the stored helper
+/// (`holds_bound_helper`, see [`capture::holds_bound_helper`]), so it
+/// re-confirms that helper; otherwise
+/// `bind --headers-helper <path>` with the placeholder for the user's
+/// helper, since capturing would take another helper, or none, from the
+/// entry. No reconfirming command shows the stored helper's `command` or
+/// `args`, so neither form does. `--dry-run` is appended for a preview.
+pub(crate) fn rebind_hint(
+    server: &str,
+    target: &str,
+    holds_bound_helper: bool,
+    dry_run: bool,
+    recovery: &crate::mcp::next::Recovery,
+) -> String {
+    let target = crate::error::shell_quote_argument(target);
+    let helper = if holds_bound_helper {
+        "--from-harness"
+    } else {
+        "--headers-helper <path>"
+    };
+    let dry_run = if dry_run { " --dry-run" } else { "" };
+    recovery.untargeted().hint(&format!(
+        "bind {server} {helper} --target {target}{dry_run}"
+    ))
+}
+
 /// What resolves the blocking binding gap among `gaps`, for a notice: the
-/// `bind` that confirms a moved origin, or the `unbind` of a binding that
-/// no longer applies, each through `recovery` (the user's store) and on the
-/// binding's own `target`, so it cannot touch the bindings of other targets
-/// or another store. The `bind` takes the helper from the held entry
-/// (`--from-harness`), the helper the binding wrote there, so it runs as
-/// printed and shows no helper command or argument. `None` without such a
-/// gap.
+/// `bind` that confirms a moved origin ([`rebind_hint`]), or the `unbind` of
+/// a binding that no longer applies, each through `recovery` (the user's
+/// store) and on the binding's own `target`, so it cannot touch the bindings
+/// of other targets or another store. `holds_bound_helper` tells whether the
+/// held entry carries exactly the stored helper; it is asked only for a
+/// moved origin. `None` without such a gap.
 pub(crate) fn gap_hint(
     gaps: &[Gap],
     server: &str,
     target: &str,
+    holds_bound_helper: impl FnOnce() -> bool,
     recovery: &crate::mcp::next::Recovery,
 ) -> Option<String> {
     let code = gaps.iter().find_map(blocking_code)?;
-    let target = crate::error::shell_quote_argument(target);
-    let recovery = recovery.untargeted();
+    let unbind = recovery.untargeted().hint(&format!(
+        "unbind {server} --target {}",
+        crate::error::shell_quote_argument(target)
+    ));
     Some(if code == ORIGIN_CHANGED {
         format!(
-            "run {} to confirm the new origin, or {} to remove the binding",
-            recovery.hint(&format!("bind {server} --from-harness --target {target}")),
-            recovery.hint(&format!("unbind {server} --target {target}"))
+            "run {} to confirm the new origin, or {unbind} to remove the binding",
+            rebind_hint(server, target, holds_bound_helper(), false, recovery)
         )
     } else {
-        format!(
-            "run {} to remove the credential binding",
-            recovery.hint(&format!("unbind {server} --target {target}"))
-        )
+        format!("run {unbind} to remove the credential binding")
     })
 }
 

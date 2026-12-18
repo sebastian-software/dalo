@@ -2360,7 +2360,13 @@ reason `binding_origin_changed`, `binding_unsupported` or
 to confirm the new origin, or `dalo mcp unbind`. The gap reason names no
 command; the entry notice of `sync` and the notices of `status` add it, with the
 store flag of the call and `--target` for the binding's own target, so it
-removes no binding of another target or store. A change of the path on the
+removes no binding of another target or store. The suggested `bind` uses
+`--from-harness` only while the held entry carries exactly the stored helper
+(the same command and arguments); otherwise, for example after a `bind` that
+no `sync` wrote yet or when the entry is gone, it reads
+`bind <server> --headers-helper <path> --target <id>`, with `<path>` standing
+for the helper to confirm. `doctor` suggests the same command with
+`--dry-run`. A change of the path on the
 same origin, of a tool policy or of the description needs no new `bind`.
 
 #### `bindings.toml`
