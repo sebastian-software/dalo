@@ -211,7 +211,9 @@ prebuilt provider artifact, under the same <code>&lt;source&gt;:&lt;skill&gt;@&l
 the sync gate uses. A directory that is linked today but would no longer be a
 valid delivery in the incoming commit is checked through the path the link
 actually resolves and audited under the skill and provider decision that
-created it, so accepting one skill or provider never covers another. Each
+created it, so accepting one skill or provider never covers another. A link
+that resolves into the checkout but cannot be mapped onto it blocks the advance.
+Catalog and team-declared catalog advances apply the same checks. Each
 sync recreates the staging worktree from its commit instead of reusing local
 content. The live checkout fast-forwards only after the audit passes, so target
 links keep exposing the last accepted commit while an update is blocked. Accept a reviewed provider artifact with

@@ -3236,6 +3236,7 @@ fn reconcile_catalog(
             paths,
             team,
             source_id,
+            &checkout,
             &scan_root,
             declaration,
             &desired_commit,
@@ -3355,6 +3356,7 @@ fn scan_catalog_selection(
     paths: &StorePaths,
     team: &SourceConfig,
     source_id: &str,
+    live_checkout: &Path,
     checkout: &Path,
     declaration: &ManifestCatalog,
     commit: &str,
@@ -3382,7 +3384,37 @@ fn scan_catalog_selection(
         declaration.path.clone(),
         &selection,
     )?;
-    audit_selected(paths, checkout, &scanned.skills, &selection, &provenance)?;
+    let audited = audit_selected(paths, checkout, &scanned.skills, &selection, &provenance)?;
+    // Links into the live checkout keep resolving to the same relative paths
+    // once it advances, so retired artifacts they still reach must pass the
+    // candidate audit under the decisions those links were created under.
+    let unsafe_links = source::linked_paths_blocked_in_candidate(
+        paths,
+        source_id,
+        live_checkout,
+        checkout,
+        &audited,
+        &mut |audit_ref, path| {
+            audit::audit_candidate_skill(
+                paths,
+                audit_ref,
+                path,
+                &AuditOptions {
+                    persist: false,
+                    ..AuditOptions::default()
+                },
+                &provenance,
+            )
+        },
+    )?;
+    if !unsafe_links.is_empty() {
+        return Err(DaloError::AuditBlocked {
+            reason: format!(
+                "team catalog `{source_id}` candidate {commit} would expose blocked content through existing links: {}",
+                unsafe_links.join(", ")
+            ),
+        });
+    }
     let inventory = catalog::catalog_inventory(checkout, &selection)?;
     Ok(Ok(ScannedSelection {
         selection,
@@ -3411,10 +3443,16 @@ fn reconcile_scoped_catalog(
     let commit = &declaration.version;
     let new_checkout = existing_pin.is_none();
     if !new_checkout && git::scoped_catalog_checkout_matches(checkout, commit, scope)? {
-        return Ok(
-            scan_catalog_selection(paths, team, source_id, checkout, declaration, commit)?
-                .map(|scanned| (scanned, None)),
-        );
+        return Ok(scan_catalog_selection(
+            paths,
+            team,
+            source_id,
+            checkout,
+            checkout,
+            declaration,
+            commit,
+        )?
+        .map(|scanned| (scanned, None)));
     }
     if let Some(pin) = existing_pin {
         if git::has_checkout_local_content(checkout)? {
@@ -3432,11 +3470,18 @@ fn reconcile_scoped_catalog(
     let staged = staged_dir.path().join("checkout");
     source::clone_scoped_catalog_checkout(location, &staged, commit, scope)?;
     // A selector failure drops the staged clone and leaves the old checkout.
-    let scanned =
-        match scan_catalog_selection(paths, team, source_id, &staged, declaration, commit)? {
-            Ok(candidate) => candidate,
-            Err(error) => return Ok(Err(error)),
-        };
+    let scanned = match scan_catalog_selection(
+        paths,
+        team,
+        source_id,
+        checkout,
+        &staged,
+        declaration,
+        commit,
+    )? {
+        Ok(candidate) => candidate,
+        Err(error) => return Ok(Err(error)),
+    };
     if new_checkout {
         // Fails instead of replacing anything that appeared meanwhile at the
         // checkout path (other than an empty directory).
@@ -3976,7 +4021,8 @@ fn audit_selected(
     skills: &[SkillRecord],
     selection: &[String],
     provenance: &audit::CandidateProvenance,
-) -> DaloResult<()> {
+) -> DaloResult<Vec<(PathBuf, String)>> {
+    let mut audited = Vec::new();
     let mut blocked = Vec::new();
     // Audit exactly the records delivery will link: one per slot, as sync
     // keeps them.
@@ -3996,6 +4042,7 @@ fn audit_selected(
                 },
                 provenance,
             )?;
+            audited.push((store::comparable_path(&artifact_path), audit_ref.clone()));
             if report.is_blocking() {
                 blocked.push(format!(
                     "{audit_ref} (candidate {}; inspect with {})",
@@ -4013,7 +4060,7 @@ fn audit_selected(
         }
     }
     if blocked.is_empty() {
-        Ok(())
+        Ok(audited)
     } else {
         Err(DaloError::AuditBlocked {
             reason: format!(

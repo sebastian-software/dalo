@@ -597,10 +597,10 @@ pub(crate) fn pending_skill_approval_audits(
             let staged = staged_candidates
                 .entry(source.id.as_str())
                 .or_insert_with(|| StagedSourceSkills::scan(paths, source));
-            match staged.find(selector) {
-                Some(found) => Some((found.source_ref.clone(), found.path.clone())),
-                None if staged.failure.is_some() => continue,
-                None => None,
+            match staged.select(&skill.source_ref, selector) {
+                Ok(Some(found)) => Some((found.source_ref.clone(), found.path.clone())),
+                Ok(None) if staged.failure.is_none() => None,
+                Ok(None) | Err(_) => continue,
             }
         } else {
             None
@@ -1587,7 +1587,8 @@ fn resolve_target(paths: &StorePaths, target: &str) -> DaloResult<(String, PathB
         && let Some(source) = config.sources.iter().find(|source| source.id == source_id)
     {
         if source.declared_by.is_none()
-            && let Some(staged_skill) = staged_skill_for_selector(paths, source, selector)?
+            && let Some(staged_skill) =
+                staged_skill_for_selector(paths, source, logical_target, selector)?
         {
             match provider {
                 None => return Ok((staged_skill.source_ref, staged_skill.path)),
@@ -1610,10 +1611,8 @@ fn resolve_target(paths: &StorePaths, target: &str) -> DaloResult<(String, PathB
             .iter()
             .map(|skill| skill.source_ref.clone())
             .collect::<Vec<_>>();
-        let skill = inventory
-            .skills
-            .into_iter()
-            .find(|skill| skill.slot_name == selector || skill.id.as_deref() == Some(selector))
+        let skill = select_skill(&inventory.skills, logical_target, selector)?
+            .cloned()
             .ok_or_else(|| {
                 DaloError::skill_not_found(
                     target,
@@ -1720,13 +1719,54 @@ fn resolve_target(paths: &StorePaths, target: &str) -> DaloResult<(String, PathB
     ))
 }
 
+/// Pick the one skill a `source:selector` audit target names.
+///
+/// An exact canonical reference wins, then a slot name, then a stable ID. A
+/// tier with more than one match is ambiguous and refused, so an acceptance
+/// can never bind a different skill than the one the user named.
+fn select_skill<'a>(
+    skills: &'a [inventory::SkillRecord],
+    logical_target: &str,
+    selector: &str,
+) -> DaloResult<Option<&'a inventory::SkillRecord>> {
+    let tiers: [&dyn Fn(&inventory::SkillRecord) -> bool; 3] = [
+        &|skill| skill.source_ref == logical_target,
+        &|skill| skill.slot_name == selector,
+        &|skill| skill.id.as_deref() == Some(selector),
+    ];
+    for matches_tier in tiers {
+        let matches = skills
+            .iter()
+            .filter(|skill| matches_tier(skill))
+            .collect::<Vec<_>>();
+        match matches.as_slice() {
+            [] => {}
+            [skill] => return Ok(Some(*skill)),
+            _ => {
+                let candidates = matches
+                    .iter()
+                    .map(|skill| skill.source_ref.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(DaloError::InvalidArgument {
+                    reason: format!(
+                        "audit target `{logical_target}` is ambiguous; use one of: {candidates}"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn staged_skill_for_selector(
     paths: &StorePaths,
     source: &crate::source::SourceConfig,
+    logical_target: &str,
     selector: &str,
 ) -> DaloResult<Option<inventory::SkillRecord>> {
     let staged = StagedSourceSkills::scan(paths, source);
-    match staged.find(selector) {
+    match staged.select(logical_target, selector)? {
         Some(found) => Ok(Some(found.clone())),
         None => staged.failure.map_or(Ok(None), Err),
     }
@@ -1736,7 +1776,7 @@ fn staged_skill_for_selector(
 ///
 /// Candidates keep the sorted order of their staging directories. A scan
 /// stops at the first candidate that cannot be read and keeps that failure,
-/// so [`StagedSourceSkills::find`] still answers from every earlier
+/// so [`StagedSourceSkills::select`] still answers from every earlier
 /// candidate exactly as a per-selector scan would.
 struct StagedSourceSkills {
     candidates: Vec<Vec<inventory::SkillRecord>>,
@@ -1811,12 +1851,20 @@ impl StagedSourceSkills {
         staged
     }
 
-    /// The first staged skill whose slot or ID is `selector`.
-    fn find(&self, selector: &str) -> Option<&inventory::SkillRecord> {
-        self.candidates
-            .iter()
-            .flatten()
-            .find(|skill| skill.slot_name == selector || skill.id.as_deref() == Some(selector))
+    /// The skill a `source:selector` target names in the first staged
+    /// candidate that has one; an ambiguous candidate is refused like the
+    /// live checkout.
+    fn select(
+        &self,
+        logical_target: &str,
+        selector: &str,
+    ) -> DaloResult<Option<&inventory::SkillRecord>> {
+        for candidate in &self.candidates {
+            if let Some(skill) = select_skill(candidate, logical_target, selector)? {
+                return Ok(Some(skill));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -4032,10 +4080,14 @@ mod tests {
             BTreeSet::from(["marketing:beta".to_owned(), "sales:beta".to_owned()])
         );
         // A selector resolved on its own still sees the same staged candidate.
-        let staged =
-            staged_skill_for_selector(&paths, &config.sources[config.sources.len() - 1], "beta")
-                .expect("staged lookup should succeed")
-                .expect("staged candidate should be found");
+        let staged = staged_skill_for_selector(
+            &paths,
+            &config.sources[config.sources.len() - 1],
+            "sales:beta",
+            "beta",
+        )
+        .expect("staged lookup should succeed")
+        .expect("staged candidate should be found");
         assert_eq!(staged.source_ref, "sales:beta");
         assert!(
             staged
