@@ -840,9 +840,20 @@ pub(super) fn invocation(store_flag: Option<&Path>, env: &Environment) -> Option
         .map(|home| home.join(crate::store::DEFAULT_STORE_DIR));
     let same =
         |a: Option<&Path>, b: &Path| a.is_some_and(|a| comparable_path(a) == comparable_path(b));
-    // The store a command without a store flag selects in this environment.
+    // The store a command without a store flag selects in this environment,
+    // resolved the way the CLI resolves `DALO_STORE`: canonicalized, not
+    // lexically normalized, so `jump/../.dalo` follows the symlink `jump`.
     let bare = match env.dalo_store.as_deref() {
-        Some(store) => env.absolute(Path::new(store)).ok(),
+        Some(store) => crate::store::expand_home(Path::new(store), || env.home())
+            .ok()
+            .and_then(|store| {
+                crate::store::absolute_path_from(&store, || {
+                    env.cwd
+                        .clone()
+                        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+                })
+                .ok()
+            }),
         None => standard.clone(),
     };
     match store_flag {
@@ -1512,6 +1523,41 @@ mod tests {
         assert_eq!(
             invocation(Some(Path::new("/tmp/other")), &redirected("/tmp/other")).as_deref(),
             Some("dalo --store /tmp/other mcp")
+        );
+    }
+
+    /// The CLI canonicalizes `DALO_STORE`, so `jump/../.dalo` with `jump` a
+    /// symlink elsewhere selects a store next to the symlink's target, not
+    /// the standard store a lexical `..` would name.
+    #[test]
+    fn a_dalo_store_through_a_symlink_should_keep_the_global_flag() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        let home = root.join("home");
+        let standard = home.join(crate::store::DEFAULT_STORE_DIR);
+        std::fs::create_dir_all(&standard).unwrap();
+        let elsewhere = root.join("elsewhere/deep");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::create_dir_all(root.join("elsewhere/.dalo")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, home.join("jump")).unwrap();
+        let env = Environment {
+            home: Some(home.clone().into_os_string()),
+            cwd: Some(home),
+            dalo_store: Some("jump/../.dalo".into()),
+            ..Environment::default()
+        };
+        assert_eq!(
+            invocation(Some(&standard), &env).as_deref(),
+            Some("dalo --global mcp")
+        );
+        // A plain relative `DALO_STORE` naming the standard store drops it.
+        let env = Environment {
+            dalo_store: Some(".dalo".into()),
+            ..env
+        };
+        assert_eq!(
+            invocation(Some(&standard), &env).as_deref(),
+            Some("dalo mcp")
         );
     }
 
