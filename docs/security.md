@@ -273,8 +273,14 @@ and recomputes the contract hash. The outcome depends on what failed:
   workflow pass, and a `fail_open` or `report` hook only reports the failure.
 - **Missing projection.** When the stored projection or its dispatcher group
   cannot be found or does not match the native event, the dispatch fails
-  closed: it denies a pending tool call and blocks on prompt, post-tool, and
-  stop events.
+  closed wherever the provider lets a hook block: it denies a pending tool
+  call (`PreToolUse`), blocks the prompt (`UserPromptSubmit`, or Antigravity
+  `PreInvocation`), blocks Claude and Codex `PostToolUse`, and blocks or
+  continues `Stop`. Some events cannot be blocked, so there the failure is
+  only reported or dropped: Claude `PostToolUseFailure` returns only a
+  `systemMessage`, Antigravity `PostToolUse` returns an empty `{}`, and both
+  exit 0. `SessionEnd` exits non-zero with the error, but the session ends
+  anyway.
 
 **Inspection never executes.** `dalo tool list|show|audit` and
 `dalo hook list|show` read contracts, recompute hashes, and report state; they

@@ -75,7 +75,7 @@ version it does not support instead of guessing.
 | [`state.toml`](reference.md#statetoml) | store root | `schema_version` | `2` (version `1` is read and migrated forward; partly irreplaceable, so back it up: it alone records slots kept with `dalo resolve keep`, and on a `config.toml` below version 3 the linked targets) |
 | [`lock.toml`](reference.md#locktoml) | store root | `schema_version` | `6` (versions `1`–`5` are read and migrated forward; partly irreplaceable, so back it up: `dalo sync` rebuilds the resolution, but file-specific and target-specific instruction bindings exist only here) |
 | [`approvals.toml`](reference.md#approvalstoml) | store root | `schema_version` | `1` |
-| [`source-lock.toml`](reference.md#source-locktoml) | store root | `schema_version` | `3` (versions `1` and `2` are read and migrated forward; holds personal catalog pins and selections, so back it up) |
+| [`source-lock.toml`](reference.md#source-locktoml) | store root | `schema_version` | `3` (versions `1` and `2` are read and migrated forward; holds the authoritative personal catalog pins and inventory snapshots, so back it up; selections persist in `config.toml`) |
 | [`.dalo-bundle.toml`](reference.md#bundled-assistant-receipt) | `local/skills/dalo/` | `schema_version` | `1` |
 | [`dalo.toml`](reference.md#team-repository-dalotoml) | team repository root | `schema_version` | `3` (versions `1` and `2` remain supported; `team init` writes version `1`) |
 | [`dalo-project.toml`](reference.md#dalo-projecttoml) | project root | `schema_version` | `3` (versions `1` and `2` remain supported; `init` writes version `1`) |

@@ -2824,11 +2824,15 @@ is preserved in output so drift remains visible.</p>
 <p>Dalo 2.0 separates the core store into <strong>three declarative source-of-truth
 entries</strong> (<code>config.toml</code>, <code>approvals.toml</code>, and <code>local/</code>) — plus
 <strong><code>mcp/</code></strong> (<code>mcp/config.toml</code>, <code>mcp/approvals.toml</code>, <code>mcp/bindings.toml</code>, <code>mcp/local/</code>) if you use
-<code>dalo mcp</code> — and <strong>derived caches</strong> (<code>sources/</code>, <code>audits/</code>, <code>generated/</code>,
-<code>tools/</code>, <code>hooks/</code>, <code>plugins/</code>) that <code>dalo sync</code> rebuilds from your config and
-approvals.</p>
+<code>dalo mcp</code> — and <strong>derived caches</strong> (<code>audits/</code>, <code>generated/</code>, <code>tools/</code>,
+<code>hooks/</code>, <code>plugins/</code>) that <code>dalo sync</code> rebuilds from your config and approvals.</p>
+<p><code>sources/</code> holds the Git checkouts of your sources and is not rebuilt.
+<code>dalo sync</code> does not re-clone a missing checkout: it reports links to that
+source&#39;s skills as blocked. Restore the checkout from a backup, or re-clone it
+by removing and re-adding the source. Edits made inside a checkout exist only
+there, so back them up before you move or delete <code>sources/</code>.</p>
 <p>Three files sit in between. <code>dalo sync</code> rewrites most of what they hold, but
-each also holds user intent that exists nowhere else, so back them up with the
+each also holds state that exists nowhere else, so back them up with the
 sources of truth and do not delete them to &quot;reset&quot; a store:</p>
 <div class="doc-table"><table>
 <thead>
@@ -2841,7 +2845,7 @@ sources of truth and do not delete them to &quot;reset&quot; a store:</p>
 <tbody><tr>
 <td><code>lock.toml</code></td>
 <td>File-specific and target-specific instruction bindings, such as <code>./AGENTS.md</code> enabled with an explicit file path.</td>
-<td><code>sync</code> succeeds without them, and the managed block stays in the file, orphaned. Re-run <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> for each one.</td>
+<td><code>sync</code> succeeds without them, and the managed block stays in the file, orphaned. Re-enabling a binding with <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> rewrites its block, so inspect each orphaned block first and save any edits you made inside it.</td>
 </tr>
 <tr>
 <td><code>state.toml</code></td>
@@ -2850,8 +2854,8 @@ sources of truth and do not delete them to &quot;reset&quot; a store:</p>
 </tr>
 <tr>
 <td><code>source-lock.toml</code></td>
-<td>Personal catalog pins and selections.</td>
-<td>Selected catalog skills and their exact pins.</td>
+<td>The authoritative pin and inventory snapshot for each personal catalog source. The selections themselves persist in <code>config.toml</code>; this file keeps a copy.</td>
+<td>The exact pins. <code>sync</code> blocks the links of selected catalog skills whose pin is missing until the file is restored.</td>
 </tr>
 </tbody></table></div>
 <p>See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-unified-agent-stack-and-declarative-store.md" rel="noopener">ADR 0014</a>.</p>

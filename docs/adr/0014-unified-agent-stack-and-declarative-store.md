@@ -111,12 +111,19 @@ it, and `source-lock.toml` is in the same position:
   and its managed block stays in the file.
 - `state.toml` is the only record of slots kept with `dalo resolve keep`, and
   of the linked targets while `config.toml` is below version 3.
-- `source-lock.toml` is the only record of personal catalog pins and
-  selections.
+- `source-lock.toml` is the only record of the authoritative pin and
+  inventory snapshot of each personal catalog source. The selections persist
+  in `config.toml`, but `dalo sync` blocks a selected skill's link when its
+  pin is missing.
 
 These three files are therefore **partly irreplaceable**. Backups and recovery
 guidance include them next to `config.toml`, `approvals.toml`, `local/`, and
 `mcp/`, and no documentation tells a user to delete them to rebuild a store.
 The "Consequences" claim that derived state rebuilds deterministically from
 `config.toml`, `approvals.toml`, and `local/` applies to the remaining caches:
-`sources/`, `audits/`, `generated/`, `tools/`, `hooks/`, and `plugins/`.
+`audits/`, `generated/`, `tools/`, `hooks/`, and `plugins/`.
+
+`sources/` is not rebuilt either. `dalo sync` does not re-clone a missing team
+or catalog checkout; it reports the affected links as blocked. A missing
+checkout has to be restored from a backup or re-cloned by re-adding the source,
+and edits made inside a checkout exist only there and need their own backup.
