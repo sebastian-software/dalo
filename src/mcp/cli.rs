@@ -620,7 +620,14 @@ fn dispatch_one(
         }
         Command::Doctor { auth } => {
             return with_warnings(ui, |warnings| {
-                doctor(&paths, env, &DoctorOptions { auth: *auth }, warnings)
+                let options = DoctorOptions {
+                    auth: *auth,
+                    invocation: crate::mcp::next::invocation(
+                        cli.store.as_deref().and_then(Path::parent),
+                        env,
+                    ),
+                };
+                doctor(&paths, env, &options, warnings)
             });
         }
         Command::Next => with_warnings(ui, |warnings| {
@@ -641,6 +648,10 @@ fn dispatch_one(
                 dry_run,
                 purge: *purge,
                 include_local_repo: *include_local_repo,
+                invocation: crate::mcp::next::invocation(
+                    cli.store.as_deref().and_then(Path::parent),
+                    env,
+                ),
             };
             return with_warnings(ui, |warnings| uninstall(&paths, env, &options, warnings));
         }
@@ -901,6 +912,16 @@ fn source_add(
     ))
 }
 
+/// `--source <id>` for a command to copy; an ID that starts with a dash
+/// is attached with `=`, so the parser does not take it for a flag.
+fn source_flag(id: &str) -> String {
+    if id.starts_with('-') {
+        format!("--source={id}")
+    } else {
+        format!("--source {id}")
+    }
+}
+
 fn source_list(paths: &StorePaths) -> Result<Report> {
     let config = paths.load_config()?;
     let mut specs = source_specs(paths, &config);
@@ -929,7 +950,7 @@ fn source_list(paths: &StorePaths) -> Result<Report> {
             let alias = if config.source(registration).is_none()
                 && crate::mcp::source::inherited::is_alias(registration)
             {
-                format!("; `--source {registration}` also names it")
+                format!("; `{}` also names it", source_flag(registration))
             } else {
                 String::new()
             };

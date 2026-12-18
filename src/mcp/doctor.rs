@@ -37,6 +37,7 @@ use crate::mcp::error::{Error, Result};
 use crate::mcp::hashkey;
 use crate::mcp::inventory::{self, Class, Inventory, InventoryOptions};
 use crate::mcp::login;
+use crate::mcp::next::Recovery;
 use crate::mcp::output::Report;
 use crate::mcp::resolver::{Resolution, Status};
 use crate::mcp::source::load_resolution;
@@ -254,6 +255,9 @@ impl Doctor {
 pub struct DoctorOptions {
     /// Query the login state of managed entries.
     pub auth: bool,
+    /// `dalo mcp` with the user's store flag, for the recovery commands
+    /// of the hints; `None` for a bare `dalo mcp`.
+    pub invocation: Option<String>,
 }
 
 /// What the store checks could load.
@@ -531,7 +535,11 @@ const STORE_GROUPS: &[(CheckId, bool, &str)] = &[
 ];
 
 /// The findings of the checks that build on the inventory.
-fn inventory_findings(inventory: &Inventory, state: Option<&State>) -> Vec<Check> {
+fn inventory_findings(
+    inventory: &Inventory,
+    state: Option<&State>,
+    recovery: &Recovery,
+) -> Vec<Check> {
     let mut found = Vec::new();
     for harness in &inventory.harnesses {
         let name = harness.harness.as_str();
@@ -553,24 +561,35 @@ fn inventory_findings(inventory: &Inventory, state: Option<&State>) -> Vec<Check
             for entry in &scope.entries {
                 if scope.scope == adapter::DiscoveredScope::User {
                     let class = match entry.class {
-                        Class::Drifted => Some(Check::warn(
-                            CheckId::Drift,
-                            format!("`{}` was changed outside Dalo MCP", entry.name),
-                        )
-                        .hint(format!(
-                            "run `dalo mcp sync --take-over {}` to accept the change, or `dalo mcp unmanage {} --provider {name}` to keep it unmanaged",
-                            entry.name, entry.name
-                        ))),
-                        Class::LocationChanged => Some(Check::warn(
-                            CheckId::LocationChanged,
-                            format!("`{}` is recorded for another {name} file", entry.name),
-                        )
-                        .hint("run `dalo mcp sync --relocate` to manage it at the current location")),
-                        Class::Pending => Some(Check::warn(
-                            CheckId::Pending,
-                            format!("a write of `{}` was interrupted", entry.name),
-                        )
-                        .hint("run `dalo mcp sync` to settle it")),
+                        Class::Drifted => Some(
+                            Check::warn(
+                                CheckId::Drift,
+                                format!("`{}` was changed outside Dalo MCP", entry.name),
+                            )
+                            .hint(format!(
+                                "run `{}` to accept the change, or `{}` to keep it unmanaged",
+                                recovery.command(&format!("sync --take-over {}", entry.name)),
+                                recovery
+                                    .command(&format!("unmanage {} --provider {name}", entry.name)),
+                            )),
+                        ),
+                        Class::LocationChanged => Some(
+                            Check::warn(
+                                CheckId::LocationChanged,
+                                format!("`{}` is recorded for another {name} file", entry.name),
+                            )
+                            .hint(format!(
+                                "run `{}` to manage it at the current location",
+                                recovery.command("sync --relocate")
+                            )),
+                        ),
+                        Class::Pending => Some(
+                            Check::warn(
+                                CheckId::Pending,
+                                format!("a write of `{}` was interrupted", entry.name),
+                            )
+                            .hint(format!("run `{}` to settle it", recovery.command("sync"))),
+                        ),
                         _ => None,
                     };
                     if let Some(check) = class {
@@ -635,7 +654,7 @@ fn inventory_findings(inventory: &Inventory, state: Option<&State>) -> Vec<Check
     found
 }
 
-fn vanish_checks(state: &State) -> Vec<Check> {
+fn vanish_checks(state: &State, recovery: &Recovery) -> Vec<Check> {
     state
         .records
         .iter()
@@ -651,8 +670,9 @@ fn vanish_checks(state: &State) -> Vec<Check> {
                 ),
             )
             .hint(format!(
-                "something keeps removing it (a running {} session can rewrite its configuration from memory); close it before syncing, or run `dalo mcp unmanage {} --provider {}`",
-                key.harness.as_str(), key.name, key.harness.as_str()
+                "something keeps removing it (a running {} session can rewrite its configuration from memory); close it before syncing, or run `{}`",
+                key.harness.as_str(),
+                recovery.command(&format!("unmanage {} --provider {}", key.name, key.harness.as_str())),
             ))
             .harness(key.harness)
             .server(&key.name)
@@ -857,13 +877,18 @@ pub fn build(
     };
     if store_ok {
         let state = loaded.state.as_ref();
+        let recovery = Recovery::new(options.invocation.as_deref(), paths.target.as_ref());
         // Every finding on the loaded store; the kinds of the inventory are
         // left out without one, the others need the loaded store only.
         let mut found = inventory
             .as_ref()
-            .map(|inventory| inventory_findings(inventory, state))
+            .map(|inventory| inventory_findings(inventory, state, &recovery))
             .unwrap_or_default();
-        found.extend(state.map(vanish_checks).unwrap_or_default());
+        found.extend(
+            state
+                .map(|state| vanish_checks(state, &recovery))
+                .unwrap_or_default(),
+        );
         if let Some(resolution) = &resolution {
             found.extend(static_token_checks(resolution));
             found.extend(sources::pending_checks(resolution));
@@ -972,7 +997,16 @@ mod tests {
             dalo_store: None,
         };
         let mut warnings = Vec::new();
-        let doctor = build(&paths, &env, &DoctorOptions { auth: true }, &mut warnings).unwrap();
+        let doctor = build(
+            &paths,
+            &env,
+            &DoctorOptions {
+                auth: true,
+                ..DoctorOptions::default()
+            },
+            &mut warnings,
+        )
+        .unwrap();
         let ids: Vec<&str> = doctor
             .checks
             .iter()
@@ -1030,7 +1064,7 @@ mod tests {
             dalo_store: None,
         };
         let mut warnings = Vec::new();
-        let doctor = build(&paths, &env, &DoctorOptions { auth: false }, &mut warnings).unwrap();
+        let doctor = build(&paths, &env, &DoctorOptions::default(), &mut warnings).unwrap();
         let store = doctor
             .checks
             .iter()

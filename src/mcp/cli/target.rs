@@ -318,7 +318,7 @@ fn registry_command(
             "{} ({}) {}\n",
             target.id,
             target.harness.as_str(),
-            target.file(env)?.display()
+            crate::mcp::output::display_field(&target.file(env)?)
         ));
         values.push(value);
     }
@@ -657,10 +657,10 @@ pub(super) fn dispatch(
             "{} ({}) {}\n{}",
             target.id,
             target.harness.as_str(),
-            location
-                .as_deref()
-                .unwrap_or_else(|| std::path::Path::new("<unavailable>"))
-                .display(),
+            location.as_deref().map_or_else(
+                || "<unavailable>".to_owned(),
+                crate::mcp::output::display_field
+            ),
             report.text
         ));
         if !text.ends_with('\n') {
