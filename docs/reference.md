@@ -2497,7 +2497,7 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `autosync install` / `uninstall` | `AutosyncMutationReport` | `action`, `dry_run`, resulting `status` |
 | `autosync status` | `AutosyncStatusReport` | `configured`, `installed`, `enabled`, backend, schedule, executable, store, artifacts, optional `scheduler_error`, optional `disabled_reason`, and optional `last_run` |
 | `autosync run` | `SyncReport` or `AutosyncRunState` | `SyncReport` when synchronization starts; `AutosyncRunState` with `outcome: "skipped"` and `reason` when another process holds the store lock. Catalog-drift and blocked failures keep the JSON sync report on stdout and emit the standard JSON error on stderr. |
-| `status` | `StatusReport` | `store`, `assistant`, `sources[]` with `skill_count`, `agent_count`, and `provenance`, `targets[]`, `inventory_warnings[]`, `agent_inventory_warnings[]`, `plugin_inventory_warnings[]`, `resolution`, dry-run `materialization[]`, `deliveries[]`, `plugins`, `plugin_targets[]`, `tools[]`, `hooks[]`, `hook_targets[]`, `blocking_audits[]`, `audit_failures[]`, `lock`, `unmanaged_skills[]`, `target_warnings[]`, `instruction_packs[]`, `instruction_pack_overlaps[]`, `instruction_block_drifts[]`, `autosync`, optional `dirty_sources[]`, optional `dirty_check_failures[]`, optional `degraded_team_catalogs[]` (`source_id`, `team_id`, `catalog_id`, `path`, `configured`, `reason`), optional `mcp`, optional `v2_migration` |
+| `status` | `StatusReport` | `store`, `assistant`, `sources[]` with `skill_count`, `agent_count`, and `provenance`, `targets[]`, `inventory_warnings[]`, `agent_inventory_warnings[]`, `plugin_inventory_warnings[]`, `resolution`, dry-run `materialization[]`, `deliveries[]`, `plugins`, `plugin_targets[]`, `tools[]`, `hooks[]`, `hook_targets[]`, `blocking_audits[]`, `audit_failures[]`, `lock`, `unmanaged_skills[]`, `target_warnings[]`, `instruction_packs[]`, `instruction_pack_overlaps[]`, `instruction_block_drifts[]`, optional `orphaned_instruction_blocks[]`, `autosync`, optional `dirty_sources[]`, optional `dirty_check_failures[]`, optional `degraded_team_catalogs[]` (`source_id`, `team_id`, `catalog_id`, `path`, `configured`, `reason`), optional `mcp`, optional `v2_migration` |
 | `sync` | `SyncReport` | `store`, optional `assistant`, `dry_run`, `linked_targets`, skill `operations[]`, optional `instruction_operations[]` (`source_id`, `pack_id`, `target`, `action`, `previous_commit`, `commit`), optional `hook_targets[]`, `resolution`, `degraded_sources[]` (`id`, `path`, `reason`, optional `code`: `git_missing`), `degraded_sources[]` (`id`, `path`, `reason`), optional `degraded_team_catalogs[]` (`source_id`, `team_id`, `catalog_id`, `path`, `configured`, `reason`), optional `team_catalog_warnings[]`, optional `inventory_warnings[]` (`code`, `path`, `message`), optional `missing_commands[]` (`source_ref`, `command`, optional `compatibility`), optional `unrefreshed_tracking_sources[]`, `unselected_catalogs[]` (`source_id`, `available_skills`) |
 | `audit` | `AuditReport` | `schema_version`, `source_ref`, `skill_path`, `content_hash`, `static_engine_version`, `scanned_at_unix`, `coverage`, `status`, optional `max_severity`, `static_findings[]`, optional `spec_findings[]`, `static_scan_excludes_root_source_metadata`, optional `binaries[]` (`identity`, `repo`, `tag`, `platforms[]`, `contract_hash`), optional `agent_review`, optional `risk_acceptance`; `--candidate` adds `candidate` provenance |
 | `approve list` | `ApprovalListReport` | `schema_version`, `approvals[]` (optional `granted_at_unix`), `accepted_risks[]` (`source_ref`, `content_hash`, `reason`, `accepted_at_unix`, `scope_hash`, `active`, `audit_command`, optional `candidate` provenance) |
@@ -2542,8 +2542,23 @@ other drift, including a block edited in the instruction file, stops
 `dalo sync` until it is resolved. `status` lists each such block under
 `needs you` with the ways out, and doctor's `next_command` for it never
 discards an edit: it is `dalo instructions adopt <source:pack> <file>` for an
-edited team or catalog block, and absent for an edited local block, whose edit
-you copy into `local/instructions/<pack>.md` yourself.
+edited team or catalog block when `adopt` would accept it, and absent for an
+edited local block, whose edit you copy into `local/instructions/<pack>.md`
+yourself, or when `adopt` would refuse, for example because that local pack
+already exists. A missing block gets `dalo instructions enable <pack> <file>`.
+Every command that restores or discards a block names its file, so it never
+touches the pack's other files.
+
+`StatusReport.orphaned_instruction_blocks[]` (omitted when empty) lists the
+global blocks of targets removed from `config.toml`, with `source_id`,
+`pack_id`, `target`, `logical_targets[]`, `action`, and `reason`. `action` is
+what the next `dalo sync` does: `remove` (the block is exactly what Dalo
+rendered), `forget` (drop only the lock entry: the block is already gone, or
+another binding of the same pack shares the physical file), `detach` (keep the
+block as a file binding, because the file was bound explicitly too), or `keep`
+(leave the block and its lock entry alone and stop refreshing it). Sync never
+refreshes these blocks, so their drift is not repeated in
+`instruction_block_drifts[]`.
 
 Each `StatusReport.audit_failures[]` entry contains `source_ref`, `source_id`,
 and the technical `reason`. The failed skill is omitted from the active
@@ -2888,10 +2903,14 @@ Unknown fields are rejected.
 
 Removing a `[[targets]]` entry by hand works like `dalo target unlink`: the
 next `dalo sync` removes the target's owned skill links and the managed blocks
-of global instruction packs from its native instruction file, unless another
-linked target still uses that file. Prose outside the blocks stays. A block
-with malformed markers is left untouched; Dalo drops only its lock entry and
-reports a warning.
+of global instruction packs from its instruction file, unless another linked
+target still uses that file. Prose outside the blocks stays. Sync removes a
+block only when the lock records Dalo delivered it for the global pack, its
+markers sit on lines of their own, and it is exactly what Dalo last rendered.
+Otherwise it leaves the file untouched, stops refreshing the block, keeps its
+lock entry, and reports `instruction left_in_place`; `status` and `doctor`
+name the manual ways out. See
+[Blocks of Removed Targets](troubleshooting.md#blocks-of-removed-targets).
 
 ## Team repository `dalo.toml`
 
@@ -3150,8 +3169,15 @@ Important record fields:
 | `LockedSource` | `id`, `kind`, `path`, optional `subpath`, optional `commit` |
 | `LockedSkill` | `source_ref`, `slot_name`, optional `id`, `source_id`, `source_kind`, optional `delivery` provenance/recipe/derivation/output fingerprints, optional `reason` |
 | `LockedTargetMaterialization` | `link_path`, optional `desired_path`, `kind`, `status`, optional `reason` |
-| `LockedInstructionPack` | `pack_id`, `target`, optional `logical_targets[]`, `source_id`, optional `commit`, optional `version` |
+| `LockedInstructionPack` | `pack_id`, `target`, optional `logical_targets[]`, `source_id`, optional `commit`, optional `version`, optional `rendered_block_hash`, optional `binding` |
 | `LockedBinary` | `source_ref`, `contract_hash`, `platform`, `digest`, `staged_path`, `exposed_path` |
+
+`binding` records how a target-bound instruction entry was created: `global`
+for a delivery of `[instructions].global`, `target` for
+`dalo instructions enable --target`, and `file` when the file itself was bound
+explicitly as well. It is omitted for a plain file binding and in entries
+written before the field existed; sync removes the block of a removed target
+only when the entry says `global`. Like `binaries[]`, it is additive.
 
 `binaries[]` is additive, so the schema version stays at `6`. Dalo builds that
 predate the field refuse a lock that contains it, as described in

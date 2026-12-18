@@ -6,6 +6,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
+use predicates::prelude::*;
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -757,13 +758,558 @@ fn sync_leaves_a_malformed_block_of_a_removed_target_untouched() {
         .assert()
         .success()
         .stdout(predicates::str::contains(
-            "instruction lock_removed: local:style",
+            "instruction left_in_place: local:style",
         ))
-        .stdout(predicates::str::contains("target left untouched"));
+        .stdout(predicates::str::contains("left the file untouched"));
     assert_eq!(fs::read_to_string(&claude).unwrap(), broken);
+    // The lock entry stays so status keeps pointing at the block.
+    let lock = common::read_user_lock(&store);
+    assert_eq!(lock.active_instruction_packs.len(), 2);
+    dalo_in(&home, &store)
+        .arg("status")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "left in place after `claude` left config.toml",
+        ));
+}
+
+#[test]
+fn sync_keeps_an_edited_block_of_a_removed_target_and_reports_it() {
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    let edited = fs::read_to_string(&claude)
+        .unwrap()
+        .replace("Original rule.", "Edited by hand.");
+    fs::write(&claude, &edited).unwrap();
+    remove_config_target(&store, "claude");
+
+    // Status and next no longer promise that sync stops; they name the
+    // orphaned block and a manual way out.
+    dalo_in(&home, &store)
+        .arg("status")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "local:style in ~/.claude/CLAUDE.md: left in place after `claude` left config.toml: the block was edited outside Dalo",
+        ))
+        .stdout(predicates::str::contains("which stops the next sync").not())
+        .stdout(predicates::str::contains(
+            "keep the text and stop tracking it: delete the two Dalo marker lines",
+        ));
+    dalo_in(&home, &store)
+        .arg("next")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "Instruction pack `local:style` in ~/.claude/CLAUDE.md was left in place",
+        ));
+    let doctor = dalo_in(&home, &store)
+        .args(["--json", "doctor"])
+        .output()
+        .unwrap();
+    let doctor: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    let finding = doctor["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["code"] == "instruction_block_orphaned")
+        .expect("doctor reports the orphaned block");
+    assert!(finding["next_command"].is_null(), "{finding}");
+    assert!(
+        !doctor["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|finding| finding["code"] == "instruction_block_drift"),
+        "{doctor}"
+    );
+
+    dalo_in(&home, &store)
+        .arg("sync")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "instruction left_in_place: local:style -> ~/.claude/CLAUDE.md",
+        ));
+    assert_eq!(fs::read_to_string(&claude).unwrap(), edited);
+
+    // Pack edits no longer reach the removed target's file.
+    fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert_eq!(fs::read_to_string(&claude).unwrap(), edited);
+    assert!(
+        fs::read_to_string(home.join(".codex/AGENTS.md"))
+            .unwrap()
+            .contains("Updated rule.")
+    );
+
+    // The manual step converges: drop the markers, then forget the entry.
+    let unmarked = edited
+        .lines()
+        .filter(|line| !line.contains("dalo:"))
+        .map(|line| format!("{line}\n"))
+        .collect::<String>();
+    fs::write(&claude, &unmarked).unwrap();
+    dalo_in(&home, &store)
+        .args([
+            "instructions",
+            "disable",
+            "local:style",
+            claude.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(&claude).unwrap(), unmarked);
     let lock = common::read_user_lock(&store);
     assert_eq!(lock.active_instruction_packs.len(), 1);
     assert_eq!(lock.active_instruction_packs[0].logical_targets, ["codex"]);
+    dalo_in(&home, &store)
+        .arg("next")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("left in place").not());
+}
+
+#[test]
+fn sync_never_removes_past_a_damaged_marker_of_a_removed_target() {
+    let (_temp, home, store) = instruction_store();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    fs::write(&claude, "# Personal rules\r\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let rendered = fs::read_to_string(&claude).unwrap();
+    assert!(
+        rendered.contains("<!-- dalo:end style -->\r\n"),
+        "{rendered:?}"
+    );
+    // A damaged end marker, then personal notes, then an inline example of
+    // the real end marker: a naive search pairs the start marker with the
+    // example and spans the notes.
+    let damaged = format!(
+        "{}My private notes.\r\nWrite `<!-- dalo:end style -->` to close a block.\r\n",
+        rendered.replace("<!-- dalo:end style -->", "<!-- dalo:end sty -->")
+    );
+    fs::write(&claude, &damaged).unwrap();
+    remove_config_target(&store, "claude");
+
+    let status = dalo_in(&home, &store)
+        .args(["--json", "status"])
+        .output()
+        .unwrap();
+    let status: Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(status["orphaned_instruction_blocks"][0]["action"], "keep");
+    dalo_in(&home, &store)
+        .arg("sync")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("not on lines of their own"));
+    assert_eq!(fs::read_to_string(&claude).unwrap(), damaged);
+}
+
+#[test]
+fn removed_target_keeps_a_block_another_binding_shares_through_a_symlink() {
+    // The target's file became a link to a project file bound separately.
+    let (temp, home, store) = instruction_store();
+    let project = temp.path().join("project/AGENTS.md");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, "# Project rules\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", project.to_str().unwrap()])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::remove_file(&claude).unwrap();
+    std::os::unix::fs::symlink(&project, &claude).unwrap();
+    assert_eq!(
+        common::read_user_lock(&store)
+            .active_instruction_packs
+            .len(),
+        3
+    );
+    remove_config_target(&store, "claude");
+
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(
+        fs::read_to_string(&project)
+            .unwrap()
+            .contains("Original rule."),
+        "the project binding keeps its block"
+    );
+    let lock = common::read_user_lock(&store);
+    assert_eq!(lock.active_instruction_packs.len(), 2);
+    assert!(
+        lock.active_instruction_packs
+            .iter()
+            .all(|entry| entry.logical_targets != ["claude"])
+    );
+}
+
+#[test]
+fn removed_target_keeps_a_project_binding_its_linked_file_absorbed() {
+    // The target's file links to the project file before either binding
+    // exists, so both bindings share one lock entry. Either order of
+    // binding must survive removing the target.
+    for project_first in [true, false] {
+        let (temp, home, store) = instruction_store();
+        let project = temp.path().join("project/AGENTS.md");
+        fs::create_dir_all(project.parent().unwrap()).unwrap();
+        fs::write(&project, "# Project rules\n").unwrap();
+        let claude = home.join(".claude/CLAUDE.md");
+        fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&project, &claude).unwrap();
+        let enable_project = |home: &Path, store: &Path| {
+            dalo_in(home, store)
+                .args(["instructions", "enable", "style", project.to_str().unwrap()])
+                .assert()
+                .success();
+        };
+        if project_first {
+            enable_project(&home, &store);
+        }
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style"])
+            .assert()
+            .success();
+        if !project_first {
+            enable_project(&home, &store);
+        }
+        remove_config_target(&store, "claude");
+
+        dalo_in(&home, &store)
+            .arg("sync")
+            .assert()
+            .success()
+            .stdout(predicates::str::contains(
+                "instruction detached: local:style",
+            ));
+        assert!(
+            fs::read_to_string(&project)
+                .unwrap()
+                .contains("Original rule."),
+            "project_first={project_first}"
+        );
+        let lock = common::read_user_lock(&store);
+        let project_entry = lock
+            .active_instruction_packs
+            .iter()
+            .find(|entry| !entry.target.ends_with(".codex/AGENTS.md"))
+            .expect("the project binding stays");
+        assert!(project_entry.logical_targets.is_empty());
+
+        // It is a plain file binding now and keeps receiving updates.
+        fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+        dalo_in(&home, &store).arg("sync").assert().success();
+        assert!(
+            fs::read_to_string(&project)
+                .unwrap()
+                .contains("Updated rule.")
+        );
+    }
+}
+
+#[test]
+fn discarding_an_edit_touches_only_that_file() {
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    let codex = home.join(".codex/AGENTS.md");
+    let claude_edit = fs::read_to_string(&claude)
+        .unwrap()
+        .replace("Original rule.", "Claude edit.");
+    let codex_edit = fs::read_to_string(&codex)
+        .unwrap()
+        .replace("Original rule.", "Codex edit.");
+    fs::write(&claude, &claude_edit).unwrap();
+    fs::write(&codex, &codex_edit).unwrap();
+
+    let status = String::from_utf8(
+        dalo_in(&home, &store)
+            .arg("status")
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    for file in [&claude, &codex] {
+        assert!(
+            status.lines().any(|line| {
+                line.contains("discard the edit in this file only: dalo")
+                    && line.ends_with(&format!(
+                        " instructions enable local:style {}",
+                        shell_quote(file)
+                    ))
+            }),
+            "{status}"
+        );
+    }
+    assert!(
+        !status.contains("instructions enable local:style\n"),
+        "{status}"
+    );
+
+    dalo_in(&home, &store)
+        .args([
+            "instructions",
+            "enable",
+            "local:style",
+            claude.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    assert!(
+        fs::read_to_string(&claude)
+            .unwrap()
+            .contains("Original rule.")
+    );
+    assert_eq!(fs::read_to_string(&codex).unwrap(), codex_edit);
+    let lock = common::read_user_lock(&store);
+    assert!(
+        lock.active_instruction_packs
+            .iter()
+            .any(|entry| entry.logical_targets == ["claude"])
+    );
+
+    dalo_in(&home, &store)
+        .args([
+            "instructions",
+            "enable",
+            "local:style",
+            codex.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    dalo_in(&home, &store).arg("sync").assert().success();
+}
+
+/// Mirror of Dalo's shell quoting for one argument, applied to the resolved
+/// path Dalo records for an instruction file.
+fn shell_quote(path: &Path) -> String {
+    let path = fs::canonicalize(path).unwrap();
+    let text = path.to_str().unwrap();
+    if !text.is_empty()
+        && text
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "_@%+=:,./-".contains(character))
+    {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', "'\"'\"'"))
+    }
+}
+
+#[test]
+fn explicit_target_binding_survives_sync_while_the_target_is_not_linked() {
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("home");
+    let store = temp.path().join("store");
+    fs::create_dir_all(&home).unwrap();
+    dalo_in(&home, &store).arg("init").assert().success();
+    dalo_in(&home, &store)
+        .args(["target", "link", "codex"])
+        .assert()
+        .success();
+    fs::create_dir_all(store.join("local/instructions")).unwrap();
+    fs::write(
+        store.join("local/instructions/style.md"),
+        "Original rule.\n",
+    )
+    .unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", "--target", "claude"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    assert!(
+        fs::read_to_string(&claude)
+            .unwrap()
+            .contains("Original rule.")
+    );
+
+    dalo_in(&home, &store)
+        .arg("sync")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("instruction removed").not());
+    assert!(
+        fs::read_to_string(&claude)
+            .unwrap()
+            .contains("Original rule."),
+        "the explicitly requested block stays"
+    );
+    fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(
+        fs::read_to_string(&claude)
+            .unwrap()
+            .contains("Updated rule.")
+    );
+}
+
+#[test]
+fn removed_named_target_stops_receiving_updates() {
+    let (temp, home, store) = instruction_store();
+    let work_skills = temp.path().join("work/skills");
+    fs::create_dir_all(&work_skills).unwrap();
+    dalo_in(&home, &store)
+        .args(["target", "link", "claude"])
+        .arg(&work_skills)
+        .args(["--name", "work-claude"])
+        .assert()
+        .success();
+    let work_claude = temp.path().join("work/CLAUDE.md");
+    fs::write(&work_claude, "# Work rules\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    assert!(
+        fs::read_to_string(&work_claude)
+            .unwrap()
+            .contains("Original rule.")
+    );
+    remove_config_target(&store, "work-claude");
+
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert_eq!(fs::read_to_string(&work_claude).unwrap(), "# Work rules\n");
+    fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert_eq!(fs::read_to_string(&work_claude).unwrap(), "# Work rules\n");
+    assert!(
+        fs::read_to_string(home.join(".claude/CLAUDE.md"))
+            .unwrap()
+            .contains("Updated rule.")
+    );
+}
+
+#[test]
+fn removed_target_with_unknown_binding_is_reported_and_no_longer_refreshed() {
+    let (_temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    // A lock written before bindings were recorded.
+    let lock_path = store.join("lock.toml");
+    let lock = fs::read_to_string(&lock_path).unwrap();
+    assert!(lock.contains("binding = \"global\""), "{lock}");
+    fs::write(&lock_path, lock.replace("binding = \"global\"\n", "")).unwrap();
+    let claude = home.join(".claude/CLAUDE.md");
+    let before = fs::read_to_string(&claude).unwrap();
+    remove_config_target(&store, "claude");
+
+    dalo_in(&home, &store)
+        .arg("status")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "the lock does not record whether Dalo delivered this block",
+        ));
+    fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+    dalo_in(&home, &store)
+        .arg("sync")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "instruction left_in_place: local:style -> ~/.claude/CLAUDE.md",
+        ));
+    assert_eq!(fs::read_to_string(&claude).unwrap(), before);
+    // The surviving codex entry gains its binding on that sync.
+    assert!(
+        fs::read_to_string(&lock_path)
+            .unwrap()
+            .contains("binding = \"global\"")
+    );
+}
+
+#[test]
+fn missing_block_recovery_converges_while_another_block_waits_for_sync() {
+    for disable_claude in [false, true] {
+        let (_temp, home, store) = instruction_store();
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style"])
+            .assert()
+            .success();
+        let claude = home.join(".claude/CLAUDE.md");
+        fs::write(&claude, "# Only my rules\n").unwrap();
+        fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+        if disable_claude {
+            let config_path = store.join("config.toml");
+            let mut config: toml::Table =
+                fs::read_to_string(&config_path).unwrap().parse().unwrap();
+            for target in config["targets"].as_array_mut().unwrap() {
+                if target["id"].as_str() == Some("claude") {
+                    target["enabled"] = toml::Value::Boolean(false);
+                }
+            }
+            fs::write(&config_path, toml::to_string(&config).unwrap()).unwrap();
+        }
+        dalo_in(&home, &store).arg("sync").assert().failure();
+
+        let doctor = dalo_in(&home, &store)
+            .args(["--json", "doctor"])
+            .output()
+            .unwrap();
+        let doctor: Value = serde_json::from_slice(&doctor.stdout).unwrap();
+        let next = doctor["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|finding| {
+                finding["code"] == "instruction_block_drift"
+                    && finding["message"].as_str().unwrap().contains("missing")
+            })
+            .and_then(|finding| finding["next_command"].as_str())
+            .expect("doctor names a command for the missing block")
+            .to_owned();
+        assert!(
+            next.ends_with(&format!(
+                "instructions enable local:style {}",
+                shell_quote(&claude)
+            )),
+            "disable_claude={disable_claude}: {next}"
+        );
+
+        dalo_in(&home, &store)
+            .args([
+                "instructions",
+                "enable",
+                "local:style",
+                claude.to_str().unwrap(),
+            ])
+            .assert()
+            .success();
+        dalo_in(&home, &store).arg("sync").assert().success();
+        assert!(
+            fs::read_to_string(home.join(".codex/AGENTS.md"))
+                .unwrap()
+                .contains("Updated rule.")
+        );
+        let claude_text = fs::read_to_string(&claude).unwrap();
+        assert!(
+            claude_text.starts_with("# Only my rules\n"),
+            "{claude_text}"
+        );
+        assert!(claude_text.contains("Updated rule."), "{claude_text}");
+    }
 }
 
 #[test]
@@ -787,9 +1333,10 @@ fn edited_local_block_names_the_blocker_and_keeps_global_bindings_on_reenable() 
             "local:style in ~/.claude/CLAUDE.md: block edited outside Dalo, which stops the next sync",
         ))
         .stdout(predicates::str::contains("keep the edit: copy it into"))
-        .stdout(predicates::str::contains(
-            "instructions enable local:style\n",
-        ));
+        .stdout(predicates::str::contains(format!(
+            "instructions enable local:style {}\n",
+            shell_quote(&claude)
+        )));
     dalo_in(&home, &store)
         .arg("next")
         .assert()

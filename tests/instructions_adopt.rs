@@ -380,6 +380,55 @@ fn edited_team_block_guidance_points_at_a_source_qualified_adopt() {
     );
 }
 
+#[test]
+fn edited_team_block_guidance_skips_adopt_when_the_local_pack_already_exists() {
+    let fixture = Fixture::new();
+    let edited = fixture.edit();
+    fs::create_dir_all(fixture.pack().parent().unwrap()).unwrap();
+    fs::write(fixture.pack(), "My own style.\n").unwrap();
+
+    let doctor = fixture
+        .command()
+        .args(["--json", "doctor"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&doctor.stdout).unwrap();
+    let finding = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["code"] == "instruction_block_drift")
+        .expect("doctor reports the edited block");
+    assert!(
+        finding["next_command"].is_null(),
+        "adopt would refuse, so doctor offers no command: {finding}"
+    );
+    let message = finding["message"].as_str().unwrap();
+    assert!(
+        message.contains("adoption is unavailable") && message.contains("already exists"),
+        "{message}"
+    );
+    fixture
+        .command()
+        .arg("status")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("adoption is unavailable"))
+        .stdout(predicate::str::contains("keep the edit as a local pack").not());
+    fixture
+        .command()
+        .args(["instructions", "adopt", "team:style"])
+        .arg(&fixture.target)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("already exists"));
+    assert_eq!(fs::read_to_string(&fixture.target).unwrap(), edited);
+    assert_eq!(
+        fs::read_to_string(fixture.pack()).unwrap(),
+        "My own style.\n"
+    );
+}
+
 /// Split a copied command whose only quoting is POSIX single quotes.
 fn shell_words(command: &str) -> Vec<String> {
     let mut words = Vec::new();

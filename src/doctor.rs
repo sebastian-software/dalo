@@ -241,6 +241,9 @@ pub enum DoctorCode {
     InstructionPackTopicOverlap,
     /// An active instruction pack's rendered block is missing, malformed, or stale.
     InstructionBlockDrift,
+    /// A global instruction block of a target removed from `config.toml` was
+    /// left in place because sync could not prove it is unedited and Dalo's.
+    InstructionBlockOrphaned,
     /// Target path looks cloud-synced.
     CloudSyncedTarget,
     /// Scheduled synchronization is installed and enabled.
@@ -2181,11 +2184,37 @@ fn check_resolution(
         ));
     }
     let global_instruction_refs = instructions::globally_enabled_pack_refs(config);
-    for drift in instructions::instruction_block_drifts(
+    let state_targets = store::read_state(paths)
+        .map(|state| state.targets)
+        .unwrap_or_default();
+    let (drifts, orphans) = instructions::review_instruction_blocks(
         paths,
         &config.sources,
+        &config.instructions.global,
+        &state_targets,
         &lock.active_instruction_packs,
-    ) {
+    );
+    for orphan in orphans
+        .iter()
+        .filter(|orphan| orphan.action == instructions::OrphanedInstructionAction::Keep)
+    {
+        // Every way out is a decision about the person's text, so there is
+        // no `next` command.
+        let recovery = instructions::orphaned_block_recovery(paths, orphan);
+        findings.push(finding_warning(
+            DoctorCode::InstructionBlockOrphaned,
+            format!(
+                "instruction pack `{}:{}` at `{}` was {}; {}",
+                orphan.source_id,
+                orphan.pack_id,
+                orphan.target.display(),
+                recovery.problem,
+                recovery.options.join("; ")
+            ),
+            None,
+        ));
+    }
+    for drift in drifts {
         // `next` never discards an edit: an edited team block is adopted,
         // and an edited local block has no command because only the person
         // can merge it into the pack file.
@@ -2435,6 +2464,7 @@ fn code_name(code: DoctorCode) -> &'static str {
         DoctorCode::PluginProjectionConflict => "plugin_projection_conflict",
         DoctorCode::InstructionPackTopicOverlap => "instruction_pack_topic_overlap",
         DoctorCode::InstructionBlockDrift => "instruction_block_drift",
+        DoctorCode::InstructionBlockOrphaned => "instruction_block_orphaned",
         DoctorCode::CloudSyncedTarget => "cloud_synced_target",
         DoctorCode::AutosyncInstalled => "autosync_installed",
         DoctorCode::AutosyncNotInstalled => "autosync_not_installed",
@@ -3135,7 +3165,9 @@ mod tests {
             "{finding:?}"
         );
         assert!(
-            finding.message.contains("discard the edit: dalo --store"),
+            finding
+                .message
+                .contains("discard the edit in this file only: dalo --store"),
             "{finding:?}"
         );
         assert_eq!(finding.next_command, None, "{finding:?}");
