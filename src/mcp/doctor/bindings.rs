@@ -22,13 +22,38 @@ const ORPHANED: &str = "binding_orphaned";
 fn unbind_hint(recovery: &Recovery, server: &str, target: &str) -> String {
     format!(
         "keep it for later, or remove it with {}; dalo mcp never removes a binding by itself",
-        recovery.hint(&format!("unbind {server} --target {target}"))
+        recovery.hint(&format!(
+            "unbind {server} --target {}",
+            crate::error::shell_quote_argument(target)
+        ))
     )
+}
+
+/// The `--target` words of a `bind` that rebinds `binding` on the targets
+/// in `scope` (all without one): those it serves that still exist and
+/// select the server, so the command acts on the affected targets only and
+/// runs as printed. `None` when no such target remains.
+fn bind_targets(binding: &Binding, registry: &Registry, scope: Option<&str>) -> Option<String> {
+    let selecting = registry.targets_selecting(&binding.server);
+    let words: Vec<String> = binding
+        .targets
+        .iter()
+        .filter(|id| scope.is_none_or(|scope| scope == id.as_str()))
+        .filter(|id| selecting.iter().any(|target| target.id == **id))
+        .map(|id| format!("--target {}", crate::error::shell_quote_argument(id)))
+        .collect();
+    (!words.is_empty()).then(|| words.join(" "))
 }
 
 /// The checks of the helper itself: whether it can run, and its
 /// permissions.
-fn helper_checks(binding: &Binding, recovery: &Recovery, checks: &mut Vec<Check>) {
+fn helper_checks(
+    binding: &Binding,
+    registry: &Registry,
+    scope: Option<&str>,
+    recovery: &Recovery,
+    checks: &mut Vec<Check>,
+) {
     let server = &binding.server;
     let targets = binding
         .targets
@@ -48,10 +73,15 @@ fn helper_checks(binding: &Binding, recovery: &Recovery, checks: &mut Vec<Check>
                 ),
             )
             .code(problem.as_str())
-            .hint(format!(
-                "restore the helper, or bind an executable one with {}",
-                recovery.hint(&format!("bind {server} --headers-helper <path> --dry-run"))
-            ))
+            .hint(match bind_targets(binding, registry, scope) {
+                Some(targets) => format!(
+                    "restore the helper, or bind an executable one with {}",
+                    recovery.hint(&format!(
+                        "bind {server} --headers-helper <path> {targets} --dry-run"
+                    ))
+                ),
+                None => "restore the helper".to_owned(),
+            })
             .server(server),
         );
     }
@@ -143,6 +173,7 @@ fn target_check(
         .map(|check| check.harness(harness));
     };
     let gap = binding::blocking_gap(definition, binding)?;
+    let quoted = crate::error::shell_quote_argument(id);
     let code = binding::blocking_code(&gap).unwrap_or(binding::UNSUPPORTED);
     Some(
         Check::warn(
@@ -156,9 +187,9 @@ fn target_check(
         .hint(format!(
             "confirm the binding for the definition again with {}, or remove it with {}",
             recovery.hint(&format!(
-                "bind {server} --headers-helper <path> --target {id} --dry-run"
+                "bind {server} --from-harness --target {quoted} --dry-run"
             )),
-            recovery.hint(&format!("unbind {server} --target {id}"))
+            recovery.hint(&format!("unbind {server} --target {quoted}"))
         ))
         .harness(harness)
         .server(server),
@@ -189,7 +220,7 @@ pub(super) fn checks(
     match Registry::load(paths) {
         Ok(registry) => {
             for binding in &relevant {
-                helper_checks(binding, recovery, &mut checks);
+                helper_checks(binding, &registry, scope, recovery, &mut checks);
                 for id in &binding.targets {
                     if scope.is_some_and(|scope| scope != id) {
                         continue;
