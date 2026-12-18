@@ -468,8 +468,9 @@ can still be read, and the file stays byte for byte as it was.
 only the lock entry, and report the file as left untouched instead of
 removing the block. When `dalo instructions disable <pack> <file>` leaves an
 edited block of a global pack in the instruction file of a linked target, the
-next sync no longer restores the block there: `dalo sync` and
-`dalo sync --check` exit `1` instead of `0` until the edit is resolved, and
+next sync no longer restores the block there: `dalo sync`,
+`dalo sync --check`, and `dalo --dry-run sync` exit `1` instead of `0` until
+the edit is resolved, and
 `dalo status --check` reports the untracked block as instruction block drift
 and exits `1` instead of `0` as well, so it agrees with sync. A global pack's block whose targets all left
 `config.toml` is no longer removed by `dalo sync` at all: Dalo keeps the block
