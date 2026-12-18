@@ -1653,16 +1653,18 @@ dalo --json instructions disable team-style ./AGENTS.md
 </code></pre>
 <p>If <code>&lt;pack-ref&gt;</code> is globally enabled in <code>[instructions].global</code>, <code>disable --target</code>
 refuses the operation before mutating any file or lock entry, because the next
-<code>dalo sync</code> would restore the block. <code>disable &lt;pack-ref&gt; &lt;file&gt;</code> refuses the
-same way when <code>&lt;file&gt;</code> is the native instruction file of a linked target, such
-as <code>~/.claude/CLAUDE.md</code>. Run <code>dalo instructions disable &lt;pack-ref&gt;</code>
+<code>dalo sync</code> would restore the block. Run <code>dalo instructions disable &lt;pack-ref&gt;</code>
 without a file or <code>--target</code> to disable it globally (or disable globally first before
-enabling only specific destinations). An explicit file that no linked target
-uses, such as a project <code>./AGENTS.md</code>, can still be disabled on its own.</p>
+enabling only specific destinations). <code>disable &lt;pack-ref&gt; &lt;file&gt;</code> still removes
+the block from <code>&lt;file&gt;</code> when it is the native instruction file of a linked
+target, such as <code>~/.claude/CLAUDE.md</code>, but it warns that the next <code>dalo sync</code>
+restores the block there. An explicit file that no linked target uses, such as
+a project <code>./AGENTS.md</code>, is disabled on its own without a warning.</p>
 <p>JSON output shape: <code>InstructionPackReport</code> (for an explicit file) or
 <code>InstructionPackBatchReport</code> (global or <code>--target</code>), with <code>source_id</code>,
 <code>pack_id</code>, <code>target</code>/<code>operations[]</code>, <code>action</code>, <code>dry_run</code>, and an optional
-<code>warning</code> when recovery leaves a malformed target block untouched. Disabling a
+<code>warning</code> when recovery leaves a malformed target block untouched or when a
+global pack is disabled for one linked file. Disabling a
 pack removes its lock entry even when its managed markers are malformed; the
 target file is left unchanged and the warning explains the remaining drift.
 Mutations abort if the target changed on disk after it was read. Target updates
@@ -2776,26 +2778,28 @@ skill is selected.</p>
 binding), <code>kind</code> (<code>InstructionBlockDriftKind</code>), <code>refreshable</code>, and <code>message</code>.
 <code>refreshable</code> is <code>true</code> only for a <code>stale</code> block that still matches what Dalo
 rendered while the pack itself changed; the next <code>dalo sync</code> refreshes it. Any
-other drift, including a block edited in the instruction file, stops
-<code>dalo sync</code> until it is resolved. <code>status</code> lists each such block under
+other drift of a block sync maintains, including a block edited in the
+instruction file, stops <code>dalo sync</code> until it is resolved. <code>status</code> lists each such block under
 <code>needs you</code> with the ways out, and doctor&#39;s <code>next_command</code> for it never
 discards an edit: it is <code>dalo instructions adopt &lt;source:pack&gt; &lt;file&gt;</code> for an
 edited team or catalog block when <code>adopt</code> would accept it, and absent for an
 edited local block, whose edit you copy into <code>local/instructions/&lt;pack&gt;.md</code>
 yourself, or when <code>adopt</code> would refuse, for example because that local pack
 already exists. A missing block gets <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code>.
-Every command that restores or discards a block names its file, so it never
-touches the pack&#39;s other files.</p>
+A <code>malformed</code> block gets no command, only a manual repair, because no command
+can tell where a block with damaged or ambiguous markers ends. Every command
+that restores or discards a block names its file, so it never touches the
+pack&#39;s other files.</p>
 <p><code>StatusReport.orphaned_instruction_blocks[]</code> (omitted when empty) lists the
-global blocks of targets removed from <code>config.toml</code>, with <code>source_id</code>,
-<code>pack_id</code>, <code>target</code>, <code>logical_targets[]</code>, <code>action</code>, and <code>reason</code>. <code>action</code> is
-what the next <code>dalo sync</code> does: <code>remove</code> (the block is exactly what Dalo
-rendered), <code>forget</code> (drop only the lock entry: the block is already gone, or
-another binding of the same pack shares the physical file), <code>detach</code> (keep the
-block as a file binding, because the file was bound explicitly too), or <code>keep</code>
-(leave the block and its lock entry alone and stop refreshing it). Sync never
-refreshes these blocks, so their drift is not repeated in
-<code>instruction_block_drifts[]</code>.</p>
+blocks of global packs whose logical targets were all removed from
+<code>config.toml</code>, with <code>source_id</code>, <code>pack_id</code>, <code>target</code>, <code>logical_targets[]</code>, and
+<code>block_state</code>: <code>current</code>, <code>outdated</code> (unedited, but the pack changed since),
+<code>edited</code>, <code>missing</code>, <code>malformed</code>, or <code>source_missing</code>. Sync leaves these blocks
+and their lock entries in place, no longer refreshes them, and never removes
+them; only an explicit <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> does. An
+<code>outdated</code> block is not listed in <code>instruction_block_drifts[]</code>. Any other drift
+of an orphaned block stays there with <code>refreshable: false</code>, and it never stops
+<code>dalo sync</code>.</p>
 <p>Each <code>StatusReport.audit_failures[]</code> entry contains <code>source_ref</code>, <code>source_id</code>,
 and the technical <code>reason</code>. The failed skill is omitted from the active
 materialization plan, while the owning source is treated as degraded so an
@@ -2943,13 +2947,15 @@ sources of truth and do not delete them to &quot;reset&quot; a store:</p>
 </tr>
 </tbody></table></div>
 <p>See <a href="https://github.com/sebastian-software/dalo/blob/main/docs/adr/0014-unified-agent-stack-and-declarative-store.md" rel="noopener">ADR 0014</a>.</p>
-<p>You can keep <code>config.toml</code>, <code>approvals.toml</code>, or another core store TOML file
-in a dotfiles repository and symlink it into the store. Dalo writes through
-such a link: it replaces the file the link points at atomically, in that
-file&#39;s directory, and leaves the link in place. A link whose target is missing,
-loops, or is not a regular file fails the write with an error and is never
-replaced by a regular file. Like any file Dalo rewrites, the new file gets mode
-<code>0600</code>.</p>
+<p>Core store TOML files (<code>config.toml</code>, <code>approvals.toml</code>, <code>state.toml</code>,
+<code>lock.toml</code>, and the other files Dalo rewrites in the store root) must be
+regular files. Dalo replaces them atomically in the store directory and never
+writes through a symlink. When one of them is a symlink, for example into a
+dotfiles repository, or another non-regular file, a command that needs to
+write it fails with an error and leaves it untouched. To version these files,
+copy them into your dotfiles repository instead of linking them, and restore
+them by copying them back. Like any file Dalo rewrites, a written store file
+gets mode <code>0600</code>.</p>
 <p>After <code>dalo init</code>, the store contains:</p>
 <div class="doc-table"><table>
 <thead>
@@ -3375,15 +3381,14 @@ reason = &quot;Not ready for daily use&quot;
 </tr>
 </tbody></table></div>
 <p>Unknown fields are rejected.</p>
-<p>Removing a <code>[[targets]]</code> entry by hand works like <code>dalo target unlink</code>: the
-next <code>dalo sync</code> removes the target&#39;s owned skill links and the managed blocks
-of global instruction packs from its instruction file, unless another linked
-target still uses that file. Prose outside the blocks stays. Sync removes a
-block only when the lock records Dalo delivered it for the global pack, its
-markers sit on lines of their own, and it is exactly what Dalo last rendered.
-Otherwise it leaves the file untouched, stops refreshing the block, keeps its
-lock entry, and reports <code>instruction left_in_place</code>; <code>status</code> and <code>doctor</code>
-name the manual ways out. See
+<p>Removing a <code>[[targets]]</code> entry by hand removes the target&#39;s owned skill links
+on the next <code>dalo sync</code>. Unlike <code>dalo target unlink</code>, it never removes managed
+blocks of global instruction packs from the target&#39;s instruction file: sync
+leaves each such block and its lock entry in place, stops refreshing it, and
+reports <code>instruction left_in_place</code>, unless another linked target still uses
+that file. <code>status</code>, <code>next</code>, and doctor (<code>instruction_block_orphaned</code>) report
+the orphaned block with the manual ways out; only an explicit
+<code>dalo instructions</code> command removes it. See
 <a href="/docs/troubleshooting.html#blocks-of-removed-targets">Blocks of Removed Targets</a>.</p>
 <h2 id="team-repository-dalotoml"><a class="doc-anchor" href="#team-repository-dalotoml">Team repository <code>dalo.toml</code></a></h2>
 <p>Schema version: <code>schema_version = 1</code>, <code>2</code>, or <code>3</code>. Version 2 or later is
@@ -3685,19 +3690,13 @@ normal approval workflows.</p>
 </tr>
 <tr>
 <td><code>LockedInstructionPack</code></td>
-<td><code>pack_id</code>, <code>target</code>, optional <code>logical_targets[]</code>, <code>source_id</code>, optional <code>commit</code>, optional <code>version</code>, optional <code>rendered_block_hash</code>, optional <code>binding</code></td>
+<td><code>pack_id</code>, <code>target</code>, optional <code>logical_targets[]</code>, <code>source_id</code>, optional <code>commit</code>, optional <code>version</code>, optional <code>rendered_block_hash</code></td>
 </tr>
 <tr>
 <td><code>LockedBinary</code></td>
 <td><code>source_ref</code>, <code>contract_hash</code>, <code>platform</code>, <code>digest</code>, <code>staged_path</code>, <code>exposed_path</code></td>
 </tr>
 </tbody></table></div>
-<p><code>binding</code> records how a target-bound instruction entry was created: <code>global</code>
-for a delivery of <code>[instructions].global</code>, <code>target</code> for
-<code>dalo instructions enable --target</code>, and <code>file</code> when the file itself was bound
-explicitly as well. It is omitted for a plain file binding and in entries
-written before the field existed; sync removes the block of a removed target
-only when the entry says <code>global</code>. Like <code>binaries[]</code>, it is additive.</p>
 <p><code>binaries[]</code> is additive, so the schema version stays at <code>6</code>. Dalo builds that
 predate the field refuse a lock that contains it, as described in
 <a href="/docs/compatibility.html#downgrade">Downgrade</a>; the list is written only when a binary
@@ -4203,7 +4202,12 @@ Use concise review comments.
 ...
 &lt;!-- dalo:end team-style --&gt;
 </code></pre>
-<p>Dalo only rewrites bytes inside the pack&#39;s own managed block. Content outside managed blocks is preserved.</p>
+<p>Dalo only rewrites bytes inside the pack&#39;s own managed block. Content outside managed blocks is preserved.
+Each marker must sit alone on its own line, and a block must hold no other
+Dalo marker text. Otherwise its boundaries are ambiguous: Dalo reports the
+block as <code>malformed</code> and refuses to rewrite or remove it, so a damaged end
+marker followed by text that quotes a marker can never pull that text into
+the block.</p>
 <h2 id="dalo-install"><a class="doc-anchor" href="#dalo-install"><code>dalo install</code></a></h2>
 <p>Restore the current project from its <code>dalo-project.toml</code>:</p>
 <pre><code class="language-sh">dalo install
