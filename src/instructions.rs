@@ -2018,12 +2018,18 @@ fn find_block(content: &str, pack_id: &str) -> DaloResult<Option<(usize, usize)>
                 });
             }
             let inner = &content[span.0 + start.len()..*end_idx];
-            if inner.contains(START_MARKER_PREFIX) || inner.contains(END_MARKER_PREFIX) {
+            if contains_marker_like_text(inner) {
                 return Err(DaloError::MalformedInstructionBlock {
                     pack_id: pack_id.to_owned(),
                     reason:
-                        "the block contains other Dalo marker text, so its boundaries are ambiguous"
+                        "the block contains other Dalo marker text, such as a damaged marker, so its boundaries are ambiguous"
                             .to_owned(),
+                });
+            }
+            if end_marker_is_fenced(inner, &content[span.1..]) {
+                return Err(DaloError::MalformedInstructionBlock {
+                    pack_id: pack_id.to_owned(),
+                    reason: "the end marker sits inside a fenced code block, so the block's boundaries are ambiguous".to_owned(),
                 });
             }
             Ok(Some(span))
@@ -2041,6 +2047,77 @@ fn find_block(content: &str, pack_id: &str) -> DaloResult<Option<(usize, usize)>
             reason: "expected exactly one ordered start/end marker pair".to_owned(),
         }),
     }
+}
+
+/// Whether `text` holds anything that looks like a Dalo marker, intact or
+/// damaged, in any letter case: an HTML comment opener followed by `dalo`, or
+/// `dalo:` followed by a spelling or a truncation of `start`, `begin`, or `end`.
+///
+/// A rendered body never contains such text, so finding it inside a candidate
+/// block means a person edited the markers and the boundaries are in doubt.
+fn contains_marker_like_text(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let comment_opener = lower.match_indices("<!--").any(|(index, opener)| {
+        lower[index + opener.len()..]
+            .trim_start()
+            .starts_with("dalo")
+    });
+    let marker_word = lower.match_indices("dalo:").any(|(index, prefix)| {
+        let word = lower[index + prefix.len()..]
+            .split(|character: char| !character.is_ascii_alphabetic())
+            .next()
+            .unwrap_or_default();
+        word.len() >= 2
+            && ["start", "begin", "end"]
+                .iter()
+                .any(|keyword| keyword.starts_with(word) || word.starts_with(keyword))
+    });
+    comment_opener || marker_word
+}
+
+/// A Markdown code fence line: up to three spaces of indentation, then at
+/// least three backticks or tildes. Returns the fence character and length.
+fn code_fence(line: &str) -> Option<(char, usize)> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    if indent > 3 {
+        return None;
+    }
+    let rest = &line[indent..];
+    let character = rest.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let length = rest.chars().take_while(|c| *c == character).count();
+    (length >= 3).then_some((character, length))
+}
+
+/// Whether `line` closes a code fence opened with `open`: the same character,
+/// at least as long, and nothing else on the line.
+fn closes_fence(line: &str, open: (char, usize)) -> bool {
+    code_fence(line).is_some_and(|(character, length)| {
+        character == open.0
+            && length >= open.1
+            && line
+                .trim_start()
+                .trim_start_matches(character)
+                .trim()
+                .is_empty()
+    })
+}
+
+/// Whether the end marker that follows `inner` sits inside a fenced code
+/// block: a fence opened within the block is still open at the end marker and
+/// is closed by a fence after it.
+///
+/// A fence that never closes is left alone, so a pack whose body ends inside an
+/// unclosed fence still renders and is found again.
+fn end_marker_is_fenced(inner: &str, after: &str) -> bool {
+    let mut open: Option<(char, usize)> = None;
+    for line in inner.lines() {
+        match open {
+            None => open = code_fence(line),
+            Some(fence) if closes_fence(line, fence) => open = None,
+            Some(_) => {}
+        }
+    }
+    open.is_some_and(|fence| after.lines().skip(1).any(|line| closes_fence(line, fence)))
 }
 
 /// Whether `content[start..end]` is alone on its line, apart from spaces
@@ -2134,7 +2211,7 @@ fn render_legacy_pack_managed_block_with_line_ending(
 }
 
 fn validate_body_markers(pack_id: &str, body: &str) -> DaloResult<()> {
-    if body.contains(START_MARKER_PREFIX) || body.contains(END_MARKER_PREFIX) {
+    if contains_marker_like_text(body) {
         return Err(DaloError::MalformedInstructionBlock {
             pack_id: pack_id.to_owned(),
             reason: "instruction pack body contains dalo managed-block marker text".to_owned(),
@@ -4455,6 +4532,59 @@ mod tests {
         );
         let error = find_block(&shared_line, "style").unwrap_err().to_string();
         assert!(error.contains("own line"), "{error}");
+    }
+
+    #[test]
+    fn find_block_should_refuse_damaged_marker_variants_and_fenced_end_markers() {
+        let block = render_managed_block("style", "Rule.").unwrap();
+        // A damaged end marker that no longer spells `dalo:end `, then personal
+        // notes, then the real end marker quoted inside a code fence.
+        for damaged in [
+            "<!-- dalo:en style -->",
+            "<!--dalo:end style -->",
+            "<!-- DALO:END style -->",
+            "<!-- dalo: end style -->",
+            "dalo:end style -->",
+            "<!-- dalo:begin style -->",
+        ] {
+            let content = format!(
+                "# Mine\n\n{}\nMy notes.\n```\n<!-- dalo:end style -->\n```\n",
+                block.replace("<!-- dalo:end style -->", damaged)
+            );
+            let error = find_block(&content, "style").unwrap_err().to_string();
+            assert!(error.contains("damaged marker"), "{damaged}: {error}");
+            assert!(remove_block(&content, "style").is_err(), "{damaged}");
+            assert!(
+                render_block(&content, "style", "Rule.").is_err(),
+                "{damaged}"
+            );
+        }
+
+        // The end marker deleted outright: the only end marker left sits inside
+        // a fence that opened after the start marker and closes after it.
+        let content = format!(
+            "# Mine\n\n{}\nMy notes.\n~~~~ md\n<!-- dalo:end style -->\n~~~~\nMore notes.\n",
+            block.replace("\n<!-- dalo:end style -->", "")
+        );
+        let error = find_block(&content, "style").unwrap_err().to_string();
+        assert!(error.contains("fenced code block"), "{error}");
+        assert!(remove_block(&content, "style").is_err());
+
+        // Balanced fences inside the block, and a pack body that ends inside a
+        // fence that never closes, are still found.
+        for body in ["```\ncode\n```\nAfter.", "Intro.\n```sh\nunclosed"] {
+            let content = format!(
+                "# Mine\n\n{}\n\nTail.\n",
+                render_managed_block("style", body).unwrap()
+            );
+            assert!(find_block(&content, "style").unwrap().is_some(), "{body}");
+        }
+
+        // Prose that mentions Dalo is not marker text.
+        assert!(!contains_marker_like_text(
+            "Use dalo: the tool. See dalo:entry and <!-- note -->."
+        ));
+        assert!(validate_body_markers("style", "<!-- dalo:en style -->").is_err());
     }
 
     #[test]

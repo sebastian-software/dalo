@@ -836,8 +836,8 @@ one. <code>dalo status</code> and <code>dalo doctor</code> print the exact comma
 </tr>
 <tr>
 <td><code>malformed</code></td>
-<td>Managed block markers are duplicated, reversed, unreadable, or ambiguous: a marker shares its line with other text, or the block holds other Dalo marker text, such as a damaged marker.</td>
-<td>Repair the markers by hand so each sits alone on its own line with only the block between them, or delete the block by hand, then run <code>dalo sync</code>. No command rewrites or removes a block whose boundaries are in doubt: <code>dalo instructions enable</code> refuses, and <code>dalo instructions disable</code> drops only the lock entry and leaves the file untouched.</td>
+<td>Managed block markers are duplicated, reversed, unreadable, or ambiguous: a marker shares its line with other text, the block holds anything that looks like a Dalo marker, such as a damaged <code>&lt;!-- dalo:en style --&gt;</code> or a <code>dalo:end</code> in another letter case, or the end marker sits inside a code fence that opens within the block and closes after it.</td>
+<td>Repair the markers by hand so each sits alone on its own line with only the block between them, or delete the block by hand, then run <code>dalo sync</code>. No command rewrites or removes a block in any of these cases: <code>dalo instructions enable</code> refuses, and <code>dalo instructions disable</code> drops only the lock entry and leaves the file untouched. Dalo can recognize only these cases: if you delete an end marker outright and the exact end marker appears again later on a line of its own outside a code fence, Dalo takes that line as the block&#39;s end, so quote marker text only inside code fences or inline code.</td>
 </tr>
 <tr>
 <td><code>stale</code></td>
