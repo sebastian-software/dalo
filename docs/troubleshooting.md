@@ -384,6 +384,9 @@ drift there, as before. Only you decide what happens to the block. Choose one:
   then run the same command to drop the lock entry.
 - Keep the block managed as a file binding that sync refreshes:
   `dalo instructions enable <pack> <file>` re-renders it, discarding edits.
+- Drop the pack everywhere: `dalo instructions disable <pack>` removes it
+  from `[instructions].global` and disables its orphaned blocks with its other
+  global blocks. An edited block stays in place, edits included.
 
 If the block's markers are damaged or ambiguous, `status` offers only a manual
 repair: delete the block or fix its markers by hand, then run

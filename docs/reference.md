@@ -1751,8 +1751,11 @@ operation includes `logical_targets[]`, the effective physical `target`,
 Remove a pack's managed block from instruction files and remove its active lock
 entry. Without a file or `--target`, removes `<pack-ref>` from
 `config.toml`'s `[instructions].global` list and removes its managed blocks from
-every linked target with a native instruction file (while preserving user prose
-outside the block).
+every linked target with a native instruction file and from the orphaned blocks
+of targets removed from `config.toml` (while preserving user prose outside the
+block). An edited block stays in place, edits included, and loses its lock
+entry. A file an explicit file binding of the pack also reaches, for example
+through a link, keeps its block for that binding.
 
 Examples:
 
@@ -2585,7 +2588,8 @@ blocks of global packs whose logical targets were all removed from
 `block_state`: `current`, `outdated` (unedited, but the pack changed since),
 `edited`, `missing`, `malformed`, or `source_missing`. Sync leaves these blocks
 and their lock entries in place, no longer refreshes them, and never removes
-them; only an explicit `dalo instructions disable <pack> <file>` does. An
+them; only an explicit `dalo instructions disable <pack> <file>` does, or
+`dalo instructions disable <pack>`, which disables the pack everywhere. An
 `outdated` block is not listed in `instruction_block_drifts[]`. Any other drift
 of an orphaned block stays there with `refreshable: false`, and it never stops
 `dalo sync`. When an orphaned block's file is the same file as another

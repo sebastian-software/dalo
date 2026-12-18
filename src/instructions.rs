@@ -496,8 +496,9 @@ fn undo_config_on_error<T>(
     }
 }
 
-/// Disable one instruction pack globally across all linked targets and any
-/// known native global instruction files, removing it from `config.toml` while
+/// Disable one instruction pack globally across all linked targets, any
+/// known native global instruction files, and the orphaned blocks of
+/// targets removed from `config.toml`, removing it from `config.toml` while
 /// leaving explicit project-file bindings (such as `./AGENTS.md`) intact.
 pub fn disable_pack_globally(
     paths: &StorePaths,
@@ -528,6 +529,41 @@ pub fn disable_pack_globally(
                 .or_default()
                 .extend(entry.logical_targets.iter().cloned());
         }
+    }
+    // Blocks of this pack whose targets all left config.toml, such as a
+    // removed named target's file. Once the pack is no longer global they
+    // would stop being orphans and sync would refresh them again, so they
+    // are disabled here too. A file an explicit file binding of the pack
+    // also reaches, for example through a link, keeps its block for that
+    // binding.
+    let file_bindings = lock
+        .active_instruction_packs
+        .iter()
+        .filter(|entry| {
+            entry.source_id == source_id
+                && entry.pack_id == pack_id
+                && entry.logical_targets.is_empty()
+        })
+        .map(|entry| physical_target(&lock_entry_target_path(paths, &entry.target)))
+        .collect::<BTreeSet<_>>();
+    for index in orphaned_entry_indexes(
+        &lock.active_instruction_packs,
+        std::slice::from_ref(&canonical),
+        &state.targets,
+        &linked.destinations,
+    ) {
+        let entry = &lock.active_instruction_packs[index];
+        if entry.source_id != source_id || entry.pack_id != pack_id {
+            continue;
+        }
+        let target_path = lock_entry_target_path(paths, &entry.target);
+        if file_bindings.contains(&physical_target(&target_path)) {
+            continue;
+        }
+        by_path
+            .entry(target_path)
+            .or_default()
+            .extend(entry.logical_targets.iter().cloned());
     }
     let destinations = by_path
         .into_iter()
