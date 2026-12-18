@@ -194,29 +194,6 @@ pub struct LockedInstructionPack {
     /// edits made directly to the target file outside Dalo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rendered_block_hash: Option<String>,
-    /// How the logical targets were bound: delivered for a global pack, or
-    /// requested with `--target`.
-    ///
-    /// Sync removes a block on its own only when it can prove Dalo delivered
-    /// it for a global pack to a target that is now gone. Omitted for a plain
-    /// file binding and for entries written before this field existed, whose
-    /// provenance is unknown.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binding: Option<InstructionBinding>,
-}
-
-/// How an instruction lock entry's logical targets were bound.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum InstructionBinding {
-    /// Delivered by `config.instructions.global` to a linked target.
-    Global,
-    /// Requested explicitly with `dalo instructions enable --target`.
-    Target,
-    /// The file itself was bound explicitly as well, for example a project
-    /// `AGENTS.md` that a target's instruction file links to. The block stays
-    /// when the logical targets go.
-    File,
 }
 
 /// Drift between the previous lock and the current live resolution.
