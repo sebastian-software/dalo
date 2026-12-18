@@ -553,6 +553,17 @@ pub fn link_named_target(
     let status = if dry_run {
         TargetLinkStatus::Planned
     } else {
+        // Every store file this link writes must be writable before the
+        // target directory is created or state.toml changes, so a blocked
+        // link changes nothing.
+        let mut store_files = vec![paths.state_file.as_path()];
+        if paths.config_file.exists()
+            && !crate::project::is_project_store(&paths.root)
+            && store::read_config(&paths)?.targets != store::configured_targets_from_state(&state)
+        {
+            store_files.push(paths.config_file.as_path());
+        }
+        store::check_store_files_writable(&store_files)?;
         let created_dirs = if existed_before {
             if !fs::metadata(&path).is_ok_and(|metadata| metadata.is_dir()) {
                 return Err(std::io::Error::new(
@@ -565,11 +576,10 @@ pub fn link_named_target(
         } else {
             create_target_directories(&path)?
         };
-        if let Err(error) = store::write_state(&paths, &state) {
+        if let Err(error) = commit_target_state(&paths, &state) {
             remove_created_target_directories(&created_dirs);
             return Err(error);
         }
-        store::sync_config_targets_from_state(&paths, &state)?;
         updated
     };
 
@@ -841,7 +851,7 @@ pub fn unlink_target(
         None if linked => TargetUnlinkStatus::Planned,
         None => TargetUnlinkStatus::Missing,
         Some(remaining) => {
-            if let Err(error) = commit_unlinked_state(&paths, &remaining) {
+            if let Err(error) = commit_target_state(&paths, &remaining) {
                 return Err(undo_instruction_removal(error, instruction_rollback));
             }
             if remaining.targets.len() == original_len {
@@ -859,9 +869,9 @@ pub fn unlink_target(
     })
 }
 
-/// Writes the unlinked `state.toml`, then mirrors it into `config.toml`;
-/// if the config write fails, `state.toml` is put back.
-fn commit_unlinked_state(paths: &StorePaths, state: &StateFile) -> DaloResult<()> {
+/// Writes the linked or unlinked `state.toml`, then mirrors it into
+/// `config.toml`; if the config write fails, `state.toml` is put back.
+fn commit_target_state(paths: &StorePaths, state: &StateFile) -> DaloResult<()> {
     let state_undo = store::write_state_with_undo(paths, state)?;
     match store::sync_config_targets_from_state(paths, state) {
         Ok(()) => Ok(()),

@@ -361,6 +361,7 @@ pub fn enable_pack_for_targets(
     }
     let resolved = resolve_pack(paths, selector)?;
     let marker_id = marker_id(&resolved.source_id, &resolved.pack.id);
+    let mut lock = store::read_user_lock(paths)?;
     let mut prepared = Vec::with_capacity(destinations.len());
     let mut target_locks = Vec::with_capacity(destinations.len());
     for destination in destinations {
@@ -370,7 +371,15 @@ pub fn enable_pack_for_targets(
         }
         let snapshot = target_snapshot(&target)?;
         let existing = snapshot.content.clone().unwrap_or_default();
-        let rendered = render_pack_block(&existing, &marker_id, &resolved.pack.body)?;
+        let rendered = render_pack_block_for_enable(
+            &lock,
+            &resolved.source_id,
+            &resolved.pack.id,
+            &target,
+            &existing,
+            &marker_id,
+            &resolved.pack.body,
+        )?;
         prepared.push(PreparedInstructionMutation {
             logical_targets: destination.logical_targets.clone(),
             target,
@@ -380,7 +389,6 @@ pub fn enable_pack_for_targets(
             warning: None,
         });
     }
-    let mut lock = store::read_user_lock(paths)?;
     let rendered_block_hash = Some(block_sha256(&render_pack_managed_block_with_line_ending(
         &marker_id,
         &resolved.pack.body,
@@ -1685,7 +1693,8 @@ pub fn orphaned_block_recovery(
                 "leave it: the other binding keeps the block, and this entry never stops sync"
                     .to_owned(),
                 format!(
-                    "stop tracking this entry only: make {quoted_file} a file of its own (for example remove the link), then run: {disable}"
+                    "stop tracking this entry only: make {quoted_file} a file of its own (for example remove the link), then run `{}` again to see the commands for it",
+                    dalo("status")
                 ),
             ],
         };
@@ -2656,6 +2665,32 @@ fn render_pack_block_known(
     )
 }
 
+/// [`render_pack_block`] for `enable`: a block whose bytes match the render
+/// hash recorded by the matching lock entry is Dalo's own, unchanged render
+/// and is replaced even where the fence heuristic would call its span
+/// ambiguous. Sync and status accept it the same way.
+fn render_pack_block_for_enable(
+    lock: &crate::lockfile::UserLock,
+    source_id: &str,
+    pack_id: &str,
+    target: &Path,
+    content: &str,
+    marker_id: &str,
+    source_body: &str,
+) -> DaloResult<String> {
+    let recorded_hashes = lock
+        .active_instruction_packs
+        .iter()
+        .filter(|entry| {
+            entry.source_id == source_id && entry.pack_id == pack_id && targets_match(entry, target)
+        })
+        .filter_map(|entry| entry.rendered_block_hash.clone())
+        .collect::<Vec<_>>();
+    let is_known_render =
+        |block: &str| !recorded_hashes.is_empty() && recorded_hashes.contains(&block_sha256(block));
+    render_pack_block_known(content, marker_id, source_body, &is_known_render)
+}
+
 #[cfg(test)]
 fn render_managed_block(pack_id: &str, body: &str) -> DaloResult<String> {
     render_managed_block_with_line_ending(pack_id, body, "\n")
@@ -3607,7 +3642,15 @@ where
     let _target_lock = acquire_target_lock(paths, &target)?;
     let snapshot = target_snapshot(&target)?;
     let existing = snapshot.content.clone().unwrap_or_default();
-    let rendered = render_pack_block(&existing, &marker_id, &pack.body)?;
+    let rendered = render_pack_block_for_enable(
+        &lock,
+        &resolved.source_id,
+        &pack.id,
+        &target,
+        &existing,
+        &marker_id,
+        &pack.body,
+    )?;
     if !dry_run {
         // Re-enabling an active global or `--target` binding for its own
         // file keeps its logical targets while one of them is still
