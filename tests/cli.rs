@@ -2252,6 +2252,33 @@ matcher = { tool_names = ["Bash"] }
         .arg("sync")
         .assert()
         .success();
+
+    // A version probe that cannot even start learns nothing about Codex, so
+    // the projected required hook stays instead of being removed.
+    let projected = std::fs::read(&sidecar).unwrap();
+    assert!(
+        String::from_utf8_lossy(&projected).contains("PreToolUse"),
+        "the required hook should be projected"
+    );
+    let working_codex = std::fs::read(&codex).unwrap();
+    std::fs::write(&codex, "#!/dalo-test-missing-interpreter\n").unwrap();
+    let mut unprobed = dalo_command();
+    unprobed
+        .env("PATH", &path)
+        .env("HOME", temp.path())
+        .env("CODEX_HOME", &codex_home)
+        .args(["--store"])
+        .arg(&store)
+        .args(["--json", "sync"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "\"state\": \"unverified_version\"",
+        ))
+        .stdout(predicate::str::contains("could not be probed"));
+    assert_eq!(std::fs::read(&sidecar).unwrap(), projected);
+    std::fs::write(&codex, working_codex).unwrap();
+
     let tampered = String::from_utf8(std::fs::read(&sidecar).unwrap())
         .unwrap()
         .replace("^(?:Bash)$", "^(?:user-modified)$");
