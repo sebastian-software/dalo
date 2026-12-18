@@ -3141,6 +3141,77 @@ fn global_disable_clears_every_lock_entry_of_a_missing_file_shared_through_a_lin
 }
 
 #[test]
+fn global_disable_resolves_relative_lock_entries_against_the_store() {
+    // A legacy lock entry records an explicit binding relative to the store.
+    // Run from a folder where that relative path names the deleted file of
+    // another target, global disable must still resolve the entry against
+    // the store and keep the unrelated binding.
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("home");
+    let store = temp.path().join("store");
+    fs::create_dir_all(&home).unwrap();
+    dalo_in(&home, &store).arg("init").assert().success();
+    let work_skills = home.join("work/skills");
+    fs::create_dir_all(&work_skills).unwrap();
+    dalo_in(&home, &store)
+        .args(["target", "link", "claude"])
+        .arg(&work_skills)
+        .args(["--name", "work-claude"])
+        .assert()
+        .success();
+    fs::create_dir_all(store.join("local/instructions")).unwrap();
+    fs::write(
+        store.join("local/instructions/style.md"),
+        "Original rule.\n",
+    )
+    .unwrap();
+    let project = store.join("project/CLAUDE.md");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, "# Project rules\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", project.to_str().unwrap()])
+        .assert()
+        .success();
+    // Record the explicit binding the way older releases did: relative to
+    // the store root.
+    let lock_path = store.join("lock.toml");
+    let lock_text = fs::read_to_string(&lock_path).unwrap();
+    let absolute = format!("\"{}\"", fs::canonicalize(&project).unwrap().display());
+    assert!(lock_text.contains(&absolute), "{lock_text}");
+    fs::write(
+        &lock_path,
+        lock_text.replace(&absolute, "\"project/CLAUDE.md\""),
+    )
+    .unwrap();
+    // From `home`, `project/CLAUDE.md` names the work target's file.
+    std::os::unix::fs::symlink(home.join("work"), home.join("project")).unwrap();
+    fs::remove_file(home.join("work/CLAUDE.md")).unwrap();
+
+    dalo_in(&home, &store)
+        .current_dir(&home)
+        .args(["instructions", "disable", "style"])
+        .timeout(std::time::Duration::from_secs(20))
+        .assert()
+        .success();
+    let lock = common::read_user_lock(&store);
+    assert_eq!(
+        lock.active_instruction_packs.len(),
+        1,
+        "{:?}",
+        lock.active_instruction_packs
+    );
+    assert!(
+        fs::read_to_string(&project)
+            .unwrap()
+            .contains("Original rule.")
+    );
+}
+
+#[test]
 fn global_disable_retires_orphaned_blocks_of_removed_named_targets() {
     // A named target leaves config.toml and its block becomes an orphan.
     // Disabling the pack everywhere must also retire that block, or the
