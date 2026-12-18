@@ -1339,17 +1339,33 @@ fn validate_source_paths_within_store(paths: &StorePaths, config: &UserConfig) -
 
 /// Whether `dalo sync` rebuilds a missing `lock.toml` from an empty baseline.
 ///
-/// That holds for a declarative store whose `config.toml` is at the current
-/// version and whose `approvals.toml` is still present. Any other store without
-/// a lock is not initialized, and an existing lock is always read as is.
+/// That holds only when no `lock.toml` directory entry exists at all, and the
+/// store is declarative: `config.toml` is at the current version and
+/// `approvals.toml` is present. Any other store without a lock is not
+/// initialized, and an existing entry is always read as is, so a dangling
+/// `lock.toml` symlink is refused rather than replaced with a regular file.
+///
+/// # Errors
+///
+/// Returns the approvals error when `approvals.toml` cannot be read, is
+/// malformed, or carries an unsupported schema. The rebuild must not start,
+/// and so must not deliver anything, against approvals it cannot honor.
 pub fn missing_user_lock_is_rebuildable(paths: &StorePaths) -> DaloResult<bool> {
-    Ok(!paths
-        .lock_file
-        .try_exists()
-        .io_context("inspect", &paths.lock_file)?
-        && paths.config_file.exists()
-        && paths.approvals_file.exists()
-        && read_raw_config_version(paths).ok() == Some(crate::config::CONFIG_VERSION))
+    match fs::symlink_metadata(&paths.lock_file) {
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(error).io_context("inspect", &paths.lock_file);
+        }
+    }
+    if !paths.config_file.exists()
+        || !paths.approvals_file.exists()
+        || read_raw_config_version(paths).ok() != Some(crate::config::CONFIG_VERSION)
+    {
+        return Ok(false);
+    }
+    read_approvals(paths)?;
+    Ok(true)
 }
 
 /// Read the user lock, or an empty lock while `dalo sync` rebuilds a missing
@@ -1363,7 +1379,9 @@ pub fn read_user_lock_or_rebuild_baseline(paths: &StorePaths) -> DaloResult<User
 
 /// Read the resolved user lock and validate its schema version.
 pub fn read_user_lock(paths: &StorePaths) -> DaloResult<UserLock> {
-    if !paths.lock_file.exists() {
+    // Only an absent entry means "not initialized". A dangling symlink falls
+    // through to the read below, whose error names the broken `lock.toml`.
+    if fs::symlink_metadata(&paths.lock_file).is_err() {
         return Err(DaloError::StoreNotInitialized {
             path: paths.root.clone(),
         });
