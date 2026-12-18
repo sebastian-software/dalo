@@ -137,6 +137,27 @@ pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {
     File::open(path)?.sync_all()
 }
 
+/// Reads a file as UTF-8 text, following symlinks but never blocking on a
+/// FIFO or another special file: the open is nonblocking (`O_NONBLOCK`),
+/// and the type is checked through the opened handle before reading.
+pub(crate) fn read_regular_text(path: &Path) -> io::Result<String> {
+    use rustix::fs::OFlags;
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .custom_flags(OFlags::NONBLOCK.bits().cast_signed());
+    let mut file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    let mut content = String::new();
+    file.read_to_string(&mut content)?;
+    Ok(content)
+}
+
 /// Makes an open fail on a symlink in the last path component
 /// (`O_NOFOLLOW`) and, with `nonblocking`, return at once on a FIFO instead
 /// of waiting for a writer (`O_NONBLOCK`). Regular files ignore

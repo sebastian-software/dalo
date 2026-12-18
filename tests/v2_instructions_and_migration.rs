@@ -652,6 +652,61 @@ fn store_files_symlinked_into_dotfiles_are_written_through() {
 }
 
 #[test]
+fn store_files_symlinked_to_a_fifo_fail_without_hanging() {
+    // Reading a FIFO blocks until a writer opens it. Every store read opens
+    // nonblocking and checks the type first, so the command fails at once.
+    for name in [
+        "config.toml",
+        "lock.toml",
+        "state.toml",
+        "approvals.toml",
+        "source-lock.toml",
+    ] {
+        let (temp, home, store) = instruction_store();
+        dalo_in(&home, &store).arg("sync").assert().success();
+        let fifo = temp.path().join("dotfiles").join(name);
+        fs::create_dir_all(fifo.parent().unwrap()).unwrap();
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let _ = fs::remove_file(store.join(name));
+        std::os::unix::fs::symlink(&fifo, store.join(name)).unwrap();
+
+        for args in [vec!["sync"], vec!["status"]] {
+            let output = dalo_in(&home, &store)
+                .args(&args)
+                .timeout(std::time::Duration::from_secs(20))
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if name == "source-lock.toml" && args == ["status"] {
+                // Status does not need the source lock; it only must not hang.
+                assert!(output.status.code().is_some(), "{stderr}");
+                continue;
+            }
+            assert_eq!(
+                output.status.code(),
+                Some(4),
+                "{name} {args:?} must fail with an environment error, not hang: {stderr}"
+            );
+            assert!(
+                stderr.contains("not a regular file"),
+                "{name} {args:?}: {stderr}"
+            );
+        }
+        assert!(
+            fs::symlink_metadata(store.join(name))
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "{name} stays a link"
+        );
+    }
+}
+
+#[test]
 fn scoped_packs_stay_scoped_and_reconcile_repairs_missing_global_blocks() {
     let (_temp, home, store) = instruction_store();
     dalo_in(&home, &store)

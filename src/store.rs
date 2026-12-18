@@ -948,7 +948,8 @@ fn read_state_inner(paths: &StorePaths, validate_targets: bool) -> DaloResult<St
         });
     }
 
-    let content = fs::read_to_string(&paths.state_file).io_context("read", &paths.state_file)?;
+    let content =
+        store_io::read_regular_text(&paths.state_file).io_context("read", &paths.state_file)?;
     let mut state: StateFile =
         toml::from_str(&content).map_err(|error| DaloError::CorruptState {
             path: paths.state_file.clone(),
@@ -1067,7 +1068,8 @@ pub fn read_raw_config_version(paths: &StorePaths) -> DaloResult<u32> {
             path: paths.root.clone(),
         });
     }
-    let content = fs::read_to_string(&paths.config_file).io_context("read", &paths.config_file)?;
+    let content =
+        store_io::read_regular_text(&paths.config_file).io_context("read", &paths.config_file)?;
     let config: UserConfig = parse_store_toml(&paths.config_file, &content)?;
     Ok(config.version)
 }
@@ -1171,7 +1173,8 @@ pub fn read_config(paths: &StorePaths) -> DaloResult<UserConfig> {
         });
     }
 
-    let content = fs::read_to_string(&paths.config_file).io_context("read", &paths.config_file)?;
+    let content =
+        store_io::read_regular_text(&paths.config_file).io_context("read", &paths.config_file)?;
     let mut config: UserConfig = parse_store_toml(&paths.config_file, &content)?;
     if !(1..=CONFIG_VERSION).contains(&config.version) {
         return Err(DaloError::UnsupportedSchema {
@@ -1390,7 +1393,8 @@ pub fn read_user_lock(paths: &StorePaths) -> DaloResult<UserLock> {
         });
     }
 
-    let content = fs::read_to_string(&paths.lock_file).io_context("read", &paths.lock_file)?;
+    let content =
+        store_io::read_regular_text(&paths.lock_file).io_context("read", &paths.lock_file)?;
     let mut lock: UserLock = parse_store_toml(&paths.lock_file, &content)?;
     if !matches!(lock.schema_version, 1..=5) && lock.schema_version != USER_LOCK_SCHEMA_VERSION {
         return Err(DaloError::UnsupportedSchema {
@@ -1435,8 +1439,8 @@ pub fn read_approvals(paths: &StorePaths) -> DaloResult<ApprovalsFile> {
         });
     }
 
-    let content =
-        fs::read_to_string(&paths.approvals_file).io_context("read", &paths.approvals_file)?;
+    let content = store_io::read_regular_text(&paths.approvals_file)
+        .io_context("read", &paths.approvals_file)?;
     let approvals: ApprovalsFile = parse_store_toml(&paths.approvals_file, &content)?;
     if approvals.schema_version != APPROVALS_SCHEMA_VERSION {
         return Err(DaloError::UnsupportedSchema {
@@ -1458,7 +1462,7 @@ pub fn read_approvals(paths: &StorePaths) -> DaloResult<ApprovalsFile> {
 /// the surrounding diagnostics already cover those cases.
 #[must_use]
 pub fn persisted_schema_version(path: &Path, field: &str) -> Option<u32> {
-    let content = fs::read_to_string(path).ok()?;
+    let content = store_io::read_regular_text(path).ok()?;
     let document: toml::Value = toml::from_str(&content).ok()?;
     u32::try_from(document.get(field)?.as_integer()?).ok()
 }
@@ -1469,7 +1473,7 @@ pub fn persisted_schema_version(path: &Path, field: &str) -> Option<u32> {
 /// wants to report the pending migration has to read the raw file.
 #[must_use]
 pub fn persisted_path_only_protected_skills(path: &Path) -> Vec<String> {
-    let Ok(content) = fs::read_to_string(path) else {
+    let Ok(content) = store_io::read_regular_text(path) else {
         return Vec::new();
     };
     let Ok(state) = toml::from_str::<StateFile>(&content) else {
