@@ -963,7 +963,9 @@ next <code>sync</code> stops on it, without changing the <code>status --check</c
 tracking source whose local-change check fails is not treated as clean: it is
 listed under <code>needs you</code>, exposed as <code>dirty_check_failures[]</code> entries with
 <code>source_id</code> and <code>error</code>, and surfaced by <code>dalo next</code>, again without changing
-any exit code.</p>
+any exit code. The next <code>sync</code> may skip refreshing such a source and lists it
+under <code>degraded_sources[]</code>; plain <code>sync</code> still exits 0 and <code>sync --check</code>
+exits 1.</p>
 <p>In global or explicit-store scope (<code>--store</code> / <code>DALO_STORE</code>), <code>dalo status</code>
 also reads the sibling MCP store when it is initialized and renders a compact
 <code>mcp:</code> summary section (configured sources, selected servers, pending
