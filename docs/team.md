@@ -109,8 +109,9 @@ A scoped catalog requires a full lowercase commit ID and manifest schema
 version 2 or later. Sync uses a shallow, blob-filtered sparse checkout.
 The Git server must support fetching the exact commit and filtering.
 Existing clean catalog checkouts are replaced after the new content passes
-audit. Local changes, extra files, local commits, or a checkout that is no
-longer at its locked commit block replacement until reviewed; Dalo keeps them.
+audit. Local changes, extra files, local commits, stashes, local branches or
+tags with commits that are not upstream, or a checkout that is no longer at its
+locked commit block replacement until reviewed; Dalo keeps them.
 
 The manifest now reads:
 
