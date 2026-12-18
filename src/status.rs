@@ -241,6 +241,28 @@ pub struct TargetStatus {
 /// Build the current status report.
 #[must_use = "the status report should be rendered or inspected"]
 pub fn build_status_report(store_root: &Path) -> DaloResult<StatusReport> {
+    build_status_report_with(store_root, PendingAuditHints::Compute)
+}
+
+/// Build the status report for JSON output.
+///
+/// JSON does not carry the pending-approval audit hints, so this skips the
+/// work that only the human next steps need.
+pub(crate) fn build_json_status_report(store_root: &Path) -> DaloResult<StatusReport> {
+    build_status_report_with(store_root, PendingAuditHints::Skip)
+}
+
+/// Whether a status report settles which pending skills need a review first.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PendingAuditHints {
+    Compute,
+    Skip,
+}
+
+fn build_status_report_with(
+    store_root: &Path,
+    pending_audit_hints: PendingAuditHints,
+) -> DaloResult<StatusReport> {
     let paths = StorePaths::new(store_root.to_path_buf());
     let config = store::read_config(&paths)?;
     let approvals = store::read_approvals(&paths)?;
@@ -378,7 +400,11 @@ pub fn build_status_report(store_root: &Path) -> DaloResult<StatusReport> {
     targets.sort_by(|left, right| left.id.cmp(&right.id));
 
     let audits = audit::audit_active_skills_with_config(&paths, &live.resolution, false, &config);
-    let pending_blocking_audits = audit::blocking_pending_skills(&paths, &live.resolution, &config);
+    let pending_blocking_audits = if pending_audit_hints == PendingAuditHints::Compute {
+        audit::blocking_pending_skills(&paths, &live.resolution, &config)
+    } else {
+        BTreeSet::new()
+    };
     let audit_degraded_sources = live.degraded_sources(&audits.failures);
     let mut plugins = live.plugins;
     let mut live_resolution = live.resolution;
@@ -3196,10 +3222,7 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
                     } else {
                         "skills"
                     },
-                    store::dalo_command(
-                        &report.store,
-                        &format!("source select {} <skill>", catalog.source_id)
-                    )
+                    catalog_select_command(&report.store, &catalog.source_id)
                 );
             }
         } else {
@@ -4204,10 +4227,7 @@ pub fn print_catalog_inspect_report(report: &CatalogInspectReport, store_root: &
     if show_selection {
         println!(
             "  * selected; add a skill with `{}`",
-            store::dalo_command(
-                store_root,
-                &format!("source select {} <skill>", report.source_id)
-            )
+            catalog_select_command(store_root, &report.source_id)
         );
     }
     for candidate in &report.candidates {

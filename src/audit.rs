@@ -528,33 +528,91 @@ pub(crate) fn audit_active_skills_with_config(
 /// accepted risk.
 ///
 /// Approving such a skill without `--accept-risk` fails, so next-step hints
-/// send people to `dalo audit` first. Nothing is persisted; a skill whose
-/// audit cannot finish is left out because its blocking state is unknown.
+/// send people to `dalo audit` first. Each skill is checked exactly as
+/// `dalo approve skill` checks it: the canonical skill, never a provider
+/// artifact, so the hint and the approval agree.
+///
+/// The result is advisory, so it stays cheap: nothing is persisted, a team
+/// catalog's checkout provenance is verified at most once per source, and
+/// earlier candidates' semantic reviews are not searched. A skill whose
+/// state cannot be settled that way is left out and keeps the plain approval
+/// hint, which is still correct because the approval enforces the audit.
 pub(crate) fn blocking_pending_skills(
     paths: &StorePaths,
     resolution: &Resolution,
     config: &UserConfig,
 ) -> BTreeSet<String> {
+    #[cfg(test)]
+    PENDING_AUDIT_HINT_INVOCATIONS.with(|count| count.set(count.get() + 1));
     let configured_source_roots = ConfiguredSourceRoots::from_config(config);
-    let outcome = audit_skills_with_source_roots(
-        paths,
-        &resolution.pending_approval_skills,
-        false,
-        &configured_source_roots,
-    );
-    resolution
-        .pending_approval_skills
-        .iter()
-        .filter(|skill| {
-            outcome.blocking.iter().any(|audit_ref| {
-                audit_ref == &skill.source_ref
-                    || audit_ref
-                        .strip_prefix(skill.source_ref.as_str())
-                        .is_some_and(|provider| provider.starts_with('@'))
-            })
-        })
-        .map(|skill| skill.source_ref.clone())
-        .collect()
+    let mut provenance = BTreeMap::<&str, Option<CandidateProvenance>>::new();
+    let mut blocking = BTreeSet::new();
+    for skill in &resolution.pending_approval_skills {
+        let Some(source) = config
+            .sources
+            .iter()
+            .find(|source| source.id == skill.source_id)
+        else {
+            continue;
+        };
+        let candidate = if source.declared_by.is_some() {
+            let provenance = provenance.entry(source.id.as_str()).or_insert_with(|| {
+                crate::team_manifest::installed_audit_provenance(paths, source).ok()
+            });
+            let Some(candidate) = provenance.as_ref() else {
+                continue;
+            };
+            Some(candidate)
+        } else {
+            None
+        };
+        // `approve skill` audits what `audit_target` resolves for the
+        // canonical reference: a staged catalog candidate when one exists,
+        // otherwise the canonical skill directory.
+        let staged = if source.declared_by.is_none() {
+            let Some((_, selector)) = skill.source_ref.split_once(':') else {
+                continue;
+            };
+            match staged_skill_for_selector(paths, source, selector) {
+                Ok(staged) => staged,
+                Err(_) => continue,
+            }
+        } else {
+            None
+        };
+        let (source_ref, skill_path) =
+            staged.unwrap_or_else(|| (skill.source_ref.clone(), skill.path.clone()));
+        let exclude_root_source_metadata =
+            configured_source_roots.contains(&source_ref, &skill_path);
+        let Ok(content_hash) = audit_content_hash(&skill_path, exclude_root_source_metadata) else {
+            continue;
+        };
+        let report = audit_snapshot_with_candidate(
+            paths,
+            &source_ref,
+            &skill_path,
+            &AuditOptions {
+                persist: false,
+                ..AuditOptions::default()
+            },
+            exclude_root_source_metadata,
+            content_hash,
+            candidate,
+            CandidateAnalysis::Skip,
+        );
+        if report.is_ok_and(|(report, _)| report.is_blocking()) {
+            blocking.insert(skill.source_ref.clone());
+        }
+    }
+    blocking
+}
+
+/// Whether an audit without an exact semantic review looks for one in earlier
+/// team catalog candidates' reports.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CandidateAnalysis {
+    Reuse,
+    Skip,
 }
 
 fn audit_active_skills_with_source_roots(
@@ -563,22 +621,8 @@ fn audit_active_skills_with_source_roots(
     persist: bool,
     configured_source_roots: &ConfiguredSourceRoots,
 ) -> ActiveAuditOutcome {
-    audit_skills_with_source_roots(
-        paths,
-        &resolution.active_skills,
-        persist,
-        configured_source_roots,
-    )
-}
-
-fn audit_skills_with_source_roots(
-    paths: &StorePaths,
-    skills: &[resolver::ResolvedSkill],
-    persist: bool,
-    configured_source_roots: &ConfiguredSourceRoots,
-) -> ActiveAuditOutcome {
     let mut outcome = ActiveAuditOutcome::default();
-    for skill in skills {
+    for skill in &resolution.active_skills {
         let artifacts = match &skill.delivery {
             crate::inventory::SkillDelivery::Direct => {
                 vec![(None, skill.path.clone())]
@@ -752,6 +796,7 @@ fn audit_snapshot_with_source_roots(
         exclude_root_source_metadata,
         content_hash,
         candidate.as_ref(),
+        CandidateAnalysis::Reuse,
     )
 }
 
@@ -787,6 +832,7 @@ pub(crate) fn audit_skill_with_verified_content_hash(
         exclude_root_source_metadata,
         content_hash,
         candidate.as_ref(),
+        CandidateAnalysis::Reuse,
     )
     .map(|(report, _)| report)
 }
@@ -807,6 +853,7 @@ pub(crate) fn audit_candidate_skill(
         options.exclude_root_source_metadata,
         content_hash,
         Some(candidate),
+        CandidateAnalysis::Reuse,
     )
     .map(|(report, _)| report)
 }
@@ -820,6 +867,7 @@ fn audit_snapshot_with_candidate(
     exclude_root_source_metadata: bool,
     content_hash: String,
     candidate: Option<&CandidateProvenance>,
+    candidate_analysis: CandidateAnalysis,
 ) -> DaloResult<(AuditReport, bool)> {
     let existing = match candidate.map_or_else(
         || read_report(paths, source_ref, &content_hash),
@@ -873,7 +921,10 @@ fn audit_snapshot_with_candidate(
     let exact_semantic = matching_candidate
         .filter(matches_semantic_review)
         .or(matching_legacy.filter(matches_semantic_review));
-    let candidate_analysis = if candidate.is_some() && exact_semantic.is_none() {
+    let candidate_analysis = if candidate.is_some()
+        && exact_semantic.is_none()
+        && candidate_analysis == CandidateAnalysis::Reuse
+    {
         read_candidate_envelopes(paths)?
             .into_iter()
             .map(|envelope| envelope.report)
@@ -1708,6 +1759,17 @@ fn static_scan(skill_path: &Path) -> DaloResult<(Vec<AuditFinding>, AuditCoverag
 thread_local! {
     static STATIC_SCAN_INVOCATIONS: Cell<usize> = const { Cell::new(0) };
     static AUDIT_CONTENT_HASH_INVOCATIONS: Cell<usize> = const { Cell::new(0) };
+    static PENDING_AUDIT_HINT_INVOCATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_pending_audit_hint_invocations() {
+    PENDING_AUDIT_HINT_INVOCATIONS.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn pending_audit_hint_invocations() -> usize {
+    PENDING_AUDIT_HINT_INVOCATIONS.with(Cell::get)
 }
 
 #[cfg(test)]
