@@ -980,6 +980,69 @@ fn core_next_should_inspect_named_targets() {
     );
 }
 
+/// Held team selections at a default and a named target: only `next
+/// --all-targets` inspects both, so `status` suggests it rather than a
+/// default-only `next` that finds nothing to do.
+#[test]
+fn core_status_should_suggest_all_targets_when_held_selections_span_targets() {
+    let env = setup();
+    let root = env.home();
+    let id = inherited(&env);
+    let work = root.join("work-codex");
+    fs::create_dir_all(&work).unwrap();
+    env.dalo()
+        .args([
+            "mcp",
+            "target",
+            "add",
+            "work",
+            "--harness",
+            "codex",
+            "--config-dir",
+        ])
+        .arg(&work)
+        .assert()
+        .success();
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
+    ok(
+        &env,
+        &["mcp", "select", "demo", "--source", &id, "--target", "work"],
+    );
+    let expected = hash(&json_ok(
+        &env,
+        &["mcp", "approve", "demo", "--source", &id, "--dry-run"],
+    ))
+    .expect("approval hash");
+    ok(
+        &env,
+        &[
+            "mcp", "approve", "demo", "--source", &id, "--expect", &expected,
+        ],
+    );
+    fs::create_dir_all(root.join(".codex")).unwrap();
+    ok(&env, &["mcp", "sync", "--provider", "codex"]);
+    sync_core_skills(&env);
+    // Only the named target waits for a sync.
+    let defaults = json_ok(&env, &["mcp", "next"]);
+    assert_eq!(defaults["action"], "none", "{defaults:#}");
+
+    let status = env.dalo().arg("status").output().unwrap();
+    let status = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        status.contains("  next: dalo mcp next --all-targets\n"),
+        "{status}"
+    );
+    let all = json_ok(&env, &["mcp", "next", "--all-targets"]);
+    assert!(
+        all["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|target| target["target"] == "work" && target["data"]["action"] == "sync"),
+        "{all:#}"
+    );
+}
+
 /// An `mcp/` subtree redirected outside the Dalo store is refused by
 /// `dalo mcp`, so core `next` does not inspect it either.
 #[test]

@@ -300,8 +300,9 @@ fn summarize(
     } else if !deferred_by_target.is_empty() {
         // A selection from an unchecked team source may hold a changed
         // definition for approval; only the full inspection of `next` knows.
-        // `next` without `--target` inspects the default targets only, so a
-        // selection only named targets hold names the first of them.
+        // `next` without `--target` inspects the default targets only and
+        // `--target` one named target, so selections that span a named
+        // target and anything else need every target inspected.
         let named = deferred_by_target
             .iter()
             .copied()
@@ -311,14 +312,18 @@ fn summarize(
                     .get(*id)
                     .is_some_and(|target| target.config_dir.is_some())
             })
-            .min();
+            .collect::<Vec<_>>();
         let defaults = deferred_by_target.iter().any(|id| {
             registry
                 .targets
                 .get(*id)
                 .is_some_and(|target| target.config_dir.is_none())
         });
-        SuggestedCommand::Next.render(invocation, named.filter(|_| !defaults))
+        match named.as_slice() {
+            [] => SuggestedCommand::Next.render(invocation, None),
+            [only] if !defaults => SuggestedCommand::Next.render(invocation, Some(only)),
+            _ => SuggestedCommand::NextAllTargets.render(invocation, None),
+        }
     } else if !problems.is_empty() {
         SuggestedCommand::Resolve.render(invocation, None)
     } else {
