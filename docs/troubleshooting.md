@@ -385,7 +385,16 @@ drift there, as before. Only you decide what happens to the block. Choose one:
 
 If the block's markers are damaged or ambiguous, `status` offers only a manual
 repair: delete the block or fix its markers by hand, then run
-`dalo instructions disable <pack> <file>`. `dalo target unlink <id>` is the
+`dalo instructions disable <pack> <file>`.
+
+If the orphaned block's file is the same file as another binding's of the
+same pack, for example because the removed target's file is now a link to a
+project file you bound with `dalo instructions enable <pack> <file>`, `status`
+offers no command: any command that names the file would also remove or
+re-render the other binding's block and drop its lock entry. Leave it, since it
+never stops sync, or make the removed target's file a file of its own, for
+example by removing the link, then run `dalo instructions disable <pack>
+<file>` with the file `status` names. `dalo target unlink <id>` is the
 command that removes a target together with its global blocks.
 
 ## Doctor Findings

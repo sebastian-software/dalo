@@ -2224,8 +2224,13 @@ fn check_resolution(
         // `next` never discards an edit: an edited team block is adopted,
         // and an edited local block has no command because only the person
         // can merge it into the pack file.
-        let recovery =
-            instructions::instruction_drift_recovery(paths, drift, &global_instruction_refs, None);
+        let recovery = instructions::instruction_drift_recovery(
+            paths,
+            drift,
+            &drifts,
+            &global_instruction_refs,
+            None,
+        );
         findings.push(finding_warning(
             DoctorCode::InstructionBlockDrift,
             format!(

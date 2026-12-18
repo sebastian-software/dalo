@@ -2547,7 +2547,10 @@ discards an edit: it is `dalo instructions adopt <source:pack> <file>` for an
 edited team or catalog block when `adopt` would accept it, and absent for an
 edited local block, whose edit you copy into `local/instructions/<pack>.md`
 yourself, or when `adopt` would refuse, for example because that local pack
-already exists. A missing block gets `dalo instructions enable <pack> <file>`.
+already exists. A missing block gets `dalo instructions enable <pack> <file>`. When another
+file of the same global pack holds an edited block, the "remove the pack
+everywhere" option names that file, because removing the pack deletes its
+block, edits included.
 A `malformed` block gets no command, only a manual repair, because no command
 can tell where a block with damaged or ambiguous markers ends. Every command
 that restores or discards a block names its file, so it never touches the
@@ -2562,7 +2565,10 @@ and their lock entries in place, no longer refreshes them, and never removes
 them; only an explicit `dalo instructions disable <pack> <file>` does. An
 `outdated` block is not listed in `instruction_block_drifts[]`. Any other drift
 of an orphaned block stays there with `refreshable: false`, and it never stops
-`dalo sync`.
+`dalo sync`. When an orphaned block's file is the same file as another
+binding's of the same pack, for example through a symlink, its recovery offers
+no command, only manual steps, because a command naming the file would act on
+the other binding's block and lock entry too.
 
 Each `StatusReport.audit_failures[]` entry contains `source_ref`, `source_id`,
 and the technical `reason`. The failed skill is omitted from the active

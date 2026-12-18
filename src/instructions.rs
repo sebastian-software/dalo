@@ -1227,6 +1227,11 @@ pub struct OrphanedInstructionBlock {
     pub logical_targets: Vec<String>,
     /// What the file holds for the block now.
     pub block_state: OrphanedBlockState,
+    /// Files of other bindings of the same pack that resolve to the same
+    /// file as `target`, for example through a symlink. A command naming
+    /// `target` would act on their block and lock entries too.
+    #[serde(skip)]
+    pub shared_with: Vec<PathBuf>,
 }
 
 /// What an orphaned block's file holds for it.
@@ -1317,16 +1322,37 @@ pub fn review_instruction_blocks(
     let Ok(linked) = crate::target::resolve_linked_instruction_files(targets) else {
         return (drifts, Vec::new());
     };
+    let canonical_files = active
+        .iter()
+        .map(|entry| fs::canonicalize(lock_entry_target_path(paths, &entry.target)).ok())
+        .collect::<Vec<_>>();
     let mut orphans = orphaned_entry_indexes(active, global_packs, targets, &linked.destinations)
         .into_iter()
         .map(|index| {
             let entry = &active[index];
+            let shared_with = canonical_files[index]
+                .as_ref()
+                .map(|canonical| {
+                    active
+                        .iter()
+                        .enumerate()
+                        .filter(|(other_index, other)| {
+                            *other_index != index
+                                && other.source_id == entry.source_id
+                                && other.pack_id == entry.pack_id
+                                && canonical_files[*other_index].as_ref() == Some(canonical)
+                        })
+                        .map(|(_, other)| lock_entry_target_path(paths, &other.target))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
             OrphanedInstructionBlock {
                 source_id: entry.source_id.clone(),
                 pack_id: entry.pack_id.clone(),
                 target: entry.target.clone(),
                 logical_targets: entry.logical_targets.clone(),
                 block_state: OrphanedBlockState::Current,
+                shared_with,
             }
         })
         .collect::<Vec<_>>();
@@ -1399,6 +1425,31 @@ pub fn orphaned_block_recovery(
     let keep_text = format!(
         "keep the text and stop tracking it: delete the two Dalo marker lines in {quoted_file}, then run: {disable}"
     );
+    if !orphan.shared_with.is_empty() {
+        // The file is also another binding's file. Every command naming it
+        // would remove or re-render that binding's block and drop its lock
+        // entry too, so only manual steps are offered.
+        let others = orphan
+            .shared_with
+            .iter()
+            .map(|other| crate::error::shell_quote_argument(&other.to_string_lossy()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return InstructionDriftRecovery {
+            problem: format!(
+                "orphaned after {targets} left config.toml; {quoted_file} is the same file as {others} through a link, which another binding of this pack still uses, so sync leaves it in place and no command is safe here"
+            ),
+            blocks_sync: false,
+            command: None,
+            options: vec![
+                "leave it: the other binding keeps the block, and this entry never stops sync"
+                    .to_owned(),
+                format!(
+                    "stop tracking this entry only: make {quoted_file} a file of its own (for example remove the link), then run: {disable}"
+                ),
+            ],
+        };
+    }
     let (state, options) = match orphan.block_state {
         OrphanedBlockState::Missing => (
             "; the block is already gone from the file",
@@ -2363,10 +2414,15 @@ pub struct InstructionDriftRecovery {
 /// `orphan` is the orphaned block the drift belongs to, if any: sync no
 /// longer refreshes such a block, so its drift never stops a sync and its
 /// recovery is [`orphaned_block_recovery`].
+///
+/// `all_drifts` is every drift found: removing a global pack everywhere
+/// also deletes edited blocks of the pack in other files, so that option
+/// names them.
 #[must_use]
 pub fn instruction_drift_recovery(
     paths: &StorePaths,
     drift: &InstructionBlockDrift,
+    all_drifts: &[InstructionBlockDrift],
     global_refs: &BTreeSet<String>,
     orphan: Option<&OrphanedInstructionBlock>,
 ) -> InstructionDriftRecovery {
@@ -2391,10 +2447,30 @@ pub fn instruction_drift_recovery(
     let dalo = |arguments: &str| store::dalo_command(&paths.root, arguments);
     let enable_file = dalo(&format!("instructions enable {pack} {quoted_file}"));
     let disable = dalo(&format!("instructions disable {pack}{disable_scope}"));
-    let disable_label = if global {
-        "or remove the pack everywhere"
+    let edited_elsewhere = all_drifts
+        .iter()
+        .filter(|other| {
+            other.source_id == drift.source_id
+                && other.pack_id == drift.pack_id
+                && other.target != drift.target
+                && other.kind == InstructionBlockDriftKind::Stale
+                && !other.refreshable
+        })
+        .map(|other| {
+            crate::error::shell_quote_argument(
+                &lock_entry_target_path(paths, &other.target).to_string_lossy(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let disable_label = if !global {
+        "or remove the pack".to_owned()
+    } else if edited_elsewhere.is_empty() {
+        "or remove the pack everywhere".to_owned()
     } else {
-        "or remove the pack"
+        format!(
+            "or remove the pack everywhere, which also deletes the edited block in {}, edits included",
+            edited_elsewhere.join(", ")
+        )
     };
     let sync = dalo("sync");
     match drift.kind {

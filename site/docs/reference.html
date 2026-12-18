@@ -2785,7 +2785,10 @@ discards an edit: it is <code>dalo instructions adopt &lt;source:pack&gt; &lt;fi
 edited team or catalog block when <code>adopt</code> would accept it, and absent for an
 edited local block, whose edit you copy into <code>local/instructions/&lt;pack&gt;.md</code>
 yourself, or when <code>adopt</code> would refuse, for example because that local pack
-already exists. A missing block gets <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code>.
+already exists. A missing block gets <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code>. When another
+file of the same global pack holds an edited block, the &quot;remove the pack
+everywhere&quot; option names that file, because removing the pack deletes its
+block, edits included.
 A <code>malformed</code> block gets no command, only a manual repair, because no command
 can tell where a block with damaged or ambiguous markers ends. Every command
 that restores or discards a block names its file, so it never touches the
@@ -2799,7 +2802,10 @@ and their lock entries in place, no longer refreshes them, and never removes
 them; only an explicit <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code> does. An
 <code>outdated</code> block is not listed in <code>instruction_block_drifts[]</code>. Any other drift
 of an orphaned block stays there with <code>refreshable: false</code>, and it never stops
-<code>dalo sync</code>.</p>
+<code>dalo sync</code>. When an orphaned block&#39;s file is the same file as another
+binding&#39;s of the same pack, for example through a symlink, its recovery offers
+no command, only manual steps, because a command naming the file would act on
+the other binding&#39;s block and lock entry too.</p>
 <p>Each <code>StatusReport.audit_failures[]</code> entry contains <code>source_ref</code>, <code>source_id</code>,
 and the technical <code>reason</code>. The failed skill is omitted from the active
 materialization plan, while the owning source is treated as degraded so an
