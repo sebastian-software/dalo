@@ -352,7 +352,7 @@ pub(super) fn notice(
         Operation::LocationChanged => format!(
             "recorded for another file (did `{}` change?); run {} to manage it at the new location",
             texts.location_variable,
-            recovery.hint("sync --relocate")
+            recovery.hint(&format!("sync --provider {harness} --relocate"))
         ),
         Operation::Unsupported => format!("{} or run {}", texts.unsupported_entry, unmanage()),
         Operation::Blocked => "an important gap blocks this entry; it is not written".to_owned(),

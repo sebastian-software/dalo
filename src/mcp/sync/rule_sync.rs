@@ -669,7 +669,7 @@ impl RuleSync {
         let notice = format!(
             "the recorded Claude Code settings location {} no longer exists; its permission rules stay frozen and are not written there; run {} or {} to resolve it",
             settings.parent().unwrap_or(settings).to_string_lossy(),
-            self.recovery.hint("sync --relocate"),
+            self.recovery.hint("sync --provider claude --relocate"),
             self.recovery.hint("unmanage <server> --provider claude"),
         );
         if !self.notices.contains(&notice) {

@@ -1456,3 +1456,121 @@ fn partial_sync_failures_should_name_the_failed_entries_in_the_stdout_report() {
     assert_eq!(error["error"]["code"], "environment_problem");
     assert_eq!(error["error"]["reason"], "harness_cli_failed");
 }
+
+/// Every backticked `dalo mcp …` command in `text`.
+fn quoted_commands(text: &str) -> Vec<&str> {
+    text.split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|command| command.starts_with("dalo mcp "))
+        .collect()
+}
+
+#[test]
+fn relocation_hints_should_relocate_only_the_affected_provider() {
+    let env = setup();
+    fs::write(env.codex_config(), "").unwrap();
+    install(&env, "{}\n");
+    env.write_local("github", GITHUB);
+    env.cmd()
+        .args([
+            "select",
+            "github",
+            "--harness",
+            "codex",
+            "--harness",
+            "claude",
+        ])
+        .assert()
+        .success();
+    let (code, value, _) = sync_json(&env, &[]);
+    assert_eq!(code, 0, "{value:#}");
+    // Both config roots move.
+    let codex = env.root().join("codex-moved");
+    let claude_dir = env.root().join("claude-moved");
+    fs::create_dir_all(&codex).unwrap();
+    fs::create_dir_all(&claude_dir).unwrap();
+    fs::write(codex.join("config.toml"), "").unwrap();
+    fs::write(claude_dir.join(".claude.json"), "{}\n").unwrap();
+    let run = |args: &[&str]| {
+        let output = env
+            .cmd()
+            .env("CODEX_HOME", &codex)
+            .env("CLAUDE_CONFIG_DIR", &claude_dir)
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        let value: Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|_| serde_json::from_slice(&output.stderr).unwrap());
+        (output.status.code().unwrap(), value)
+    };
+    let strings = |value: &Value| -> Vec<String> {
+        fn walk(value: &Value, out: &mut Vec<String>) {
+            match value {
+                Value::String(text) => out.push(text.clone()),
+                Value::Array(items) => items.iter().for_each(|item| walk(item, out)),
+                Value::Object(map) => map.values().for_each(|item| walk(item, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        walk(value, &mut out);
+        out
+    };
+
+    let (_, value) = run(&["sync", "--dry-run", "--provider", "codex"]);
+    let relocate: Vec<String> = strings(&value)
+        .iter()
+        .flat_map(|text| quoted_commands(text).into_iter().map(str::to_owned))
+        .filter(|command| command.contains("--relocate"))
+        .collect();
+    assert_eq!(
+        relocate,
+        ["dalo mcp sync --provider codex --relocate"],
+        "{value:#}"
+    );
+    // Run with `--dry-run`, the suggestion plans the Codex relocation only.
+    let mut args: Vec<&str> = relocate[0]
+        .strip_prefix("dalo mcp ")
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    args.push("--dry-run");
+    let (code, value) = run(&args);
+    assert_eq!(code, 0, "{value:#}");
+    let planned: Vec<&str> = value["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|harness| harness["harness"].as_str().unwrap())
+        .collect();
+    assert_eq!(planned, ["codex"], "{value:#}");
+    assert!(!value.to_string().contains("claude-moved"), "{value:#}");
+    assert_eq!(
+        fs::read_to_string(claude_dir.join(".claude.json")).unwrap(),
+        "{}\n"
+    );
+
+    // `doctor` and `uninstall` scope their relocation to each provider.
+    for args in [&["doctor"][..], &["uninstall", "--dry-run"][..]] {
+        let (_, value) = run(args);
+        let commands: Vec<String> = strings(&value)
+            .iter()
+            .flat_map(|text| quoted_commands(text).into_iter().map(str::to_owned))
+            .filter(|command| command.contains("--relocate"))
+            .collect();
+        for provider in ["codex", "claude"] {
+            assert!(
+                commands.contains(&format!("dalo mcp sync --provider {provider} --relocate")),
+                "{args:?} {provider}: {value:#}"
+            );
+        }
+        assert!(
+            commands
+                .iter()
+                .all(|command| command.starts_with("dalo mcp sync --provider ")),
+            "{args:?}: {commands:?}"
+        );
+    }
+}

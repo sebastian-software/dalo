@@ -300,7 +300,7 @@ fn entry(
         ),
         Action::LocationChanged => format!(
             "recorded for another file, so it is left; run {} first",
-            recovery.hint("sync --relocate")
+            recovery.hint(&format!("sync --provider {} --relocate", harness.as_str()))
         ),
         Action::Unsupported => {
             "written in a style dalo mcp does not edit, so it is left and its record kept (unless --purge)"
