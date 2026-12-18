@@ -23936,7 +23936,7 @@ fn dirty_tracking_source_should_surface_in_status_json_and_next() {
 
 #[test]
 fn dirty_tracking_sources_should_all_surface_under_a_low_open_file_limit() {
-    // status and doctor read every checkout concurrently. Under a low
+    // status and doctor read every checkout HEAD concurrently. Under a low
     // open-file limit a read that cannot get a descriptor must not count as
     // a clean checkout or an unknown HEAD; the result must match serial reads.
     const LIMIT: u32 = 32;
@@ -24074,9 +24074,10 @@ fn run_with_optional_git_staller(
 #[test]
 fn overlapping_git_reads_that_time_out_should_not_change_any_outcome() {
     // Every concurrent read that overlaps another one times out under the
-    // staller. Each must be retried alone, so the commands report exactly what
-    // they report when nothing stalls: no lost dirty source, no false
-    // `source_commit_changed`, and unchanged exit codes.
+    // staller. HEAD reads must be retried alone and dirty checks never overlap,
+    // so the commands report exactly what they report when nothing stalls: no
+    // lost dirty source, no false `source_commit_changed`, and unchanged exit
+    // codes.
     let temp_dir = tempfile::tempdir().expect("tempdir should be created");
     let (store, ids) = store_with_tracking_sources(temp_dir.path());
     let staller = git_overlap_staller(temp_dir.path());
@@ -24105,7 +24106,7 @@ fn overlapping_git_reads_that_time_out_should_not_change_any_outcome() {
         )
         .expect("checkout skill should be edited");
     }
-    // Overlapping `status` reads must not hide a dirty tracking source.
+    // Stalled Git reads must not hide a dirty tracking source.
     let commands: [&[&str]; 3] = [
         &["--json", "status", "--check"],
         &["--json", "doctor", "--check"],
@@ -24205,6 +24206,135 @@ fn a_failed_dirty_check_should_be_reported_without_changing_exit_codes() {
         doctor.contains("source `beta` dirty state could not be checked"),
         "{doctor}"
     );
+}
+
+/// A Git clean filter that uppercases a file. It holds a lock directory that
+/// every checkout shares for about 200 ms and fails when another run already
+/// holds it. Git then prints an error, compares the unfiltered file, and still
+/// exits 0, so overlapping dirty checks would get different answers. Tests
+/// run Dalo with a PATH that holds only `sh`, `bash`, and `git`.
+const CONTENDED_CLEAN_FILTER: &str = r#"PATH=/usr/bin:/bin
+if ! mkdir "$1" 2>/dev/null; then
+    cat >/dev/null
+    exit 1
+fi
+sleep 0.2
+tr a-z A-Z
+code=$?
+rmdir "$1"
+exit "$code"
+"#;
+
+/// A store with two synced tracking team sources whose `note.txt` is
+/// committed as `committed_note` and runs through [`CONTENDED_CLEAN_FILTER`].
+fn store_with_contended_clean_filter(
+    root: &std::path::Path,
+    committed_note: &str,
+) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
+    let store = root.join("store");
+    setup_store_with_target(&store, &root.join("skills"));
+    let ids = ["alpha", "beta"];
+    for id in ids {
+        let repo = root.join(format!("{id}-repo"));
+        std::fs::create_dir_all(&repo).expect("repo should be created");
+        std::fs::write(repo.join(".gitattributes"), "*.txt filter=normalize\n")
+            .expect("attributes should be written");
+        std::fs::write(repo.join("note.txt"), committed_note).expect("note should be written");
+        create_git_skill_repo_with_skill(&repo, &format!("{id}-skill"), "# Skill\n");
+        dalo_command()
+            .args(["--store"])
+            .arg(&store)
+            .args(["source", "add", id])
+            .arg(&repo)
+            .assert()
+            .success();
+    }
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .arg("sync")
+        .assert()
+        .success();
+    let filter = root.join("normalize.sh");
+    std::fs::write(&filter, CONTENDED_CLEAN_FILTER).expect("filter should be written");
+    let clean = format!(
+        "sh '{}' '{}'",
+        filter.display(),
+        root.join("filter.lock").display()
+    );
+    let checkouts = ids
+        .map(|id| store.join(format!("sources/{id}/checkout")))
+        .to_vec();
+    for checkout in &checkouts {
+        run_git(checkout, &["config", "filter.normalize.clean", &clean]);
+    }
+    (store, checkouts)
+}
+
+#[test]
+fn dirty_checks_should_match_serial_results_under_a_contended_clean_filter() {
+    // `git status` runs the clean filter for every checkout whose note
+    // changed on disk. Overlapping checks would make the filter fail in one of
+    // them, so it would compare the unfiltered note: a clean checkout would
+    // look dirty and a dirty one clean, with Git exiting 0 either way.
+    let run = |store: &std::path::Path, args: &[&str]| {
+        let output = dalo_command()
+            .args(["--store"])
+            .arg(store)
+            .args(args)
+            .output()
+            .expect("dalo should run");
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).expect("stdout should be UTF-8"),
+        )
+    };
+    // Rewrite the notes before each run so every check has to filter them.
+    let edit_notes = |checkouts: &[std::path::PathBuf]| {
+        for checkout in checkouts {
+            std::fs::write(checkout.join("note.txt"), "hello\n").expect("note should be edited");
+        }
+    };
+
+    // Clean: each edited note normalizes to the committed text.
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let (store, checkouts) = store_with_contended_clean_filter(temp_dir.path(), "HELLO\n");
+    for _ in 0..2 {
+        edit_notes(&checkouts);
+        let (code, doctor) = run(&store, &["doctor", "--check"]);
+        assert_eq!(code, Some(0), "{doctor}");
+        edit_notes(&checkouts);
+        let (code, stdout) = run(&store, &["--json", "status"]);
+        assert_eq!(code, Some(0), "{stdout}");
+        let status: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(status.get("dirty_sources").is_none(), "{status}");
+        assert!(status.get("dirty_check_failures").is_none(), "{status}");
+    }
+
+    // Dirty: each note normalizes to text that differs from the commit.
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let (store, checkouts) = store_with_contended_clean_filter(temp_dir.path(), "hello\n");
+    for _ in 0..2 {
+        edit_notes(&checkouts);
+        let (code, doctor) = run(&store, &["doctor", "--check"]);
+        assert_eq!(code, Some(1), "{doctor}");
+        for id in ["alpha", "beta"] {
+            assert!(
+                doctor.contains(&format!("source `{id}` at ")),
+                "{id} should be reported dirty:\n{doctor}"
+            );
+        }
+        edit_notes(&checkouts);
+        let (code, stdout) = run(&store, &["--json", "status"]);
+        assert_eq!(code, Some(0), "{stdout}");
+        let status: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert_eq!(
+            status["dirty_sources"],
+            serde_json::json!(["alpha", "beta"]),
+            "{status}"
+        );
+        assert!(status.get("dirty_check_failures").is_none(), "{status}");
+    }
 }
 
 #[test]

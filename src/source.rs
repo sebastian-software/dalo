@@ -236,59 +236,26 @@ impl SourceHeadCache {
             .clone()
     }
 
-    /// Resolve checkout HEADs and dirty state for several sources concurrently.
+    /// Resolve the checkout HEADs of several sources concurrently.
     ///
-    /// HEADs of `head_sources` that are not cached yet land in this cache, so
-    /// later provenance and lock passes reuse them. Dirty results come back
-    /// in the order of `dirty_sources`, with errors rendered as text. Every
-    /// read that failed while others ran (a timeout, a missing descriptor,
-    /// any Git error) runs again alone before it is cached or returned, so
-    /// each result, failures included, is what a serial read reports.
-    pub(crate) fn prefetch_with_dirty_state(
-        &mut self,
-        head_sources: &[&SourceConfig],
-        dirty_sources: &[&SourceConfig],
-    ) -> Vec<Result<bool, String>> {
-        enum Read<'a> {
-            Head(&'a Path),
-            Dirty(&'a Path),
-        }
-        enum Outcome {
-            Head(String),
-            Dirty(bool),
-        }
-        let mut pending_heads = BTreeSet::new();
-        let mut reads = head_sources
+    /// HEADs that are not cached yet land in this cache, so later provenance
+    /// and lock passes reuse them. Every read that failed while others ran (a
+    /// timeout, a missing descriptor, any Git error) runs again alone before
+    /// it is cached. Dirty checks stay out of this on purpose: `git status`
+    /// can run user-configured filters, and those may behave differently when
+    /// several run at once, so callers check dirty state one source at a time.
+    pub(crate) fn prefetch(&mut self, sources: &[&SourceConfig]) {
+        let mut pending = BTreeSet::new();
+        let paths = sources
             .iter()
-            .filter(|source| {
-                !self.commits.contains_key(&source.path)
-                    && pending_heads.insert(source.path.as_path())
-            })
-            .map(|source| Read::Head(&source.path))
+            .map(|source| source.path.as_path())
+            .filter(|path| !self.commits.contains_key(*path) && pending.insert(*path))
             .collect::<Vec<_>>();
-        reads.extend(dirty_sources.iter().map(|source| Read::Dirty(&source.path)));
-        let outcomes = git::run_local_reads_bounded(&reads, |read| match read {
-            Read::Head(path) => git::rev_parse_head(path).map(Outcome::Head),
-            Read::Dirty(path) => git::is_dirty(path).map(Outcome::Dirty),
-        });
-        let mut dirty = Vec::with_capacity(dirty_sources.len());
-        for (read, outcome) in reads.iter().zip(outcomes) {
-            let outcome = outcome.map_err(|error| error.to_string());
-            match read {
-                Read::Head(path) => {
-                    let head = outcome.map(|outcome| match outcome {
-                        Outcome::Head(head) => head,
-                        Outcome::Dirty(_) => unreachable!("a HEAD read yields a HEAD"),
-                    });
-                    self.commits.insert(path.to_path_buf(), head);
-                }
-                Read::Dirty(_) => dirty.push(outcome.map(|outcome| match outcome {
-                    Outcome::Dirty(dirty) => dirty,
-                    Outcome::Head(_) => unreachable!("a dirty check yields dirty state"),
-                })),
-            }
+        let heads = git::run_local_reads_bounded(&paths, |path| git::rev_parse_head(path));
+        for (path, head) in paths.into_iter().zip(heads) {
+            self.commits
+                .insert(path.to_path_buf(), head.map_err(|error| error.to_string()));
         }
-        dirty
     }
 
     /// Whether this cache has resolved (or failed to resolve) `path`.
@@ -2026,7 +1993,7 @@ mod tests {
         assert!(status.success(), "git {args:?} should succeed");
     }
     #[test]
-    fn head_cache_prefetch_should_match_serial_reads_in_input_order() {
+    fn head_cache_prefetch_should_match_serial_head_reads() {
         let temp = tempfile::tempdir().unwrap();
         let store = temp.path().join("store");
         store::init_store(store.clone(), false).unwrap();
@@ -2047,21 +2014,13 @@ mod tests {
         };
         let alpha = source("alpha");
         let beta = source("beta");
-        std::fs::write(beta.path.join("README.md"), "# Changed\n").unwrap();
         let mut missing = alpha.clone();
         missing.id = "missing".to_owned();
         missing.path = temp.path().join("missing-checkout");
 
         let mut cache = SourceHeadCache::default();
-        let dirty = cache.prefetch_with_dirty_state(
-            &[&alpha, &beta, &alpha, &missing],
-            &[&beta, &alpha, &missing],
-        );
+        cache.prefetch(&[&alpha, &beta, &alpha, &missing]);
 
-        assert_eq!(dirty.len(), 3);
-        assert_eq!(dirty[0], Ok(true));
-        assert_eq!(dirty[1], Ok(false));
-        assert!(dirty[2].is_err());
         for checkout in [&alpha, &beta, &missing] {
             assert!(cache.has_resolved(&checkout.path));
             assert_eq!(

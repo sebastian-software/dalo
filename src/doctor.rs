@@ -1547,14 +1547,10 @@ fn check_sources(
     source_head_cache: &mut source::SourceHeadCache,
     findings: &mut Vec<DoctorFinding>,
 ) {
-    // Each enabled checkout gets a dirty check, and catalog provenance plus
-    // the later tool and hook listings need checkout HEADs. Those Git reads are
-    // independent, so run them together; findings keep the config order.
-    let dirty_candidates = config
-        .sources
-        .iter()
-        .filter(|source| source.enabled && matches!(source.path.try_exists(), Ok(true)))
-        .collect::<Vec<_>>();
+    // Catalog provenance and the later tool and hook listings need checkout
+    // HEADs. Those reads are independent, so resolve them together. Dirty
+    // checks below stay serial: `git status` can run user-configured filters
+    // that behave differently when several checks overlap.
     let head_sources = config
         .sources
         .iter()
@@ -1566,11 +1562,7 @@ fn check_sources(
         .chain(plugin_sources.iter().copied())
         .filter(|source| source.kind != SourceKind::Local)
         .collect::<Vec<_>>();
-    let mut dirty_states = dirty_candidates
-        .iter()
-        .map(|source| source.id.as_str())
-        .zip(source_head_cache.prefetch_with_dirty_state(&head_sources, &dirty_candidates))
-        .collect::<BTreeMap<_, _>>();
+    source_head_cache.prefetch(&head_sources);
     for source in config.sources.iter().filter(|source| source.enabled) {
         if let Some(url) = source
             .url
@@ -1621,10 +1613,7 @@ fn check_sources(
             }
             Ok(true) => {}
         }
-        let dirty = dirty_states
-            .remove(source.id.as_str())
-            .unwrap_or_else(|| git::is_dirty(&source.path).map_err(|error| error.to_string()));
-        match dirty {
+        match git::is_dirty(&source.path) {
             Ok(true) => {
                 let severity = if source.kind == SourceKind::Team
                     && source.update_policy.as_deref() != Some("pin")

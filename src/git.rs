@@ -41,8 +41,8 @@ const GIT_POLL_INTERVAL: Duration = Duration::from_millis(1);
 const GIT_TIMEOUT_ENV: &str = "DALO_GIT_TIMEOUT_SECS";
 const MAX_CONCURRENT_FETCHES: usize = 4;
 /// Upper bound for concurrent local read-only Git commands such as
-/// `rev-parse HEAD` and `status`. They are CPU and filesystem bound, so a
-/// small fixed cap keeps a large store from flooding the machine.
+/// `rev-parse HEAD`. They are CPU and filesystem bound, so a small fixed cap
+/// keeps a large store from flooding the machine.
 const MAX_CONCURRENT_LOCAL_READS: usize = 8;
 pub(crate) const SSH_CONFIG_ARGS: [&str; 3] = ["config", "--get", "core.sshCommand"];
 const GIT_ALLOWED_PROTOCOLS: &str = "https:ssh:git:file";
@@ -839,8 +839,12 @@ pub(crate) fn fetch_upstreams_bounded(paths: &[PathBuf]) -> Vec<DaloResult<()>> 
 /// matter which subprocess finishes first. Concurrency stays within the
 /// open-file limit. Every read that failed while others ran, for any reason
 /// (timeout, missing descriptor, Git error), runs again alone afterwards, so
-/// the results are exactly those of a fully serial run: parallelism only
-/// shortens the wait and never changes an answer.
+/// contention cannot turn into a reported failure.
+///
+/// Only use this for reads whose successful answer cannot depend on what else
+/// runs at the same time, such as `rev-parse HEAD`. `git status` can run
+/// user-configured filters that fail under contention while Git still exits
+/// 0, so dirty checks must not go through here.
 pub(crate) fn run_local_reads_bounded<T, V, F>(items: &[T], operation: F) -> Vec<DaloResult<V>>
 where
     T: Sync,
