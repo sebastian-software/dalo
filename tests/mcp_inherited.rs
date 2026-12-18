@@ -1546,6 +1546,43 @@ fn a_dash_prefixed_team_source_id_should_be_advertised_attached() {
     );
 }
 
+/// A team source registered as `local` (the core local source renamed)
+/// is not advertised as `--source local`, which names MCP's built-in
+/// directory; the listing gives the inherited ID instead, which selects it.
+#[test]
+fn a_team_source_named_local_should_be_advertised_by_its_inherited_id() {
+    let env = setup();
+    let config = env.home().join(".dalo/config.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    assert!(text.contains("id = \"team\""), "{text}");
+    let text = text
+        .replace("id = \"local\"", "id = \"personal\"")
+        .replace("id = \"team\"", "id = \"local\"");
+    fs::write(&config, text).unwrap();
+    let id = inherited(&env);
+    let list = env.dalo().args(["mcp", "source", "list"]).output().unwrap();
+    let list = String::from_utf8_lossy(&list.stdout);
+    assert!(list.contains("  Dalo team source `local`"), "{list}");
+    assert!(!list.contains("`--source local`"), "{list}");
+    let advertised = format!("; `--source {id}` names it");
+    assert!(list.contains(&advertised), "{list}");
+    // `--source local` names the built-in directory, which does not offer
+    // `demo`; the advertised form selects the team definition.
+    let (code, local, _) = json(
+        &env,
+        &["mcp", "select", "demo", "--source", "local", "--dry-run"],
+    );
+    assert_eq!(code, 1, "{local:#}");
+    assert_eq!(local["error"]["reason"], "server_not_offered", "{local:#}");
+    ok(&env, &["mcp", "select", "demo", "--source", &id]);
+    let resolved = json_ok(&env, &["mcp", "resolve"]);
+    assert_eq!(
+        resolved["servers"][0]["source"],
+        id.as_str(),
+        "{resolved:#}"
+    );
+}
+
 /// `demo` managed at the default Codex profile and at `work`, drifted and
 /// no longer selected at `work`: `sync --target work` suggests the
 /// take-over and the `unmanage` of `work`, never an `unmanage` that lets
