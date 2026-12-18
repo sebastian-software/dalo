@@ -2668,15 +2668,18 @@ sources of truth and do not delete them to "reset" a store:
 
 See [ADR 0014](adr/0014-unified-agent-stack-and-declarative-store.md).
 
-Core store TOML files (`config.toml`, `approvals.toml`, `state.toml`,
-`lock.toml`, and the other files Dalo rewrites in the store root) must be
-regular files. Dalo replaces them atomically in the store directory and never
-writes through a symlink. When one of them is a symlink, for example into a
-dotfiles repository, or another non-regular file, a command that needs to
-write it fails with an error and leaves it untouched. To version these files,
-copy them into your dotfiles repository instead of linking them, and restore
-them by copying them back. Like any file Dalo rewrites, a written store file
-gets mode `0600`.
+You can keep `config.toml`, `lock.toml`, `approvals.toml`, or another core
+store TOML file in a dotfiles repository and symlink it into the store. Dalo
+writes through such a link: it resolves the link once, before reading the file,
+replaces the regular file the link points at atomically in that file's own
+directory, and leaves the link in place. Right before that replacement it
+checks that the link still resolves to the same file it read; if the link or
+the file was swapped in between, the command fails and changes nothing. A link
+whose target is missing, loops, or is a directory, a FIFO, or another special
+file fails the write with an error and is never replaced by a regular file. A
+store file that is itself a regular file is replaced at its own path, and the
+replacement never follows a link created in its place. Like any file Dalo
+rewrites, a written store file gets mode `0600`.
 
 After `dalo init`, the store contains:
 
