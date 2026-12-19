@@ -4578,8 +4578,9 @@ fn enabling_a_linked_target_file_by_name_stays_that_targets_delivery() {
 fn an_orphan_never_hides_a_pending_refresh_of_the_project_binding_it_shares() {
     // Claude left config.toml, so its entry is an orphan, while the
     // project binding of the same file is live. A changed pack is pending
-    // for the project binding, and `status --check` says so. The orphan's
-    // own recovery names the command that leaves only the project binding.
+    // for the project binding, and `status --check` says so. The orphan
+    // shares the project binding's path, so its recovery offers no command
+    // that would also act on that binding.
     let (_temp, home, store, project) = store_with_claude_linked_to_project();
     dalo_in(&home, &store)
         .args(["target", "unlink", "codex"])
@@ -4599,10 +4600,11 @@ fn an_orphan_never_hides_a_pending_refresh_of_the_project_binding_it_shares() {
         .args(["status", "--check"])
         .assert()
         .success()
-        .stdout(predicates::str::contains("the explicit file binding of"))
         .stdout(predicates::str::contains(
-            "stop tracking this entry only: dalo",
-        ));
+            "another binding of this pack is recorded for",
+        ))
+        .stdout(predicates::str::contains("stop tracking this entry only").not())
+        .stdout(predicates::str::contains("of its own").not());
     fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
 
     dalo_in(&home, &store)
@@ -4616,7 +4618,7 @@ fn an_orphan_never_hides_a_pending_refresh_of_the_project_binding_it_shares() {
             .contains("Updated rule.")
     );
 
-    // The suggested command leaves only the project binding.
+    // Naming the project file again still leaves only its binding.
     dalo_in(&home, &store)
         .args(["instructions", "enable", "style", project.to_str().unwrap()])
         .assert()
@@ -4630,4 +4632,59 @@ fn an_orphan_never_hides_a_pending_refresh_of_the_project_binding_it_shares() {
         .assert()
         .success()
         .stdout(predicates::str::contains("orphaned").not());
+}
+
+#[test]
+fn a_target_file_enabled_through_a_link_survives_replacing_the_link() {
+    // Claude's file was enabled by its path while it linked to a project
+    // file. Replacing the link with a file of its own afterwards leaves
+    // sync and status as healthy as before.
+    let (_temp, home, store, project) = store_with_claude_linked_to_project();
+    let claude = home.join(".claude/CLAUDE.md");
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", claude.to_str().unwrap()])
+        .assert()
+        .success();
+    assert_eq!(
+        style_entries(&store),
+        vec![(
+            fs::canonicalize(&project).unwrap(),
+            vec!["claude".to_owned()]
+        )]
+    );
+    fs::remove_file(&claude).unwrap();
+    fs::write(&claude, "# Claude rules\n").unwrap();
+
+    dalo_in(&home, &store).arg("sync").assert().success();
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn a_target_file_named_through_a_linked_folder_records_the_real_file() {
+    // `alias/../CLAUDE.md` names Claude's file through a linked folder.
+    // The entry records the file it reaches, so the next sync is clean.
+    let (temp, home, store) = instruction_store();
+    let nested = home.join(".claude/nested");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(home.join(".claude/CLAUDE.md"), "# Claude rules\n").unwrap();
+    let alias = temp.path().join("alias");
+    std::os::unix::fs::symlink(&nested, &alias).unwrap();
+    let named = alias.join("../CLAUDE.md");
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", named.to_str().unwrap()])
+        .assert()
+        .success();
+    assert!(
+        fs::read_to_string(home.join(".claude/CLAUDE.md"))
+            .unwrap()
+            .contains("Original rule.")
+    );
+    dalo_in(&home, &store).arg("sync").assert().success();
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
 }

@@ -403,10 +403,10 @@ separate it offers the commands for the orphaned entry, such as
 `dalo instructions disable <pack> <file>`. `dalo target unlink <id>` is the
 command that removes a target together with its global blocks.
 
-When the orphaned entry names the project file itself, because the removed
-target's file already linked to it when the pack was enabled, and the block is
-unchanged, `status` offers `dalo instructions enable <pack> <file>` for that
-file. It leaves only the project binding, which keeps the block.
+When the orphaned entry is recorded for the very path of another binding, for
+example a project file the removed target's file already linked to when the
+pack was enabled, there is no link to remove: `status` only suggests leaving it.
+The entry never stops sync, and the other binding keeps the block current.
 
 ## Doctor Findings
 

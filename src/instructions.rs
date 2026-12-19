@@ -2253,22 +2253,23 @@ pub fn review_instruction_blocks(
             .into_iter()
             .map(|index| {
                 let entry = &active[index];
-                let shared_with = canonical_files[index]
-                    .as_ref()
-                    .map(|canonical| {
-                        active
-                            .iter()
-                            .enumerate()
-                            .filter(|(other_index, other)| {
-                                *other_index != index
-                                    && other.source_id == entry.source_id
-                                    && other.pack_id == entry.pack_id
-                                    && canonical_files[*other_index].as_ref() == Some(canonical)
-                            })
-                            .map(|(_, other)| lock_entry_target_path(paths, &other.target))
-                            .collect::<Vec<_>>()
+                // Shared by the file both resolve to, or by the path both
+                // record, which also holds when the file is gone.
+                let recorded = lock_entry_target_path(paths, &entry.target);
+                let shared_with = active
+                    .iter()
+                    .enumerate()
+                    .filter(|(other_index, other)| {
+                        *other_index != index
+                            && other.source_id == entry.source_id
+                            && other.pack_id == entry.pack_id
+                            && (lock_entry_target_path(paths, &other.target) == recorded
+                                || canonical_files[index].as_ref().is_some_and(|canonical| {
+                                    canonical_files[*other_index].as_ref() == Some(canonical)
+                                }))
                     })
-                    .unwrap_or_default();
+                    .map(|(_, other)| lock_entry_target_path(paths, &other.target))
+                    .collect::<Vec<_>>();
                 OrphanedInstructionBlock {
                     source_id: entry.source_id.clone(),
                     pack_id: entry.pack_id.clone(),
@@ -2355,26 +2356,20 @@ pub fn orphaned_block_recovery(
     let remove_edited = format!(
         "remove the block, edits included: delete it from {quoted_file} by hand, then run: {disable}"
     );
-    if orphan.shared_with.contains(&file)
-        && matches!(
-            orphan.block_state,
-            OrphanedBlockState::Current | OrphanedBlockState::Outdated
-        )
-    {
-        // An explicit binding names this very path, for example a project
-        // file the removed target's file linked to when the pack was
-        // enabled. Naming the file again leaves only that binding, which
-        // keeps the block it already refreshes.
+    if orphan.shared_with.contains(&file) {
+        // Another binding is recorded for this very path, for example a
+        // project file the removed target's file linked to when the pack
+        // was enabled. Every command naming the file would act on that
+        // binding too, and no link separates the two.
         return InstructionDriftRecovery {
             problem: format!(
-                "orphaned after {targets} left config.toml; the explicit file binding of {quoted_file} still uses its block, so sync leaves it in place"
+                "orphaned after {targets} left config.toml; another binding of this pack is recorded for {quoted_file} too and still uses its block, so sync leaves it in place and no command is safe here"
             ),
             blocks_sync: false,
             command: None,
             options: vec![
                 "leave it: the other binding keeps the block, and this entry never stops sync"
                     .to_owned(),
-                format!("stop tracking this entry only: {enable}"),
             ],
         };
     }
@@ -4486,22 +4481,23 @@ where
                         && delivers_to_configured(entry)
                 })
                 .map(|entry| entry.logical_targets.clone())
+                .or_else(|| {
+                    // With no delivery to take over, a configured target's
+                    // file named through a link to another file becomes
+                    // that target's delivery. Recorded by the file it
+                    // resolves to without a target, it would read as a
+                    // binding of that other file.
+                    fs::symlink_metadata(named_path)
+                        .is_ok_and(|metadata| metadata.file_type().is_symlink())
+                        .then(|| {
+                            crate::target::native_instruction_file_owner(named_path, &configured)
+                        })
+                        .flatten()
+                        .map(|owner| vec![owner])
+                })
                 .unwrap_or_default()
         } else {
             Vec::new()
-        };
-        // A target's file with no delivery to take over is recorded by the
-        // path as named, so it stays that target's file and never reads as
-        // a binding of the project file it links to.
-        let recorded_target = if names_target_file && logical_targets.is_empty() {
-            let spelled = if named_path.is_absolute() {
-                named_path.to_path_buf()
-            } else {
-                std::env::current_dir()?.join(named_path)
-            };
-            lexically_normalize(&spelled)
-        } else {
-            target.clone()
         };
         let rendered_block_hash = Some(block_sha256(&render_pack_managed_block_with_line_ending(
             &marker_id, &pack.body, "\n",
@@ -4537,7 +4533,7 @@ where
         });
         lock.active_instruction_packs.push(LockedInstructionPack {
             pack_id: pack.id.clone(),
-            target: recorded_target,
+            target: target.clone(),
             logical_targets,
             source_id: resolved.source_id.clone(),
             commit: resolved.commit,
@@ -4639,7 +4635,14 @@ where
             "pack is active in several files; specify one target FILE to adopt"
         }));
     }
-    let (entry_index, target) = matches[0].clone();
+    let entry_index = matches[0].0;
+    // The file the person named is the one adopted; without a name, the
+    // single file every binding resolves to.
+    let target = requested_target.unwrap_or_else(|| matches[0].1.clone());
+    let expected_file = files
+        .into_iter()
+        .next()
+        .expect("exactly one shared file was checked");
     let entry = &lock.active_instruction_packs[entry_index];
     let resolved = resolve_pack(paths, selector)?;
     let source_commit = entry
@@ -4663,13 +4666,13 @@ where
         Some(acquire_target_lock(paths, &target)?)
     };
     let snapshot = target_snapshot(&target)?;
-    // The shared bindings were matched before the file was locked; a link
-    // that changed meanwhile would convert an entry whose file still holds
-    // the source block.
-    let locked_file = physical_target(&target);
-    if matches
-        .iter()
-        .any(|(_, matched)| physical_target(matched) != locked_file)
+    // The bindings were matched before the file was locked. A link that
+    // changed meanwhile would adopt another file's block, or convert an
+    // entry whose file still holds the source block.
+    if physical_target(&target) != expected_file
+        || matches
+            .iter()
+            .any(|(_, matched)| physical_target(matched) != expected_file)
     {
         return Err(adopt_blocked(
             "the files of this pack changed during adoption; run the command again",
