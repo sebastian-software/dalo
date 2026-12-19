@@ -429,9 +429,11 @@ fn same_directory_entry(left: &Path, right: &Path) -> bool {
 ///
 /// Probed, not assumed: an entry whose name has an ASCII letter is looked
 /// up again in another letter case, and the folder is case-insensitive when
-/// that finds the same entry. The entry comes from the folder or, when it
-/// has none, from the nearest ancestor on the same device. Anything that
-/// cannot be probed counts as case-sensitive, which keeps two names apart.
+/// that finds the same entry. The entry is one listed in the folder, or the
+/// folder's own name in its parent, which needs no permission to list it;
+/// failing both, the same is tried for each ancestor on the same device.
+/// Anything that cannot be probed counts as case-sensitive, which keeps two
+/// names apart.
 fn folder_is_case_insensitive(folder: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
 
@@ -464,18 +466,26 @@ fn folder_is_case_insensitive(folder: &Path) -> bool {
     let Ok(device) = fs::metadata(folder).map(|metadata| metadata.dev()) else {
         return false;
     };
+    let on_device = |path: &Path| fs::metadata(path).is_ok_and(|metadata| metadata.dev() == device);
     for ancestor in folder.ancestors() {
-        if fs::metadata(ancestor).map_or(true, |metadata| metadata.dev() != device) {
+        if !on_device(ancestor) {
             return false;
         }
-        let Ok(entries) = fs::read_dir(ancestor) else {
-            return false;
-        };
-        for entry in entries.flatten().take(64) {
-            let name = entry.file_name();
-            if let Some(swapped) = swapped_case(&name) {
-                return same_entry(&entry.path(), &ancestor.join(swapped));
+        // An entry listed in this folder, when it may be listed.
+        if let Ok(entries) = fs::read_dir(ancestor) {
+            for entry in entries.flatten().take(64) {
+                let name = entry.file_name();
+                if let Some(swapped) = swapped_case(&name) {
+                    return same_entry(&entry.path(), &ancestor.join(swapped));
+                }
             }
+        }
+        // Its own name looked up in its parent, which needs no listing.
+        if let (Some(parent), Some(name)) = (ancestor.parent(), ancestor.file_name())
+            && on_device(parent)
+            && let Some(swapped) = swapped_case(name)
+        {
+            return same_entry(ancestor, &parent.join(swapped));
         }
     }
     false
@@ -1248,6 +1258,20 @@ mod tests {
         let digits = folder.join("123");
         fs::create_dir(&digits).expect("folder should be created");
         assert_eq!(folder_is_case_insensitive(&digits), insensitive);
+        // A parent that may be entered but not listed still answers
+        // through the folder's own name.
+        let locked = folder.join("Locked");
+        let inner = locked.join("Inner");
+        fs::create_dir_all(&inner).expect("folders should be created");
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o111))
+                .expect("permissions should be set");
+            let answer = folder_is_case_insensitive(&inner);
+            fs::set_permissions(&locked, fs::Permissions::from_mode(0o755))
+                .expect("permissions should be restored");
+            assert_eq!(answer, insensitive);
+        }
         // An existing file and a missing name are two entries.
         fs::write(folder.join("AGENTS.md"), "").expect("file should be written");
         if !insensitive {
