@@ -2221,7 +2221,9 @@ matcher = { tool_names = ["Bash"] }
             return;
         }
         let (_temp, paths, status) = fixture(
-            "#!/bin/sh\ncat >/dev/null\n/usr/bin/perl -e 'use POSIX qw(setsid); exit 0 if fork(); setsid(); sleep 20;'\nprintf '%s' '{\"kind\":\"allow\"}'\n",
+            // The parent waits until the grandchild has left the process group,
+            // so killing the group after the handler exits cannot reach it.
+            "#!/bin/sh\ncat >/dev/null\n/usr/bin/perl -e 'use POSIX qw(setsid); pipe(my $r, my $w) or die; if (fork()) { close $w; my $done = <$r>; exit 0 } close $r; setsid(); close $w; sleep 20;'\nprintf '%s' '{\"kind\":\"allow\"}'\n",
             300,
         );
         let projection = compile_and_store(&paths, HookProvider::Claude, status);

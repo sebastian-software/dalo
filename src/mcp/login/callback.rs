@@ -391,8 +391,9 @@ mod tests {
     #[test]
     fn input_shortly_after_the_line_should_not_be_left_for_the_shell() {
         // A pause that a busy machine stretched beyond the quiet time proves
-        // nothing and is repeated.
-        for _ in 0..10 {
+        // nothing and is repeated. The pause is well below the quiet time so
+        // a loaded CI machine still has room to oversleep.
+        for _ in 0..30 {
             let (master, user) = crate::process::open_terminal().unwrap();
             let mut master = std::fs::File::from(master);
             let (line, pause) = thread::scope(|scope| {
@@ -406,7 +407,7 @@ mod tests {
                 }
                 let start = Instant::now();
                 master.write_all(b"first\n").unwrap();
-                thread::sleep(Duration::from_millis(100));
+                thread::sleep(Duration::from_millis(50));
                 master.write_all(b"second\n").unwrap();
                 let pause = start.elapsed();
                 (reader.join().unwrap(), pause)
