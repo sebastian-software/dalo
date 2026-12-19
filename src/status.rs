@@ -2787,7 +2787,11 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
     if !report.resolution.pending_approval_skills.is_empty() {
         println!("pending approval:");
         for skill in &report.resolution.pending_approval_skills {
-            println!("  {} -> {}", skill.slot_name, skill.source_ref);
+            println!(
+                "  {} -> {}",
+                terminal_safe_text(&skill.slot_name),
+                terminal_safe_text(&skill.source_ref)
+            );
             if let Some(compatibility) = &skill.compatibility {
                 println!("    compatibility: {}", terminal_safe_text(compatibility));
             }
@@ -2799,7 +2803,9 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
         for skill in &report.resolution.unlinked_skills {
             println!(
                 "  {} -> {} reason=shadowed by={}",
-                skill.skill.slot_name, skill.skill.source_ref, skill.shadowed_by
+                terminal_safe_text(&skill.skill.slot_name),
+                terminal_safe_text(&skill.skill.source_ref),
+                terminal_safe_text(&skill.shadowed_by)
             );
         }
     }
@@ -2809,9 +2815,9 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
         for blocked in &report.resolution.blocked_skills {
             println!(
                 "  {} -> {} requires=`{}` reason={}",
-                blocked.skill.slot_name,
-                blocked.skill.source_ref,
-                blocked.requirement,
+                terminal_safe_text(&blocked.skill.slot_name),
+                terminal_safe_text(&blocked.skill.source_ref),
+                terminal_safe_text(&blocked.requirement),
                 resolver::closure_block_reason_name(blocked.reason)
             );
         }
@@ -2821,8 +2827,12 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
         println!("security audit blocks:");
         for source_ref in &report.blocking_audits {
             println!(
-                "  {source_ref} (run: {}; accept only with an explicit --accept-risk reason)",
-                store::dalo_command(&report.store, &format!("audit {source_ref}"))
+                "  {} (run: {}; accept only with an explicit --accept-risk reason)",
+                terminal_safe_text(source_ref),
+                terminal_safe_text(&store::dalo_command(
+                    &report.store,
+                    &format!("audit {source_ref}")
+                ))
             );
         }
     }
@@ -2830,7 +2840,11 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
     if !report.audit_failures.is_empty() {
         println!("security audit failures:");
         for failure in &report.audit_failures {
-            println!("  {}: {}", failure.source_ref, failure.reason);
+            println!(
+                "  {}: {}",
+                terminal_safe_text(&failure.source_ref),
+                paths.text(&failure.reason)
+            );
         }
     }
 
@@ -2871,7 +2885,10 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
             println!(
                 "  {}: {}",
                 resolver::diagnostic_code_name(diagnostic.code),
-                store::contextualize_dalo_commands(&report.store, &diagnostic.message)
+                paths.text(&store::contextualize_dalo_commands(
+                    &report.store,
+                    &diagnostic.message
+                ))
             );
         }
     }
@@ -2896,7 +2913,12 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
     } else if !report.lock.drift.is_empty() {
         println!("lock drift:");
         for drift in &report.lock.drift {
-            println!("  {} {}: {}", drift.code, drift.subject, drift.message);
+            println!(
+                "  {} {}: {}",
+                drift.code,
+                terminal_safe_text(&drift.subject),
+                paths.text(&drift.message)
+            );
         }
     }
 
@@ -3140,7 +3162,10 @@ fn write_delivery_reports(
     }
     writeln!(writer, "skill delivery:")?;
     for delivery in visible {
-        let provider = delivery.provider.as_deref().unwrap_or("-");
+        let provider = delivery
+            .provider
+            .as_deref()
+            .map_or_else(|| "-".to_owned(), terminal_safe_text);
         let artifact = delivery
             .artifact_path
             .as_ref()
@@ -3148,18 +3173,24 @@ fn write_delivery_reports(
         writeln!(
             writer,
             "  {} targets={} mode={} provider={} artifact={}{}",
-            delivery.source_ref,
-            delivery.target_ids.join(","),
+            terminal_safe_text(&delivery.source_ref),
+            delivery
+                .target_ids
+                .iter()
+                .map(|id| terminal_safe_text(id))
+                .collect::<Vec<_>>()
+                .join(","),
             delivery.mode.as_str(),
             provider,
             artifact,
             if delivery.blocked { " blocked" } else { "" }
         )?;
+        // The reason can name a foreign symlink's destination.
         if let Some(reason) = &delivery.reason {
-            writeln!(writer, "    {reason}")?;
+            writeln!(writer, "    {}", paths.text(reason))?;
         }
         if let Some(output) = &delivery.planned_output {
-            writeln!(writer, "    planned output: {}", output.display())?;
+            writeln!(writer, "    planned output: {}", terminal_safe_path(output))?;
         }
         if let Some(cache_state) = delivery.cache_state {
             writeln!(writer, "    generated cache: {}", cache_state.as_str())?;
@@ -3399,10 +3430,10 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
             println!(
                 "nothing materialized: {} skills resolved but no targets are linked; run `{}`",
                 report.resolution.active_skills.len(),
-                store::dalo_command(
+                terminal_safe_text(&store::dalo_command(
                     &report.store,
                     &format!("target link <{}> [path]", crate::target::LINK_HINT_TARGETS)
-                )
+                ))
             );
         } else if report.resolution.pending_approval_skills.is_empty()
             && report.resolution.blocked_skills.is_empty()
@@ -3417,14 +3448,14 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
             for catalog in &report.unselected_catalogs {
                 println!(
                     "note: catalog `{}` has {} available {}, none selected; run `{}`",
-                    catalog.source_id,
+                    terminal_safe_text(&catalog.source_id),
                     catalog.available_skills,
                     if catalog.available_skills == 1 {
                         "skill"
                     } else {
                         "skills"
                     },
-                    catalog_select_command(&report.store, &catalog.source_id)
+                    terminal_safe_text(&catalog_select_command(&report.store, &catalog.source_id))
                 );
             }
         } else {
@@ -3503,7 +3534,11 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
             .unwrap_or_default();
         println!(
             "{prefix}hooks {}: state={}{} projected={} ({})",
-            target.target, target.state, action, target.projected_hooks, target.diagnostic
+            terminal_safe_text(&target.target),
+            target.state,
+            action,
+            target.projected_hooks,
+            paths.text(&target.diagnostic)
         );
         for line in crate::hook_sync::warning_lines(target) {
             println!("{prefix}  {line}");
@@ -3520,18 +3555,19 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
         );
     }
     for skill in &report.resolution.pending_approval_skills {
+        // The command is escaped as a whole, store path included.
         println!(
             "{prefix}pending approval: {} ({}: {})",
-            skill.source_ref,
+            terminal_safe_text(&skill.source_ref),
             if report.pending_blocking_audits.contains(&skill.source_ref) {
                 "blocking security findings; review first"
             } else {
                 "run"
             },
-            store::dalo_command(
+            terminal_safe_text(&store::dalo_command(
                 &report.store,
                 &pending_approval_command(&report.pending_blocking_audits, &skill.source_ref)
-            )
+            ))
         );
         if let Some(compatibility) = &skill.compatibility {
             println!(
@@ -3541,9 +3577,11 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
         }
     }
     for blocked in &report.resolution.blocked_skills {
+        // The requirement is a frontmatter value.
         println!(
             "{prefix}blocked: {} requires {}",
-            blocked.skill.source_ref, blocked.requirement
+            terminal_safe_text(&blocked.skill.source_ref),
+            terminal_safe_text(&blocked.requirement)
         );
     }
     let git_missing_sources = report
@@ -3579,11 +3617,12 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
     for catalog in &report.degraded_team_catalogs {
         println!(
             "{prefix}degraded team catalog: {} ({})",
-            catalog.source_id, catalog.reason
+            terminal_safe_text(&catalog.source_id),
+            paths.text(&catalog.reason)
         );
     }
     for warning in &report.team_catalog_warnings {
-        println!("{prefix}team catalog warning: {warning}");
+        println!("{prefix}team catalog warning: {}", paths.text(warning));
     }
     if !report.inventory_warnings.is_empty() {
         print_inventory_warnings(
@@ -3596,32 +3635,32 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
         println!(
             "{prefix}instruction {}: {}:{} -> {} ({})",
             operation.action,
-            operation.source_id,
-            operation.pack_id,
+            terminal_safe_text(&operation.source_id),
+            terminal_safe_text(&operation.pack_id),
             paths.path(&operation.target),
-            operation.commit
+            terminal_safe_text(&operation.commit)
         );
     }
     for operation in &report.instruction_removal_operations {
         println!(
             "{prefix}instruction {}: {}:{} -> {}",
             operation.action,
-            operation.source_id,
-            operation.pack_id,
+            terminal_safe_text(&operation.source_id),
+            terminal_safe_text(&operation.pack_id),
             paths.path(&operation.target)
         );
         if let Some(warning) = &operation.warning {
-            println!("{prefix}  warning: {warning}");
+            println!("{prefix}  warning: {}", paths.text(warning));
         }
     }
     for catalog in &report.manifest_catalogs {
         println!(
             "{prefix}catalog: {} policy={} requested={} {} -> {} (upstream {})",
-            catalog.source_id,
+            terminal_safe_text(&catalog.source_id),
             catalog.update_policy.as_str(),
-            catalog.requested_ref,
-            catalog.old_commit.as_deref().unwrap_or("none"),
-            catalog.commit,
+            terminal_safe_text(&catalog.requested_ref),
+            terminal_safe_text(catalog.old_commit.as_deref().unwrap_or("none")),
+            terminal_safe_text(&catalog.commit),
             if catalog.upstream_checked {
                 "checked"
             } else {
@@ -3633,7 +3672,7 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
         println!(
             "{prefix}note: --dry-run did not refresh tracking {}; upstream changes are not reflected; run `{}` to fetch {}",
             pluralized_source_list(&report.unrefreshed_tracking_sources),
-            store::dalo_command(&report.store, "sync"),
+            terminal_safe_text(&store::dalo_command(&report.store, "sync")),
             if report.unrefreshed_tracking_sources.len() == 1 {
                 "it"
             } else {
@@ -3647,10 +3686,15 @@ pub fn print_sync_report(report: &SyncReport, context: &SyncOutputContext) {
         should_print_resolution_diagnostic(&report.resolution, diagnostic)
             && !context.is_settled(diagnostic)
     }) {
+        // The message can quote a frontmatter value, such as a `requires`
+        // entry, and its commands carry the store path.
         println!(
             "{prefix}diagnostic: {}: {}",
             resolver::diagnostic_code_name(diagnostic.code),
-            store::contextualize_dalo_commands(&report.store, &diagnostic.message)
+            paths.text(&store::contextualize_dalo_commands(
+                &report.store,
+                &diagnostic.message
+            ))
         );
     }
     // The trailer qualifies a preflight this run performed on new or changed
@@ -3836,7 +3880,7 @@ fn pluralized_source_list(ids: &[String]) -> String {
     format!(
         "{source_word} {}",
         ids.iter()
-            .map(|id| format!("`{id}`"))
+            .map(|id| format!("`{}`", terminal_safe_text(id)))
             .collect::<Vec<_>>()
             .join(", ")
     )
@@ -4192,7 +4236,8 @@ fn print_inventory_warnings(
                 .map(|root| store::dalo_command(root, "sync"))
                 .unwrap_or_else(|| "dalo sync".to_owned());
             println!(
-                "    fix: rename the skill folder or set its frontmatter `name` to a portable lowercase slot name, then run `{command}`"
+                "    fix: rename the skill folder or set its frontmatter `name` to a portable lowercase slot name, then run `{}`",
+                terminal_safe_text(&command)
             );
         }
     }
