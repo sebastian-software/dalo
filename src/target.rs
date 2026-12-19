@@ -365,6 +365,24 @@ pub fn names_native_instruction_file(path: &Path, targets: &[TargetState]) -> bo
         .any(|native| same_directory_entry(&path_with_resolved_folder(&native), &spelled))
 }
 
+/// The configured target whose native instruction file `path` names, by the
+/// same rules as [`names_native_instruction_file`].
+pub fn native_instruction_file_owner(path: &Path, targets: &[TargetState]) -> Option<String> {
+    let absolute = spelled_absolute_path(path).ok()?;
+    let spelled = path_with_resolved_folder(&absolute);
+    targets
+        .iter()
+        .find(|target| {
+            native_instruction_path_for_target(target)
+                .ok()
+                .flatten()
+                .is_some_and(|native| {
+                    same_directory_entry(&path_with_resolved_folder(&native), &spelled)
+                })
+        })
+        .map(|target| target.id.clone())
+}
+
 /// Whether two paths with resolved folders name one directory entry.
 ///
 /// Equal spellings always do. On a case-insensitive file system, such as
