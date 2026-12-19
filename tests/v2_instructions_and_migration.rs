@@ -3316,11 +3316,15 @@ fn global_disable_keeps_a_block_an_explicit_binding_reaches_through_a_link() {
     let claude = home.join(".claude/CLAUDE.md");
     fs::remove_file(&claude).unwrap();
     std::os::unix::fs::symlink(&project, &claude).unwrap();
-    assert_eq!(
-        common::read_user_lock(&store)
-            .active_instruction_packs
-            .len(),
-        3
+    // A sync in between keeps the project binding an explicit file binding
+    // instead of handing it the Claude delivery.
+    dalo_in(&home, &store).arg("sync").assert().success();
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    assert_eq!(entries.len(), 3, "{entries:?}");
+    assert!(
+        entries.iter().any(|entry| entry.logical_targets.is_empty()
+            && entry.target == fs::canonicalize(&project).unwrap()),
+        "{entries:?}"
     );
 
     let disable = dalo_in(&home, &store)
@@ -3455,6 +3459,247 @@ fn global_disable_retires_a_removed_named_target_that_shares_a_project_binding()
         .assert()
         .success()
         .stdout(predicates::str::contains("orphaned").not());
+}
+
+#[test]
+fn global_disable_hands_a_kept_binding_the_render_its_block_holds() {
+    // The project binding was rendered at one pack revision and the global
+    // delivery at a later one. Once the project file links to Claude's file,
+    // the block there is the global render. The kept project binding takes
+    // over that render's hash, so the next pack change refreshes the block
+    // instead of reporting an edit.
+    let (temp, home, store) = instruction_store();
+    let project = temp.path().join("project/CLAUDE.md");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, "# Project rules\n").unwrap();
+    let recorded_project = fs::canonicalize(project.parent().unwrap())
+        .unwrap()
+        .join("CLAUDE.md");
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", project.to_str().unwrap()])
+        .assert()
+        .success();
+    fs::write(store.join("local/instructions/style.md"), "Second rule.\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::remove_file(&project).unwrap();
+    std::os::unix::fs::symlink(&claude, &project).unwrap();
+
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success();
+    assert!(
+        fs::read_to_string(&claude)
+            .unwrap()
+            .contains("Second rule.")
+    );
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].target, recorded_project, "{entries:?}");
+
+    fs::write(store.join("local/instructions/style.md"), "Third rule.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    let content = fs::read_to_string(&claude).unwrap();
+    assert!(content.contains("Third rule."), "{content}");
+    assert!(!content.contains("Second rule."), "{content}");
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .arg("doctor")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("changed outside Dalo").not());
+}
+
+#[test]
+fn global_disable_reads_a_relative_binding_against_the_store_only() {
+    // A legacy lock records an explicit binding as `.claude/CLAUDE.md`,
+    // relative to the store. Run from the home folder, that spelling also
+    // names Claude's own file, which must still lose its block and entry.
+    let (_temp, home, store) = instruction_store();
+    let binding = store.join(".claude/CLAUDE.md");
+    fs::create_dir_all(binding.parent().unwrap()).unwrap();
+    fs::write(&binding, "# Store-side rules\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", binding.to_str().unwrap()])
+        .assert()
+        .success();
+    let lock_path = store.join("lock.toml");
+    let lock_text = fs::read_to_string(&lock_path).unwrap();
+    let absolute = format!("\"{}\"", fs::canonicalize(&binding).unwrap().display());
+    assert!(lock_text.contains(&absolute), "{lock_text}");
+    fs::write(
+        &lock_path,
+        lock_text.replace(&absolute, "\".claude/CLAUDE.md\""),
+    )
+    .unwrap();
+
+    dalo_in(&home, &store)
+        .current_dir(&home)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success();
+    assert!(
+        !fs::read_to_string(home.join(".claude/CLAUDE.md"))
+            .unwrap()
+            .contains("Original rule."),
+        "Claude's block goes with its entry"
+    );
+    assert!(
+        fs::read_to_string(&binding)
+            .unwrap()
+            .contains("Original rule."),
+        "the store-relative binding keeps its block"
+    );
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].target, Path::new(".claude/CLAUDE.md"));
+}
+
+#[test]
+fn target_disable_of_a_built_in_target_does_not_need_state_toml() {
+    // `--target claude` names a built-in target, whose file is known
+    // without `state.toml`. A corrupt or missing state file must not turn
+    // the disable into a failure.
+    for case in ["corrupt", "missing"] {
+        let (_temp, home, store) = instruction_store();
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style", "--target", "claude"])
+            .assert()
+            .success();
+        if case == "corrupt" {
+            fs::write(store.join("state.toml"), "not = [valid\n").unwrap();
+        } else {
+            fs::remove_file(store.join("state.toml")).unwrap();
+            fs::remove_file(store.join("approvals.toml")).unwrap();
+        }
+
+        dalo_in(&home, &store)
+            .args(["instructions", "disable", "style", "--target", "claude"])
+            .assert()
+            .success();
+        assert!(
+            !fs::read_to_string(home.join(".claude/CLAUDE.md"))
+                .unwrap()
+                .contains("Original rule."),
+            "{case}"
+        );
+        assert!(
+            common::read_user_lock(&store)
+                .active_instruction_packs
+                .is_empty(),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn global_disable_retires_a_binding_of_a_case_only_alias_of_a_native_file() {
+    // On a case-insensitive file system, `~/.claude/claude.md` is Claude's
+    // own file. A binding recorded under that spelling is Claude's delivery,
+    // so the global disable retires it and later syncs leave the file alone.
+    // The binding creates the file, so it keeps the alias's spelling.
+    let (_temp, home, store) = instruction_store();
+    let claude = home.join(".claude/CLAUDE.md");
+    let alias = home.join(".claude/claude.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    assert!(!claude.exists());
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", alias.to_str().unwrap()])
+        .assert()
+        .success();
+    if !claude.exists() {
+        // A case-sensitive file system: the alias is another file.
+        return;
+    }
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(entries[0].logical_targets.is_empty(), "{entries:?}");
+    assert!(entries[0].target.ends_with("claude.md"), "{entries:?}");
+
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success();
+    assert!(
+        !fs::read_to_string(&claude)
+            .unwrap()
+            .contains("Original rule.")
+    );
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    assert!(entries.is_empty(), "{entries:?}");
+
+    fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(!fs::read_to_string(&claude).unwrap().contains("rule."));
+}
+
+#[test]
+fn global_disable_retires_a_delivery_to_a_file_no_configured_target_uses() {
+    // Claude's file linked to the `work-claude` target's file, so the
+    // global enable recorded one entry for both targets. Once `work-claude`
+    // left config.toml and Claude got a file of its own, that entry names
+    // neither target's file but is no orphan, because `claude` is still
+    // configured. The global disable retires it anyway, and later syncs
+    // never write into the removed target's file again.
+    let (temp, home, store) = instruction_store();
+    let work_skills = temp.path().join("work/skills");
+    fs::create_dir_all(&work_skills).unwrap();
+    dalo_in(&home, &store)
+        .args(["target", "link", "claude"])
+        .arg(&work_skills)
+        .args(["--name", "work-claude"])
+        .assert()
+        .success();
+    let work_claude = temp.path().join("work/CLAUDE.md");
+    fs::write(&work_claude, "# Work rules\n").unwrap();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    if fs::symlink_metadata(&claude).is_ok() {
+        fs::remove_file(&claude).unwrap();
+    }
+    std::os::unix::fs::symlink(&work_claude, &claude).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    assert!(
+        common::read_user_lock(&store)
+            .active_instruction_packs
+            .iter()
+            .any(|entry| entry.logical_targets == ["claude", "work-claude"]),
+        "one entry serves both targets"
+    );
+    remove_config_target(&store, "work-claude");
+    fs::remove_file(&claude).unwrap();
+    fs::write(&claude, "# Claude rules\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(&work_claude).unwrap(), "# Work rules\n");
+    assert_eq!(fs::read_to_string(&claude).unwrap(), "# Claude rules\n");
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    assert!(entries.is_empty(), "{entries:?}");
+
+    fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+    for _ in 0..2 {
+        dalo_in(&home, &store).arg("sync").assert().success();
+    }
+    assert_eq!(fs::read_to_string(&work_claude).unwrap(), "# Work rules\n");
+    assert_eq!(fs::read_to_string(&claude).unwrap(), "# Claude rules\n");
 }
 
 #[test]

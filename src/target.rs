@@ -362,7 +362,41 @@ pub fn names_native_instruction_file(path: &Path, targets: &[TargetState]) -> bo
                 .iter()
                 .filter_map(|target| native_instruction_path_for_target(target).ok().flatten()),
         )
-        .any(|native| path_with_resolved_folder(&native) == spelled)
+        .any(|native| same_directory_entry(&path_with_resolved_folder(&native), &spelled))
+}
+
+/// Whether two paths with resolved folders name one directory entry.
+///
+/// Equal spellings always do. On a case-insensitive file system, such as
+/// the macOS default, `CLAUDE.md` and `claude.md` in one folder name the
+/// same entry too, so a spelling that differs only in letter case counts
+/// when both entries exist and are the same entry: same device and inode,
+/// read without following a final link. A case-sensitive file system keeps
+/// two such names apart, as two entries with their own inodes, and a hard
+/// link under another name never counts.
+fn same_directory_entry(left: &Path, right: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    if left == right {
+        return true;
+    }
+    let (Some(left_folder), Some(left_name), Some(right_folder), Some(right_name)) = (
+        left.parent(),
+        left.file_name(),
+        right.parent(),
+        right.file_name(),
+    ) else {
+        return false;
+    };
+    if left_folder != right_folder
+        || left_name.to_string_lossy().to_lowercase() != right_name.to_string_lossy().to_lowercase()
+    {
+        return false;
+    }
+    match (fs::symlink_metadata(left), fs::symlink_metadata(right)) {
+        (Ok(left), Ok(right)) => left.dev() == right.dev() && left.ino() == right.ino(),
+        _ => false,
+    }
 }
 
 /// Return whether `path` matches any built-in provider's verified native global
