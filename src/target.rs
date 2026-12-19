@@ -877,6 +877,7 @@ pub fn unlink_target(
         .find(|target| target.id == target_id)
         .cloned();
     let linked = removed_target.is_some();
+    let configured_targets = state.targets.clone();
 
     let mut planned_removal = None;
     if let Some(target_to_remove) = &removed_target
@@ -932,6 +933,7 @@ pub fn unlink_target(
             global_packs,
             target_id,
             native_file,
+            &configured_targets,
             dry_run,
         )?;
         instruction_removals = removal.operations;

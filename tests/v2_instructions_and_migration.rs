@@ -2007,9 +2007,9 @@ fn a_removed_target_swapped_for_a_link_to_an_active_file_never_empties_it() {
 #[test]
 fn removed_target_keeps_a_project_binding_its_linked_file_absorbed() {
     // The target's file links to the project file before either binding
-    // exists, so both bindings share one lock entry. The block survives
-    // removing the target in either order, and naming the file keeps it
-    // refreshed.
+    // exists. Each binding keeps its own lock entry, the target's becomes an
+    // orphan once the target leaves config.toml, and the block survives in
+    // either enable order. Naming the file keeps it refreshed.
     for project_first in [true, false] {
         let (temp, home, store) = instruction_store();
         let project = temp.path().join("project/AGENTS.md");
@@ -2047,7 +2047,7 @@ fn removed_target_keeps_a_project_binding_its_linked_file_absorbed() {
             common::read_user_lock(&store)
                 .active_instruction_packs
                 .len(),
-            2,
+            3,
             "project_first={project_first}"
         );
 
@@ -4088,4 +4088,207 @@ fn an_untracked_block_equal_to_the_current_render_is_not_malformed() {
         .args(["status", "--check"])
         .assert()
         .success();
+}
+
+/// Lock entries of the `style` pack as `(file, logical targets)`, with each
+/// file resolved through links.
+fn style_entries(store: &Path) -> Vec<(std::path::PathBuf, Vec<String>)> {
+    let mut entries = common::read_user_lock(store)
+        .active_instruction_packs
+        .into_iter()
+        .map(|entry| {
+            (
+                fs::canonicalize(&entry.target).unwrap_or(entry.target),
+                entry.logical_targets,
+            )
+        })
+        .collect::<Vec<_>>();
+    entries.sort();
+    entries
+}
+
+#[test]
+fn target_unlink_keeps_an_explicit_binding_that_shares_the_target_file() {
+    // The Claude file became a link to a project file with its own binding
+    // of the pack after both were enabled. Unlinking Claude retires only
+    // its delivery, like a global disable.
+    let (temp, home, store) = instruction_store();
+    let project = temp.path().join("project/AGENTS.md");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, "# Project rules\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", project.to_str().unwrap()])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::remove_file(&claude).unwrap();
+    std::os::unix::fs::symlink(&project, &claude).unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert_eq!(style_entries(&store).len(), 3);
+
+    dalo_in(&home, &store)
+        .args(["target", "unlink", "claude"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "the block stays because the explicit file binding",
+        ));
+    let project_file = fs::canonicalize(&project).unwrap();
+    assert!(
+        fs::read_to_string(&project)
+            .unwrap()
+            .contains("Original rule.")
+    );
+    assert_eq!(
+        style_entries(&store),
+        vec![
+            (
+                fs::canonicalize(home.join(".codex/AGENTS.md")).unwrap(),
+                vec!["codex".to_owned()]
+            ),
+            (project_file, Vec::new()),
+        ]
+    );
+
+    // The project binding stays live: sync refreshes it.
+    fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(
+        fs::read_to_string(&project)
+            .unwrap()
+            .contains("Updated rule.")
+    );
+}
+
+#[test]
+fn enabling_through_an_existing_link_keeps_the_explicit_binding_separate() {
+    // The Claude file links to the project file before either binding
+    // exists. In either enable order the project binding keeps its own
+    // entry, so neither a global disable nor unlinking Claude removes it.
+    for (project_first, unlink) in [(true, false), (false, false), (true, true), (false, true)] {
+        let case = format!("project_first={project_first} unlink={unlink}");
+        let (temp, home, store) = instruction_store();
+        let project = temp.path().join("project/AGENTS.md");
+        fs::create_dir_all(project.parent().unwrap()).unwrap();
+        fs::write(&project, "# Project rules\n").unwrap();
+        let claude = home.join(".claude/CLAUDE.md");
+        fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&project, &claude).unwrap();
+        let enable_project = || {
+            dalo_in(&home, &store)
+                .args(["instructions", "enable", "style", project.to_str().unwrap()])
+                .assert()
+                .success();
+        };
+        if project_first {
+            enable_project();
+        }
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style"])
+            .assert()
+            .success();
+        if !project_first {
+            enable_project();
+        }
+        let project_file = fs::canonicalize(&project).unwrap();
+        let codex_file = fs::canonicalize(home.join(".codex/AGENTS.md")).unwrap();
+        assert_eq!(
+            style_entries(&store),
+            vec![
+                (codex_file.clone(), vec!["codex".to_owned()]),
+                (project_file.clone(), Vec::new()),
+                (project_file.clone(), vec!["claude".to_owned()]),
+            ],
+            "{case}"
+        );
+        // A sync keeps both entries and the block current.
+        dalo_in(&home, &store).arg("sync").assert().success();
+        assert_eq!(style_entries(&store).len(), 3, "{case}");
+        dalo_in(&home, &store).arg("doctor").assert().success();
+
+        let args: &[&str] = if unlink {
+            &["target", "unlink", "claude"]
+        } else {
+            &["instructions", "disable", "style"]
+        };
+        dalo_in(&home, &store)
+            .args(args)
+            .assert()
+            .success()
+            .stdout(predicates::str::contains(
+                "the block stays because the explicit file binding",
+            ));
+        assert!(
+            fs::read_to_string(&project)
+                .unwrap()
+                .contains("Original rule."),
+            "{case}"
+        );
+        let mut expected = vec![(project_file, Vec::new())];
+        if unlink {
+            expected.insert(0, (codex_file, vec!["codex".to_owned()]));
+        }
+        assert_eq!(style_entries(&store), expected, "{case}");
+
+        fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+        dalo_in(&home, &store).arg("sync").assert().success();
+        assert!(
+            fs::read_to_string(&project)
+                .unwrap()
+                .contains("Updated rule."),
+            "{case}"
+        );
+        fs::write(
+            store.join("local/instructions/style.md"),
+            "Original rule.\n",
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn target_unlink_keeps_a_block_another_target_reaches_through_a_link() {
+    // The Codex file links to the Claude file, so one entry delivers to
+    // both. Unlinking Claude leaves the block for Codex; the next sync
+    // records the entry for Codex alone.
+    let (_temp, home, store) = instruction_store();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    fs::write(&claude, "# Claude rules\n").unwrap();
+    let codex = home.join(".codex/AGENTS.md");
+    fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    let _ = fs::remove_file(&codex);
+    std::os::unix::fs::symlink(&claude, &codex).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude_file = fs::canonicalize(&claude).unwrap();
+    assert_eq!(
+        style_entries(&store),
+        vec![(
+            claude_file.clone(),
+            vec!["claude".to_owned(), "codex".to_owned()]
+        )]
+    );
+
+    dalo_in(&home, &store)
+        .args(["target", "unlink", "claude"])
+        .assert()
+        .success();
+    assert!(
+        fs::read_to_string(&claude)
+            .unwrap()
+            .contains("Original rule.")
+    );
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert_eq!(
+        style_entries(&store),
+        vec![(claude_file, vec!["codex".to_owned()])]
+    );
+    dalo_in(&home, &store).arg("doctor").assert().success();
 }

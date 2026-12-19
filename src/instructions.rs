@@ -400,12 +400,32 @@ pub fn enable_pack_for_targets(
         &resolved.pack.body,
         "\n",
     )?));
+    // An explicit file binding the destination reaches, for example a
+    // project file the target's file already links to, stays its own entry
+    // next to the target's delivery, or a later global disable or unlink
+    // would retire it with the target's. It now holds this render.
+    let configured = store::read_state(paths)
+        .map(|state| state.targets)
+        .unwrap_or_default();
+    let file_binding = |entry: &LockedInstructionPack| {
+        is_explicit_file_binding(paths, entry, &[])
+            && is_explicit_file_binding(paths, entry, &configured)
+    };
     for mutation in &prepared {
-        lock.active_instruction_packs.retain(|entry| {
-            !(entry.source_id == resolved.source_id
+        let reaches = |entry: &LockedInstructionPack| {
+            entry.source_id == resolved.source_id
                 && entry.pack_id == resolved.pack.id
-                && targets_match(paths, entry, &mutation.target))
-        });
+                && targets_match(paths, entry, &mutation.target)
+        };
+        for entry in &mut lock.active_instruction_packs {
+            if reaches(entry) && file_binding(entry) {
+                entry.commit.clone_from(&resolved.commit);
+                entry.version.clone_from(&resolved.pack.version);
+                entry.rendered_block_hash.clone_from(&rendered_block_hash);
+            }
+        }
+        lock.active_instruction_packs
+            .retain(|entry| !(reaches(entry) && !file_binding(entry)));
         lock.active_instruction_packs.push(LockedInstructionPack {
             pack_id: resolved.pack.id.clone(),
             target: mutation.target.clone(),
@@ -738,6 +758,14 @@ impl GlobalPackRemovalRollback {
 /// Remove Dalo-owned managed blocks for globally enabled instruction packs from
 /// one target's native global instruction file during `dalo target unlink`.
 ///
+/// Like a global disable, the decision is made per lock entry, not per file.
+/// The unlinked target's deliveries are retired, and so are orphans whose
+/// targets all left `config.toml`. An entry that also delivers to another
+/// configured target only loses `target_id`. An explicit file binding, such
+/// as a project file the target's file links to, is never retired here; the
+/// block stays while such a binding or another configured target still
+/// reaches the file. `configured_targets` are the targets before the unlink.
+///
 /// Every pack is removed from one snapshot of the file, which is written
 /// once, followed by `lock.toml`; both writes are returned as a rollback the
 /// caller restores if its own store writes fail.
@@ -746,6 +774,7 @@ pub(crate) fn remove_global_packs_from_target(
     global_packs: &[String],
     target_id: &str,
     native_file: &Path,
+    configured_targets: &[crate::store::TargetState],
     dry_run: bool,
 ) -> DaloResult<GlobalPackRemoval> {
     let target = normalize_target_path(native_file)?;
@@ -760,16 +789,123 @@ pub(crate) fn remove_global_packs_from_target(
     let mut lock = store::read_user_lock(paths)?;
     let mut lock_changed = false;
     let mut operations = Vec::new();
+    let remaining =
+        |id: &String| id != target_id && configured_targets.iter().any(|target| &target.id == id);
+    // Built-in providers' files are told apart without the configured
+    // targets, as in a global disable.
+    let file_binding = |entry: &LockedInstructionPack| {
+        is_explicit_file_binding(paths, entry, &[])
+            && is_explicit_file_binding(paths, entry, configured_targets)
+    };
     for pack_ref in global_packs {
         let (source_id, pack_id) = parse_pack_selector(pack_ref)?;
-        let removal = plan_pack_removal(
-            paths, false, pack_ref, &source_id, &pack_id, &target, &rendered, &lock, dry_run,
-        )?;
+        let reaches = |entry: &LockedInstructionPack| {
+            entry.source_id == source_id
+                && entry.pack_id == pack_id
+                && targets_match(paths, entry, &target)
+        };
+        // Entries that still need the block once this target is gone: an
+        // explicit file binding, or a delivery to another configured target.
+        let kept = (0..lock.active_instruction_packs.len())
+            .filter(|&index| {
+                let entry = &lock.active_instruction_packs[index];
+                reaches(entry)
+                    && (file_binding(entry) || entry.logical_targets.iter().any(remaining))
+            })
+            .collect::<Vec<_>>();
+        let removal = if kept.is_empty() {
+            plan_pack_removal(
+                paths, false, pack_ref, &source_id, &pack_id, &target, &rendered, &lock, dry_run,
+            )?
+        } else {
+            lock_changed |= carry_render_provenance(
+                &rendered,
+                &marker_id(&source_id, &pack_id),
+                &kept,
+                &mut lock.active_instruction_packs,
+                reaches,
+            );
+            let retires = lock
+                .active_instruction_packs
+                .iter()
+                .enumerate()
+                .any(|(index, entry)| reaches(entry) && !kept.contains(&index));
+            let mut files = Vec::new();
+            let mut targets = Vec::new();
+            for entry in kept
+                .iter()
+                .map(|&index| &lock.active_instruction_packs[index])
+            {
+                if file_binding(entry) {
+                    files.push(lock_entry_target_path(paths, &entry.target));
+                } else {
+                    targets.extend(
+                        entry
+                            .logical_targets
+                            .iter()
+                            .filter(|id| remaining(id))
+                            .cloned(),
+                    );
+                }
+            }
+            files.sort();
+            files.dedup();
+            targets.sort();
+            targets.dedup();
+            let mut users = Vec::new();
+            if !files.is_empty() {
+                let quoted = files
+                    .iter()
+                    .map(|file| crate::error::shell_quote_path(file))
+                    .collect::<Vec<_>>();
+                users.push(format!(
+                    "the explicit file binding of {}",
+                    quoted.join(", ")
+                ));
+            }
+            if !targets.is_empty() {
+                users.push(format!("target {}", targets.join(", ")));
+            }
+            let pack = format!("{source_id}:{pack_id}");
+            let hint = files
+                .iter()
+                .map(|file| {
+                    store::dalo_command(
+                        &paths.root,
+                        &format!(
+                            "instructions disable {pack} {}",
+                            crate::error::shell_quote_path(file)
+                        ),
+                    )
+                })
+                .collect::<Vec<_>>();
+            let hint = if hint.is_empty() {
+                String::new()
+            } else {
+                format!("; to remove it there too, run: {}", hint.join("; "))
+            };
+            PackRemovalPlan {
+                rendered: None,
+                action: if retires { "disabled" } else { "unchanged" }.to_owned(),
+                warning: Some(format!(
+                    "the block stays because {} still uses it{hint}",
+                    users.join(" and ")
+                )),
+            }
+        };
+        for (index, entry) in lock.active_instruction_packs.iter_mut().enumerate() {
+            if kept.contains(&index) && !file_binding(entry) {
+                let before = entry.logical_targets.len();
+                entry.logical_targets.retain(|id| id != target_id);
+                lock_changed |= entry.logical_targets.len() != before;
+            }
+        }
+        let mut index = 0;
         let before = lock.active_instruction_packs.len();
         lock.active_instruction_packs.retain(|entry| {
-            !(entry.source_id == source_id
-                && entry.pack_id == pack_id
-                && targets_match(paths, entry, &target))
+            let retired = reaches(entry) && !kept.contains(&index);
+            index += 1;
+            !retired
         });
         lock_changed |= lock.active_instruction_packs.len() != before;
         if let Some(next) = removal.rendered {
@@ -4241,10 +4377,23 @@ where
         // configured, so it stays that kind of binding. An entry whose
         // targets all left config.toml becomes a plain file binding: the
         // file is what the person asked for now.
-        let logical_targets = if logical_targets.is_empty() {
-            let configured = store::read_state(paths)
-                .map(|state| state.targets)
-                .unwrap_or_default();
+        let configured = store::read_state(paths)
+            .map(|state| state.targets)
+            .unwrap_or_default();
+        let delivers_to_configured = |entry: &LockedInstructionPack| {
+            entry
+                .logical_targets
+                .iter()
+                .any(|id| configured.iter().any(|state| &state.id == id))
+        };
+        // A file that is no target's own instruction file, such as a project
+        // file a target's file links to, gets an explicit file binding of
+        // its own. The target's delivery to it stays a separate entry, so a
+        // later global disable or unlink retires only that one.
+        let names_target_file = crate::target::names_native_instruction_file(&target, &configured);
+        let logical_targets = if !logical_targets.is_empty() {
+            logical_targets.to_vec()
+        } else if names_target_file {
             lock.active_instruction_packs
                 .iter()
                 .find(|entry| {
@@ -4252,23 +4401,35 @@ where
                         && entry.pack_id == pack.id
                         && named(entry)
                 })
-                .filter(|entry| {
-                    entry
-                        .logical_targets
-                        .iter()
-                        .any(|id| configured.iter().any(|state| &state.id == id))
-                })
+                .filter(|entry| delivers_to_configured(entry))
                 .map(|entry| entry.logical_targets.clone())
                 .unwrap_or_default()
         } else {
-            logical_targets.to_vec()
+            Vec::new()
         };
-        lock.active_instruction_packs.retain(|entry| {
-            !(entry.source_id == resolved.source_id && entry.pack_id == pack.id && named(entry))
-        });
         let rendered_block_hash = Some(block_sha256(&render_pack_managed_block_with_line_ending(
             &marker_id, &pack.body, "\n",
         )?));
+        let kept_delivery = |entry: &LockedInstructionPack| {
+            logical_targets.is_empty() && !names_target_file && delivers_to_configured(entry)
+        };
+        for entry in &mut lock.active_instruction_packs {
+            if entry.source_id == resolved.source_id
+                && entry.pack_id == pack.id
+                && named(entry)
+                && kept_delivery(entry)
+            {
+                entry.commit.clone_from(&resolved.commit);
+                entry.version.clone_from(&pack.version);
+                entry.rendered_block_hash.clone_from(&rendered_block_hash);
+            }
+        }
+        lock.active_instruction_packs.retain(|entry| {
+            !(entry.source_id == resolved.source_id
+                && entry.pack_id == pack.id
+                && named(entry)
+                && !kept_delivery(entry))
+        });
         lock.active_instruction_packs.push(LockedInstructionPack {
             pack_id: pack.id.clone(),
             target: target.clone(),
@@ -6252,13 +6413,20 @@ mod tests {
         )
         .expect("pack should be written");
         fs::write(&target, "Mine.\n").expect("target should be seeded");
-        enable_pack(&paths, PACK, &target, false).expect("pack should enable");
+        enable_pack_with_logical_targets(&paths, PACK, &target, &["codex".to_owned()], false)
+            .expect("pack should enable");
         let file_before = fs::read(&target).unwrap();
         let lock_before = fs::read(&paths.lock_file).unwrap();
 
-        let removal =
-            remove_global_packs_from_target(&paths, &[PACK.to_owned()], "codex", &target, false)
-                .expect("blocks should be removed");
+        let removal = remove_global_packs_from_target(
+            &paths,
+            &[PACK.to_owned()],
+            "codex",
+            &target,
+            &[],
+            false,
+        )
+        .expect("blocks should be removed");
         assert_eq!(removal.operations.len(), 1);
         assert_eq!(fs::read_to_string(&target).unwrap(), "Mine.\n");
         assert_ne!(fs::read(&paths.lock_file).unwrap(), lock_before);
