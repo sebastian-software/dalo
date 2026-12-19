@@ -789,8 +789,22 @@ pub(crate) fn remove_global_packs_from_target(
     let mut lock = store::read_user_lock(paths)?;
     let mut lock_changed = false;
     let mut operations = Vec::new();
-    let remaining =
-        |id: &String| id != target_id && configured_targets.iter().any(|target| &target.id == id);
+    // Another configured target still uses the file only when its current
+    // native instruction file resolves to it; an entry can list a target
+    // whose file linked here once and no longer does.
+    let file = physical_target(&target);
+    let reaching = configured_targets
+        .iter()
+        .filter(|configured| configured.id != target_id)
+        .filter(|configured| {
+            crate::target::native_instruction_file_for_target(configured)
+                .ok()
+                .flatten()
+                .is_some_and(|native| physical_target(&native) == file)
+        })
+        .map(|configured| configured.id.clone())
+        .collect::<BTreeSet<_>>();
+    let remaining = |id: &String| reaching.contains(id);
     // Built-in providers' files are told apart without the configured
     // targets, as in a global disable.
     let file_binding = |entry: &LockedInstructionPack| {
@@ -1942,6 +1956,28 @@ pub fn sync_global_and_active_packs(
                 });
             if let Some(index) = existing {
                 entries[index].logical_targets = destination.logical_targets.clone();
+                // An explicit file binding of the same file kept the block
+                // current while this entry was an orphan and was not
+                // refreshed. The entry takes over the render the block
+                // actually holds, or the refresh would read Dalo's own
+                // render as an edit.
+                let reaches_file = |entry: &LockedInstructionPack| {
+                    entry.source_id == source_id
+                        && entry.pack_id == pack_id
+                        && targets_match(paths, entry, &destination.path)
+                };
+                if entries.iter().any(|entry| {
+                    reaches_file(entry) && is_explicit_file_binding(paths, entry, linked_targets)
+                }) && let Ok(content) = read_instruction_file(&destination.path)
+                {
+                    carry_render_provenance(
+                        &content,
+                        &marker_id(&source_id, &pack_id),
+                        &[index],
+                        &mut entries,
+                        reaches_file,
+                    );
+                }
                 continue;
             }
             // An explicit file binding that already reaches this file, for
@@ -4351,6 +4387,7 @@ fn enable_pack_with_lock_writer<F>(
 where
     F: FnOnce(&StorePaths, &crate::lockfile::UserLock) -> DaloResult<()>,
 {
+    let named_path = target;
     let target = normalize_target_path(target)?;
     let resolved = resolve_pack(paths, selector)?;
     let pack = resolved.pack;
@@ -4386,11 +4423,28 @@ where
                 .iter()
                 .any(|id| configured.iter().any(|state| &state.id == id))
         };
+        // A global delivery whose targets all left config.toml is an orphan
+        // that naming the file turns into a plain file binding. A `--target`
+        // delivery is kept even when its target is not configured.
+        let global = store::read_config(paths)
+            .map(|config| config.instructions.global)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|selector| canonical_pack_ref(selector).ok())
+            .collect::<BTreeSet<_>>();
+        let is_global = global.contains(&pack_ref(&resolved.source_id, &pack.id));
+        let live_delivery = |entry: &LockedInstructionPack| {
+            !entry.logical_targets.is_empty() && (!is_global || delivers_to_configured(entry))
+        };
         // A file that is no target's own instruction file, such as a project
         // file a target's file links to, gets an explicit file binding of
         // its own. The target's delivery to it stays a separate entry, so a
         // later global disable or unlink retires only that one.
-        let names_target_file = crate::target::names_native_instruction_file(&target, &configured);
+        // Decided by the path as named, before its final link is resolved:
+        // `~/.claude/CLAUDE.md` names Claude's file even when it links to a
+        // project file.
+        let names_target_file =
+            crate::target::names_native_instruction_file(named_path, &configured);
         let logical_targets = if !logical_targets.is_empty() {
             logical_targets.to_vec()
         } else if names_target_file {
@@ -4411,7 +4465,7 @@ where
             &marker_id, &pack.body, "\n",
         )?));
         let kept_delivery = |entry: &LockedInstructionPack| {
-            logical_targets.is_empty() && !names_target_file && delivers_to_configured(entry)
+            logical_targets.is_empty() && !names_target_file && live_delivery(entry)
         };
         for entry in &mut lock.active_instruction_packs {
             if entry.source_id == resolved.source_id
@@ -4520,26 +4574,37 @@ where
             matches.push((index, target));
         }
     }
-    if matches.len() != 1 {
+    // Several bindings can share one file, for example a target's delivery
+    // and a project file its instruction file links to. They hold one
+    // block and are adopted together, each keeping its own scope.
+    let files = matches
+        .iter()
+        .map(|(_, target)| physical_target(target))
+        .collect::<BTreeSet<_>>();
+    if files.len() != 1 {
         return Err(adopt_blocked(if matches.is_empty() {
             "no matching active instruction pack; specify an active source-qualified pack and target file"
         } else {
             "pack is active in several files; specify one target FILE to adopt"
         }));
     }
-    let (entry_index, target) = matches
-        .pop()
-        .expect("exactly one active target was checked");
+    let (entry_index, target) = matches[0].clone();
     let entry = &lock.active_instruction_packs[entry_index];
     let resolved = resolve_pack(paths, selector)?;
     let source_commit = entry
         .commit
         .as_ref()
         .ok_or_else(|| adopt_blocked("active source pack has no commit provenance"))?;
-    if resolved.commit.as_ref() != Some(source_commit) {
-        return Err(adopt_blocked(
-            "source revision changed since activation; review and re-enable the source pack before adoption",
-        ));
+    for (index, _) in &matches {
+        let commit = lock.active_instruction_packs[*index].commit.as_ref();
+        if commit.is_none() {
+            return Err(adopt_blocked("active source pack has no commit provenance"));
+        }
+        if resolved.commit.as_ref() != commit {
+            return Err(adopt_blocked(
+                "source revision changed since activation; review and re-enable the source pack before adoption",
+            ));
+        }
     }
     let _target_lock = if dry_run {
         None
@@ -4648,17 +4713,19 @@ where
         .persist_noclobber(&local_path)
         .map_err(|error| DaloError::Io(error.error))?;
     let identity = target_identity(&file.metadata()?);
-    lock.active_instruction_packs[entry_index] = LockedInstructionPack {
-        source_id: "local".to_owned(),
-        pack_id,
-        target,
-        logical_targets: lock.active_instruction_packs[entry_index]
-            .logical_targets
-            .clone(),
-        commit: None,
-        version: Some("1".to_owned()),
-        rendered_block_hash: Some(block_sha256(&local_block)),
-    };
+    for (index, matched) in &matches {
+        lock.active_instruction_packs[*index] = LockedInstructionPack {
+            source_id: "local".to_owned(),
+            pack_id: pack_id.clone(),
+            target: matched.clone(),
+            logical_targets: lock.active_instruction_packs[*index]
+                .logical_targets
+                .clone(),
+            commit: None,
+            version: Some("1".to_owned()),
+            rendered_block_hash: Some(block_sha256(&local_block)),
+        };
+    }
     sort_instruction_lock_entries(&mut lock.active_instruction_packs);
     let result = match sync_target_parent(&paths.local_instructions_dir)
         .and_then(|()| write_target_if_unchanged(&snapshot, &rendered))
