@@ -400,12 +400,11 @@ requirement = "required"
         .expect("tool decision should be prompted");
     let agent_interaction = &interaction[agent_start..tool_start];
     assert!(agent_interaction.contains("reviewed hash: "));
-    assert!(agent_interaction.contains("review context only; not the approval key"));
-    assert!(agent_interaction.contains("identity approval: agent = team:reviewer"));
+    assert!(!agent_interaction.contains("review context only"));
+    assert!(agent_interaction.contains("exact approval: agent = team:reviewer@sha256:"));
     assert!(agent_interaction.contains(
-        "Approve the displayed source-qualified agent identity for ongoing activation? This grant may remain in effect after its content changes. [y/N/q] "
+        "Approve this exact agent package? Any later change to its content needs a new approval. [y/N/q] "
     ));
-    assert!(!agent_interaction.contains("exact approval:"));
     assert!(!agent_interaction.contains("Approve only this displayed component contract?"));
 
     let hook_start = interaction

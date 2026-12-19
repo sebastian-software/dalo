@@ -2908,24 +2908,14 @@ fn run_plugin_review(
         );
         let agent_activation = decision.kind == plugin_review::ReviewDecisionKind::AgentActivation;
         if let Some(hash) = &decision.content_hash {
-            let context = if agent_activation {
-                " (review context only; not the approval key)"
-            } else {
-                ""
-            };
-            println!(
-                "  reviewed hash: {}{context}",
-                term::terminal_safe_text(hash)
-            );
+            println!("  reviewed hash: {}", term::terminal_safe_text(hash));
         }
         let instruction_rec =
             decision.kind == plugin_review::ReviewDecisionKind::InstructionRecommendation;
         if let Some(value) = &decision.approval_value {
             println!(
                 "  {}: {} = {}",
-                if agent_activation {
-                    "identity approval"
-                } else if instruction_rec {
+                if instruction_rec {
                     "global activation"
                 } else {
                     "exact approval"
@@ -2951,7 +2941,7 @@ fn run_plugin_review(
             );
         }
         let prompt = if agent_activation {
-            "Approve the displayed source-qualified agent identity for ongoing activation? This grant may remain in effect after its content changes. [y/N/q] "
+            "Approve this exact agent package? Any later change to its content needs a new approval. [y/N/q] "
         } else if decision.kind == plugin_review::ReviewDecisionKind::InstructionRecommendation {
             "Enable this instruction pack globally across all linked targets? [y/N/q] "
         } else {

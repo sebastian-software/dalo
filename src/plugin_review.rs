@@ -157,6 +157,10 @@ pub struct ReviewDecision {
     pub facts: Vec<ReviewFact>,
     /// Per-target mappings and compatibility.
     pub targets: Vec<ReviewTargetFact>,
+    /// Every stored identity spelling of an agent decision's package, so a
+    /// new content-bound grant supersedes records under either spelling.
+    #[serde(skip)]
+    pub(crate) agent_identities: Vec<String>,
 }
 
 /// One stable label/value fact shown before a decision.
@@ -429,8 +433,9 @@ where
                 // package content or written before content binding.
                 approvals.approvals.retain(|approval| {
                     approval.scope != crate::agent::APPROVAL_SCOPE
-                        || crate::agent::split_approval_value(&approval.value).0
-                            != decision.component
+                        || !decision.agent_identities.iter().any(|identity| {
+                            identity == crate::agent::split_approval_value(&approval.value).0
+                        })
                 });
             }
             approvals.approvals.push(record.clone());
@@ -718,13 +723,22 @@ fn member_decision(
         Some(agent) => Some(crate::agent::approval_value(agent)),
         None => scope.and(member.resolved_ref.clone()),
     };
-    let mut approval_reused = scope.is_some_and(|scope| {
-        approval_value.as_ref().is_some_and(|value| {
-            approvals
-                .iter()
-                .any(|record| record.scope == scope && record.value == *value)
-        })
-    });
+    // An agent approval is reused when any identity spelling of the package
+    // (slot or stable ID) is bound to its current hash.
+    let mut approval_reused = match agent_record {
+        Some(agent) => approvals.iter().any(|record| {
+            crate::agent::approval_names_agent(record, agent)
+                && crate::agent::split_approval_value(&record.value).1
+                    == Some(agent.content_hash.as_str())
+        }),
+        None => scope.is_some_and(|scope| {
+            approval_value.as_ref().is_some_and(|value| {
+                approvals
+                    .iter()
+                    .any(|record| record.scope == scope && record.value == *value)
+            })
+        }),
+    };
     let mut content_hash = None;
     let mut facts = Vec::new();
     let mut diagnostic = format!("canonical component is {}", member.state);
@@ -875,6 +889,9 @@ fn member_decision(
         diagnostic,
         facts,
         targets,
+        agent_identities: agent_record
+            .map(crate::agent::approval_identities)
+            .unwrap_or_default(),
     }
 }
 
@@ -911,6 +928,7 @@ fn tool_decision(
         approval_scope: Some(crate::tool::APPROVAL_SCOPE.to_owned()),
         approval_value: Some(status.approval_value.clone()),
         approval_reused: reused,
+        agent_identities: Vec::new(),
         state,
         diagnostic: status.diagnostic.clone(),
         facts: vec![
@@ -968,6 +986,7 @@ fn hook_decision(
         approval_scope: Some(crate::hook::APPROVAL_SCOPE.to_owned()),
         approval_value: Some(status.approval_value.clone()),
         approval_reused: reused,
+        agent_identities: Vec::new(),
         state,
         diagnostic: status.diagnostic.clone(),
         facts: vec![

@@ -1116,7 +1116,7 @@ pub fn split_approval_value(value: &str) -> (&str, Option<&str>) {
 
 /// Every stored identity spelling that names this agent: its
 /// source-qualified slot and, when declared, its source-qualified stable ID.
-fn approval_identities(agent: &AgentRecord) -> Vec<String> {
+pub(crate) fn approval_identities(agent: &AgentRecord) -> Vec<String> {
     let mut identities = vec![agent.source_ref.clone()];
     if let Some(id) = &agent.id {
         identities.push(format!("{}:{id}", agent.source_id));

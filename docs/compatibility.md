@@ -548,11 +548,14 @@ its package still has that hash. A changed agent returns to pending approval
 and is no longer projected: a plugin that lists it as optional is projected
 without it, and one that requires it is withdrawn. A record written by Dalo
 2.2.1 or earlier, without a hash, no longer activates the agent either. Such an
-agent was active before and is pending after the upgrade. `dalo agent list`,
-`dalo status`, and `dalo doctor` name the reason
-(`changed_since_approval` or `approval_without_content_hash` as
-`pending_reason` in JSON) with the `dalo approve agent` command that clears
-it. `dalo approve agent` adds `approval_value` to its JSON report,
+agent was active before and is pending after the upgrade. `dalo agent list`
+names the reason (`changed_since_approval` or `approval_without_content_hash`
+as `pending_reason` in JSON), `dalo status` lists the agent under
+`stale_agent_approvals[]`, and `dalo doctor` reports a `pending_approval`
+warning. Each shows the `dalo approve agent` command that clears it. When a
+plugin requires such an agent, the withdrawn plugin needs review, so
+`dalo status --check` and `dalo doctor --check` now exit 1 where they exited 0
+before. `dalo sync --check` still exits 0, as it does for any pending agent. `dalo approve agent` adds `approval_value` to its JSON report,
 `dalo status --json` adds `stale_agent_approvals[]`, and an `agent_activation`
 decision in `dalo plugin review` carries the hash-bound `approval_value` and
 reports a changed agent as `invalidated`. Local agents still need no
@@ -562,9 +565,10 @@ approval, and source, author, and org approvals still never activate an agent.
 Letting it carry over to content nobody reviewed allowed a source contributor
 to change what an approved agent does without the user's consent.
 
-**Recovery:** inspect the agent with `dalo agent show <source>:<name>`, approve
-it again with `dalo approve agent <source>:<name>` if it is still acceptable,
-then run `dalo sync`. The new record replaces the old one. An older Dalo reads
+**Recovery:** review the changed package before approving it again.
+`dalo agent show <source>:<name> --json` reports the package directory as
+`agent.path`; read `AGENT.md` and every support file there. If it is still
+acceptable, run `dalo approve agent <source>:<name>`, then `dalo sync`. The new record replaces the old one. An older Dalo reads
 the updated `approvals.toml`, because its schema version is unchanged, but
 treats a hash-bound agent record as unknown and keeps that agent pending.
 
