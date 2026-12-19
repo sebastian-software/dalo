@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.2.2](https://github.com/sebastian-software/dalo/compare/dalo-v2.2.1...dalo-v2.2.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **agent:** bind exact agent approvals to the reviewed package hash ([cd30e15](https://github.com/sebastian-software/dalo/commit/cd30e15bf82a675e808c52ac540c6e38aafabe33))
+* **agent:** supersede stable-ID approvals and describe content-bound consent ([1fda769](https://github.com/sebastian-software/dalo/commit/1fda7692f10983735c0eb54d848c23d0fbb45f8b))
+
 ## [2.2.1](https://github.com/sebastian-software/dalo/compare/dalo-v2.2.0...dalo-v2.2.1) (2026-12-19)
 
 
