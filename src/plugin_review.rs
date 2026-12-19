@@ -424,6 +424,15 @@ where
             .iter()
             .any(|approval| approval.matches(&record))
         {
+            if decision.kind == ReviewDecisionKind::AgentActivation {
+                // One exact approval per agent: drop records bound to other
+                // package content or written before content binding.
+                approvals.approvals.retain(|approval| {
+                    approval.scope != crate::agent::APPROVAL_SCOPE
+                        || crate::agent::split_approval_value(&approval.value).0
+                            != decision.component
+                });
+            }
             approvals.approvals.push(record.clone());
             granted.push(record);
         }
@@ -696,7 +705,19 @@ fn member_decision(
             Some("instruction"),
         )
     };
-    let approval_value = scope.and(member.resolved_ref.clone());
+    let agent_record = (kind == ReviewDecisionKind::AgentActivation)
+        .then(|| {
+            inventories
+                .iter()
+                .flat_map(|inventory| &inventory.agents)
+                .find(|agent| Some(&agent.source_ref) == member.resolved_ref.as_ref())
+        })
+        .flatten();
+    // Agent approvals bind the exact reviewed package hash.
+    let approval_value = match agent_record {
+        Some(agent) => Some(crate::agent::approval_value(agent)),
+        None => scope.and(member.resolved_ref.clone()),
+    };
     let mut approval_reused = scope.is_some_and(|scope| {
         approval_value.as_ref().is_some_and(|value| {
             approvals
@@ -758,12 +779,16 @@ fn member_decision(
             facts.push(fact("compatibility", compatibility));
         }
     } else if kind == ReviewDecisionKind::AgentActivation {
-        if let Some(agent) = inventories
-            .iter()
-            .flat_map(|inventory| &inventory.agents)
-            .find(|agent| agent.source_ref == component)
-        {
+        if let Some(agent) = agent_record {
             content_hash = Some(agent.content_hash.clone());
+            if state == ReviewDecisionState::Pending
+                && approvals
+                    .iter()
+                    .any(|record| crate::agent::approval_names_agent(record, agent))
+            {
+                state = ReviewDecisionState::Invalidated;
+                diagnostic = "agent package changed since approval, or its approval predates content binding".to_owned();
+            }
             facts.push(fact("description", &agent.description));
             facts.push(fact("required_skills", agent.skills.join(",")));
             facts.push(fact(

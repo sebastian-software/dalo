@@ -418,6 +418,24 @@ pub fn run_doctor(store_root: &Path) -> DoctorReport {
     } else {
         audit::ActiveAuditOutcome::default()
     };
+    if let Some(live) = live_resolution.as_ref() {
+        for pending in &live.agents.pending_approval_agents {
+            let Some(explanation) = pending
+                .pending_reason
+                .and_then(crate::agent::AgentPendingReason::explanation)
+            else {
+                continue;
+            };
+            findings.push(finding_warning(
+                DoctorCode::PendingApproval,
+                format!(
+                    "agent `{}` is pending approval: {explanation}",
+                    pending.agent.source_ref
+                ),
+                Some(format!("dalo approve agent {}", pending.agent.source_ref)),
+            ));
+        }
+    }
     if let Some(live) = live_resolution.as_mut() {
         resolver::degrade_audit_failures(&mut live.resolution, &audits.failures);
         crate::plugin::apply_component_resolution(

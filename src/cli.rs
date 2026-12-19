@@ -2424,8 +2424,13 @@ fn print_agent_list_report(report: &agent::AgentListReport, store_root: &std::pa
         );
     }
     for pending in &report.resolution.pending_approval_agents {
+        let reason = pending
+            .pending_reason
+            .and_then(agent::AgentPendingReason::explanation)
+            .map(|explanation| format!("{explanation}; "))
+            .unwrap_or_default();
         println!(
-            "pending approval {} (run: {})",
+            "pending approval {} ({reason}run: {})",
             pending.agent.source_ref,
             store::dalo_command(
                 store_root,

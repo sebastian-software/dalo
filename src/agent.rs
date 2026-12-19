@@ -1029,6 +1029,149 @@ pub struct ResolvedAgent {
     pub source_kind: SourceKind,
     /// Source precedence; smaller values win.
     pub source_priority: i32,
+    /// Why a non-local agent is still waiting for an exact approval.
+    ///
+    /// Present only on `pending_approval_agents` entries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_reason: Option<AgentPendingReason>,
+}
+
+/// Approval scope recorded for exact canonical agent approvals.
+pub const APPROVAL_SCOPE: &str = "agent";
+
+/// Separator between an agent identity and the package hash its exact
+/// approval is bound to.
+const APPROVAL_HASH_SEPARATOR: &str = "@sha256:";
+
+/// Why a non-local canonical agent is pending approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentPendingReason {
+    /// No exact agent approval names this package.
+    NotApproved,
+    /// An exact approval names this agent, but for different package content.
+    ChangedSinceApproval,
+    /// An approval names this agent without the package hash that newer Dalo
+    /// releases bind exact agent approvals to.
+    ApprovalWithoutContentHash,
+}
+
+impl AgentPendingReason {
+    /// Stable machine spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotApproved => "not_approved",
+            Self::ChangedSinceApproval => "changed_since_approval",
+            Self::ApprovalWithoutContentHash => "approval_without_content_hash",
+        }
+    }
+
+    /// Short human explanation, or `None` when the agent was never approved.
+    #[must_use]
+    pub const fn explanation(self) -> Option<&'static str> {
+        match self {
+            Self::NotApproved => None,
+            Self::ChangedSinceApproval => {
+                Some("package changed since approval; review it again before approving")
+            }
+            Self::ApprovalWithoutContentHash => Some(
+                "approval predates content-bound agent approvals; review it again before approving",
+            ),
+        }
+    }
+
+    /// Whether an earlier approval for this agent no longer applies.
+    #[must_use]
+    pub const fn is_stale_approval(self) -> bool {
+        !matches!(self, Self::NotApproved)
+    }
+}
+
+impl std::fmt::Display for AgentPendingReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+/// The exact, content-bound approval value for one canonical agent package:
+/// `<source>:<name>@sha256:<package-hash>`.
+#[must_use]
+pub fn approval_value(agent: &AgentRecord) -> String {
+    format!(
+        "{}{APPROVAL_HASH_SEPARATOR}{}",
+        agent.source_ref, agent.content_hash
+    )
+}
+
+/// Split a stored agent approval value into its agent identity and, when the
+/// record is content-bound, its package hash.
+#[must_use]
+pub fn split_approval_value(value: &str) -> (&str, Option<&str>) {
+    match value.rsplit_once(APPROVAL_HASH_SEPARATOR) {
+        Some((identity, hash)) => (identity, Some(hash)),
+        None => (value, None),
+    }
+}
+
+/// Every stored identity spelling that names this agent: its
+/// source-qualified slot and, when declared, its source-qualified stable ID.
+fn approval_identities(agent: &AgentRecord) -> Vec<String> {
+    let mut identities = vec![agent.source_ref.clone()];
+    if let Some(id) = &agent.id {
+        identities.push(format!("{}:{id}", agent.source_id));
+    }
+    identities
+}
+
+/// Whether an `agent` approval record names this agent, whatever content it
+/// is bound to.
+#[must_use]
+pub fn approval_names_agent(record: &ApprovalRecord, agent: &AgentRecord) -> bool {
+    record.scope == APPROVAL_SCOPE && {
+        let (identity, _) = split_approval_value(&record.value);
+        approval_identities(agent)
+            .iter()
+            .any(|candidate| candidate == identity)
+    }
+}
+
+/// Evaluate exact agent approval for the current package content.
+///
+/// Returns `None` when the agent may activate, and otherwise why it is
+/// pending.
+#[must_use]
+pub fn pending_reason(
+    agent: &AgentRecord,
+    source_kind: SourceKind,
+    approvals: &[ApprovalRecord],
+) -> Option<AgentPendingReason> {
+    // Source trust deliberately plays no part: a trusted source, including a
+    // project source approved by its declaration, never activates an agent
+    // without an explicit, source-qualified `agent` approval. That approval
+    // binds the exact package hash, so changed content needs a new review.
+    if source_kind == SourceKind::Local {
+        return None;
+    }
+    let mut changed = false;
+    let mut legacy = false;
+    for record in approvals
+        .iter()
+        .filter(|record| approval_names_agent(record, agent))
+    {
+        match split_approval_value(&record.value).1 {
+            Some(hash) if hash == agent.content_hash => return None,
+            Some(_) => changed = true,
+            None => legacy = true,
+        }
+    }
+    Some(if changed {
+        AgentPendingReason::ChangedSinceApproval
+    } else if legacy {
+        AgentPendingReason::ApprovalWithoutContentHash
+    } else {
+        AgentPendingReason::NotApproved
+    })
 }
 
 /// A selected agent that lost its global slot to another selected agent.
@@ -1081,7 +1224,10 @@ struct ResolutionCandidate {
 /// Existing skill, source, author, and organization approvals never match an
 /// agent.  Local agents are immediately eligible; every other source needs an
 /// explicit `scope = "agent"` record whose value is the source-qualified slot
-/// or stable ID.
+/// or stable ID bound to the current package hash
+/// (`<source>:<name>@sha256:<hash>`). A record for other content, or one
+/// without a hash, leaves the agent pending with the matching
+/// [`AgentPendingReason`].
 #[must_use]
 pub fn resolve_agents(
     sources: &[SourceConfig],
@@ -1104,6 +1250,7 @@ pub fn resolve_agents(
                     agent: record.clone(),
                     source_kind: source.kind,
                     source_priority: source.priority,
+                    pending_reason: None,
                 },
             });
         }
@@ -1130,29 +1277,26 @@ pub fn resolve_agents(
     }
     let mut resolution = AgentResolution::default();
     for group in groups.into_values() {
-        for candidate in &group {
-            if !agent_is_approved(&candidate.agent, approvals) {
-                resolution
-                    .pending_approval_agents
-                    .push(candidate.agent.clone());
+        let mut winner: Option<ResolvedAgent> = None;
+        for candidate in group {
+            let mut agent = candidate.agent;
+            match pending_reason(&agent.agent, agent.source_kind, approvals) {
+                Some(reason) => {
+                    agent.pending_reason = Some(reason);
+                    resolution.pending_approval_agents.push(agent);
+                }
+                None => match &winner {
+                    Some(winner) => resolution.shadowed_agents.push(ShadowedAgent {
+                        agent,
+                        shadowed_by: winner.agent.source_ref.clone(),
+                    }),
+                    None => winner = Some(agent),
+                },
             }
         }
-        let Some(winner_index) = group
-            .iter()
-            .position(|candidate| agent_is_approved(&candidate.agent, approvals))
-        else {
-            continue;
-        };
-        let winner = group[winner_index].agent.clone();
-        for candidate in group.iter().skip(winner_index + 1) {
-            if agent_is_approved(&candidate.agent, approvals) {
-                resolution.shadowed_agents.push(ShadowedAgent {
-                    agent: candidate.agent.clone(),
-                    shadowed_by: winner.agent.source_ref.clone(),
-                });
-            }
+        if let Some(winner) = winner {
+            resolution.active_agents.push(winner);
         }
-        resolution.active_agents.push(winner);
     }
     resolution
         .active_agents
@@ -1167,20 +1311,6 @@ pub fn resolve_agents(
             .cmp(&right.agent.agent.source_ref)
     });
     resolution
-}
-
-fn agent_is_approved(candidate: &ResolvedAgent, approvals: &[ApprovalRecord]) -> bool {
-    // Source trust deliberately plays no part: a trusted source, including a
-    // project source approved by its declaration, never activates an agent
-    // without an explicit, source-qualified `agent` approval.
-    candidate.source_kind == SourceKind::Local
-        || approvals.iter().any(|approval| {
-            approval.scope == "agent"
-                && (approval.value == candidate.agent.source_ref
-                    || candidate.agent.id.as_ref().is_some_and(|id| {
-                        approval.value == format!("{}:{id}", candidate.agent.source_id)
-                    }))
-        })
 }
 
 /// Find a canonical agent by a source-qualified slot or stable ID.
@@ -1961,7 +2091,7 @@ mod tests {
         };
         let agent_approval = ApprovalRecord {
             scope: "agent".to_owned(),
-            value: "team:reviewer".to_owned(),
+            value: approval_value(&inventories[0].agents[0]),
             granted_at_unix: None,
         };
 
@@ -1975,6 +2105,67 @@ mod tests {
                 .agent
                 .source_ref,
             "team:reviewer"
+        );
+    }
+
+    #[test]
+    fn agent_approval_should_bind_the_package_hash() {
+        let temp = tempfile::tempdir().expect("temp directory should be created");
+        write_agent(
+            temp.path(),
+            "reviewer",
+            "---\nschema_version: 1\nname: reviewer\nid: reviewer-v1\ndescription: Team reviewer\n---\nReview.\n",
+        );
+        let sources = vec![source("team", SourceKind::Team, temp.path(), 0)];
+        let inventories = vec![source_inventory("team", temp.path())];
+        let agent = &inventories[0].agents[0];
+        let record = |value: String| ApprovalRecord {
+            scope: "agent".to_owned(),
+            value,
+            granted_at_unix: None,
+        };
+        let pending = |approvals: &[ApprovalRecord]| {
+            resolve_agents(&sources, &inventories, approvals)
+                .pending_approval_agents
+                .first()
+                .and_then(|agent| agent.pending_reason)
+        };
+
+        assert_eq!(pending(&[]), Some(AgentPendingReason::NotApproved));
+        assert_eq!(pending(&[record(approval_value(agent))]), None);
+        assert_eq!(
+            pending(&[record(format!(
+                "team:reviewer-v1@sha256:{}",
+                agent.content_hash
+            ))]),
+            None,
+            "the stable ID spelling binds the same package"
+        );
+        assert_eq!(
+            pending(&[record(format!("team:reviewer@sha256:{}", "0".repeat(64)))]),
+            Some(AgentPendingReason::ChangedSinceApproval)
+        );
+        for legacy in ["team:reviewer", "team:reviewer-v1"] {
+            assert_eq!(
+                pending(&[record(legacy.to_owned())]),
+                Some(AgentPendingReason::ApprovalWithoutContentHash),
+                "{legacy}"
+            );
+        }
+        assert_eq!(
+            pending(&[
+                record("team:reviewer".to_owned()),
+                record(format!("team:reviewer@sha256:{}", "0".repeat(64))),
+            ]),
+            Some(AgentPendingReason::ChangedSinceApproval)
+        );
+        assert_eq!(
+            pending(&[record(format!(
+                "other:reviewer@sha256:{}",
+                agent.content_hash
+            ))]),
+            Some(AgentPendingReason::NotApproved),
+            "another source's approval never applies"
         );
     }
 
