@@ -436,15 +436,17 @@ fn same_directory_entry(left: &Path, right: &Path) -> bool {
 fn folder_is_case_insensitive(folder: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
 
+    // Only ASCII letters are swapped: every case-insensitive file system
+    // folds them, while folding rules for other letters differ.
     let swapped_case = |name: &std::ffi::OsStr| {
         let name = name.to_str()?;
         let swapped = name
             .chars()
-            .flat_map(|character| {
-                if character.is_lowercase() {
-                    character.to_uppercase().collect::<Vec<_>>()
+            .map(|character| {
+                if character.is_ascii_lowercase() {
+                    character.to_ascii_uppercase()
                 } else {
-                    character.to_lowercase().collect::<Vec<_>>()
+                    character.to_ascii_lowercase()
                 }
             })
             .collect::<String>();
@@ -465,10 +467,36 @@ fn folder_is_case_insensitive(folder: &Path) -> bool {
             }
         }
     }
+    // The parent decides how the folder's own name is looked up, which says
+    // something about the folder only when both are on one device.
     let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else {
         return false;
     };
-    swapped_case(name).is_some_and(|swapped| same_entry(folder, &parent.join(swapped)))
+    let one_device = fs::metadata(parent)
+        .ok()
+        .zip(fs::metadata(folder).ok())
+        .is_some_and(|(parent, folder)| parent.dev() == folder.dev());
+    one_device
+        && swapped_case(name).is_some_and(|swapped| same_entry(folder, &parent.join(swapped)))
+}
+
+/// Whether `left` and `right` are both missing and name one directory
+/// entry: the same path, or a spelling that differs only in letter case in
+/// a folder on a case-insensitive file system. Such a deleted alias of a
+/// file is otherwise indistinguishable from an unrelated name.
+pub(crate) fn names_one_missing_entry(left: &Path, right: &Path) -> bool {
+    let missing = |path: &Path| {
+        fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    };
+    let (Ok(left), Ok(right)) = (spelled_absolute_path(left), spelled_absolute_path(right)) else {
+        return false;
+    };
+    missing(&left)
+        && missing(&right)
+        && same_directory_entry(
+            &path_with_resolved_folder(&left),
+            &path_with_resolved_folder(&right),
+        )
 }
 
 /// Return whether `path` matches any built-in provider's verified native global
@@ -480,7 +508,7 @@ pub fn is_known_native_instruction_file(path: &Path) -> bool {
         .unwrap_or_else(|_| store::comparable_path(path));
     for provider in ["codex", "claude", "antigravity", "opencode"] {
         if let Ok(Some(native)) = native_instruction_file_for_provider(provider)
-            && (native == comparable || same_directory_entry(&native, &comparable))
+            && native == comparable
         {
             return true;
         }
@@ -1207,6 +1235,13 @@ mod tests {
             &folder.join("CLAUDE.md"),
             &folder.join("other.md")
         ));
+        // An entry without an ASCII letter, which file systems fold by
+        // differing rules, never decides the answer.
+        let unicode = tempfile::tempdir().expect("tempdir should be created");
+        let unicode = fs::canonicalize(unicode.path()).expect("tempdir should resolve");
+        fs::write(unicode.join("0\u{131}"), "").expect("entry should be written");
+        fs::write(unicode.join("Probe"), "").expect("probe should be written");
+        assert_eq!(folder_is_case_insensitive(&unicode), insensitive);
         // An existing file and a missing name are two entries.
         fs::write(folder.join("AGENTS.md"), "").expect("file should be written");
         if !insensitive {

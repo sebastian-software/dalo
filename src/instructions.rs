@@ -543,13 +543,20 @@ pub fn disable_pack_globally(
             .or_default()
             .extend(dest.logical_targets.iter().cloned());
     }
+    // A deleted case-only alias of a target's file, such as
+    // `~/.claude/claude.md` on a case-insensitive file system, still names
+    // that file; while it exists, `is_known_native_instruction_file`
+    // already finds it by the file it resolves to.
+    let deleted_native_alias = |path: &Path| {
+        fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            && crate::target::names_native_instruction_file(path, &state.targets)
+    };
     for entry in &lock.active_instruction_packs {
+        let entry_path = lock_entry_target_path(paths, &entry.target);
         if entry.source_id == source_id
             && entry.pack_id == pack_id
-            && crate::target::is_known_native_instruction_file(&lock_entry_target_path(
-                paths,
-                &entry.target,
-            ))
+            && (crate::target::is_known_native_instruction_file(&entry_path)
+                || deleted_native_alias(&entry_path))
         {
             let target_path = lock_entry_target_path(paths, &entry.target);
             by_path
@@ -1129,8 +1136,10 @@ fn disable_pack_for_destinations(
         entry.source_id == source_id
             && entry.pack_id == pack_id
             && (targets_match(paths, entry, &targets[index])
-                || entry_path(entry)
-                    .is_ok_and(|target| store::comparable_path(&target) == files[index]))
+                || entry_path(entry).is_ok_and(|target| {
+                    store::comparable_path(&target) == files[index]
+                        || crate::target::names_one_missing_entry(&target, &targets[index])
+                }))
     };
     // Built-in providers' files are told apart without `state.toml`.
     let file_binding = |entry: &LockedInstructionPack| {
