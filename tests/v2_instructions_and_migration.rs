@@ -4721,3 +4721,82 @@ fn global_disable_retires_a_deleted_case_only_alias_of_a_native_file() {
         .assert()
         .success();
 }
+
+#[test]
+fn disables_retire_deleted_case_only_aliases_of_named_and_listed_targets() {
+    // The same holds for a named target's file and for `disable --target`:
+    // the entry of a deleted case-only alias goes, and sync and
+    // `status --check` stay clean afterwards.
+    for named in [true, false] {
+        let case = format!("named={named}");
+        let (temp, home, store) = instruction_store();
+        let alias = if named {
+            let work_skills = temp.path().join("work/skills");
+            fs::create_dir_all(&work_skills).unwrap();
+            dalo_in(&home, &store)
+                .args(["target", "link", "claude"])
+                .arg(&work_skills)
+                .args(["--name", "work-claude"])
+                .assert()
+                .success();
+            temp.path().join("work/claude.md")
+        } else {
+            let folder = home.join(".claude");
+            fs::create_dir_all(&folder).unwrap();
+            folder.join("claude.md")
+        };
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style", alias.to_str().unwrap()])
+            .assert()
+            .success();
+        if !alias.with_file_name("CLAUDE.md").exists() {
+            // A case-sensitive file system: the alias is another file.
+            return;
+        }
+        fs::remove_file(&alias).unwrap();
+
+        let args: &[&str] = if named {
+            &["instructions", "disable", "style"]
+        } else {
+            &["instructions", "disable", "style", "--target", "claude"]
+        };
+        dalo_in(&home, &store).args(args).assert().success();
+        let entries = common::read_user_lock(&store).active_instruction_packs;
+        assert!(entries.is_empty(), "{case}: {entries:?}");
+        dalo_in(&home, &store).arg("sync").assert().success();
+        dalo_in(&home, &store)
+            .args(["status", "--check"])
+            .assert()
+            .success();
+    }
+}
+
+#[test]
+fn global_disable_leaves_a_dangling_link_alias_as_on_main() {
+    // With only Codex linked, a case-only alias of Claude's file replaced
+    // by a dangling link is not a deleted file: the global disable keeps
+    // handling it as before and succeeds.
+    let (temp, home, store) = instruction_store();
+    dalo_in(&home, &store)
+        .args(["target", "unlink", "claude"])
+        .assert()
+        .success();
+    let folder = home.join(".claude");
+    fs::create_dir_all(&folder).unwrap();
+    let alias = folder.join("claude.md");
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", alias.to_str().unwrap()])
+        .assert()
+        .success();
+    fs::remove_file(&alias).unwrap();
+    std::os::unix::fs::symlink(temp.path().join("gone.md"), &alias).unwrap();
+
+    dalo_in(&home, &store)
+        .args(["--dry-run", "instructions", "disable", "style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success();
+}
