@@ -3703,6 +3703,260 @@ fn global_disable_retires_a_delivery_to_a_file_no_configured_target_uses() {
 }
 
 #[test]
+fn naming_a_file_never_reaches_a_store_relative_binding_through_the_working_directory() {
+    // A legacy lock records a store file's binding as `CLAUDE.md`, relative
+    // to the store. A project's `CLAUDE.md` has its own binding, and its
+    // block was edited to match the store binding's older render. Disabling
+    // `CLAUDE.md` from the project folder must act on the project binding
+    // alone: the edit stays and the store binding keeps its entry, whether
+    // or not the store file still exists.
+    for store_file_exists in [true, false] {
+        let (temp, home, store) = instruction_store();
+        let store_file = store.join("CLAUDE.md");
+        fs::write(&store_file, "# Store rules\n").unwrap();
+        dalo_in(&home, &store)
+            .args([
+                "instructions",
+                "enable",
+                "style",
+                store_file.to_str().unwrap(),
+            ])
+            .assert()
+            .success();
+        let lock_path = store.join("lock.toml");
+        let lock_text = fs::read_to_string(&lock_path).unwrap();
+        let absolute = format!("\"{}\"", fs::canonicalize(&store_file).unwrap().display());
+        assert!(lock_text.contains(&absolute), "{lock_text}");
+        fs::write(&lock_path, lock_text.replace(&absolute, "\"CLAUDE.md\"")).unwrap();
+        if !store_file_exists {
+            fs::remove_file(&store_file).unwrap();
+        }
+
+        fs::write(store.join("local/instructions/style.md"), "Second rule.\n").unwrap();
+        let project_dir = temp.path().join("project");
+        fs::create_dir_all(&project_dir).unwrap();
+        let project = project_dir.join("CLAUDE.md");
+        fs::write(&project, "# Project rules\n").unwrap();
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style", project.to_str().unwrap()])
+            .assert()
+            .success();
+        let edited = fs::read_to_string(&project)
+            .unwrap()
+            .replace("Second rule.", "Original rule.");
+        fs::write(&project, &edited).unwrap();
+
+        dalo_in(&home, &store)
+            .current_dir(&project_dir)
+            .args(["instructions", "disable", "style", "CLAUDE.md"])
+            .assert()
+            .success()
+            .stdout(predicates::str::contains("warning:"));
+        assert_eq!(
+            fs::read_to_string(&project).unwrap(),
+            edited,
+            "the edited project block stays ({store_file_exists})"
+        );
+        let entries = common::read_user_lock(&store).active_instruction_packs;
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0].target, Path::new("CLAUDE.md"), "{entries:?}");
+        if store_file_exists {
+            assert!(
+                fs::read_to_string(&store_file)
+                    .unwrap()
+                    .contains("Original rule.")
+            );
+        }
+    }
+}
+
+#[test]
+fn sync_lets_an_explicit_binding_serve_a_target_file_linked_to_it() {
+    // Claude's file is a link to a project file with its own binding of a
+    // team pack that is also global. Linking Claude and syncing must not
+    // record a second entry for that file, so the binding can still be
+    // adopted by naming the file.
+    let temp = TempDir::new().unwrap();
+    let home = temp.path().join("home");
+    let store = temp.path().join("store");
+    fs::create_dir_all(&home).unwrap();
+    dalo_in(&home, &store).arg("init").assert().success();
+    dalo_in(&home, &store)
+        .args(["target", "link", "codex"])
+        .assert()
+        .success();
+    let repo = temp.path().join("team");
+    fs::create_dir_all(repo.join("instructions")).unwrap();
+    fs::write(
+        repo.join("instructions/design-context.md"),
+        "version: 1\n\nTeam body.\n",
+    )
+    .unwrap();
+    common::create_git_skill_repo(&repo);
+    common::add_source(&store, "team", &repo);
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "team:design-context"])
+        .assert()
+        .success();
+    let project = temp.path().join("project/CLAUDE.md");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, "# Project rules\n").unwrap();
+    dalo_in(&home, &store)
+        .args([
+            "instructions",
+            "enable",
+            "team:design-context",
+            project.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&project, &claude).unwrap();
+    dalo_in(&home, &store)
+        .args(["target", "link", "claude"])
+        .assert()
+        .success();
+    dalo_in(&home, &store).arg("sync").assert().success();
+
+    let canonical = fs::canonicalize(&project).unwrap();
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    let on_project = entries
+        .iter()
+        .filter(|entry| {
+            fs::canonicalize(store.join(&entry.target)).ok().as_ref() == Some(&canonical)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(on_project.len(), 1, "{entries:?}");
+    assert!(on_project[0].logical_targets.is_empty(), "{entries:?}");
+    // A second sync settles on the same lock.
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert_eq!(
+        common::read_user_lock(&store).active_instruction_packs,
+        entries
+    );
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
+
+    let edited = fs::read_to_string(&project)
+        .unwrap()
+        .replace("Team body.", "Project variant.");
+    fs::write(&project, edited).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "adopt", "team:design-context"])
+        .arg(&project)
+        .assert()
+        .success();
+}
+
+#[test]
+fn global_disable_hands_kept_bindings_the_render_of_a_kept_binding() {
+    // Bindings A and B were rendered at revisions 1 and 2, the global
+    // delivery at revision 3. A and Claude's file then link to B, whose
+    // block is B's own revision 2 render. After the global disable both
+    // kept bindings verify that block, so sync refreshes it.
+    let (temp, home, store) = instruction_store();
+    let first = temp.path().join("a/CLAUDE.md");
+    let second = temp.path().join("b/CLAUDE.md");
+    for file in [&first, &second] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "# Project rules\n").unwrap();
+    }
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", first.to_str().unwrap()])
+        .assert()
+        .success();
+    fs::write(store.join("local/instructions/style.md"), "Second rule.\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", second.to_str().unwrap()])
+        .assert()
+        .success();
+    fs::write(store.join("local/instructions/style.md"), "Third rule.\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    for link in [&first, &claude] {
+        fs::remove_file(link).unwrap();
+        std::os::unix::fs::symlink(&second, link).unwrap();
+    }
+
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success();
+    assert!(
+        fs::read_to_string(&second)
+            .unwrap()
+            .contains("Second rule.")
+    );
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(
+        entries[0].rendered_block_hash, entries[1].rendered_block_hash,
+        "{entries:?}"
+    );
+
+    fs::write(store.join("local/instructions/style.md"), "Fourth rule.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    let content = fs::read_to_string(&second).unwrap();
+    assert!(content.contains("Fourth rule."), "{content}");
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn global_disable_retires_a_stale_delivery_whose_file_became_a_folder() {
+    // Claude's file linked to a project file when the pack became global,
+    // so the delivery names the project file. The link is gone and the
+    // project file became a folder. The global disable leaves the folder
+    // alone, retires the stale entry with a warning, and succeeds.
+    let (temp, home, store) = instruction_store();
+    let project = temp.path().join("project/CLAUDE.md");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, "# Project rules\n").unwrap();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    if fs::symlink_metadata(&claude).is_ok() {
+        fs::remove_file(&claude).unwrap();
+    }
+    std::os::unix::fs::symlink(&project, &claude).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    fs::remove_file(&claude).unwrap();
+    fs::remove_file(&project).unwrap();
+    fs::create_dir(&project).unwrap();
+    fs::write(project.join("notes.md"), "keep\n").unwrap();
+
+    let output = dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let output = String::from_utf8(output).unwrap();
+    assert!(output.contains("warning:"), "{output}");
+    assert!(output.contains("CLAUDE.md"), "{output}");
+    assert!(project.is_dir());
+    assert_eq!(
+        fs::read_to_string(project.join("notes.md")).unwrap(),
+        "keep\n"
+    );
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    assert!(entries.is_empty(), "{entries:?}");
+    let config = fs::read_to_string(store.join("config.toml")).unwrap();
+    assert!(!config.contains("style"), "{config}");
+}
+
+#[test]
 fn an_untracked_block_equal_to_the_current_render_is_not_malformed() {
     // A newly linked target's file already holds the exact block the pack
     // renders now, with a list fence the fence heuristic would refuse and

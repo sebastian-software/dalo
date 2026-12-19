@@ -1775,18 +1775,24 @@ entry. Global and `--target` disables decide per lock entry, not per file: they
 retire the entries of linked and removed targets, and a global disable also
 retires a target delivery recorded for a file that no configured target uses
 any more, but never an explicit file binding such as a project `./CLAUDE.md`.
-`dalo sync` keeps such a binding explicit when a target's file links to it.
-When a target's instruction file links to a file that such a binding still
-uses, the block stays for that binding, the target's entry is retired on its
-own, and a warning names the command that removes the block there too. When
-the block holds the render of a retired entry, the kept binding takes over
-that entry's render hash, so later syncs refresh the block instead of
-reporting it as edited. An explicit binding of a target's own instruction
-file, such as `~/.claude/CLAUDE.md`, is retired with that target, also when
-it names the file in another letter case on a case-insensitive file system.
-A legacy binding recorded relative to the store is resolved against the
-store, never against the working directory. A `--target` disable does not
-need `state.toml`.
+When that file is gone or is no longer a readable file, for example because
+it became a folder, it is left untouched, the stale entry is retired, and a
+warning names the file. `dalo sync` keeps such a binding explicit when a
+target's file links to it, and records no second entry for that target: the
+binding keeps the shared block current. When a target's instruction file
+links to a file that such a binding still uses, the block stays for that
+binding, the target's entry is retired on its own, and a warning names the
+command that removes the block there too. Every kept binding of that file
+takes over the render hash of whichever entry the block matches, retired or
+kept, so later syncs refresh the block instead of reporting it as edited. An
+explicit binding of a target's own instruction file, such as
+`~/.claude/CLAUDE.md`, is retired with that target, also when it names the
+file in another letter case on a case-insensitive file system. A legacy
+binding recorded relative to the store is resolved against the store. Only
+`disable <pack-ref> <file>` and the other commands that name one file also
+read it against the working directory, and only when nothing exists at its
+store path and the named file has no entry of its own for the pack. A
+`--target` disable does not need `state.toml`.
 
 Examples:
 
