@@ -1,5 +1,26 @@
 # Changelog
 
+## [2.2.1](https://github.com/sebastian-software/dalo/compare/dalo-v2.2.0...dalo-v2.2.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **cli:** escape untrusted values in sync and status text output ([e1d07e5](https://github.com/sebastian-software/dalo/commit/e1d07e5d773778e462460663eba900f759ffc1e2))
+* **instructions:** close the remaining shared-file gaps in global disable ([eb83537](https://github.com/sebastian-software/dalo/commit/eb8353743e278cb38c534f56a4ae8cff10014412))
+* **instructions:** close the shared-binding gaps in adopt, unlink, and relink ([52dcf80](https://github.com/sebastian-software/dalo/commit/52dcf8060b3c32ea90969b4195472e454e83e8f1))
+* **instructions:** keep explicit file bindings through target unlink and pre-existing links ([519f49d](https://github.com/sebastian-software/dalo/commit/519f49d5f70ec402b3eef660c188db25c12f2153)), closes [#1172](https://github.com/sebastian-software/dalo/issues/1172) [#1173](https://github.com/sebastian-software/dalo/issues/1173)
+* **instructions:** keep read-only stale files and carried renders consistent ([fb1bb7c](https://github.com/sebastian-software/dalo/commit/fb1bb7ca24a5b58ccb1a974aa425b2e6b750eab1))
+* **instructions:** keep shared bindings apart when naming a linked target file ([9aafc7d](https://github.com/sebastian-software/dalo/commit/9aafc7dd57fc2bfa7542647cce4b20374dd9be70))
+* **instructions:** keep shared-file disables from losing edits or entries ([2340470](https://github.com/sebastian-software/dalo/commit/2340470863149020f8724ac4e37c5eb262e0fcf7))
+* **instructions:** limit deleted case-alias recognition to disable cleanup ([fad3ac7](https://github.com/sebastian-software/dalo/commit/fad3ac7de1af496e75666758c173ce35010b1164))
+* **instructions:** recheck adopted bindings after the write lock ([ea9c5af](https://github.com/sebastian-software/dalo/commit/ea9c5afd01d59cb6cf81bdd68ee5167fb5dfdca5))
+* **instructions:** record linked target files by their target, not their spelling ([0e681f1](https://github.com/sebastian-software/dalo/commit/0e681f103791a3675b33ea054a64194b454db2e4))
+* **instructions:** report a deleted case alias once and probe ancestors ([42346c6](https://github.com/sebastian-software/dalo/commit/42346c635e15e6beb0a24028e009c07f0771349b))
+* **instructions:** retire global disables per lock entry, not per file ([157916a](https://github.com/sebastian-software/dalo/commit/157916a6e7f19272503008801879f0aa198e2359)), closes [#1166](https://github.com/sebastian-software/dalo/issues/1166)
+* **status:** end options before the reference in the audit blocks hint ([5ba5b2b](https://github.com/sebastian-software/dalo/commit/5ba5b2ba4cbef402fd559f037a7950b6990b0a2f))
+* **target:** probe an ancestor's own name when it cannot be listed ([ecf261a](https://github.com/sebastian-software/dalo/commit/ecf261ac03f0c7b625419321c8cc6f0e1e21b7d8))
+* **target:** recognize a deleted case-only alias of a native instruction file ([322cac3](https://github.com/sebastian-software/dalo/commit/322cac3deddd1d63d522b884b9c1c50b4d580d74)), closes [#1171](https://github.com/sebastian-software/dalo/issues/1171)
+
 ## [2.2.0](https://github.com/sebastian-software/dalo/compare/dalo-v2.1.0...dalo-v2.2.0) (2026-12-18)
 
 
