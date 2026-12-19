@@ -1775,9 +1775,9 @@ entry. Global and `--target` disables decide per lock entry, not per file: they
 retire the entries of linked and removed targets, and a global disable also
 retires a target delivery recorded for a file that no configured target uses
 any more, but never an explicit file binding such as a project `./CLAUDE.md`.
-When that file is gone or is no longer a readable file, for example because
-it became a folder, it is left untouched, the stale entry is retired, and a
-warning names the file. `dalo sync` keeps such a binding explicit when a
+When that file is gone or is no longer a readable and writable file, for
+example because it became a folder or read-only, it is left untouched, the
+stale entry is retired, and a warning names the file. `dalo sync` keeps such a binding explicit when a
 target's file links to it, and records no second entry for that target: the
 binding keeps the shared block current. When a target's instruction file
 links to a file that such a binding still uses, the block stays for that

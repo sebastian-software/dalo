@@ -593,9 +593,10 @@ pub fn disable_pack_globally(
             .or_default()
             .extend(entry.logical_targets.iter().cloned());
     }
-    // Such a file may be gone or may have become something else, such as a
-    // folder, since the delivery was recorded. When only stale deliveries
-    // reach it, it is left untouched and only their entries are retired.
+    // Such a file may be gone, may have become something else, such as a
+    // folder, or may no longer be writable since the delivery was recorded.
+    // When only stale deliveries reach it, it is left untouched and only
+    // their entries are retired.
     let reached = by_path
         .keys()
         .map(|path| normalize_target_path(path).map(|path| store::comparable_path(&path)))
@@ -603,7 +604,9 @@ pub fn disable_pack_globally(
     let mut untouched = Vec::new();
     for (path, mut logical_targets) in stale {
         let only_stale = !reached.contains(&store::comparable_path(&normalize_target_path(&path)?));
-        if only_stale && read_instruction_file(&path).is_err() {
+        if only_stale
+            && (read_instruction_file(&path).is_err() || !instruction_file_writable(&path))
+        {
             logical_targets.sort();
             logical_targets.dedup();
             untouched.push(crate::target::InstructionFileDestination {
@@ -671,6 +674,21 @@ pub fn disable_pack_globally(
     report.skipped_targets = linked.skipped_targets;
     report.global = true;
     Ok(report)
+}
+
+/// Whether Dalo can rewrite the instruction file at `path`: a regular file
+/// that is not read-only, in a folder that accepts new files.
+fn instruction_file_writable(path: &Path) -> bool {
+    let Ok(metadata) = fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() || metadata.permissions().readonly() {
+        return false;
+    }
+    fs::canonicalize(path)
+        .ok()
+        .and_then(|file| file.parent().map(Path::to_path_buf))
+        .is_some_and(|folder| tempfile::tempfile_in(folder).is_ok())
 }
 
 /// Managed-block removals `dalo target unlink` made in one native global
@@ -914,7 +932,7 @@ pub fn disable_pack_for_targets(
 ///
 /// The entries that reach an `untouched` destination are retired like the
 /// others, except explicit file bindings, but that file is neither read
-/// nor written: it is gone or no longer a readable file. Its report warns
+/// nor written: it is gone or no longer a readable and writable file. Its report warns
 /// that it was left as it is.
 fn disable_pack_for_destinations(
     paths: &StorePaths,
@@ -993,6 +1011,7 @@ fn disable_pack_for_destinations(
 
     let mut prepared = Vec::with_capacity(destinations.len());
     let mut target_locks = Vec::with_capacity(destinations.len());
+    let mut provenance_changed = false;
     for (index, (destination, target)) in destinations.iter().zip(&targets).enumerate() {
         if !dry_run {
             target_locks.push(acquire_target_lock(paths, target)?);
@@ -1023,7 +1042,7 @@ fn disable_pack_for_destinations(
                 .active_instruction_packs
                 .iter()
                 .any(|entry| retired_at(entry, index));
-            carry_render_provenance(
+            provenance_changed |= carry_render_provenance(
                 snapshot.content.as_deref().unwrap_or_default(),
                 &marker_id(&source_id, &pack_id),
                 &kept,
@@ -1060,7 +1079,9 @@ fn disable_pack_for_destinations(
             warning: removal.warning,
         });
     }
-    let lock_changed = lock.active_instruction_packs.iter().any(&disabled);
+    // A kept binding that took over the render its block holds changes the
+    // lock even when no entry retires.
+    let lock_changed = provenance_changed || lock.active_instruction_packs.iter().any(&disabled);
     lock.active_instruction_packs
         .retain(|entry| !disabled(entry));
     if !dry_run {
@@ -1084,7 +1105,7 @@ fn disable_pack_for_destinations(
                 target: destination.path.clone(),
                 action: "disabled".to_owned(),
                 warning: Some(format!(
-                    "{} is missing or no longer a readable file; it was left untouched and {lock_action}",
+                    "{} is missing or no longer a readable and writable file; it was left untouched and {lock_action}",
                     crate::error::shell_quote_path(&destination.path)
                 )),
             }
@@ -1129,14 +1150,14 @@ fn is_explicit_file_binding(
 /// recorded render hash matches the block, and every kept entry whose hash
 /// does not match takes over that entry's hash, commit, and version. A
 /// block that matches no recorded hash, or whose markers are ambiguous, is
-/// not adopted.
+/// not adopted. Returns whether any kept entry changed.
 fn carry_render_provenance(
     content: &str,
     marker: &str,
     kept: &[usize],
     entries: &mut [LockedInstructionPack],
     reaches_file: impl Fn(&LockedInstructionPack) -> bool,
-) {
+) -> bool {
     let candidates = entries
         .iter()
         .filter(|entry| reaches_file(entry))
@@ -1151,12 +1172,13 @@ fn carry_render_provenance(
     let Ok(Some((start, end))) =
         find_block_known(content, marker, &|block| recorded(block).is_some())
     else {
-        return;
+        return false;
     };
     let block = &content[start..end];
     let Some(source) = recorded(block) else {
-        return;
+        return false;
     };
+    let mut changed = false;
     for &index in kept {
         let entry = &mut entries[index];
         if entry.rendered_block_hash != source.rendered_block_hash {
@@ -1165,8 +1187,10 @@ fn carry_render_provenance(
                 .clone_from(&source.rendered_block_hash);
             entry.commit.clone_from(&source.commit);
             entry.version.clone_from(&source.version);
+            changed = true;
         }
     }
+    changed
 }
 
 #[derive(Debug)]

@@ -3957,6 +3957,98 @@ fn global_disable_retires_a_stale_delivery_whose_file_became_a_folder() {
 }
 
 #[test]
+fn global_disable_retires_a_stale_delivery_whose_file_became_read_only() {
+    // As above, but the project file stayed and became read-only. Writing
+    // it would fail and roll the whole disable back, so it is left as it
+    // is, the stale entry retires with a warning, and the disable succeeds.
+    use std::os::unix::fs::PermissionsExt;
+    let (temp, home, store) = instruction_store();
+    let project = temp.path().join("project/CLAUDE.md");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, "# Project rules\n").unwrap();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    if fs::symlink_metadata(&claude).is_ok() {
+        fs::remove_file(&claude).unwrap();
+    }
+    std::os::unix::fs::symlink(&project, &claude).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    fs::remove_file(&claude).unwrap();
+    let before = fs::read_to_string(&project).unwrap();
+    fs::set_permissions(&project, fs::Permissions::from_mode(0o444)).unwrap();
+
+    let output = dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let output = String::from_utf8(output).unwrap();
+    assert!(output.contains("warning:"), "{output}");
+    assert_eq!(fs::read_to_string(&project).unwrap(), before);
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    assert!(entries.is_empty(), "{entries:?}");
+    let config = fs::read_to_string(store.join("config.toml")).unwrap();
+    assert!(!config.contains("style"), "{config}");
+}
+
+#[test]
+fn target_disable_keeps_the_render_a_kept_binding_took_over() {
+    // Bindings A and B were rendered at revisions 1 and 2. A and Claude's
+    // file then link to B. A disable for Claude retires no entry, but A
+    // takes over B's revision 2 render, and that must reach lock.toml, or
+    // the next sync reports A's block as changed outside Dalo.
+    let (temp, home, store) = instruction_store();
+    let first = temp.path().join("a/CLAUDE.md");
+    let second = temp.path().join("b/CLAUDE.md");
+    for file in [&first, &second] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "# Project rules\n").unwrap();
+    }
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", first.to_str().unwrap()])
+        .assert()
+        .success();
+    fs::write(store.join("local/instructions/style.md"), "Second rule.\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", second.to_str().unwrap()])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    for link in [&first, &claude] {
+        if fs::symlink_metadata(link).is_ok() {
+            fs::remove_file(link).unwrap();
+        }
+        std::os::unix::fs::symlink(&second, link).unwrap();
+    }
+
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style", "--target", "claude"])
+        .assert()
+        .success();
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(
+        entries[0].rendered_block_hash, entries[1].rendered_block_hash,
+        "{entries:?}"
+    );
+
+    fs::write(store.join("local/instructions/style.md"), "Third rule.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    let content = fs::read_to_string(&second).unwrap();
+    assert!(content.contains("Third rule."), "{content}");
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
+}
+
+#[test]
 fn an_untracked_block_equal_to_the_current_render_is_not_malformed() {
     // A newly linked target's file already holds the exact block the pack
     // renders now, with a list fence the fence heuristic would refuse and
