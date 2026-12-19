@@ -4800,3 +4800,59 @@ fn global_disable_leaves_a_dangling_link_alias_as_on_main() {
         .assert()
         .success();
 }
+
+#[test]
+fn disables_report_a_deleted_case_only_alias_once_as_disabled() {
+    // The report agrees with the cleanup: Claude's missing file and its
+    // deleted alias are one file, reported once, as disabled.
+    for listed in [false, true] {
+        let case = format!("listed={listed}");
+        let (_temp, home, store) = instruction_store();
+        let folder = home.join(".claude");
+        fs::create_dir_all(&folder).unwrap();
+        let alias = folder.join("claude.md");
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style", alias.to_str().unwrap()])
+            .assert()
+            .success();
+        if !folder.join("CLAUDE.md").exists() {
+            // A case-sensitive file system: the alias is another file.
+            return;
+        }
+        fs::remove_file(&alias).unwrap();
+
+        let mut args = vec!["--json", "instructions", "disable", "style"];
+        if listed {
+            args.extend(["--target", "claude"]);
+        }
+        let output = dalo_in(&home, &store)
+            .args(&args)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let report: Value = serde_json::from_slice(&output).unwrap();
+        let claude_operations = report["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|operation| {
+                operation["target"]
+                    .as_str()
+                    .is_some_and(|target| target.to_lowercase().ends_with(".claude/claude.md"))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(claude_operations.len(), 1, "{case}: {report}");
+        assert_eq!(
+            claude_operations[0]["action"], "disabled",
+            "{case}: {report}"
+        );
+        assert!(
+            common::read_user_lock(&store)
+                .active_instruction_packs
+                .is_empty(),
+            "{case}"
+        );
+    }
+}
