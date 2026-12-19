@@ -589,6 +589,15 @@ from the target directory. The next `dalo sync` removes owned links and
 reconciles owned hook entries for the unlinked instance. Other linked instances
 and unmanaged content are preserved.
 
+`unlink` does remove the managed blocks of global instruction packs from the
+target's native instruction file, unless another linked target uses the same
+path. Like a global `instructions disable`, it decides per lock entry: it
+retires the target's own deliveries, while an explicit file binding that
+reaches the file, for example a project file the target's file links to, or a
+delivery to another configured target, keeps the block. The warning on that
+block names who still uses it and, for an explicit file binding, the command
+that removes it there too.
+
 Examples:
 
 ```sh
@@ -1746,7 +1755,12 @@ and declared pack version in the user lock. Running `instructions enable` (or
 selecting an instruction pack during `dalo plugin review`) is the explicit
 activation boundary: discovering or refreshing a source never activates a new
 pack automatically. Existing symlinks are resolved before planning, so aliases
-of the same physical file are written once.
+of the same physical file are written once. When a target's instruction file
+links to a file that is not a target's own instruction file, such as a project
+`./AGENTS.md`, an explicit binding of that file keeps its own lock entry next
+to the target's, in either enable order. A later global disable or
+`target unlink` then retires only the target's entry and keeps the block for
+the explicit binding.
 
 Examples:
 
