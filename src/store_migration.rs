@@ -176,7 +176,10 @@ fn build_plan(
     let mut preserved_projects = BTreeSet::new();
     for entry in &lock.active_instruction_packs {
         let is_global_target = !entry.logical_targets.is_empty()
-            || target::is_known_native_instruction_file(&entry.target);
+            || target::is_known_native_instruction_file(&instructions::lock_entry_target_path(
+                paths,
+                &entry.target,
+            ));
         if is_global_target {
             if !legacy {
                 continue;
@@ -208,7 +211,7 @@ fn build_plan(
             let tracked = lock.active_instruction_packs.iter().find(|entry| {
                 entry.source_id == source_id
                     && entry.pack_id == pack_id
-                    && instructions::targets_match(entry, &dest.path)
+                    && instructions::targets_match(paths, entry, &dest.path)
             });
             // Legacy blocks, including manual edits, stay untouched on upgrade.
             // In v3 inspect the actual file even when the lock claims delivery.
@@ -422,7 +425,7 @@ fn commit_plan(
         lock.active_instruction_packs.retain(|entry| {
             !(entry.source_id == added.source_id
                 && entry.pack_id == added.pack_id
-                && instructions::targets_match(entry, &added.target))
+                && instructions::targets_match(paths, entry, &added.target))
         });
         lock.active_instruction_packs.push(added);
     }
