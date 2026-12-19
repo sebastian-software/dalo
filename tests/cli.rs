@@ -19693,6 +19693,11 @@ fn status_security_block_hint_should_end_options_before_a_dash_prefixed_referenc
         "installer (-team): blocked by a security finding\n    run: {}\n",
         store::dalo_command(&store_root, "audit -- -team:installer"),
     )));
+    // The security audit blocks section suggests the same runnable command.
+    run(&["status"]).stdout(predicate::str::contains(format!(
+        "  -team:installer (run: {}; accept only",
+        store::dalo_command(&store_root, "audit -- -team:installer"),
+    )));
     // The suggested command runs as printed.
     run(&["audit", "--", "-team:installer"]).success();
 }
