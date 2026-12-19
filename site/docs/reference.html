@@ -1669,8 +1669,13 @@ entry. Without a file or <code>--target</code>, removes <code>&lt;pack-ref&gt;</
 every linked target with a native instruction file and from the orphaned blocks
 of targets removed from <code>config.toml</code> (while preserving user prose outside the
 block). An edited block stays in place, edits included, and loses its lock
-entry. A file an explicit file binding of the pack also reaches, for example
-through a link, keeps its block for that binding.</p>
+entry. Global and <code>--target</code> disables decide per lock entry, not per file: they
+retire the entries of linked and removed targets, but never an explicit file
+binding such as a project <code>./CLAUDE.md</code>. When a target&#39;s instruction file links
+to a file that such a binding still uses, the block stays for that binding,
+the target&#39;s entry is retired on its own, and a warning names the command that
+removes the block there too. An explicit binding of a target&#39;s own instruction
+file, such as <code>~/.claude/CLAUDE.md</code>, is retired with that target.</p>
 <p>Examples:</p>
 <pre><code class="language-sh">dalo instructions disable team-style
 dalo instructions disable company:engineering-defaults --target codex --target claude
@@ -1695,8 +1700,9 @@ a project <code>./AGENTS.md</code>, is disabled on its own without a warning.</p
 <p>JSON output shape: <code>InstructionPackReport</code> (for an explicit file) or
 <code>InstructionPackBatchReport</code> (global or <code>--target</code>), with <code>source_id</code>,
 <code>pack_id</code>, <code>target</code>/<code>operations[]</code>, <code>action</code>, <code>dry_run</code>, and an optional
-<code>warning</code> when recovery leaves a malformed or edited target block untouched or
-when a global pack is disabled for one linked file. Before it removes a block,
+<code>warning</code> when recovery leaves a malformed or edited target block untouched,
+when a global pack is disabled for one linked file, or when a block stays for
+an explicit file binding that shares the file. Before it removes a block,
 Dalo compares the block&#39;s text, markers included, with the render hash
 recorded in <code>lock.toml</code>, and accepts a block without a matching hash only when
 it equals what the pack renders now. The hash treats CRLF and LF line endings
