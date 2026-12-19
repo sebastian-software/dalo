@@ -389,9 +389,11 @@ pub fn native_instruction_file_owner(path: &Path, targets: &[TargetState]) -> Op
 /// the macOS default, `CLAUDE.md` and `claude.md` in one folder name the
 /// same entry too, so a spelling that differs only in letter case counts
 /// when both entries exist and are the same entry: same device and inode,
-/// read without following a final link. A case-sensitive file system keeps
-/// two such names apart, as two entries with their own inodes, and a hard
-/// link under another name never counts.
+/// read without following a final link. When neither exists, for example
+/// after the file was deleted, it counts when the folder is on a
+/// case-insensitive file system. A case-sensitive file system keeps two
+/// such names apart, as two entries with their own inodes, and a hard link
+/// under another name never counts.
 fn same_directory_entry(left: &Path, right: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
 
@@ -413,8 +415,60 @@ fn same_directory_entry(left: &Path, right: &Path) -> bool {
     }
     match (fs::symlink_metadata(left), fs::symlink_metadata(right)) {
         (Ok(left), Ok(right)) => left.dev() == right.dev() && left.ino() == right.ino(),
+        (Err(left), Err(right))
+            if left.kind() == std::io::ErrorKind::NotFound
+                && right.kind() == std::io::ErrorKind::NotFound =>
+        {
+            folder_is_case_insensitive(left_folder)
+        }
         _ => false,
     }
+}
+
+/// Whether names in `folder` are looked up without regard to letter case.
+///
+/// Probed, not assumed: an entry of the folder whose name has letters is
+/// looked up again in another letter case, and the folder is
+/// case-insensitive when that finds the same entry. A folder without such
+/// an entry is probed through its own name in its parent instead. Anything
+/// that cannot be probed counts as case-sensitive, which keeps two names
+/// apart.
+fn folder_is_case_insensitive(folder: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    let swapped_case = |name: &std::ffi::OsStr| {
+        let name = name.to_str()?;
+        let swapped = name
+            .chars()
+            .flat_map(|character| {
+                if character.is_lowercase() {
+                    character.to_uppercase().collect::<Vec<_>>()
+                } else {
+                    character.to_lowercase().collect::<Vec<_>>()
+                }
+            })
+            .collect::<String>();
+        (swapped != name).then_some(swapped)
+    };
+    let same_entry = |entry: &Path, alias: &Path| match (
+        fs::symlink_metadata(entry),
+        fs::symlink_metadata(alias),
+    ) {
+        (Ok(entry), Ok(alias)) => entry.dev() == alias.dev() && entry.ino() == alias.ino(),
+        _ => false,
+    };
+    if let Ok(entries) = fs::read_dir(folder) {
+        for entry in entries.flatten().take(64) {
+            let name = entry.file_name();
+            if let Some(swapped) = swapped_case(&name) {
+                return same_entry(&entry.path(), &folder.join(swapped));
+            }
+        }
+    }
+    let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else {
+        return false;
+    };
+    swapped_case(name).is_some_and(|swapped| same_entry(folder, &parent.join(swapped)))
 }
 
 /// Return whether `path` matches any built-in provider's verified native global
@@ -426,7 +480,7 @@ pub fn is_known_native_instruction_file(path: &Path) -> bool {
         .unwrap_or_else(|_| store::comparable_path(path));
     for provider in ["codex", "claude", "antigravity", "opencode"] {
         if let Ok(Some(native)) = native_instruction_file_for_provider(provider)
-            && native == comparable
+            && (native == comparable || same_directory_entry(&native, &comparable))
         {
             return true;
         }
@@ -1134,6 +1188,34 @@ fn upsert_target_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn case_only_aliases_of_missing_files_follow_the_folder_case_sensitivity() {
+        // Whatever the file system, the answer for a missing file agrees
+        // with what a lookup in another letter case finds for an existing
+        // one.
+        let temp = tempfile::tempdir().expect("tempdir should be created");
+        let folder = fs::canonicalize(temp.path()).expect("tempdir should resolve");
+        fs::write(folder.join("Probe"), "").expect("probe should be written");
+        let insensitive = fs::symlink_metadata(folder.join("pROBE")).is_ok();
+        assert_eq!(folder_is_case_insensitive(&folder), insensitive);
+        assert_eq!(
+            same_directory_entry(&folder.join("CLAUDE.md"), &folder.join("claude.md")),
+            insensitive
+        );
+        assert!(!same_directory_entry(
+            &folder.join("CLAUDE.md"),
+            &folder.join("other.md")
+        ));
+        // An existing file and a missing name are two entries.
+        fs::write(folder.join("AGENTS.md"), "").expect("file should be written");
+        if !insensitive {
+            assert!(!same_directory_entry(
+                &folder.join("AGENTS.md"),
+                &folder.join("agents.md")
+            ));
+        }
+    }
 
     #[test]
     fn named_targets_preserve_provider_and_reject_conflicts() {

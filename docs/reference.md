@@ -1801,7 +1801,8 @@ takes over the render hash of whichever entry the block matches, retired or
 kept, so later syncs refresh the block instead of reporting it as edited. An
 explicit binding of a target's own instruction file, such as
 `~/.claude/CLAUDE.md`, is retired with that target, also when it names the
-file in another letter case on a case-insensitive file system. A legacy
+file in another letter case on a case-insensitive file system, even after
+that file was deleted. A legacy
 binding recorded relative to the store is resolved against the store. Only
 `disable <pack-ref> <file>` and the other commands that name one file also
 read it against the working directory, and only when nothing exists at its

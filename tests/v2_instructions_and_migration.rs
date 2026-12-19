@@ -4688,3 +4688,36 @@ fn a_target_file_named_through_a_linked_folder_records_the_real_file() {
         .assert()
         .success();
 }
+
+#[test]
+fn global_disable_retires_a_deleted_case_only_alias_of_a_native_file() {
+    // On a case-insensitive file system, a binding recorded as
+    // `~/.claude/claude.md` is Claude's delivery even after the file is
+    // gone: the global disable retires it, and sync and `status --check`
+    // stay clean afterwards.
+    let (_temp, home, store) = instruction_store();
+    let claude = home.join(".claude/CLAUDE.md");
+    let alias = home.join(".claude/claude.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", alias.to_str().unwrap()])
+        .assert()
+        .success();
+    if !claude.exists() {
+        // A case-sensitive file system: the alias is another file.
+        return;
+    }
+    fs::remove_file(&alias).unwrap();
+
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success();
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    assert!(entries.is_empty(), "{entries:?}");
+    dalo_in(&home, &store).arg("sync").assert().success();
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success();
+}
