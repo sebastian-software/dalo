@@ -4469,3 +4469,165 @@ fn a_target_binding_of_an_unlinked_target_survives_a_project_enable() {
         );
     }
 }
+
+/// A store whose Claude file links to `project/AGENTS.md`, returned with
+/// that project file.
+fn store_with_claude_linked_to_project() -> (
+    TempDir,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    let (temp, home, store) = instruction_store();
+    let project = temp.path().join("project/AGENTS.md");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, "# Project rules\n").unwrap();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    let _ = fs::remove_file(&claude);
+    std::os::unix::fs::symlink(&project, &claude).unwrap();
+    (temp, home, store, project)
+}
+
+#[test]
+fn re_enabling_a_linked_target_file_keeps_the_project_binding() {
+    // Both bindings exist when Claude's own file is enabled again by its
+    // path. Either enable order keeps both, and a global disable then
+    // leaves the block for the project binding.
+    for project_first in [true, false] {
+        let case = format!("project_first={project_first}");
+        let (_temp, home, store, project) = store_with_claude_linked_to_project();
+        let enable_project = || {
+            dalo_in(&home, &store)
+                .args(["instructions", "enable", "style", project.to_str().unwrap()])
+                .assert()
+                .success();
+        };
+        if project_first {
+            enable_project();
+        }
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style"])
+            .assert()
+            .success();
+        if !project_first {
+            enable_project();
+        }
+        let claude = home.join(".claude/CLAUDE.md");
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style", claude.to_str().unwrap()])
+            .assert()
+            .success();
+        let project_file = fs::canonicalize(&project).unwrap();
+        let entries = style_entries(&store);
+        assert!(
+            entries.contains(&(project_file.clone(), Vec::new())),
+            "{case}: {entries:?}"
+        );
+        assert!(
+            entries.contains(&(project_file.clone(), vec!["claude".to_owned()])),
+            "{case}: {entries:?}"
+        );
+
+        dalo_in(&home, &store)
+            .args(["instructions", "disable", "style"])
+            .assert()
+            .success();
+        assert!(
+            fs::read_to_string(&project)
+                .unwrap()
+                .contains("Original rule."),
+            "{case}"
+        );
+        assert_eq!(
+            style_entries(&store),
+            vec![(project_file, Vec::new())],
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn enabling_a_linked_target_file_by_name_stays_that_targets_delivery() {
+    // With no delivery yet, naming Claude's file records Claude's file, not
+    // a binding of the project file it links to: a global enable and
+    // disable later remove the block.
+    let (_temp, home, store, project) = store_with_claude_linked_to_project();
+    let claude = home.join(".claude/CLAUDE.md");
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", claude.to_str().unwrap()])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(&project).unwrap(), "# Project rules\n");
+    assert!(
+        style_entries(&store).is_empty(),
+        "{:?}",
+        style_entries(&store)
+    );
+}
+
+#[test]
+fn an_orphan_never_hides_a_pending_refresh_of_the_project_binding_it_shares() {
+    // Claude left config.toml, so its entry is an orphan, while the
+    // project binding of the same file is live. A changed pack is pending
+    // for the project binding, and `status --check` says so. The orphan's
+    // own recovery names the command that leaves only the project binding.
+    let (_temp, home, store, project) = store_with_claude_linked_to_project();
+    dalo_in(&home, &store)
+        .args(["target", "unlink", "codex"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", project.to_str().unwrap()])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    remove_config_target(&store, "claude");
+    dalo_in(&home, &store).arg("sync").assert().success();
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("the explicit file binding of"))
+        .stdout(predicates::str::contains(
+            "stop tracking this entry only: dalo",
+        ));
+    fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+
+    dalo_in(&home, &store)
+        .args(["status", "--check"])
+        .assert()
+        .failure();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(
+        fs::read_to_string(&project)
+            .unwrap()
+            .contains("Updated rule.")
+    );
+
+    // The suggested command leaves only the project binding.
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", project.to_str().unwrap()])
+        .assert()
+        .success();
+    assert_eq!(
+        style_entries(&store),
+        vec![(fs::canonicalize(&project).unwrap(), Vec::new())]
+    );
+    dalo_in(&home, &store)
+        .arg("next")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("orphaned").not());
+}

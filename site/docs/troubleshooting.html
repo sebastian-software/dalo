@@ -888,6 +888,10 @@ example by removing the link, then run <code>dalo status</code> again: once the 
 separate it offers the commands for the orphaned entry, such as
 <code>dalo instructions disable &lt;pack&gt; &lt;file&gt;</code>. <code>dalo target unlink &lt;id&gt;</code> is the
 command that removes a target together with its global blocks.</p>
+<p>When the orphaned entry names the project file itself, because the removed
+target&#39;s file already linked to it when the pack was enabled, and the block is
+unchanged, <code>status</code> offers <code>dalo instructions enable &lt;pack&gt; &lt;file&gt;</code> for that
+file. It leaves only the project binding, which keeps the block.</p>
 <h2 id="doctor-findings"><a class="doc-anchor" href="#doctor-findings">Doctor Findings</a></h2>
 <p>Doctor includes <code>ok</code> and <code>info</code> codes as well as warnings/errors. Codes not listed as requiring action are informational. Text output prints every error, warning, and info finding; <code>ok</code> findings are counted in the summary line and listed in full with <code>--json</code>.</p>
 <div class="doc-table"><table>
