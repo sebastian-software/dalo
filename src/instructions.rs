@@ -4793,21 +4793,39 @@ where
         };
     }
     sort_instruction_lock_entries(&mut lock.active_instruction_packs);
+    // The file lock taken for the write can wait on another process, and a
+    // link may change meanwhile. Every matched binding must still resolve to
+    // the written file before the lock converts it; otherwise the write is
+    // rolled back like a failed lock write.
+    let ensure_matches_unchanged = || {
+        if matches
+            .iter()
+            .any(|(_, matched)| physical_target(matched) != expected_file)
+        {
+            Err(adopt_blocked(
+                "the files of this pack changed during adoption; run the command again",
+            ))
+        } else {
+            Ok(())
+        }
+    };
     let result = match sync_target_parent(&paths.local_instructions_dir)
         .and_then(|()| write_target_if_unchanged(&snapshot, &rendered))
     {
-        Ok(written_identity) => match write_lock(paths, &lock) {
-            Ok(()) => Ok(()),
-            Err(error) => match restore_target(snapshot, &rendered, written_identity) {
-                Ok(()) => Err(error),
-                Err(restore_error) => {
-                    return Err(adopt_blocked(format!(
-                        "{error}; target restoration failed: {restore_error}; adopted pack was retained at `{}` for recovery",
-                        local_path.display()
-                    )));
-                }
-            },
-        },
+        Ok(written_identity) => {
+            match ensure_matches_unchanged().and_then(|()| write_lock(paths, &lock)) {
+                Ok(()) => Ok(()),
+                Err(error) => match restore_target(snapshot, &rendered, written_identity) {
+                    Ok(()) => Err(error),
+                    Err(restore_error) => {
+                        return Err(adopt_blocked(format!(
+                            "{error}; target restoration failed: {restore_error}; adopted pack was retained at `{}` for recovery",
+                            local_path.display()
+                        )));
+                    }
+                },
+            }
+        }
         Err(error) => Err(error),
     };
     if let Err(error) = result {
