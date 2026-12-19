@@ -403,6 +403,11 @@ separate it offers the commands for the orphaned entry, such as
 `dalo instructions disable <pack> <file>`. `dalo target unlink <id>` is the
 command that removes a target together with its global blocks.
 
+When the orphaned entry names the project file itself, because the removed
+target's file already linked to it when the pack was enabled, and the block is
+unchanged, `status` offers `dalo instructions enable <pack> <file>` for that
+file. It leaves only the project binding, which keeps the block.
+
 ## Doctor Findings
 
 Doctor includes `ok` and `info` codes as well as warnings/errors. Codes not listed as requiring action are informational. Text output prints every error, warning, and info finding; `ok` findings are counted in the summary line and listed in full with `--json`.

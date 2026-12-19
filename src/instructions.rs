@@ -2070,6 +2070,7 @@ impl OrphanedInstructionBlock {
         self.source_id == drift.source_id
             && self.pack_id == drift.pack_id
             && self.target == drift.target
+            && self.logical_targets == drift.logical_targets
     }
 }
 
@@ -2354,6 +2355,29 @@ pub fn orphaned_block_recovery(
     let remove_edited = format!(
         "remove the block, edits included: delete it from {quoted_file} by hand, then run: {disable}"
     );
+    if orphan.shared_with.contains(&file)
+        && matches!(
+            orphan.block_state,
+            OrphanedBlockState::Current | OrphanedBlockState::Outdated
+        )
+    {
+        // An explicit binding names this very path, for example a project
+        // file the removed target's file linked to when the pack was
+        // enabled. Naming the file again leaves only that binding, which
+        // keeps the block it already refreshes.
+        return InstructionDriftRecovery {
+            problem: format!(
+                "orphaned after {targets} left config.toml; the explicit file binding of {quoted_file} still uses its block, so sync leaves it in place"
+            ),
+            blocks_sync: false,
+            command: None,
+            options: vec![
+                "leave it: the other binding keeps the block, and this entry never stops sync"
+                    .to_owned(),
+                format!("stop tracking this entry only: {enable}"),
+            ],
+        };
+    }
     if !orphan.shared_with.is_empty() {
         // The file is also another binding's file. Every command naming it
         // would remove or re-render that binding's block and drop its lock
@@ -4445,7 +4469,12 @@ where
         // project file.
         let names_target_file =
             crate::target::names_native_instruction_file(named_path, &configured);
-        let logical_targets = if !logical_targets.is_empty() {
+        let file_binding = |entry: &LockedInstructionPack| {
+            is_explicit_file_binding(paths, entry, &[])
+                && is_explicit_file_binding(paths, entry, &configured)
+        };
+        let explicit_scope = !logical_targets.is_empty();
+        let logical_targets = if explicit_scope {
             logical_targets.to_vec()
         } else if names_target_file {
             lock.active_instruction_packs
@@ -4454,18 +4483,40 @@ where
                     entry.source_id == resolved.source_id
                         && entry.pack_id == pack.id
                         && named(entry)
+                        && delivers_to_configured(entry)
                 })
-                .filter(|entry| delivers_to_configured(entry))
                 .map(|entry| entry.logical_targets.clone())
                 .unwrap_or_default()
         } else {
             Vec::new()
         };
+        // A target's file with no delivery to take over is recorded by the
+        // path as named, so it stays that target's file and never reads as
+        // a binding of the project file it links to.
+        let recorded_target = if names_target_file && logical_targets.is_empty() {
+            let spelled = if named_path.is_absolute() {
+                named_path.to_path_buf()
+            } else {
+                std::env::current_dir()?.join(named_path)
+            };
+            lexically_normalize(&spelled)
+        } else {
+            target.clone()
+        };
         let rendered_block_hash = Some(block_sha256(&render_pack_managed_block_with_line_ending(
             &marker_id, &pack.body, "\n",
         )?));
+        // Other bindings of the same file stay next to the new entry: a
+        // project file's binding when a target's own file is named, and a
+        // live target delivery when the project file is named. They now
+        // hold this render.
         let kept_delivery = |entry: &LockedInstructionPack| {
-            logical_targets.is_empty() && !names_target_file && live_delivery(entry)
+            !explicit_scope
+                && if names_target_file {
+                    file_binding(entry)
+                } else {
+                    live_delivery(entry)
+                }
         };
         for entry in &mut lock.active_instruction_packs {
             if entry.source_id == resolved.source_id
@@ -4486,7 +4537,7 @@ where
         });
         lock.active_instruction_packs.push(LockedInstructionPack {
             pack_id: pack.id.clone(),
-            target: target.clone(),
+            target: recorded_target,
             logical_targets,
             source_id: resolved.source_id.clone(),
             commit: resolved.commit,
@@ -4612,6 +4663,18 @@ where
         Some(acquire_target_lock(paths, &target)?)
     };
     let snapshot = target_snapshot(&target)?;
+    // The shared bindings were matched before the file was locked; a link
+    // that changed meanwhile would convert an entry whose file still holds
+    // the source block.
+    let locked_file = physical_target(&target);
+    if matches
+        .iter()
+        .any(|(_, matched)| physical_target(matched) != locked_file)
+    {
+        return Err(adopt_blocked(
+            "the files of this pack changed during adoption; run the command again",
+        ));
+    }
     let content = snapshot
         .content
         .as_deref()
