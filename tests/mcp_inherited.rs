@@ -759,7 +759,8 @@ fn approval_commands_and_reselection_should_use_the_latest_native_owner_after_a_
     let root = &env.home();
     let definition =
         "name = \"native\"\n[transport]\ntype = \"http\"\nurl = \"https://example.test/mcp\"\n";
-    for (id, priority) in [("first", "10"), ("second", "20")] {
+    // `second` is added later with the winning (lower) priority.
+    for (id, priority) in [("first", "20"), ("second", "10")] {
         let dir = root.join(id);
         fs::create_dir_all(dir.join("servers")).unwrap();
         fs::write(dir.join("servers/native.toml"), definition).unwrap();

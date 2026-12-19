@@ -164,14 +164,15 @@ fn every_command_should_match_the_contract() {
     success(&env, &["--dry-run", "init"], "init");
     success(&env, &["init"], "init");
 
+    // `local` wins over every other source, so its valid `github` shadows
+    // the team copy.
     let team = env.source_dir("team");
-    fs::write(
-        team.join("servers/github.toml"),
-        include_str!("fixtures/definitions/valid/github.toml"),
-    )
-    .unwrap();
+    fs::write(team.join("servers/github.toml"), stdio("github", "npx")).unwrap();
     fs::write(team.join("servers/broken.toml"), "name = ").unwrap();
-    env.write_local("github", &stdio("github", "npx"));
+    env.write_local(
+        "github",
+        include_str!("fixtures/definitions/valid/github.toml"),
+    );
     env.write_local(
         "linear",
         include_str!("fixtures/definitions/valid/linear.toml"),
@@ -220,7 +221,10 @@ fn every_command_should_match_the_contract() {
         "notice",
     ]
     .into();
-    assert!(problem_codes.is_subset(&documented_codes));
+    assert!(
+        problem_codes.is_subset(&documented_codes),
+        "{problem_codes:?}"
+    );
     let problem_contract = allowed("resolve.problem_code");
     for code in documented_codes {
         assert!(problem_contract.contains(&code));

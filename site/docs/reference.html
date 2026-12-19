@@ -1868,6 +1868,17 @@ for both <code>config.toml</code> and <code>state.toml</code>, including when yo
 Claude Code, Codex, and Antigravity configuration roots. MCP stores with schema 1, mixed
 versions or unknown schemas report an error before writing store state or
 client configuration.</p>
+<p>MCP directory source priorities work like
+<a href="#dalo-source-priority-id-priority">skill source priorities</a>: lower numbers win.
+The built-in <code>local</code> source (<code>&lt;store&gt;/mcp/local/servers</code>) has priority 0 and
+wins over every other directory source. Each source you add with
+<code>dalo mcp source add &lt;path&gt; --id &lt;id&gt; --priority &lt;number&gt;</code> needs a unique
+priority of 1 or more. <code>dalo mcp source list</code> shows the sources from the
+winning priority down. Inherited Dalo team sources come last and are listed
+with priority 1, but priority never decides between them and a directory
+source: a server that an inherited source offers next to a directory source
+needs an explicit <code>dalo mcp select &lt;server&gt; --source &lt;id&gt;</code>, unless an earlier
+selection already remembers the directory source.</p>
 <p>A server has one source choice per MCP store. In a schema 2 selection,
 <code>source</code> pins that choice and <code>targets</code> lists where to sync the server.
 The optional <code>native_source</code> remembers the directory source selected

@@ -19,7 +19,6 @@
 //! the active approved definition. A legacy multi-hash record or an
 //! unresolved earlier definition vouches for no tools.
 
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
@@ -254,9 +253,7 @@ fn find_target<'a>(
                 .iter()
                 .filter(|snapshot| snapshot.available)
                 .collect();
-            ordered.sort_by(|a, b| {
-                (Reverse(a.priority), a.id.as_str()).cmp(&(Reverse(b.priority), b.id.as_str()))
-            });
+            ordered.sort_by(|a, b| (a.rank(), a.id.as_str()).cmp(&(b.rank(), b.id.as_str())));
             let offers: Vec<(&SourceSnapshot, &FileEntry)> = ordered
                 .into_iter()
                 .filter_map(|snapshot| offered(snapshot).map(|file| (snapshot, file)))
