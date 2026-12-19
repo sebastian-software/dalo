@@ -533,6 +533,41 @@ error names, accept the risk with `--accept-risk` if it is acceptable, then
 rerun `dalo sync`. For an ambiguous selector, use one of the listed
 references.
 
+### Agent approvals cover the package they were granted for
+
+**Before:** through Dalo 2.2.1, `dalo approve agent <source>:<name>` recorded
+`<source>:<name>` in `approvals.toml`, and that record kept activating the agent
+whatever its package later contained. After a team or catalog source changed
+the agent's `AGENT.md` or a support file, the next `dalo sync`, including a
+scheduled autosync, projected the changed agent into provider folders without
+a new review.
+
+**Now:** an agent approval records the package hash it was granted for, as
+`<source>:<name>@sha256:<package-hash>`, and activates the agent only while
+its package still has that hash. A changed agent returns to pending approval
+and is no longer projected: a plugin that lists it as optional is projected
+without it, and one that requires it is withdrawn. A record written by Dalo
+2.2.1 or earlier, without a hash, no longer activates the agent either. Such an
+agent was active before and is pending after the upgrade. `dalo agent list`,
+`dalo status`, and `dalo doctor` name the reason
+(`changed_since_approval` or `approval_without_content_hash` as
+`pending_reason` in JSON) with the `dalo approve agent` command that clears
+it. `dalo approve agent` adds `approval_value` to its JSON report,
+`dalo status --json` adds `stale_agent_approvals[]`, and an `agent_activation`
+decision in `dalo plugin review` carries the hash-bound `approval_value` and
+reports a changed agent as `invalidated`. Local agents still need no
+approval, and source, author, and org approvals still never activate an agent.
+
+**Why:** an exact approval is a decision about the content that was reviewed.
+Letting it carry over to content nobody reviewed allowed a source contributor
+to change what an approved agent does without the user's consent.
+
+**Recovery:** inspect the agent with `dalo agent show <source>:<name>`, approve
+it again with `dalo approve agent <source>:<name>` if it is still acceptable,
+then run `dalo sync`. The new record replaces the old one. An older Dalo reads
+the updated `approvals.toml`, because its schema version is unchanged, but
+treats a hash-bound agent record as unknown and keeps that agent pending.
+
 ## Upgrade and downgrade
 
 The [upgrade guide](upgrading.md) covers the 1.x to 2.0 migration, removed CLI

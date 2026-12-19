@@ -237,6 +237,24 @@ the reviewed skill cannot influence.
 One operational note: depending on the installed provider, a review sends skill
 contents to an external model provider and consumes that provider's quota.
 
+## Canonical agents
+
+A canonical agent from a team or catalog source is projected only after an
+exact `dalo approve agent <source>:<name>`. Like tool and hook approvals, the
+record is content-addressed:
+
+```text
+agent   <source-id>:<name>@sha256:<package-hash>
+```
+
+The package hash covers `AGENT.md` and every support file in the agent's
+directory. When the source changes any of them, the agent returns to pending
+approval and Dalo stops projecting it until you approve the new content.
+Scheduled and non-interactive syncs never renew that approval. A record without
+a hash, written by Dalo 2.2.1 or earlier, does not activate the agent either.
+Source, author, and org approvals never activate an agent, and local agents
+need no approval.
+
 ## Tools and hooks
 
 Skills are text. Portable plugins can also ship *tools* (executables) and

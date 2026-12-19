@@ -891,7 +891,7 @@ dalo --json status
 JSON output shape: `StatusReport`.
 
 The human report opens with `needs you` when anything blocks or waits: pending
-approvals, occupied target slots, security-audit blocks or failures, skills
+approvals, approved agents whose package changed since approval, occupied target slots, security-audit blocks or failures, skills
 held back by their required closure, sources that could not be inspected,
 tracking sources with local changes, a missing target link, and changes waiting
 for sync. Each item names the command that clears it, and the section is absent
@@ -975,7 +975,15 @@ dalo approve agent team:reviewer
 ```
 
 Non-local agents need explicit `approve agent <source>:<name>` records; skill,
-source, author, and org approvals do not activate them. Invalid packages also
+source, author, and org approvals do not activate them. An agent approval is
+bound to the exact package hash it was granted for, which covers `AGENT.md` and
+every support file. When the source changes the package, the agent returns to
+pending approval and is no longer projected until you review it and approve it
+again; `agent list` prints `pending approval <source>:<name> (package changed
+since approval; review it again before approving; run: ...)`. Local agents need
+no approval. Each pending entry in JSON carries `pending_reason`:
+`not_approved`, `changed_since_approval`, or `approval_without_content_hash`
+for a record written before Dalo bound agent approvals to content. Invalid packages also
 make `status --check` fail. `agent list` returns a non-zero exit code after
 reporting source scan errors because its result is incomplete; `--check` also
 returns a non-zero exit code for package inventory warnings. JSON shapes:
@@ -1677,7 +1685,11 @@ dalo approve revoke hook team:quality#hook:pre-commit
 Approval writes support `--dry-run` and `--json`. A pending skill shown by
 `status` can be approved narrowly with `dalo approve skill <source:skill>`.
 A pending canonical agent shown by `agent list` can be activated with
-`dalo approve agent <source:agent>`. Tool approval validates and immutably
+`dalo approve agent <source:agent>`. The grant records the agent's current
+package hash as `<source>:<name>@sha256:<hash>` and replaces any earlier record
+for the same agent, so a later change to the package needs a new approval.
+Revoking an agent removes every record that names it, whatever content it is
+bound to. Tool approval validates and immutably
 stages the exact executable closure without running it. Binary approval
 downloads only the host platform's asset over HTTPS from GitHub, verifies its
 SHA-256 digest before anything is renamed into place, stages the bytes read-only
@@ -1715,7 +1727,7 @@ JSON output shapes: `ApprovalListReport` for `list`; successful `approve skill`
 output is `{ "audit": AuditReport, "approval": ApprovalReport }`, plus
 `compatibility` when the skill declares it and `binaries[]` when it declares
 release binaries; `agent`, `source`, `author`, and `org` mutations emit a bare
-`ApprovalReport`; tool, binary, delivery, and hook grants and revocations emit
+`ApprovalReport`, and an `agent` grant adds the content-bound `approval_value`; tool, binary, delivery, and hook grants and revocations emit
 `ToolApprovalReport`, `BinaryApprovalReport`, `DeliveryApprovalReport`, and
 `HookApprovalReport`, respectively. Other revocations emit `ApprovalReport`. If
 the skill audit blocks approval, Dalo prints only the blocking `AuditReport` and
@@ -2582,7 +2594,7 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `source refresh` | `CatalogDrift` | `source_id`, `pinned_commit`, `upstream_commit`, `outcomes[]`, `migration_warnings[]` for degraded legacy sibling catalogs |
 | `source refresh --advance` | `CatalogAdvanceReport` | exact `old_lock`/`new_lock`, selections, `outcomes[]`, `audits[]`, `sync`, `blocking_reasons[]`, `dry_run`, and `advanced` |
 | `source remove` | `SourceRemoveReport` | `source_id`, `checkout_path`, `kept_checkout`, `removed_approvals`, `removed_catalog_lock`, `reconciled_links[]`, `deactivated_skills[]`, `deactivated_instruction_packs[]`, `cascaded_sources[]`, `cascaded_checkout_paths[]`, `cleanup_warnings[]`, `affected_paths[]` (including removed staged-binary paths), `dry_run` |
-| `agent list` | `AgentListReport` | `resolution`, `inventory_warnings[]`, `source_errors[]` |
+| `agent list` | `AgentListReport` | `resolution` (`active_agents[]`, `pending_approval_agents[]` with `pending_reason`, `shadowed_agents[]`), `inventory_warnings[]`, `source_errors[]` |
 | `agent show` | `AgentShowReport` | `agent`, provider `compilations[]` |
 | `plan` | `InstallationPlan` | `schema_version`, `store`, `canonical_plugins`, `inventory_warnings[]`, `tools[]`, `hooks[]`, optional `native_plugins[]`, physical `destinations[]` with per-target plugin/component explanations |
 | `plugin list` | `PluginListReport` | `candidates[]`, canonical `resolution` |
@@ -2600,12 +2612,12 @@ Scripts should treat `3` differently from `1`: it means Dalo intentionally stopp
 | `autosync install` / `uninstall` | `AutosyncMutationReport` | `action`, `dry_run`, resulting `status` |
 | `autosync status` | `AutosyncStatusReport` | `configured`, `installed`, `enabled`, backend, schedule, executable, store, artifacts, optional `scheduler_error`, optional `disabled_reason`, and optional `last_run` |
 | `autosync run` | `SyncReport` or `AutosyncRunState` | `SyncReport` when synchronization starts; `AutosyncRunState` with `outcome: "skipped"` and `reason` when another process holds the store lock. Catalog-drift and blocked failures keep the JSON sync report on stdout and emit the standard JSON error on stderr. |
-| `status` | `StatusReport` | `store`, `assistant`, `sources[]` with `skill_count`, `agent_count`, and `provenance`, `targets[]`, `inventory_warnings[]`, `agent_inventory_warnings[]`, `plugin_inventory_warnings[]`, `resolution`, dry-run `materialization[]`, `deliveries[]`, `plugins`, `plugin_targets[]`, `tools[]`, `hooks[]`, `hook_targets[]`, `blocking_audits[]`, `audit_failures[]`, `lock`, `unmanaged_skills[]`, `target_warnings[]`, `instruction_packs[]`, `instruction_pack_overlaps[]`, `instruction_block_drifts[]`, optional `orphaned_instruction_blocks[]`, `autosync`, optional `dirty_sources[]`, optional `dirty_check_failures[]`, optional `degraded_team_catalogs[]` (`source_id`, `team_id`, `catalog_id`, `path`, `configured`, `reason`), optional `mcp`, optional `mcp_team_offers[]` (`source`, `definitions`: team sources whose checkout has `servers/*.toml` files while the MCP store is not initialized), optional `v2_migration` |
+| `status` | `StatusReport` | `store`, `assistant`, `sources[]` with `skill_count`, `agent_count`, and `provenance`, `targets[]`, `inventory_warnings[]`, `agent_inventory_warnings[]`, `plugin_inventory_warnings[]`, `resolution`, dry-run `materialization[]`, `deliveries[]`, `plugins`, `plugin_targets[]`, `tools[]`, `hooks[]`, `hook_targets[]`, `blocking_audits[]`, `audit_failures[]`, `lock`, `unmanaged_skills[]`, `target_warnings[]`, `instruction_packs[]`, `instruction_pack_overlaps[]`, `instruction_block_drifts[]`, optional `orphaned_instruction_blocks[]`, optional `stale_agent_approvals[]` (`source_ref`, `content_hash`, `pending_reason`: approved agents whose package changed or whose approval predates content binding), `autosync`, optional `dirty_sources[]`, optional `dirty_check_failures[]`, optional `degraded_team_catalogs[]` (`source_id`, `team_id`, `catalog_id`, `path`, `configured`, `reason`), optional `mcp`, optional `mcp_team_offers[]` (`source`, `definitions`: team sources whose checkout has `servers/*.toml` files while the MCP store is not initialized), optional `v2_migration` |
 | `sync` | `SyncReport` | `store`, optional `assistant`, `dry_run`, `linked_targets`, skill `operations[]`, optional `instruction_operations[]` (`source_id`, `pack_id`, `target`, `action`, `previous_commit`, `commit`), optional `hook_targets[]`, `resolution`, `degraded_sources[]` (`id`, `path`, `reason`, optional `code`: `git_missing`), optional `degraded_team_catalogs[]` (`source_id`, `team_id`, `catalog_id`, `path`, `configured`, `reason`), optional `team_catalog_warnings[]`, optional `inventory_warnings[]` (`code`, `path`, `message`), optional `missing_commands[]` (`source_ref`, `command`, optional `compatibility`), optional `unrefreshed_tracking_sources[]`, optional `source_updates[]` (`source`, `previous_commit`, `commit`, `changed_skills[]` or `null` when Git could not compare the commits or the diff cannot be attributed to skill directories: a changed path is a symlink, or an entry on the way to the scoped root is one, in either commit, `added[]`, `removed[]`; one entry per source whose recorded commit the sync advanced), `unselected_catalogs[]` (`source_id`, `available_skills`) |
 | `audit` | `AuditReport` | `schema_version`, `source_ref`, `skill_path`, `content_hash`, `static_engine_version`, `scanned_at_unix`, `coverage`, `status`, optional `max_severity`, `static_findings[]`, optional `spec_findings[]`, `static_scan_excludes_root_source_metadata`, optional `binaries[]` (`identity`, `repo`, `tag`, `platforms[]`, `contract_hash`), optional `agent_review`, optional `risk_acceptance`; `--candidate` adds `candidate` provenance |
 | `approve list` | `ApprovalListReport` | `schema_version`, `approvals[]` (optional `granted_at_unix`), `accepted_risks[]` (`source_ref`, `content_hash`, `reason`, `accepted_at_unix`, `scope_hash`, `active`, `audit_command`, optional `candidate` provenance) |
 | `approve skill` | audited approval outcome | `audit` (`AuditReport`), `approval` (`ApprovalReport`), optional `compatibility`, optional `binaries[]` (`BinaryStatusReport`, omitted when the skill declares none) |
-| `approve agent` / `source` / `author` / `org` | `ApprovalReport` | `scope`, `value`, `action`, `dry_run` |
+| `approve agent` / `source` / `author` / `org` | `ApprovalReport` | `scope`, `value`, `action`, `dry_run`, and for an agent grant the content-bound `approval_value` (`<source>:<name>@sha256:<package-hash>`) |
 | `approve tool` / `approve revoke tool` | `ToolApprovalReport` | `tool`, content-bound `approval_value`, `action`, optional immutable `staged_path`, `dry_run` |
 | `approve binary` / `approve revoke binary` | `BinaryApprovalReport` | `binary` (identity), content-bound `approval_value`, `action` (`planned`, `granted`, `unchanged`, or `revoked`), optional `staged_path` and `exposed_path`, `dry_run`; a revocation adds `removed_paths[]` and `cleanup_warnings[]` |
 | `approve delivery` / `approve revoke delivery` | `DeliveryApprovalReport` | `skill`, revision- and recipe-bound `approval_value`, optional `generator` and `generator_contract_hash`, `providers`, `action`, `dry_run`, `execution` (`not_run` during approval) |
@@ -3259,13 +3271,21 @@ Approval scopes:
 | Scope | Value | Matches |
 | --- | --- | --- |
 | `skill` | `<source-id>:<slot>` or `<source-id>:<stable-id>` | One skill from one source. Bare slot names and bare stable IDs do not match. |
-| `agent` | `<source-id>:<name>` or `<source-id>:<stable-id>` | One canonical agent package from one source. |
+| `agent` | `<source-id>:<name>@sha256:<package-hash>` (or `<source-id>:<stable-id>@sha256:<package-hash>`) | One exact canonical agent package from one source. A record bound to other content, or one written without `@sha256:`, keeps the agent pending until `dalo approve agent` records the current hash. |
 | `tool` | `<source-id>:<plugin>#tool:<name>@sha256:<contract-hash>` | One exact plugin-local executable contract. Approval also requires its immutable staged closure. |
 | `delivery` | `<source-id>:<slot>@id:<source-id>:<stable-id>@<commit>@sha256:<recipe-hash>` | One exact generated-delivery recipe at one source revision. Both recorded identities remain valid for revocation. |
 | `hook` | `<source-id>:<plugin>#hook:<name>@sha256:<contract-hash>` | One exact plugin-local hook contract. The referenced tool must be independently ready. |
 | `source` | `<source-id>` | Every skill from that source. |
 | `author` | `<source-id>:<owner>` | Skills from that source whose `owners` frontmatter contains that owner. |
 | `org` | `<source-id>:<owner>` | Same matching behavior as `author`; the scope is a policy label. |
+
+Agent records keep schema version 1: the package hash lives inside `value`,
+the same way `tool` and `hook` records carry their contract hash, so the file
+stays readable by older 2.x releases. An older release does not recognize the
+hash-bound value and keeps the agent pending, which fails closed. Records
+written by Dalo 2.2.1 and earlier name only `<source-id>:<name>`; they no longer
+activate an agent, and `dalo approve agent <source-id>:<name>` replaces them
+after review.
 
 Local skills and skills from `trusted = true` sources are approved automatically. Non-interactive commands can use existing approvals but never create new approvals. In a project whose `dalo-project.toml` sets `approval = "declaration"`, install marks the declared sources trusted and leaves this file unchanged; its records apply again after a switch back to `approval = "local"`.
 
