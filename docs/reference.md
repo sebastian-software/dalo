@@ -1895,8 +1895,11 @@ dalo --dry-run instructions adopt company:engineering-defaults ~/.claude/CLAUDE.
 dalo instructions adopt company:engineering-defaults ~/.claude/CLAUDE.md
 ```
 
-The file is optional when exactly one target is active for this pack. With
-several targets, specify the file to choose which block to keep. Adoption writes
+The file is optional when exactly one file holds this pack. With several
+files, specify the file to choose which block to keep. Bindings that share one
+file through a link, such as a target's delivery and a project file its
+instruction file links to, hold one block and are adopted together; each keeps
+its own scope. Adoption writes
 `local/instructions/<pack>.md` with local version `1`, replaces the source-qualified
 markers with local markers, and switches that target's lock entry to `local`.
 The edited Markdown and all content outside the block stay unchanged. Other

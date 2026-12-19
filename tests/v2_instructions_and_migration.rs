@@ -4292,3 +4292,180 @@ fn target_unlink_keeps_a_block_another_target_reaches_through_a_link() {
     );
     dalo_in(&home, &store).arg("doctor").assert().success();
 }
+
+#[test]
+fn target_unlink_retires_a_shared_entry_whose_other_target_no_longer_links_there() {
+    // The Codex file linked to the Claude file when the pack was enabled,
+    // so one entry lists both. Codex's file is a file of its own by the
+    // time Claude is unlinked: the entry is Claude's alone and goes, and
+    // sync delivers to Codex's current file.
+    let (_temp, home, store) = instruction_store();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    fs::write(&claude, "# Claude rules\n").unwrap();
+    let codex = home.join(".codex/AGENTS.md");
+    fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    let _ = fs::remove_file(&codex);
+    std::os::unix::fs::symlink(&claude, &codex).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    fs::remove_file(&codex).unwrap();
+    fs::write(&codex, "# Codex rules\n").unwrap();
+
+    dalo_in(&home, &store)
+        .args(["target", "unlink", "claude"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("still uses it").not());
+    assert_eq!(fs::read_to_string(&claude).unwrap(), "# Claude rules\n");
+    fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(
+        fs::read_to_string(&codex)
+            .unwrap()
+            .contains("Updated rule.")
+    );
+    assert_eq!(fs::read_to_string(&claude).unwrap(), "# Claude rules\n");
+    assert_eq!(
+        style_entries(&store),
+        vec![(fs::canonicalize(&codex).unwrap(), vec!["codex".to_owned()])]
+    );
+}
+
+#[test]
+fn naming_a_target_file_that_links_to_a_project_file_keeps_the_target_delivery() {
+    // Re-enabling Claude's own file by its path stays Claude's delivery
+    // even though the file links to a project file; a global disable then
+    // removes the block, with no project binding left behind.
+    let (temp, home, store) = instruction_store();
+    let project = temp.path().join("project/AGENTS.md");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, "# Project rules\n").unwrap();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&project, &claude).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", claude.to_str().unwrap()])
+        .assert()
+        .success();
+    assert!(
+        style_entries(&store)
+            .iter()
+            .all(|(_, logical_targets)| !logical_targets.is_empty()),
+        "{:?}",
+        style_entries(&store)
+    );
+
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(&project).unwrap(), "# Project rules\n");
+    assert!(style_entries(&store).is_empty());
+}
+
+#[test]
+fn relinking_a_target_whose_project_binding_kept_its_block_current_syncs() {
+    // While Claude was removed from config.toml, its entry was an orphan
+    // and the project binding refreshed the shared block. Linking Claude
+    // again makes its entry take over that render, so the next refresh
+    // is not mistaken for an edit.
+    let (temp, home, store) = instruction_store();
+    let project = temp.path().join("project/AGENTS.md");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, "# Project rules\n").unwrap();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&project, &claude).unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", project.to_str().unwrap()])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    remove_config_target(&store, "claude");
+    dalo_in(&home, &store).arg("sync").assert().success();
+    fs::write(store.join("local/instructions/style.md"), "Rule B.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(fs::read_to_string(&project).unwrap().contains("Rule B."));
+
+    dalo_in(&home, &store)
+        .args(["target", "link", "claude"])
+        .assert()
+        .success();
+    fs::write(store.join("local/instructions/style.md"), "Rule C.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(fs::read_to_string(&project).unwrap().contains("Rule C."));
+    dalo_in(&home, &store).arg("doctor").assert().success();
+}
+
+#[test]
+fn a_target_binding_of_an_unlinked_target_survives_a_project_enable() {
+    // A `--target` delivery to an unlinked Claude is no orphan of a global
+    // pack: enabling the project file its file links to keeps it, so
+    // `disable --target claude` still finds it, in either enable order.
+    for target_first in [true, false] {
+        let (temp, home, store) = instruction_store();
+        dalo_in(&home, &store)
+            .args(["target", "unlink", "claude"])
+            .assert()
+            .success();
+        let project = temp.path().join("project/AGENTS.md");
+        fs::create_dir_all(project.parent().unwrap()).unwrap();
+        fs::write(&project, "# Project rules\n").unwrap();
+        let claude = home.join(".claude/CLAUDE.md");
+        fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        let _ = fs::remove_file(&claude);
+        std::os::unix::fs::symlink(&project, &claude).unwrap();
+        let enable_target = || {
+            dalo_in(&home, &store)
+                .args(["instructions", "enable", "style", "--target", "claude"])
+                .assert()
+                .success();
+        };
+        if target_first {
+            enable_target();
+        }
+        dalo_in(&home, &store)
+            .args(["instructions", "enable", "style", project.to_str().unwrap()])
+            .assert()
+            .success();
+        if !target_first {
+            enable_target();
+        }
+        let project_file = fs::canonicalize(&project).unwrap();
+        assert_eq!(
+            style_entries(&store),
+            vec![
+                (project_file.clone(), Vec::new()),
+                (project_file.clone(), vec!["claude".to_owned()]),
+            ],
+            "target_first={target_first}"
+        );
+
+        dalo_in(&home, &store)
+            .args(["instructions", "disable", "style", "--target", "claude"])
+            .assert()
+            .success()
+            .stdout(predicates::str::contains("disabled"));
+        assert_eq!(
+            style_entries(&store),
+            vec![(project_file, Vec::new())],
+            "target_first={target_first}"
+        );
+        assert!(
+            fs::read_to_string(&project)
+                .unwrap()
+                .contains("Original rule."),
+            "target_first={target_first}"
+        );
+    }
+}

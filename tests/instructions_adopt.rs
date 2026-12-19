@@ -503,3 +503,91 @@ fn source_remove_keeps_an_edited_team_block_and_the_source() {
     }
     assert!(fixture.checkout().exists());
 }
+
+#[test]
+fn instructions_adopt_should_take_over_every_binding_of_a_shared_file() {
+    // Claude's file links to a project file with its own binding, so two
+    // entries hold one block. Adopting the project file adopts both, in
+    // either enable order, and each keeps its own scope.
+    for project_first in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let store = temp.path().join("store");
+        let repo = temp.path().join("team");
+        fs::create_dir_all(&home).unwrap();
+        let command = || {
+            let mut command = dalo_command();
+            command
+                .env("HOME", &home)
+                .env_remove("CLAUDE_CONFIG_DIR")
+                .args(["--store"])
+                .arg(&store);
+            command
+        };
+        command().arg("init").assert().success();
+        command()
+            .args(["target", "link", "claude"])
+            .assert()
+            .success();
+        fs::create_dir_all(repo.join("instructions")).unwrap();
+        fs::write(
+            repo.join("instructions/style.md"),
+            "version: 2\ntopics: style\n\nTeam body.\n",
+        )
+        .unwrap();
+        create_git_skill_repo(&repo);
+        add_source(&store, "team", &repo);
+        let project = temp.path().join("project/AGENTS.md");
+        fs::create_dir_all(project.parent().unwrap()).unwrap();
+        fs::write(&project, "# Project rules\n").unwrap();
+        let claude = home.join(".claude/CLAUDE.md");
+        fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        let _ = fs::remove_file(&claude);
+        std::os::unix::fs::symlink(&project, &claude).unwrap();
+        let enable_project = || {
+            command()
+                .args(["instructions", "enable", "team:style"])
+                .arg(&project)
+                .assert()
+                .success();
+        };
+        if project_first {
+            enable_project();
+        }
+        command()
+            .args(["instructions", "enable", "team:style"])
+            .assert()
+            .success();
+        if !project_first {
+            enable_project();
+        }
+        let edited = fs::read_to_string(&project)
+            .unwrap()
+            .replace("Team body.", "Keep my convention.");
+        fs::write(&project, &edited).unwrap();
+
+        command()
+            .args(["instructions", "adopt", "team:style"])
+            .arg(&project)
+            .assert()
+            .success();
+        let entries = read_user_lock(&store).active_instruction_packs;
+        assert_eq!(entries.len(), 2, "project_first={project_first}");
+        assert!(
+            entries.iter().all(|entry| entry.source_id == "local"),
+            "project_first={project_first}: {entries:?}"
+        );
+        let mut scopes = entries
+            .iter()
+            .map(|entry| entry.logical_targets.clone())
+            .collect::<Vec<_>>();
+        scopes.sort();
+        assert_eq!(scopes, vec![Vec::new(), vec!["claude".to_owned()]]);
+        command().arg("sync").assert().success();
+        assert!(
+            fs::read_to_string(&project)
+                .unwrap()
+                .contains("Keep my convention.")
+        );
+    }
+}
