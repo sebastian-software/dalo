@@ -2831,7 +2831,10 @@ pub fn print_status_report(report: &StatusReport, view: StatusView) {
                 terminal_safe_text(source_ref),
                 terminal_safe_text(&store::dalo_command(
                     &report.store,
-                    &format!("audit {source_ref}")
+                    &format!(
+                        "audit -- {}",
+                        crate::error::shell_quote_argument(source_ref)
+                    )
                 ))
             );
         }
