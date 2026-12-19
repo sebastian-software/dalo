@@ -393,6 +393,19 @@ not an endorsement.</li>
 the reviewed skill cannot influence.</p>
 <p>One operational note: depending on the installed provider, a review sends skill
 contents to an external model provider and consumes that provider&#39;s quota.</p>
+<h2 id="canonical-agents"><a class="doc-anchor" href="#canonical-agents">Canonical agents</a></h2>
+<p>A canonical agent from a team or catalog source is projected only after an
+exact <code>dalo approve agent &lt;source&gt;:&lt;name&gt;</code>. Like tool and hook approvals, the
+record is content-addressed:</p>
+<pre><code class="language-text">agent   &lt;source-id&gt;:&lt;name&gt;@sha256:&lt;package-hash&gt;
+</code></pre>
+<p>The package hash covers <code>AGENT.md</code> and every support file in the agent&#39;s
+directory. When the source changes any of them, the agent returns to pending
+approval and Dalo stops projecting it until you approve the new content.
+Scheduled and non-interactive syncs never renew that approval. A record without
+a hash, written by Dalo 2.2.1 or earlier, does not activate the agent either.
+Source, author, and org approvals never activate an agent, and local agents
+need no approval.</p>
 <h2 id="tools-and-hooks"><a class="doc-anchor" href="#tools-and-hooks">Tools and hooks</a></h2>
 <p>Skills are text. Portable plugins can also ship <em>tools</em> (executables) and
 <em>hooks</em> (contracts that run a tool on an agent event). These are approved
@@ -742,6 +755,7 @@ review, not as noise.</li>
       <li><a href="#trust-boundaries">Trust boundaries</a></li>
       <li><a href="#the-deterministic-preflight">The deterministic preflight</a></li>
       <li><a href="#the-optional-agent-reviewer">The optional agent reviewer</a></li>
+      <li><a href="#canonical-agents">Canonical agents</a></li>
       <li><a href="#tools-and-hooks">Tools and hooks</a></li>
       <li><a href="#the-os-sandbox">The OS sandbox</a></li>
       <li><a href="#network-and-data-that-leaves-the-machine">Network and data that leaves the machine</a></li>
