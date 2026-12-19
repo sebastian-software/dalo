@@ -20159,6 +20159,192 @@ fn sync_should_escape_git_output_in_degraded_source_reasons() {
     assert!(!stdout.contains('\u{202e}'), "{stdout}");
 }
 
+/// A value that would forge a `next:` line and clear the screen, with a
+/// right-to-left override that would hide text after it.
+const FORGED_NEXT_LINE: &str = "x\u{1b}[2J\nnext: dalo evil\u{202e}";
+const ESCAPED_FORGED_NEXT_LINE: &str = "x\\u{1b}[2J\\nnext: dalo evil\\u{202e}";
+
+fn assert_no_forged_terminal_output(output: &str) {
+    assert!(!output.contains('\u{1b}'), "{output}");
+    assert!(!output.contains('\u{202e}'), "{output}");
+    assert!(
+        !output
+            .lines()
+            .any(|line| line.starts_with("next: dalo evil")),
+        "{output}"
+    );
+}
+
+fn human_stdout(store: &std::path::Path, args: &[&str]) -> String {
+    let output = dalo_command()
+        .args(["--store"])
+        .arg(store)
+        .args(args)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    String::from_utf8(output).expect("stdout should be utf-8")
+}
+
+#[test]
+fn sync_and_status_should_escape_a_foreign_symlink_destination_in_delivery_lines() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    setup_store_with_skill_and_target(&store, &target);
+    let destination = temp_dir.path().join(FORGED_NEXT_LINE);
+    std::os::unix::fs::symlink(&destination, target.join("review"))
+        .expect("foreign symlink should be created");
+
+    for args in [&["sync"][..], &["status"][..]] {
+        let stdout = human_stdout(&store, args);
+        assert_no_forged_terminal_output(&stdout);
+        let delivery = stdout
+            .split_once("skill delivery:\n")
+            .and_then(|(_, rest)| rest.lines().nth(1))
+            .unwrap_or_else(|| panic!("delivery reason missing: {stdout}"));
+        assert!(
+            delivery.starts_with("    foreign symlink points to `")
+                && delivery.ends_with(&format!("{ESCAPED_FORGED_NEXT_LINE}`")),
+            "{stdout}"
+        );
+    }
+
+    // The JSON report keeps the destination as it is.
+    let json = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["sync", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let json: serde_json::Value = serde_json::from_slice(&json).expect("sync JSON should parse");
+    let reason = format!("foreign symlink points to `{}`", destination.display());
+    assert!(
+        json["deliveries"]
+            .as_array()
+            .expect("deliveries should be an array")
+            .iter()
+            .any(|delivery| delivery["reason"] == reason.as_str()),
+        "{json}"
+    );
+}
+
+#[test]
+fn sync_and_status_should_escape_a_frontmatter_requires_value() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join("store");
+    let target = temp_dir.path().join("skills");
+    setup_store_with_target(&store, &target);
+    // YAML double quotes decode `\e`, `\n` and `\u202e` into the raw controls.
+    create_local_skill(
+        &store,
+        "review",
+        "---\nname: review\nrequires:\n  - \"x\\e[2J\\nnext: dalo evil\\u202e\"\n---\n# Review\n",
+    );
+
+    let sync = human_stdout(&store, &["sync"]);
+    assert_no_forged_terminal_output(&sync);
+    assert!(
+        sync.contains(&format!(
+            "blocked: local:review requires {ESCAPED_FORGED_NEXT_LINE}\n"
+        )),
+        "{sync}"
+    );
+    assert!(
+        sync.contains(&format!(
+            "diagnostic: required_blocked: skill `local:review` is blocked: requirement `{ESCAPED_FORGED_NEXT_LINE}` is missing\n"
+        )),
+        "{sync}"
+    );
+
+    let status = human_stdout(&store, &["status"]);
+    assert_no_forged_terminal_output(&status);
+    assert!(
+        status.contains(&format!(
+            "  review -> local:review requires=`{ESCAPED_FORGED_NEXT_LINE}` reason=missing\n"
+        )),
+        "{status}"
+    );
+    assert!(
+        status.contains(&format!(
+            "  required_blocked: skill `local:review` is blocked: requirement `{ESCAPED_FORGED_NEXT_LINE}` is missing\n"
+        )),
+        "{status}"
+    );
+
+    // The JSON report keeps the requirement as it is.
+    let json = dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["status", "--json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let json: serde_json::Value = serde_json::from_slice(&json).expect("status JSON should parse");
+    assert_eq!(
+        json["resolution"]["blocked_skills"][0]["requirement"],
+        FORGED_NEXT_LINE
+    );
+}
+
+#[test]
+fn sync_should_escape_the_store_path_in_a_pending_approval_command() {
+    let temp_dir = tempfile::tempdir().expect("tempdir should be created");
+    let store = temp_dir.path().join(format!("store-{FORGED_NEXT_LINE}"));
+    let target = temp_dir.path().join("skills");
+    let repo = temp_dir.path().join("catalog-repo");
+    create_git_skill_repo_with_skills(
+        &repo,
+        &[(
+            "plain",
+            "---\nname: plain\ndescription: Plain.\n---\n# Plain\n",
+        )],
+    );
+    setup_store_with_target(&store, &target);
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "add-catalog", "catalog"])
+        .arg(&repo)
+        .assert()
+        .success();
+    dalo_command()
+        .args(["--store"])
+        .arg(&store)
+        .args(["source", "select", "catalog", "plain"])
+        .assert()
+        .success();
+
+    let sync = human_stdout(&store, &["sync"]);
+    assert_no_forged_terminal_output(&sync);
+    let pending = sync
+        .lines()
+        .map(str::trim_start)
+        .find(|line| line.starts_with("pending approval: catalog:plain (run: "))
+        .unwrap_or_else(|| panic!("pending approval missing: {sync}"));
+    assert!(
+        pending.ends_with(&format!(
+            "store-{ESCAPED_FORGED_NEXT_LINE}' approve skill -- catalog:plain)"
+        )),
+        "{sync}"
+    );
+
+    // `next` already leaves out a command it cannot print as itself.
+    let next = human_stdout(&store, &["next"]);
+    assert_no_forged_terminal_output(&next);
+    assert!(
+        next.contains("Next: (no copyable command for this store path)\n"),
+        "{next}"
+    );
+}
+
 #[test]
 fn unqualified_pack_and_skill_ids_should_suggest_the_source_qualified_reference() {
     let temp_dir = tempfile::tempdir().expect("tempdir should be created");
