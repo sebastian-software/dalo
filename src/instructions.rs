@@ -1190,9 +1190,20 @@ fn disable_pack_for_destinations(
         kept_for.dedup();
         let removal = if kept_for.is_empty() {
             let existing = snapshot.content.clone().unwrap_or_default();
-            plan_pack_removal(
+            let mut removal = plan_pack_removal(
                 paths, false, selector, &source_id, &pack_id, target, &existing, &lock, dry_run,
-            )?
+            )?;
+            // An entry recorded under another spelling of this file, such
+            // as a deleted case-only alias, is retired here too.
+            if removal.action == "unchanged"
+                && lock
+                    .active_instruction_packs
+                    .iter()
+                    .any(|entry| retired_at(entry, index))
+            {
+                "disabled".clone_into(&mut removal.action);
+            }
+            removal
         } else {
             // Another binding of the pack still needs this file's block.
             // Only the entries of the disabled logical targets go; the
@@ -1399,7 +1410,10 @@ fn physical_destinations(
     let mut merged = Vec::<(PathBuf, crate::target::InstructionFileDestination)>::new();
     for destination in destinations {
         let file = store::comparable_path(&normalize_target_path(&destination.path)?);
-        match merged.iter_mut().find(|(other, _)| *other == file) {
+        // A missing file and its deleted case-only alias are one file too.
+        match merged.iter_mut().find(|(other, _)| {
+            *other == file || crate::target::names_one_missing_entry(other, &file)
+        }) {
             Some((_, existing)) => {
                 existing
                     .logical_targets
