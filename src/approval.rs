@@ -20,6 +20,11 @@ pub struct ApprovalReport {
     pub action: String,
     /// Whether no file was changed.
     pub dry_run: bool,
+    /// Exact persisted record value when it differs from `value`: an agent
+    /// grant binds the approval to the reviewed package hash as
+    /// `<source>:<name>@sha256:<hash>`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval_value: Option<String>,
 }
 
 /// One persisted risk acceptance surfaced by `approve list`.
@@ -63,6 +68,9 @@ pub fn grant(
     value: &str,
     dry_run: bool,
 ) -> DaloResult<ApprovalReport> {
+    if scope == agent::APPROVAL_SCOPE {
+        return grant_agent(paths, value, dry_run);
+    }
     let value = canonical_value(paths, scope, value)?;
     let mut approvals = store::read_approvals(paths)?;
     let record = ApprovalRecord::granted(scope.to_owned(), value.clone());
@@ -72,11 +80,7 @@ pub fn grant(
         .any(|approval| approval.matches(&record));
     if !exists {
         approvals.approvals.push(record);
-        approvals.approvals.sort_by(|left, right| {
-            left.scope
-                .cmp(&right.scope)
-                .then(left.value.cmp(&right.value))
-        });
+        sort_approvals(&mut approvals.approvals);
         if !dry_run {
             store::write_approvals(paths, &approvals)?;
         }
@@ -86,7 +90,55 @@ pub fn grant(
         value,
         action: if exists { "unchanged" } else { "granted" }.to_owned(),
         dry_run,
+        approval_value: None,
     })
+}
+
+/// Grant exact trust in the current package content of one canonical agent.
+///
+/// The record binds the reviewed package hash, so a later upstream change
+/// leaves the agent pending until it is approved again. Earlier records for
+/// the same agent, whether bound to other content or written before content
+/// binding, are replaced so one exact approval remains.
+fn grant_agent(paths: &StorePaths, value: &str, dry_run: bool) -> DaloResult<ApprovalReport> {
+    let record = canonical_agent_record(paths, value)?;
+    let approval_value = agent::approval_value(&record);
+    let mut approvals = store::read_approvals(paths)?;
+    let exact = ApprovalRecord::granted(agent::APPROVAL_SCOPE.to_owned(), approval_value.clone());
+    let exists = approvals
+        .approvals
+        .iter()
+        .any(|approval| approval.matches(&exact));
+    let before = approvals.approvals.len();
+    approvals.approvals.retain(|approval| {
+        approval.matches(&exact) || !agent::approval_names_agent(approval, &record)
+    });
+    let superseded = approvals.approvals.len() != before;
+    if !exists {
+        approvals.approvals.push(exact);
+    }
+    let changed = superseded || !exists;
+    if changed {
+        sort_approvals(&mut approvals.approvals);
+        if !dry_run {
+            store::write_approvals(paths, &approvals)?;
+        }
+    }
+    Ok(ApprovalReport {
+        scope: agent::APPROVAL_SCOPE.to_owned(),
+        value: record.source_ref,
+        action: if changed { "granted" } else { "unchanged" }.to_owned(),
+        dry_run,
+        approval_value: Some(approval_value),
+    })
+}
+
+fn sort_approvals(approvals: &mut [ApprovalRecord]) {
+    approvals.sort_by(|left, right| {
+        left.scope
+            .cmp(&right.scope)
+            .then(left.value.cmp(&right.value))
+    });
 }
 
 /// Revoke one exact, source-qualified approval.
@@ -115,11 +167,27 @@ pub fn revoke(
         Err(error @ DaloError::InvalidArgument { .. }) => return Err(error),
         Err(error) => return Err(error),
     };
+    // An agent approval may be bound to a package hash and may name the
+    // agent by its slot or by its stable ID; revoking the agent withdraws
+    // every one of those records.
+    let agent_record = if scope == agent::APPROVAL_SCOPE && canonical.is_some() {
+        canonical_agent_record(paths, value).ok()
+    } else {
+        None
+    };
     let mut approvals = store::read_approvals(paths)?;
     let before = approvals.approvals.len();
     approvals.approvals.retain(|record| {
-        let matches = record.scope == scope
-            && (record.value == value || canonical.as_deref() == Some(record.value.as_str()));
+        let exact = record.value == value || canonical.as_deref() == Some(record.value.as_str());
+        let agent_identity = record.scope == agent::APPROVAL_SCOPE && {
+            let (identity, _) = agent::split_approval_value(&record.value);
+            identity == value
+                || canonical.as_deref() == Some(identity)
+                || agent_record
+                    .as_ref()
+                    .is_some_and(|agent| agent::approval_names_agent(record, agent))
+        };
+        let matches = record.scope == scope && (exact || agent_identity);
         !matches
     });
     let changed = approvals.approvals.len() != before;
@@ -131,6 +199,7 @@ pub fn revoke(
         value: canonical.unwrap_or_else(|| value.to_owned()),
         action: if changed { "revoked" } else { "unchanged" }.to_owned(),
         dry_run,
+        approval_value: None,
     })
 }
 
@@ -309,6 +378,11 @@ pub fn canonical_skill_record(
 
 /// Resolve a source-qualified slot or stable ID to its canonical agent ref.
 fn canonical_agent(paths: &StorePaths, value: &str) -> DaloResult<String> {
+    canonical_agent_record(paths, value).map(|record| record.source_ref)
+}
+
+/// Resolve a source-qualified slot or stable ID to the discovered agent package.
+fn canonical_agent_record(paths: &StorePaths, value: &str) -> DaloResult<agent::AgentRecord> {
     let (source_id, _) = value
         .split_once(':')
         .filter(|(source, agent)| !source.is_empty() && !agent.is_empty())
@@ -332,7 +406,7 @@ fn canonical_agent(paths: &StorePaths, value: &str) -> DaloResult<String> {
             )
         })?;
     let inventory = inventory::scan_source(source_id, &source.path)?;
-    Ok(agent::find_agent(&config.sources, &[inventory], value)?.source_ref)
+    agent::find_agent(&config.sources, &[inventory], value)
 }
 
 fn source_exists(paths: &StorePaths, source_id: &str) -> DaloResult<()> {

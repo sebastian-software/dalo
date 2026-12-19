@@ -44,6 +44,17 @@ use crate::team_manifest::{
 use crate::term;
 use crate::tool::ToolListReport;
 
+/// A non-local agent whose earlier exact approval no longer covers its package.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StaleAgentApproval {
+    /// Source-qualified agent reference.
+    pub source_ref: String,
+    /// Current canonical package hash that a new approval would bind.
+    pub content_hash: String,
+    /// Why the earlier approval no longer applies.
+    pub pending_reason: crate::agent::AgentPendingReason,
+}
+
 /// Full status report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StatusReport {
@@ -59,6 +70,11 @@ pub struct StatusReport {
     pub inventory_warnings: Vec<InventoryWarning>,
     /// Canonical agent-package inventory warnings.
     pub agent_inventory_warnings: Vec<AgentInventoryWarning>,
+    /// Non-local agents whose earlier exact approval no longer applies,
+    /// because the package changed or the approval predates content binding.
+    /// They stay pending, and unprojected, until approved again.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stale_agent_approvals: Vec<StaleAgentApproval>,
     /// Passive portable-plugin inventory warnings.
     pub plugin_inventory_warnings: Vec<PluginInventoryWarning>,
     /// Target-independent passive plugin resolution.
@@ -430,6 +446,19 @@ fn build_status_report_with(
         BTreeSet::new()
     };
     let audit_degraded_sources = live.degraded_sources(&audits.failures);
+    let stale_agent_approvals = live
+        .agents
+        .pending_approval_agents
+        .iter()
+        .filter_map(|agent| {
+            let reason = agent.pending_reason?;
+            reason.is_stale_approval().then(|| StaleAgentApproval {
+                source_ref: agent.agent.source_ref.clone(),
+                content_hash: agent.agent.content_hash.clone(),
+                pending_reason: reason,
+            })
+        })
+        .collect::<Vec<_>>();
     let mut plugins = live.plugins;
     let mut live_resolution = live.resolution;
     for failure in &audits.failures {
@@ -607,6 +636,7 @@ fn build_status_report_with(
         targets,
         inventory_warnings,
         agent_inventory_warnings,
+        stale_agent_approvals,
         plugin_inventory_warnings,
         plugins,
         installation_plan,
@@ -1818,7 +1848,13 @@ pub fn print_approval_report(report: &ApprovalReport, store_root: &Path) {
     } else {
         report.action.as_str()
     };
-    println!("{verb} {} {}", report.scope, report.value);
+    let binding = report
+        .approval_value
+        .as_deref()
+        .and_then(|value| crate::agent::split_approval_value(value).1)
+        .map(|hash| format!(" (package sha256:{})", terminal_safe_text(hash)))
+        .unwrap_or_default();
+    println!("{verb} {} {}{binding}", report.scope, report.value);
     print_approval_next_step(report, store_root);
 }
 
@@ -2288,6 +2324,20 @@ fn needs_you_items(report: &StatusReport, paths: &HumanPathContext) -> Vec<Needs
                 store,
                 &pending_approval_command(&report.pending_blocking_audits, &skill.source_ref),
             ),
+        ));
+    }
+
+    for pending in &report.stale_agent_approvals {
+        items.push(NeedsYouItem::run(
+            format!(
+                "agent {}: {}",
+                source_ref_label(&pending.source_ref),
+                pending
+                    .pending_reason
+                    .explanation()
+                    .unwrap_or("waiting for approval")
+            ),
+            store::dalo_command(store, &format!("approve agent {}", pending.source_ref)),
         ));
     }
 
