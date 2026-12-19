@@ -1771,8 +1771,13 @@ entry. Without a file or `--target`, removes `<pack-ref>` from
 every linked target with a native instruction file and from the orphaned blocks
 of targets removed from `config.toml` (while preserving user prose outside the
 block). An edited block stays in place, edits included, and loses its lock
-entry. A file an explicit file binding of the pack also reaches, for example
-through a link, keeps its block for that binding.
+entry. Global and `--target` disables decide per lock entry, not per file: they
+retire the entries of linked and removed targets, but never an explicit file
+binding such as a project `./CLAUDE.md`. When a target's instruction file links
+to a file that such a binding still uses, the block stays for that binding,
+the target's entry is retired on its own, and a warning names the command that
+removes the block there too. An explicit binding of a target's own instruction
+file, such as `~/.claude/CLAUDE.md`, is retired with that target.
 
 Examples:
 
@@ -1802,8 +1807,9 @@ a project `./AGENTS.md`, is disabled on its own without a warning.
 JSON output shape: `InstructionPackReport` (for an explicit file) or
 `InstructionPackBatchReport` (global or `--target`), with `source_id`,
 `pack_id`, `target`/`operations[]`, `action`, `dry_run`, and an optional
-`warning` when recovery leaves a malformed or edited target block untouched or
-when a global pack is disabled for one linked file. Before it removes a block,
+`warning` when recovery leaves a malformed or edited target block untouched,
+when a global pack is disabled for one linked file, or when a block stays for
+an explicit file binding that shares the file. Before it removes a block,
 Dalo compares the block's text, markers included, with the render hash
 recorded in `lock.toml`, and accepts a block without a matching hash only when
 it equals what the pack renders now. The hash treats CRLF and LF line endings

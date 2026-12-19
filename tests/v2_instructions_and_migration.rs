@@ -3297,6 +3297,167 @@ fn global_disable_retires_orphaned_blocks_of_removed_named_targets() {
 }
 
 #[test]
+fn global_disable_keeps_a_block_an_explicit_binding_reaches_through_a_link() {
+    // The Claude file became a link to a project file that has its own
+    // explicit binding of the pack. Disabling the pack everywhere retires
+    // the Claude delivery but never the project binding.
+    let (temp, home, store) = instruction_store();
+    let project = temp.path().join("project/CLAUDE.md");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, "# Project rules\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", project.to_str().unwrap()])
+        .assert()
+        .success();
+    let claude = home.join(".claude/CLAUDE.md");
+    fs::remove_file(&claude).unwrap();
+    std::os::unix::fs::symlink(&project, &claude).unwrap();
+    assert_eq!(
+        common::read_user_lock(&store)
+            .active_instruction_packs
+            .len(),
+        3
+    );
+
+    let disable = dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success();
+    assert!(
+        fs::read_to_string(&project)
+            .unwrap()
+            .contains("Original rule."),
+        "the project binding keeps its block"
+    );
+    disable.stdout(predicates::str::contains(
+        "the block stays because the explicit file binding",
+    ));
+    assert!(
+        !fs::read_to_string(home.join(".codex/AGENTS.md"))
+            .unwrap()
+            .contains("rule.")
+    );
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(entries[0].logical_targets.is_empty(), "{entries:?}");
+    assert_eq!(entries[0].target, fs::canonicalize(&project).unwrap());
+
+    // The kept entry still verifies the block: sync refreshes it, and the
+    // project binding is reported as healthy.
+    fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(
+        fs::read_to_string(&project)
+            .unwrap()
+            .contains("Updated rule.")
+    );
+    dalo_in(&home, &store).arg("doctor").assert().success();
+    dalo_in(&home, &store)
+        .arg("next")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("orphaned").not());
+
+    // Disabling the project binding itself removes the block.
+    dalo_in(&home, &store)
+        .args([
+            "instructions",
+            "disable",
+            "style",
+            project.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(&project).unwrap(), "# Project rules\n");
+    assert!(
+        common::read_user_lock(&store)
+            .active_instruction_packs
+            .is_empty()
+    );
+}
+
+#[test]
+fn global_disable_retires_a_removed_named_target_that_shares_a_project_binding() {
+    // A removed named target's file links to a project file bound
+    // separately. Disabling the pack everywhere retires the removed
+    // target's orphaned entry on its own and keeps the project binding, so
+    // the removed target never receives the pack again once the two files
+    // separate.
+    let (temp, home, store) = instruction_store();
+    let work_skills = temp.path().join("work/skills");
+    fs::create_dir_all(&work_skills).unwrap();
+    dalo_in(&home, &store)
+        .args(["target", "link", "claude"])
+        .arg(&work_skills)
+        .args(["--name", "work-claude"])
+        .assert()
+        .success();
+    let work_claude = temp.path().join("work/CLAUDE.md");
+    fs::write(&work_claude, "# Work rules\n").unwrap();
+    let project = temp.path().join("project/AGENTS.md");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(&project, "# Project rules\n").unwrap();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style"])
+        .assert()
+        .success();
+    dalo_in(&home, &store)
+        .args(["instructions", "enable", "style", project.to_str().unwrap()])
+        .assert()
+        .success();
+    fs::remove_file(&work_claude).unwrap();
+    std::os::unix::fs::symlink(&project, &work_claude).unwrap();
+    remove_config_target(&store, "work-claude");
+    dalo_in(&home, &store).arg("sync").assert().success();
+    assert!(
+        common::read_user_lock(&store)
+            .active_instruction_packs
+            .iter()
+            .any(|entry| entry.logical_targets == ["work-claude"]),
+        "the removed target's entry is an orphan before the disable"
+    );
+
+    dalo_in(&home, &store)
+        .args(["instructions", "disable", "style"])
+        .assert()
+        .success();
+    let entries = common::read_user_lock(&store).active_instruction_packs;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(entries[0].logical_targets.is_empty(), "{entries:?}");
+    assert_eq!(entries[0].target, fs::canonicalize(&project).unwrap());
+    assert!(
+        fs::read_to_string(&project)
+            .unwrap()
+            .contains("Original rule."),
+        "the project binding keeps its block"
+    );
+
+    // The two paths separate. A pack change reaches the project binding,
+    // never the removed target's file.
+    fs::remove_file(&work_claude).unwrap();
+    fs::write(&work_claude, "# Work rules\n").unwrap();
+    fs::write(store.join("local/instructions/style.md"), "Updated rule.\n").unwrap();
+    for _ in 0..2 {
+        dalo_in(&home, &store).arg("sync").assert().success();
+    }
+    assert_eq!(fs::read_to_string(&work_claude).unwrap(), "# Work rules\n");
+    assert!(
+        fs::read_to_string(&project)
+            .unwrap()
+            .contains("Updated rule.")
+    );
+    dalo_in(&home, &store)
+        .arg("next")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("orphaned").not());
+}
+
+#[test]
 fn an_untracked_block_equal_to_the_current_render_is_not_malformed() {
     // A newly linked target's file already holds the exact block the pack
     // renders now, with a list fence the fence heuristic would refuse and

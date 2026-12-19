@@ -533,19 +533,9 @@ pub fn disable_pack_globally(
     // Blocks of this pack whose targets all left config.toml, such as a
     // removed named target's file. Once the pack is no longer global they
     // would stop being orphans and sync would refresh them again, so they
-    // are disabled here too. A file an explicit file binding of the pack
-    // also reaches, for example through a link, keeps its block for that
-    // binding.
-    let file_bindings = lock
-        .active_instruction_packs
-        .iter()
-        .filter(|entry| {
-            entry.source_id == source_id
-                && entry.pack_id == pack_id
-                && entry.logical_targets.is_empty()
-        })
-        .map(|entry| physical_target(&lock_entry_target_path(paths, &entry.target)))
-        .collect::<BTreeSet<_>>();
+    // are disabled here too. Their entries are retired even when an explicit
+    // file binding of the pack reaches the same file, for example through a
+    // link: `disable_pack_for_targets` then keeps the block for that binding.
     for index in orphaned_entry_indexes(
         &lock.active_instruction_packs,
         std::slice::from_ref(&canonical),
@@ -557,9 +547,6 @@ pub fn disable_pack_globally(
             continue;
         }
         let target_path = lock_entry_target_path(paths, &entry.target);
-        if file_bindings.contains(&physical_target(&target_path)) {
-            continue;
-        }
         by_path
             .entry(target_path)
             .or_default()
@@ -821,6 +808,15 @@ fn plan_pack_removal(
 }
 
 /// Disable one pack across de-duplicated logical target destinations.
+///
+/// The decision is made per lock entry, not per file. Every entry of the
+/// pack that delivers it to a logical target, including an orphan whose
+/// target left `config.toml`, is retired when it reaches one of the
+/// destination files. An explicit file binding, such as a project
+/// `./AGENTS.md` that a target's instruction file links to, is never
+/// retired here; the block stays in a file while such a binding still
+/// reaches it. A file binding that names a target's instruction file by its
+/// own path counts as that target's delivery and is retired with it.
 pub fn disable_pack_for_targets(
     paths: &StorePaths,
     selector: &str,
@@ -835,44 +831,99 @@ pub fn disable_pack_for_targets(
     let (source_id, pack_id) = parse_pack_selector(selector)?;
     let destinations = physical_destinations(destinations)?;
     let mut lock = store::read_user_lock(paths)?;
+    let configured_targets = store::read_state(paths)?.targets;
+    let targets = destinations
+        .iter()
+        .map(|destination| normalize_target_path(&destination.path))
+        .collect::<DaloResult<Vec<_>>>()?;
+    // `physical_destinations` merged paths by the file they name, which for
+    // a missing file is its resolved folder plus its name. Entries are matched
+    // the same way, or the entry of a merged path that cannot be
+    // canonicalized would outlive its block.
+    let files = targets
+        .iter()
+        .map(|target| store::comparable_path(target))
+        .collect::<Vec<_>>();
+    let entry_path = |entry: &LockedInstructionPack| {
+        normalize_target_path(&lock_entry_target_path(paths, &entry.target))
+    };
+    let reaches = |entry: &LockedInstructionPack, index: usize| {
+        entry.source_id == source_id
+            && entry.pack_id == pack_id
+            && (targets_match(entry, &targets[index])
+                || entry_path(entry)
+                    .is_ok_and(|target| store::comparable_path(&target) == files[index]))
+    };
+    let file_binding = |entry: &LockedInstructionPack| {
+        entry.logical_targets.is_empty()
+            && !crate::target::names_native_instruction_file(
+                &lock_entry_target_path(paths, &entry.target),
+                &configured_targets,
+            )
+    };
+    let disabled = |entry: &LockedInstructionPack| {
+        !file_binding(entry) && (0..targets.len()).any(|index| reaches(entry, index))
+    };
+
     let mut prepared = Vec::with_capacity(destinations.len());
     let mut target_locks = Vec::with_capacity(destinations.len());
-    for destination in &destinations {
-        let target = normalize_target_path(&destination.path)?;
+    for (index, (destination, target)) in destinations.iter().zip(&targets).enumerate() {
         if !dry_run {
-            target_locks.push(acquire_target_lock(paths, &target)?);
+            target_locks.push(acquire_target_lock(paths, target)?);
         }
-        let snapshot = target_snapshot(&target)?;
-        let existing = snapshot.content.clone().unwrap_or_default();
-        let removal = plan_pack_removal(
-            paths, selector, &source_id, &pack_id, &target, &existing, &lock, dry_run,
-        )?;
+        let snapshot = target_snapshot(target)?;
+        let mut kept_for = lock
+            .active_instruction_packs
+            .iter()
+            .filter(|entry| file_binding(entry) && reaches(entry, index))
+            .map(|entry| lock_entry_target_path(paths, &entry.target))
+            .collect::<Vec<_>>();
+        kept_for.sort();
+        kept_for.dedup();
+        let removal = if kept_for.is_empty() {
+            let existing = snapshot.content.clone().unwrap_or_default();
+            plan_pack_removal(
+                paths, selector, &source_id, &pack_id, target, &existing, &lock, dry_run,
+            )?
+        } else {
+            // Another binding of the pack still needs this file's block.
+            // Only the entries of the disabled logical targets go; the
+            // block, and the render hash the kept binding verifies it
+            // against, stay as they are.
+            let retires = lock
+                .active_instruction_packs
+                .iter()
+                .any(|entry| !file_binding(entry) && reaches(entry, index));
+            let pack = pack_ref(&source_id, &pack_id);
+            let files = kept_for
+                .iter()
+                .map(|path| crate::error::shell_quote_path(path))
+                .collect::<Vec<_>>();
+            let commands = files
+                .iter()
+                .map(|file| {
+                    store::dalo_command(&paths.root, &format!("instructions disable {pack} {file}"))
+                })
+                .collect::<Vec<_>>();
+            PackRemovalPlan {
+                rendered: None,
+                action: if retires { "disabled" } else { "unchanged" }.to_owned(),
+                warning: Some(format!(
+                    "the block stays because the explicit file binding of {} still uses it; to remove it there too, run: {}",
+                    files.join(", "),
+                    commands.join("; ")
+                )),
+            }
+        };
         prepared.push(PreparedInstructionMutation {
             logical_targets: destination.logical_targets.clone(),
-            target,
+            target: target.clone(),
             snapshot,
             rendered: removal.rendered,
             action: removal.action,
             warning: removal.warning,
         });
     }
-    // `physical_destinations` merged paths by the file they name, which for
-    // a missing file is its resolved folder plus its name. Entries are matched
-    // the same way, or the entry of a merged path that cannot be
-    // canonicalized would outlive its block.
-    let files = prepared
-        .iter()
-        .map(|mutation| store::comparable_path(&mutation.target))
-        .collect::<Vec<_>>();
-    let disabled = |entry: &LockedInstructionPack| {
-        entry.source_id == source_id
-            && entry.pack_id == pack_id
-            && (prepared
-                .iter()
-                .any(|mutation| targets_match(entry, &mutation.target))
-                || normalize_target_path(&lock_entry_target_path(paths, &entry.target))
-                    .is_ok_and(|target| files.contains(&store::comparable_path(&target))))
-    };
     let lock_changed = lock.active_instruction_packs.iter().any(&disabled);
     lock.active_instruction_packs
         .retain(|entry| !disabled(entry));

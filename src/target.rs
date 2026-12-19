@@ -245,6 +245,15 @@ pub fn registry() -> &'static [TargetRegistryEntry] {
 /// Resolve the verified native user-level instruction file for one built-in provider,
 /// returning `Ok(None)` for targets without a verified single global Markdown file.
 pub fn native_instruction_file_for_provider(provider_id: &str) -> DaloResult<Option<PathBuf>> {
+    Ok(
+        native_instruction_path_for_provider(provider_id)?
+            .map(|path| store::comparable_path(&path)),
+    )
+}
+
+/// The absolute path of a built-in provider's native instruction file as it
+/// is spelled, before any link in it is resolved.
+fn native_instruction_path_for_provider(provider_id: &str) -> DaloResult<Option<PathBuf>> {
     let default_config_dir = |name: &str| {
         env::var_os("HOME")
             .map(PathBuf::from)
@@ -283,16 +292,30 @@ pub fn native_instruction_file_for_provider(provider_id: &str) -> DaloResult<Opt
         _ => None,
     };
 
-    path.map(|candidate| Ok(store::comparable_path(&store::absolute_path(&candidate)?)))
+    path.map(|candidate| spelled_absolute_path(&candidate))
         .transpose()
+}
+
+/// `path` made absolute without resolving any link in it.
+fn spelled_absolute_path(path: &Path) -> DaloResult<PathBuf> {
+    if path.is_absolute() {
+        return Ok(path.to_path_buf());
+    }
+    Ok(env::current_dir()?.join(path))
 }
 
 /// Resolve the native global instruction file for one linked target state,
 /// honoring named instance roots where applicable.
 pub fn native_instruction_file_for_target(target: &TargetState) -> DaloResult<Option<PathBuf>> {
+    Ok(native_instruction_path_for_target(target)?.map(|path| store::comparable_path(&path)))
+}
+
+/// The absolute path of a target's native instruction file as it is
+/// spelled, before any link in it is resolved.
+fn native_instruction_path_for_target(target: &TargetState) -> DaloResult<Option<PathBuf>> {
     let provider = target.provider_id();
     if target.id == provider {
-        return native_instruction_file_for_provider(provider);
+        return native_instruction_path_for_provider(provider);
     }
     let file_name = match provider {
         "claude" => "CLAUDE.md",
@@ -300,12 +323,46 @@ pub fn native_instruction_file_for_target(target: &TargetState) -> DaloResult<Op
         _ => return Ok(None),
     };
     let Some(root) = target.configured_hook_root() else {
-        return native_instruction_file_for_provider(provider);
+        return native_instruction_path_for_provider(provider);
     };
-    let candidate = root.join(file_name);
-    Ok(Some(store::comparable_path(&store::absolute_path(
-        &candidate,
-    )?)))
+    spelled_absolute_path(&root.join(file_name)).map(Some)
+}
+
+/// `path` with its folder resolved but not the file itself, so a file that
+/// is a link to another file keeps its own name.
+fn path_with_resolved_folder(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => store::comparable_path(parent).join(name),
+        _ => store::comparable_path(path),
+    }
+}
+
+/// Return whether `path` names, by its own spelling, the native instruction
+/// file of a built-in provider or of one of `targets`.
+///
+/// Unlike [`is_known_native_instruction_file`], a file is not counted just
+/// because it resolves to the same file: a project file that a target's
+/// instruction file links to stays a project file. Links in the folders of
+/// either path are still resolved.
+#[must_use]
+pub fn names_native_instruction_file(path: &Path, targets: &[TargetState]) -> bool {
+    let Ok(absolute) = spelled_absolute_path(path) else {
+        return false;
+    };
+    let spelled = path_with_resolved_folder(&absolute);
+    ["codex", "claude", "antigravity", "opencode"]
+        .into_iter()
+        .filter_map(|provider| {
+            native_instruction_path_for_provider(provider)
+                .ok()
+                .flatten()
+        })
+        .chain(
+            targets
+                .iter()
+                .filter_map(|target| native_instruction_path_for_target(target).ok().flatten()),
+        )
+        .any(|native| path_with_resolved_folder(&native) == spelled)
 }
 
 /// Return whether `path` matches any built-in provider's verified native global
