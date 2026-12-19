@@ -1673,18 +1673,24 @@ entry. Global and <code>--target</code> disables decide per lock entry, not per 
 retire the entries of linked and removed targets, and a global disable also
 retires a target delivery recorded for a file that no configured target uses
 any more, but never an explicit file binding such as a project <code>./CLAUDE.md</code>.
-<code>dalo sync</code> keeps such a binding explicit when a target&#39;s file links to it.
-When a target&#39;s instruction file links to a file that such a binding still
-uses, the block stays for that binding, the target&#39;s entry is retired on its
-own, and a warning names the command that removes the block there too. When
-the block holds the render of a retired entry, the kept binding takes over
-that entry&#39;s render hash, so later syncs refresh the block instead of
-reporting it as edited. An explicit binding of a target&#39;s own instruction
-file, such as <code>~/.claude/CLAUDE.md</code>, is retired with that target, also when
-it names the file in another letter case on a case-insensitive file system.
-A legacy binding recorded relative to the store is resolved against the
-store, never against the working directory. A <code>--target</code> disable does not
-need <code>state.toml</code>.</p>
+When that file is gone or is no longer a readable file, for example because
+it became a folder, it is left untouched, the stale entry is retired, and a
+warning names the file. <code>dalo sync</code> keeps such a binding explicit when a
+target&#39;s file links to it, and records no second entry for that target: the
+binding keeps the shared block current. When a target&#39;s instruction file
+links to a file that such a binding still uses, the block stays for that
+binding, the target&#39;s entry is retired on its own, and a warning names the
+command that removes the block there too. Every kept binding of that file
+takes over the render hash of whichever entry the block matches, retired or
+kept, so later syncs refresh the block instead of reporting it as edited. An
+explicit binding of a target&#39;s own instruction file, such as
+<code>~/.claude/CLAUDE.md</code>, is retired with that target, also when it names the
+file in another letter case on a case-insensitive file system. A legacy
+binding recorded relative to the store is resolved against the store. Only
+<code>disable &lt;pack-ref&gt; &lt;file&gt;</code> and the other commands that name one file also
+read it against the working directory, and only when nothing exists at its
+store path and the named file has no entry of its own for the pack. A
+<code>--target</code> disable does not need <code>state.toml</code>.</p>
 <p>Examples:</p>
 <pre><code class="language-sh">dalo instructions disable team-style
 dalo instructions disable company:engineering-defaults --target codex --target claude

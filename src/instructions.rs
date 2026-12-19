@@ -577,6 +577,7 @@ pub fn disable_pack_globally(
                 .flatten()
         })
         .collect::<Vec<_>>();
+    let mut stale = BTreeMap::<PathBuf, Vec<String>>::new();
     for entry in &lock.active_instruction_packs {
         if entry.source_id != source_id
             || entry.pack_id != pack_id
@@ -587,10 +588,31 @@ pub fn disable_pack_globally(
         {
             continue;
         }
-        by_path
+        stale
             .entry(lock_entry_target_path(paths, &entry.target))
             .or_default()
             .extend(entry.logical_targets.iter().cloned());
+    }
+    // Such a file may be gone or may have become something else, such as a
+    // folder, since the delivery was recorded. When only stale deliveries
+    // reach it, it is left untouched and only their entries are retired.
+    let reached = by_path
+        .keys()
+        .map(|path| normalize_target_path(path).map(|path| store::comparable_path(&path)))
+        .collect::<DaloResult<BTreeSet<_>>>()?;
+    let mut untouched = Vec::new();
+    for (path, mut logical_targets) in stale {
+        let only_stale = !reached.contains(&store::comparable_path(&normalize_target_path(&path)?));
+        if only_stale && read_instruction_file(&path).is_err() {
+            logical_targets.sort();
+            logical_targets.dedup();
+            untouched.push(crate::target::InstructionFileDestination {
+                logical_targets,
+                path,
+            });
+        } else {
+            by_path.entry(path).or_default().extend(logical_targets);
+        }
     }
     let destinations = by_path
         .into_iter()
@@ -626,7 +648,7 @@ pub fn disable_pack_globally(
             Some(store::write_config_with_undo(paths, &config)?)
         }
     };
-    let batch = if destinations.is_empty() {
+    let batch = if destinations.is_empty() && untouched.is_empty() {
         Ok(InstructionPackBatchReport {
             pack_id,
             source_id,
@@ -640,6 +662,7 @@ pub fn disable_pack_globally(
             paths,
             selector,
             &destinations,
+            &untouched,
             Some(&state.targets),
             dry_run,
         )
@@ -804,19 +827,18 @@ fn plan_pack_removal(
     dry_run: bool,
 ) -> DaloResult<PackRemovalPlan> {
     let marker_id = marker_id(source_id, pack_id);
-    let matches = if named_file {
-        named_file_matches
-    } else {
-        targets_match
+    let named = named_file_matcher(paths, &lock.active_instruction_packs, target);
+    let matches = |entry: &LockedInstructionPack| {
+        if named_file {
+            named(entry)
+        } else {
+            targets_match(paths, entry, target)
+        }
     };
     let entries = lock
         .active_instruction_packs
         .iter()
-        .filter(|entry| {
-            entry.source_id == source_id
-                && entry.pack_id == pack_id
-                && matches(paths, entry, target)
-        })
+        .filter(|entry| entry.source_id == source_id && entry.pack_id == pack_id && matches(entry))
         .collect::<Vec<_>>();
     let line_ending = line_ending_for(existing);
     let is_dalo =
@@ -877,7 +899,7 @@ pub fn disable_pack_for_targets(
     destinations: &[crate::target::InstructionFileDestination],
     dry_run: bool,
 ) -> DaloResult<InstructionPackBatchReport> {
-    disable_pack_for_destinations(paths, selector, destinations, None, dry_run)
+    disable_pack_for_destinations(paths, selector, destinations, &[], None, dry_run)
 }
 
 /// [`disable_pack_for_targets`] with the configured targets, when the
@@ -889,14 +911,20 @@ pub fn disable_pack_for_targets(
 /// configured target: the binding is kept, which leaves its block in place.
 /// A `--target` disable reaches built-in targets only, so it never fails
 /// on `state.toml`.
+///
+/// The entries that reach an `untouched` destination are retired like the
+/// others, except explicit file bindings, but that file is neither read
+/// nor written: it is gone or no longer a readable file. Its report warns
+/// that it was left as it is.
 fn disable_pack_for_destinations(
     paths: &StorePaths,
     selector: &str,
     destinations: &[crate::target::InstructionFileDestination],
+    untouched: &[crate::target::InstructionFileDestination],
     configured_targets: Option<&[crate::store::TargetState]>,
     dry_run: bool,
 ) -> DaloResult<InstructionPackBatchReport> {
-    if destinations.is_empty() {
+    if destinations.is_empty() && untouched.is_empty() {
         return Err(DaloError::InvalidArgument {
             reason: "at least one instruction target is required".to_owned(),
         });
@@ -943,8 +971,25 @@ fn disable_pack_for_destinations(
     };
     let retired_at =
         |entry: &LockedInstructionPack, index: usize| reaches(entry, index) && !file_binding(entry);
-    let disabled =
-        |entry: &LockedInstructionPack| (0..targets.len()).any(|index| retired_at(entry, index));
+    let untouched_files = untouched
+        .iter()
+        .map(|destination| {
+            normalize_target_path(&destination.path).map(|path| store::comparable_path(&path))
+        })
+        .collect::<DaloResult<Vec<_>>>()?;
+    let retired_untouched = |entry: &LockedInstructionPack| {
+        entry.source_id == source_id
+            && entry.pack_id == pack_id
+            && !file_binding(entry)
+            && (untouched
+                .iter()
+                .any(|destination| targets_match(paths, entry, &destination.path))
+                || entry_path(entry)
+                    .is_ok_and(|target| untouched_files.contains(&store::comparable_path(&target))))
+    };
+    let disabled = |entry: &LockedInstructionPack| {
+        (0..targets.len()).any(|index| retired_at(entry, index)) || retired_untouched(entry)
+    };
 
     let mut prepared = Vec::with_capacity(destinations.len());
     let mut target_locks = Vec::with_capacity(destinations.len());
@@ -974,20 +1019,17 @@ fn disable_pack_for_destinations(
             // Another binding of the pack still needs this file's block.
             // Only the entries of the disabled logical targets go; the
             // block stays as it is.
-            let retiring = lock
+            let retires = lock
                 .active_instruction_packs
                 .iter()
-                .filter(|entry| retired_at(entry, index))
-                .cloned()
-                .collect::<Vec<_>>();
+                .any(|entry| retired_at(entry, index));
             carry_render_provenance(
                 snapshot.content.as_deref().unwrap_or_default(),
                 &marker_id(&source_id, &pack_id),
-                &retiring,
                 &kept,
                 &mut lock.active_instruction_packs,
+                |entry| reaches(entry, index),
             );
-            let retires = !retiring.is_empty();
             let pack = pack_ref(&source_id, &pack_id);
             let files = kept_for
                 .iter()
@@ -1028,9 +1070,25 @@ fn disable_pack_for_destinations(
             apply_prepared_target_writes(prepared.as_mut_slice())?;
         }
     }
+    let lock_action = if dry_run {
+        "its lock entry would be removed"
+    } else {
+        "its lock entry was removed"
+    };
     let operations = prepared
         .into_iter()
         .map(PreparedInstructionMutation::into_report)
+        .chain(untouched.iter().map(|destination| {
+            InstructionTargetOperationReport {
+                logical_targets: destination.logical_targets.clone(),
+                target: destination.path.clone(),
+                action: "disabled".to_owned(),
+                warning: Some(format!(
+                    "{} is missing or no longer a readable file; it was left untouched and {lock_action}",
+                    crate::error::shell_quote_path(&destination.path)
+                )),
+            }
+        }))
         .collect();
     drop(target_locks);
     Ok(InstructionPackBatchReport {
@@ -1060,27 +1118,33 @@ fn is_explicit_file_binding(
         )
 }
 
-/// Hands the render provenance of a retiring entry to the kept bindings of
-/// a block that stays in the file.
+/// Gives the kept bindings of a block that stays in the file the render
+/// provenance the block actually holds.
 ///
 /// A kept binding verifies the block against its own render hash on the
-/// next sync, status, or doctor run. When the file was last rendered for a
-/// retiring entry, for example a global delivery that refreshed the block
-/// after the kept binding's own render, the kept hash no longer matches and
-/// the block would look edited. So when the block's current text matches the
-/// render hash of a retiring entry, every kept entry whose hash does not
-/// match takes over that entry's hash, commit, and version. A block that
-/// matches no recorded hash, or whose markers are ambiguous, is not adopted.
+/// next sync, status, or doctor run. Several bindings can reach one file,
+/// for example a global delivery and project files linked to it, and the
+/// file holds only the render of whichever wrote it last. So every entry
+/// that reaches the file, kept or retiring, is searched for the one whose
+/// recorded render hash matches the block, and every kept entry whose hash
+/// does not match takes over that entry's hash, commit, and version. A
+/// block that matches no recorded hash, or whose markers are ambiguous, is
+/// not adopted.
 fn carry_render_provenance(
     content: &str,
     marker: &str,
-    retiring: &[LockedInstructionPack],
     kept: &[usize],
     entries: &mut [LockedInstructionPack],
+    reaches_file: impl Fn(&LockedInstructionPack) -> bool,
 ) {
+    let candidates = entries
+        .iter()
+        .filter(|entry| reaches_file(entry))
+        .cloned()
+        .collect::<Vec<_>>();
     let recorded = |block: &str| {
         let hash = block_sha256(block);
-        retiring
+        candidates
             .iter()
             .find(|entry| entry.rendered_block_hash.as_deref() == Some(hash.as_str()))
     };
@@ -1718,6 +1782,18 @@ pub fn sync_global_and_active_packs(
                 });
             if let Some(index) = existing {
                 entries[index].logical_targets = destination.logical_targets.clone();
+                continue;
+            }
+            // An explicit file binding that already reaches this file, for
+            // example because the target's file links to it, keeps the
+            // block current. The target's delivery is satisfied by it and
+            // records no second entry for the same file.
+            if entries.iter().any(|entry| {
+                entry.source_id == source_id
+                    && entry.pack_id == pack_id
+                    && is_explicit_file_binding(paths, entry, linked_targets)
+                    && targets_match(paths, entry, &destination.path)
+            }) {
                 continue;
             }
             deliveries.push(crate::store_migration::PlannedInstructionDelivery {
@@ -3101,19 +3177,18 @@ fn render_pack_block_for_enable(
     marker_id: &str,
     source_body: &str,
 ) -> DaloResult<String> {
-    let matches = if named_file {
-        named_file_matches
-    } else {
-        targets_match
+    let named = named_file_matcher(paths, &lock.active_instruction_packs, target);
+    let matches = |entry: &LockedInstructionPack| {
+        if named_file {
+            named(entry)
+        } else {
+            targets_match(paths, entry, target)
+        }
     };
     let recorded_hashes = lock
         .active_instruction_packs
         .iter()
-        .filter(|entry| {
-            entry.source_id == source_id
-                && entry.pack_id == pack_id
-                && matches(paths, entry, target)
-        })
+        .filter(|entry| entry.source_id == source_id && entry.pack_id == pack_id && matches(entry))
         .filter_map(|entry| entry.rendered_block_hash.clone())
         .collect::<Vec<_>>();
     let is_known_render =
@@ -4136,6 +4211,7 @@ where
         &pack.body,
     )?;
     if !dry_run {
+        let named = named_file_matcher(paths, &lock.active_instruction_packs, &target);
         // Re-enabling an active global or `--target` binding for its own
         // file keeps its logical targets while one of them is still
         // configured, so it stays that kind of binding. An entry whose
@@ -4150,7 +4226,7 @@ where
                 .find(|entry| {
                     entry.source_id == resolved.source_id
                         && entry.pack_id == pack.id
-                        && named_file_matches(paths, entry, &target)
+                        && named(entry)
                 })
                 .filter(|entry| {
                     entry
@@ -4164,9 +4240,7 @@ where
             logical_targets.to_vec()
         };
         lock.active_instruction_packs.retain(|entry| {
-            !(entry.source_id == resolved.source_id
-                && entry.pack_id == pack.id
-                && named_file_matches(paths, entry, &target))
+            !(entry.source_id == resolved.source_id && entry.pack_id == pack.id && named(entry))
         });
         let rendered_block_hash = Some(block_sha256(&render_pack_managed_block_with_line_ending(
             &marker_id, &pack.body, "\n",
@@ -4322,11 +4396,10 @@ where
         return Err(adopt_blocked("edited instruction body is empty"));
     }
     let local_marker = marker_id("local", &pack_id);
+    let named = named_file_matcher(paths, &lock.active_instruction_packs, &target);
     if find_block(content, &local_marker)?.is_some()
         || lock.active_instruction_packs.iter().any(|candidate| {
-            candidate.source_id == "local"
-                && candidate.pack_id == pack_id
-                && named_file_matches(paths, candidate, &target)
+            candidate.source_id == "local" && candidate.pack_id == pack_id && named(candidate)
         })
     {
         return Err(adopt_blocked(
@@ -4513,10 +4586,9 @@ where
         paths, true, selector, &source_id, &pack_id, &target, &existing, &lock, dry_run,
     )?;
 
+    let named = named_file_matcher(paths, &lock.active_instruction_packs, &target);
     lock.active_instruction_packs.retain(|entry| {
-        !(entry.source_id == source_id
-            && entry.pack_id == pack_id
-            && named_file_matches(paths, entry, &target))
+        !(entry.source_id == source_id && entry.pack_id == pack_id && named(entry))
     });
     if !dry_run {
         if let Some(updated) = updated {
@@ -4570,17 +4642,38 @@ pub(crate) fn targets_match(
             .is_some_and(|(left, right)| left == right)
 }
 
-/// [`targets_match`] for a command that names one file.
+/// [`targets_match`] for a command that names one file, `target`, given
+/// every lock entry in `entries`.
 ///
 /// Releases before 2.0 recorded some explicit bindings relative to the
 /// folder they were enabled from. A file the person names on the command
 /// line therefore also matches a relative entry that names it from the
-/// working directory. Global, `--target`, and sync decisions never use this:
-/// they resolve relative entries against the store only.
-fn named_file_matches(paths: &StorePaths, entry: &LockedInstructionPack, target: &Path) -> bool {
-    targets_match(paths, entry, target)
-        || (entry.target.is_relative()
-            && normalize_target_path(&entry.target).is_ok_and(|normalized| normalized == target))
+/// working directory, but only where that reading is unambiguous: nothing
+/// exists at the entry's path resolved against the store, and no entry of
+/// the same pack already reaches `target` on its own. Otherwise the relative
+/// entry belongs to the store file and is left alone. Global, `--target`,
+/// and sync decisions never use this: they resolve relative entries against
+/// the store only.
+fn named_file_matcher<'a>(
+    paths: &'a StorePaths,
+    entries: &[LockedInstructionPack],
+    target: &Path,
+) -> impl Fn(&LockedInstructionPack) -> bool + use<'a> {
+    let covered = entries
+        .iter()
+        .filter(|entry| targets_match(paths, entry, target))
+        .map(|entry| (entry.source_id.clone(), entry.pack_id.clone()))
+        .collect::<BTreeSet<_>>();
+    let target = target.to_path_buf();
+    move |entry: &LockedInstructionPack| {
+        targets_match(paths, entry, &target)
+            || (entry.target.is_relative()
+                && !covered.contains(&(entry.source_id.clone(), entry.pack_id.clone()))
+                && fs::symlink_metadata(lock_entry_target_path(paths, &entry.target))
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                && normalize_target_path(&entry.target)
+                    .is_ok_and(|normalized| normalized == target))
+    }
 }
 
 fn lexically_normalize(path: &Path) -> PathBuf {
