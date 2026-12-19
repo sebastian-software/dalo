@@ -577,6 +577,16 @@ fn changed_required_agent_should_withdraw_its_plugin() {
     fixture.sync();
     assert_eq!(fixture.projected_plugins(), 1);
     assert!(fixture.projected_agent().is_some());
+    fixture
+        .dalo()
+        .args(["status", "--check"])
+        .assert()
+        .success();
+    fixture
+        .dalo()
+        .args(["doctor", "--check"])
+        .assert()
+        .success();
 
     fs::write(fixture.upstream.join("agents/reviewer/AGENT.md"), AGENT_V2).unwrap();
     fixture.commit_upstream("change the reviewer agent");
@@ -587,4 +597,83 @@ fn changed_required_agent_should_withdraw_its_plugin() {
         "the plugin that requires the changed agent is withdrawn"
     );
     assert_eq!(fixture.projected_agent(), None);
+    // The documented security exception: the withdrawn plugin needs review, so
+    // status and doctor checks fail, while sync --check keeps treating a
+    // pending agent as non-blocking.
+    fixture
+        .dalo()
+        .args(["status", "--check"])
+        .assert()
+        .failure();
+    fixture
+        .dalo()
+        .args(["doctor", "--check"])
+        .assert()
+        .failure();
+    fixture.dalo().args(["sync", "--check"]).assert().success();
+}
+
+#[test]
+fn plugin_review_should_supersede_a_stable_id_approval() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.upstream.join("agents/reviewer/AGENT.md"),
+        AGENT_V1.replace("name: reviewer\n", "name: reviewer\nid: reviewer-v1\n"),
+    )
+    .unwrap();
+    fixture.commit_upstream("give the reviewer agent a stable ID");
+    fixture.sync();
+    let decision = |fixture: &Fixture| {
+        fixture.json(&["plugin", "review", "team:suite"])["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|decision| decision["kind"] == "agent_activation")
+            .cloned()
+            .unwrap()
+    };
+    let hash = content_hash(&fixture);
+    let mut approvals = store::read_approvals(&fixture.paths).unwrap();
+    approvals.approvals.push(ApprovalRecord {
+        scope: "agent".to_owned(),
+        value: format!("team:reviewer-v1@sha256:{hash}"),
+        granted_at_unix: None,
+    });
+    store::write_approvals(&fixture.paths, &approvals).unwrap();
+    assert!(fixture.is_active("team:reviewer"));
+    let reused = decision(&fixture);
+    assert_eq!(reused["state"], "reused");
+    assert_eq!(reused["approval_reused"], true);
+
+    fs::write(
+        fixture.upstream.join("agents/reviewer/AGENT.md"),
+        AGENT_V2.replace("name: reviewer\n", "name: reviewer\nid: reviewer-v1\n"),
+    )
+    .unwrap();
+    fixture.commit_upstream("change the reviewer agent");
+    fixture.sync();
+    assert_eq!(decision(&fixture)["state"], "invalidated");
+
+    let review = dalo::plugin_review::build(&fixture.paths.root, "team:suite").unwrap();
+    let selected = review
+        .decisions
+        .iter()
+        .filter(|decision| {
+            decision.kind == dalo::plugin_review::ReviewDecisionKind::AgentActivation
+        })
+        .map(|decision| decision.id.clone())
+        .collect();
+    dalo::plugin_review::commit(
+        &fixture.paths.root,
+        "team:suite",
+        &review.review_token,
+        &selected,
+    )
+    .unwrap();
+    let new_hash = content_hash(&fixture);
+    assert_eq!(
+        fixture.agent_approvals(),
+        [format!("team:reviewer@sha256:{new_hash}")],
+        "the new grant replaces the record stored under the stable ID"
+    );
 }
