@@ -32,7 +32,6 @@
 //! [`FileEntry::findings`] before resolution. A held or revoked winner
 //! shadows lower definitions like any winner; nothing falls through.
 
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
@@ -50,7 +49,7 @@ pub struct SourceSnapshot {
     pub inherited: bool,
     /// The source id.
     pub id: String,
-    /// The priority; higher wins. The built-in `local` source has 0.
+    /// The priority; lower wins. The built-in `local` source has 0.
     pub priority: u32,
     /// Whether the source root and its `servers/` directory are readable.
     pub available: bool,
@@ -399,6 +398,17 @@ struct Candidate<'a> {
     file: &'a FileEntry,
 }
 
+impl SourceSnapshot {
+    /// The resolution rank; lower wins. Directory sources, including the
+    /// built-in `local` source, rank by priority. Inherited Dalo team sources
+    /// rank after all of them: priority never makes an inherited offer win
+    /// over a directory offer, because such a collision needs an explicit
+    /// source selection.
+    pub(crate) fn rank(&self) -> (bool, u32) {
+        (self.inherited, self.priority)
+    }
+}
+
 /// Resolves the selections against the source snapshots, with the
 /// *detached* revoked markers: those whose source id is not a registered
 /// Git source (removed, or now a directory source), so no snapshot carries
@@ -412,9 +422,7 @@ pub fn resolve_with_detached(
     detached: &BTreeSet<ApprovalKey>,
 ) -> Resolution {
     let mut ordered: Vec<&SourceSnapshot> = sources.iter().collect();
-    ordered.sort_by(|a, b| {
-        (Reverse(a.priority), a.id.as_str()).cmp(&(Reverse(b.priority), b.id.as_str()))
-    });
+    ordered.sort_by(|a, b| (a.rank(), a.id.as_str()).cmp(&(b.rank(), b.id.as_str())));
 
     let mut problems = Vec::new();
     let mut candidates: BTreeMap<&str, Vec<Candidate<'_>>> = BTreeMap::new();
@@ -481,9 +489,32 @@ pub fn resolve_with_detached(
         }
     }
 
+    // `config.toml` keeps selections unique, so duplicates only reach here
+    // from other callers. Sorting by server and then by harness names makes
+    // the kept duplicate independent of the input order.
+    let mut selected: Vec<&Selection> = selections.iter().collect();
+    selected.sort_by(|a, b| {
+        (a.server.as_str(), a.harnesses.names()).cmp(&(b.server.as_str(), b.harnesses.names()))
+    });
+    selected.dedup_by(|a, b| a.server == b.server);
+
+    // A shadowed copy is reported against the definition that actually
+    // wins: the chosen source of a selected server, or the first offer.
+    // An inherited collision without a choice has no winner to name.
     for (key, list) in &candidates {
-        let winner = &list[0];
-        for shadowed in &list[1..] {
+        let choice = selected
+            .iter()
+            .find(|selection| selection.server == *key)
+            .map(|selection| affiliation(selection, list));
+        let winner = match &choice {
+            Some(Some(id)) => list.iter().find(|c| c.source.id == *id),
+            Some(None) if list.iter().any(|c| c.source.inherited) && list.len() > 1 => None,
+            _ => list.first(),
+        };
+        let Some(winner) = winner else {
+            continue;
+        };
+        for shadowed in list.iter().filter(|c| c.source.id != winner.source.id) {
             let mut problem = Problem::new(
                 ProblemCode::Shadowed,
                 format!(
@@ -498,20 +529,13 @@ pub fn resolve_with_detached(
         }
     }
 
-    // `config.toml` keeps selections unique, so duplicates only reach here
-    // from other callers. Sorting by server and then by harness names makes
-    // the kept duplicate independent of the input order.
-    let mut selected: Vec<&Selection> = selections.iter().collect();
-    selected.sort_by(|a, b| {
-        (a.server.as_str(), a.harnesses.names()).cmp(&(b.server.as_str(), b.harnesses.names()))
-    });
-    selected.dedup_by(|a, b| a.server == b.server);
     let servers = selected
         .into_iter()
         .map(|selection| {
             let list = candidates.get(selection.server.as_str());
             let inherited_offers = list.is_some_and(|list| list.iter().any(|c| c.source.inherited));
-            let affiliation = selection.source.as_ref().or_else(|| inherited_offers.then_some(selection.native_source.as_ref()).flatten());
+            let affiliation = list.and_then(|list| affiliation(selection, list)).or_else(|| selection.source.clone());
+            let affiliation = affiliation.as_ref();
             let winner = list.and_then(|list| match affiliation {
                 Some(id) => list.iter().find(|c| &c.source.id == id),
                 None => list.first(),
@@ -538,6 +562,27 @@ pub fn resolve_with_detached(
     Resolution { servers, problems }
 }
 
+/// The source a selection is bound to: its pinned `source`; with inherited
+/// offers, the remembered `native_source`; or, as sync does, the only offer
+/// when that one is inherited. `None` leaves the choice to the rank order.
+fn affiliation(selection: &Selection, offers: &[Candidate<'_>]) -> Option<String> {
+    let inherited_offers = offers.iter().any(|c| c.source.inherited);
+    let sole_inherited = match offers {
+        [only] if only.source.inherited => Some(&only.source.id),
+        _ => None,
+    };
+    selection
+        .source
+        .as_ref()
+        .or_else(|| {
+            inherited_offers
+                .then_some(selection.native_source.as_ref())
+                .flatten()
+        })
+        .or(sole_inherited)
+        .cloned()
+}
+
 fn resolve_one(
     selection: &Selection,
     winner: Option<&Candidate<'_>>,
@@ -556,7 +601,7 @@ fn resolve_one(
         definition: None,
         gated: None,
     };
-    let winner_priority = winner.map(|candidate| candidate.source.priority);
+    let winner_rank = winner.map(|candidate| candidate.source.rank());
     // A revoked marker wins over every hold: on the winner's source (valid
     // or not), on an unavailable source above the winner, or on any source
     // when nothing offers the name; a detached marker (its source id is no
@@ -567,7 +612,7 @@ fn resolve_one(
             source.revoked.contains(&name)
                 && winner.is_none_or(|winner| {
                     source.id == winner.source.id
-                        || (!source.available && source.priority > winner.source.priority)
+                        || (!source.available && source.rank() < winner.source.rank())
                 })
         })
         .map(|source| source.id.as_str())
@@ -597,11 +642,11 @@ fn resolve_one(
         }
         return resolution;
     }
-    // `ordered` is sorted by descending priority, so the first unavailable
+    // `ordered` is sorted from the winning priority down, so the first unavailable
     // source above the winner is the highest-ranked blocker.
-    let blocker = ordered.iter().find(|source| {
-        !source.available && winner_priority.is_none_or(|priority| source.priority > priority)
-    });
+    let blocker = ordered
+        .iter()
+        .find(|source| !source.available && winner_rank.is_none_or(|rank| source.rank() < rank));
     if let Some(blocker) = blocker {
         let mut problem = Problem::new(
             ProblemCode::SourceUnavailable,
@@ -782,6 +827,8 @@ mod tests {
         }
     }
 
+    /// Lower priorities win. A test that needs `local` to lose gives it a
+    /// number above the winner's; the resolver treats every id alike.
     fn source(id: &str, priority: u32, files: Vec<FileEntry>) -> SourceSnapshot {
         SourceSnapshot {
             inherited: false,
@@ -818,7 +865,7 @@ mod tests {
 
     #[test]
     fn remembered_native_winner_only_should_scope_inherited_collisions() {
-        let local = source("local", 0, vec![valid("github", "local")]);
+        let local = source("local", 20, vec![valid("github", "local")]);
         let native = source("native", 10, vec![valid("github", "native")]);
         let mut selection = select("github");
         selection.native_source = Some("local".to_owned());
@@ -831,10 +878,71 @@ mod tests {
         assert_eq!(collision.servers[0].source.as_deref(), Some("local"));
     }
 
+    /// Inherited sources rank after every directory source whatever their
+    /// priority number, so an inherited offer never shadows a directory offer.
+    #[test]
+    fn inherited_offers_should_rank_after_every_directory_source() {
+        let custom = source("custom", 10, vec![valid("github", "custom")]);
+        let mut inherited = source("inherited", 1, vec![valid("github", "inherited")]);
+        inherited.inherited = true;
+        let sources = [custom, inherited.clone()];
+        let shadowed = |resolution: &Resolution| -> Vec<String> {
+            resolution
+                .problems
+                .iter()
+                .filter(|p| p.code == ProblemCode::Shadowed)
+                .map(|p| p.source.clone().unwrap())
+                .collect()
+        };
+
+        // Unpinned collision: held, and no copy is reported as if it had
+        // been chosen.
+        let unpinned = resolve(&sources, &[select("github")]);
+        assert_eq!(unpinned.servers[0].status, Status::Hold);
+        assert!(unpinned.servers[0].gated.is_none());
+        assert!(shadowed(&unpinned).is_empty());
+
+        // Pinned directory source: resolved, and not reported as shadowed.
+        let mut pinned = select("github");
+        pinned.source = Some("custom".to_owned());
+        let resolution = resolve(&sources, &[pinned]);
+        assert_eq!(resolution.servers[0].status, Status::Resolved);
+        assert_eq!(resolution.servers[0].source.as_deref(), Some("custom"));
+        assert_eq!(shadowed(&resolution), ["inherited"]);
+
+        // A pin over `local` names `local` as the shadowed copy, never the
+        // pinned winner, for a directory and for an inherited source.
+        let local = source("local", 0, vec![valid("github", "local")]);
+        for pinned_id in ["custom", "inherited"] {
+            let mut pinned = select("github");
+            pinned.source = Some(pinned_id.to_owned());
+            let resolution = resolve(
+                &[local.clone(), sources[0].clone(), sources[1].clone()],
+                &[pinned],
+            );
+            assert_eq!(resolution.servers[0].status, Status::Resolved);
+            assert_eq!(resolution.servers[0].source.as_deref(), Some(pinned_id));
+            let mut expected: Vec<&str> = ["custom", "inherited", "local"]
+                .into_iter()
+                .filter(|id| *id != pinned_id)
+                .collect();
+            expected.sort_unstable();
+            let mut reported = shadowed(&resolution);
+            reported.sort_unstable();
+            assert_eq!(reported, expected);
+        }
+
+        // The only offer is inherited: an unavailable directory source,
+        // `local` included, does not hold it, as sync takes that offer.
+        let resolution = resolve(&[unavailable("local", 0), inherited], &[select("github")]);
+        assert_eq!(resolution.servers[0].status, Status::Resolved);
+        assert_eq!(resolution.servers[0].source.as_deref(), Some("inherited"));
+    }
+
     #[test]
     fn resolver_should_report_the_shadowed_source() {
         let sources = [
-            source("local", 0, vec![valid("github", "low")]),
+            source("local", 20, vec![valid("github", "low")]),
             source("team", 10, vec![valid("github", "high")]),
         ];
         let resolution = resolve(&sources, &[select("github")]);
@@ -920,7 +1028,7 @@ mod tests {
     #[test]
     fn invalid_winner_should_be_held_even_with_a_valid_lower_copy() {
         let sources = [
-            source("local", 0, vec![valid("github", "low")]),
+            source("local", 20, vec![valid("github", "low")]),
             source("team", 10, vec![invalid("github")]),
         ];
         let resolution = resolve(&sources, &[select("github")]);
@@ -950,7 +1058,7 @@ mod tests {
             gate: None,
         };
         let sources = [
-            source("local", 0, vec![valid("github", "low")]),
+            source("local", 20, vec![valid("github", "low")]),
             source("team", 10, vec![bad_stem]),
         ];
         let resolution = resolve(&sources, &[select("github")]);
@@ -963,9 +1071,9 @@ mod tests {
     #[test]
     fn resolver_should_cover_unavailable_higher_source_holds() {
         let sources = [
-            source("local", 0, vec![valid("github", "low")]),
+            source("local", 20, vec![valid("github", "low")]),
             unavailable("team", 10),
-            source("low", 5, vec![valid("other", "x")]),
+            source("low", 15, vec![valid("other", "x")]),
         ];
         let resolution = resolve(&sources, &[select("github"), select("other")]);
         for server in &resolution.servers {
@@ -986,7 +1094,7 @@ mod tests {
     #[test]
     fn unavailable_lower_source_should_not_hold_a_winner() {
         let sources = [
-            unavailable("old", 1),
+            unavailable("old", 11),
             source("team", 10, vec![valid("github", "x")]),
         ];
         let resolution = resolve(&sources, &[select("github"), select("missing")]);
@@ -1035,7 +1143,7 @@ mod tests {
     #[test]
     fn duplicate_selections_should_resolve_independently_of_input_order() {
         use crate::mcp::config::Harness;
-        let sources = [source("local", 0, vec![valid("github", "x")])];
+        let sources = [source("local", 20, vec![valid("github", "x")])];
         let codex = Selection {
             native_source: None,
             source: None,
@@ -1081,7 +1189,7 @@ mod tests {
             (GateVerdict::Revoked, Status::Revoked, None, None),
         ] {
             let sources = [
-                source("local", 0, vec![valid("github", "low")]),
+                source("local", 20, vec![valid("github", "low")]),
                 source("personal", 10, vec![gated("github", "high", gate, 1)]),
             ];
             let resolution = resolve(&sources, &[select("github")]);
@@ -1121,7 +1229,7 @@ mod tests {
         };
         // An invalid winner.
         let (status, origin, file, resolution) = revoked(&[
-            source("local", 0, vec![valid("github", "low")]),
+            source("local", 20, vec![valid("github", "low")]),
             revoked_for(source("personal", 10, vec![invalid("github")]), "github"),
         ]);
         assert_eq!(status, Status::Revoked);
@@ -1140,7 +1248,7 @@ mod tests {
         assert!(codes(&resolution).is_empty());
         // The revoked source is unavailable and ranks above the winner.
         let (status, origin, _, _) = revoked(&[
-            source("local", 0, vec![valid("github", "low")]),
+            source("local", 20, vec![valid("github", "low")]),
             revoked_for(unavailable("personal", 10), "github"),
         ]);
         assert_eq!(status, Status::Revoked);
@@ -1155,20 +1263,20 @@ mod tests {
                 ),
                 "github",
             ),
-            unavailable("team", 20),
+            unavailable("team", 5),
         ]);
         assert_eq!(status, Status::Revoked);
         assert_eq!(origin.as_deref(), Some("personal"));
         // Removed upstream, but a lower source offers it: that one wins.
         let (status, origin, _, _) = revoked(&[
-            source("local", 0, vec![valid("github", "low")]),
+            source("local", 20, vec![valid("github", "low")]),
             revoked_for(source("personal", 10, Vec::new()), "github"),
         ]);
         assert_eq!(status, Status::Resolved);
         assert_eq!(origin.as_deref(), Some("local"));
         // A marker below the winner changes nothing.
         let (status, origin, _, _) = revoked(&[
-            revoked_for(source("low", 0, vec![valid("github", "low")]), "github"),
+            revoked_for(source("low", 20, vec![valid("github", "low")]), "github"),
             source("high", 10, vec![valid("github", "high")]),
         ]);
         assert_eq!(status, Status::Resolved);

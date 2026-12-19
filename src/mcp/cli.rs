@@ -478,13 +478,13 @@ pub enum SourceCommand {
         /// The source id (neutral name rule).
         #[arg(long)]
         id: String,
-        /// Higher numbers win in MCP. Use a unique number of 1 or more. Local has priority 0.
+        /// Lower numbers win among directory sources, as for skill sources. Use a unique number of 1 or more; the built-in local source has 0 and wins over every other directory source. A server that an inherited Dalo team source also offers needs an explicit `dalo mcp select --source`.
         #[arg(long)]
         priority: u32,
     },
-    /// List MCP sources in descending priority (read-only).
+    /// List MCP sources from the winning priority down (read-only).
     #[command(
-        long_about = "List MCP sources in descending priority. Higher numbers win in MCP. The built-in local source has priority 0 and custom sources start at 1."
+        long_about = "List MCP sources from the winning priority down. Lower numbers win among directory sources, as for skill sources. The built-in local source has priority 0 and wins over every other directory source; custom sources start at 1. Inherited Dalo team sources come last: a server that one of them also offers needs an explicit `dalo mcp select --source`."
     )]
     List,
     /// Unregister a directory source. The built-in `local` source and
@@ -495,7 +495,7 @@ pub enum SourceCommand {
     },
 }
 
-const SOURCE_PRIORITY_NOTE: &str = "In MCP, higher numbers win. The built-in local source has priority 0 and custom sources start at 1.";
+const SOURCE_PRIORITY_NOTE: &str = "Lower numbers win among directory sources, as for skill sources. The built-in local source has priority 0 and wins over every other directory source; custom sources start at 1. A server that an inherited Dalo team source also offers needs an explicit `dalo mcp select --source`.";
 
 /// Runs `run` with a fresh warning list and prints what it collected.
 fn with_warnings<T>(ui: &mut Ui<'_>, run: impl FnOnce(&mut Vec<String>) -> T) -> T {
@@ -938,7 +938,7 @@ fn source_flag(id: &str) -> String {
 fn source_list(paths: &StorePaths) -> Result<Report> {
     let config = paths.load_config()?;
     let mut specs = source_specs(paths, &config);
-    specs.sort_by_key(|spec| std::cmp::Reverse(spec.priority));
+    specs.sort_by_key(|spec| (spec.inherited().is_some(), spec.priority));
     let sources: Vec<Value> = specs.iter().map(source_json).collect();
     let mut text = String::from("ID\tPRIORITY\tKIND\tSTATUS\tPATH");
     for source in &sources {
@@ -1109,7 +1109,7 @@ fn select(
                     && s.available
                     && s.files.iter().any(|f| f.key.as_deref() == Some(server))
             })
-            .min_by_key(|s| (std::cmp::Reverse(s.priority), s.id.as_str()))
+            .min_by_key(|s| (s.priority, s.id.as_str()))
             .map(|s| s.id.clone());
         let state = crate::mcp::target::TargetState::load(paths, &registry)?;
         if let Some(source) = &selection.source
@@ -1372,7 +1372,7 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(
             out.trim(),
-            "No servers are selected.\nproblems:\n  shadowed: servers/github.toml in source `local` is shadowed by servers/github.toml in source `team`"
+            "No servers are selected.\nproblems:\n  shadowed: servers/github.toml in source `team` is shadowed by servers/github.toml in source `local`"
         );
 
         let (code, out, _) = f.run(&["select", "github", "--harness", "codex"]);
@@ -1380,7 +1380,7 @@ mod tests {
         assert_eq!(out.trim(), "Selected `github` for codex");
         let (_, out, _) = f.run(&["resolve"]);
         assert!(
-            out.starts_with("github\tresolved\tsource=team\tharnesses=codex\ttransport=stdio\n")
+            out.starts_with("github\tresolved\tsource=local\tharnesses=codex\ttransport=stdio\n")
         );
 
         let (code, out, err) = f.run(&["select", "nothing"]);

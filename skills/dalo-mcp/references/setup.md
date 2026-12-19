@@ -35,8 +35,9 @@ decides.
    definitions: see [adoption](adoption.md).
 2. Add the sources that hold definitions (`servers/<name>.toml`, one per server):
    - a directory: `dalo mcp source add <path> --id <id> --priority <n> --dry-run --json`, then the
-     same without `--dry-run`. A higher priority wins a name; the built-in `local` source has 0;
-     priorities are unique;
+     same without `--dry-run`. Among directory sources a lower priority wins a name, as for skill
+     sources; the built-in `local` source has 0 and wins over every other directory source;
+     priorities are unique and start at 1. A name an inherited source also offers needs `--source`;
    - a Git repository: register it as a Dalo team source with core Dalo
      (`dalo source add <id> <url-or-path>`), or reuse an existing registration. Find its
      inherited source ID in `dalo mcp source list --json` and use that ID with `--source` to

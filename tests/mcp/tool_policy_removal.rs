@@ -150,8 +150,20 @@ fn unselect_should_keep_the_manual_rules() {
 #[test]
 fn source_remove_should_fall_back_to_a_definition_without_a_policy() {
     let env = setup();
-    // The local definition has no policy; the team source wins over it.
-    env.write_local("gh", &stdio("gh", "/usr/local/bin/gh-mcp"));
+    // The base definition has no policy; the team source, with the lower
+    // and therefore winning priority, takes precedence over it.
+    let base = env.source_dir("base");
+    fs::write(
+        base.join("servers/gh.toml"),
+        stdio("gh", "/usr/local/bin/gh-mcp"),
+    )
+    .unwrap();
+    env.cmd()
+        .args(["source", "add"])
+        .arg(&base)
+        .args(["--id", "base", "--priority", "10"])
+        .assert()
+        .success();
     let team = env.source_dir("team");
     fs::write(team.join("servers/gh.toml"), definition("gh", TOOLS)).unwrap();
     env.cmd()

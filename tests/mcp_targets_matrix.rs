@@ -169,12 +169,12 @@ fn mcp_source_priority_should_explain_which_number_wins() {
         "5",
     ]);
     assert_eq!(code, 0, "{err}");
-    assert!(added.contains("higher numbers win"), "{added}");
+    assert!(added.contains("Lower numbers win"), "{added}");
     let (code, listed, err) = env.text(&["source", "list"]);
     assert_eq!(code, 0, "{err}");
-    assert!(listed.contains("higher numbers win"), "{listed}");
+    assert!(listed.contains("Lower numbers win"), "{listed}");
     assert!(listed.contains("local\t0"), "{listed}");
-    assert!(listed.find("team\t5") < listed.find("local\t0"), "{listed}");
+    assert!(listed.find("local\t0") < listed.find("team\t5"), "{listed}");
 }
 
 fn selections(env: &TestEnv, id: &str) -> Vec<String> {

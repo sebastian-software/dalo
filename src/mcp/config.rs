@@ -75,7 +75,8 @@ pub enum SourceOrigin {
 pub struct SourceEntry {
     /// The source id; follows the neutral name rule.
     pub id: String,
-    /// Priority, at least 1 and unique. Higher wins.
+    /// Priority, at least 1 and unique. Lower wins; the built-in `local`
+    /// source has 0 and wins over every user source.
     pub priority: u32,
     /// The source origin.
     pub origin: SourceOrigin,
