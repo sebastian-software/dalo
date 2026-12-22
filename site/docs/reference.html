@@ -2119,7 +2119,7 @@ transcript or command line.</p>
 </tr>
 <tr>
 <td><code>--wait &lt;SECONDS&gt;</code></td>
-<td>Only with <code>--check</code> (<code>--callback-stdin</code> and <code>--cancel</code> refuse it); 1 to 300, otherwise exit <code>2</code>. Waits until the login is no longer <code>starting</code> or <code>pending</code>, or until the time or <code>expires_at</code> passes, and reports the first other state or, on timeout, the last <code>starting</code> or <code>pending</code> report. If another login replaces the waiting one, it reports the new login; if the record disappears, for example through <code>--cancel</code>, it reports <code>none</code> with exit <code>0</code>.</td>
+<td>Only with <code>--check</code> (<code>--callback-stdin</code> and <code>--cancel</code> refuse it); 1 to 300, otherwise exit <code>2</code>. Waits until the login is no longer <code>starting</code> or <code>pending</code>, or until the time or <code>expires_at</code> passes, and reports the first other state or, on timeout, the last <code>starting</code> or <code>pending</code> report. If another login has taken its place, it reports that login; if there is no record, for example after <code>--cancel</code> or while a new login is only starting, it reports <code>none</code> with exit <code>0</code>.</td>
 </tr>
 <tr>
 <td><code>--cancel</code></td>

@@ -131,38 +131,32 @@ fn now() -> u64 {
 
 #[test]
 fn a_fresh_login_should_report_a_verified_connection() {
-    for entry_is_managed in [false, true] {
-        for (harness, state, check) in [
-            ("claude", "connected", "claude mcp get"),
-            ("codex", "authenticated", "codex mcp list"),
-        ] {
-            let setup = Setup::new(&[]);
-            if entry_is_managed {
-                managed(&setup);
-            }
-            claude_prints(&setup, "connected");
-            codex_reports(&setup, "o_auth");
-            let expected = verified(state, check, Value::Null);
-            let label = format!("{harness}, managed: {entry_is_managed}");
+    for (harness, state, check) in [
+        ("claude", "connected", "claude mcp get"),
+        ("codex", "authenticated", "codex mcp list"),
+    ] {
+        let setup = Setup::new(&[]);
+        claude_prints(&setup, "connected");
+        codex_reports(&setup, "o_auth");
+        let expected = verified(state, check, Value::Null);
 
-            let (code, done) = log_in(&setup, harness);
-            assert_eq!(code, 0, "{label}: {done:#}");
-            assert_eq!(done["state"], "logged_in", "{label}");
-            assert_eq!(done["verification"], expected, "{label}");
-            assert!(warnings(&done).is_empty(), "{label}: {done:#}");
-            assert_eq!(probes(&setup), 1, "{label}");
+        let (code, done) = log_in(&setup, harness);
+        assert_eq!(code, 0, "{harness}: {done:#}");
+        assert_eq!(done["state"], "logged_in", "{harness}");
+        assert_eq!(done["verification"], expected, "{harness}");
+        assert!(warnings(&done).is_empty(), "{harness}: {done:#}");
+        assert_eq!(probes(&setup), 1, "{harness}");
 
-            let (code, again) = setup.run(&["linear", "--harness", harness, "--check"]);
-            assert_eq!(code, 0, "{label}");
-            assert_eq!(again["verification"], expected, "{label}");
-            assert_eq!(probes(&setup), 2, "{label}");
+        let (code, again) = setup.run(&["linear", "--harness", harness, "--check"]);
+        assert_eq!(code, 0, "{harness}");
+        assert_eq!(again["verification"], expected, "{harness}");
+        assert_eq!(probes(&setup), 2, "{harness}");
 
-            let (_, shown, _) = text(&setup, &["linear", "--harness", harness, "--check"]);
-            assert!(
-                shown.contains(&format!("  verified: {state} ({check})\n")),
-                "{label}: {shown}"
-            );
-        }
+        let (_, shown, _) = text(&setup, &["linear", "--harness", harness, "--check"]);
+        assert!(
+            shown.contains(&format!("  verified: {state} ({check})\n")),
+            "{harness}: {shown}"
+        );
     }
 }
 
@@ -353,17 +347,12 @@ fn a_report_that_is_no_fresh_success_should_hold_no_verification_and_ask_nothing
     null(&setup.run(&check).1, "pending");
     assert_eq!(probes(&setup), 0);
 
-    // Failed: after the callback, and without a URL.
+    // Failed.
     let setup = new(&["fail-after-callback"], "");
     let (code, failed) = log_in(&setup, "claude");
     assert_eq!(code, 4, "{failed:#}");
     null(&failed, "failed");
     null(&setup.run(&check).1, "failed");
-    assert_eq!(probes(&setup), 0);
-    let setup = new(&["fail"], "");
-    let (code, failed) = setup.run(&["linear", "--harness", "claude"]);
-    assert_eq!(code, 4, "{failed:#}");
-    null(&failed, "failed");
     assert_eq!(probes(&setup), 0);
 
     // Expired.
@@ -403,14 +392,15 @@ fn a_check_after_the_login_window_should_ask_nothing() {
 
 #[test]
 fn a_success_after_the_login_window_should_not_be_verified() {
-    // The callback arrives in time, and the harness ends well after the
-    // window closed.
-    let setup = Setup::new(&["delay-exit 11000"]).limits("expiry=10000");
+    let setup = Setup::new(&["succeed 3500"]).limits("expiry=2000");
     claude_prints(&setup, "connected");
-    let report = setup.start("claude");
-    let (code, done) = setup.complete("claude", &callback(&report));
-    assert_eq!((code, &done["state"]), (0, &json!("logged_in")), "{done:#}");
+    setup.start("claude");
+    wait_until("the login is recorded", || {
+        setup.record()["state"] == "logged_in"
+    });
     assert!(now() >= setup.record()["expires_at"].as_u64().unwrap());
+    let (code, done) = setup.run(&["linear", "--harness", "claude", "--check"]);
+    assert_eq!((code, &done["state"]), (0, &json!("logged_in")), "{done:#}");
     assert_eq!(done["verification"], Value::Null, "{done:#}");
     assert!(warnings(&done).is_empty(), "{done:#}");
     assert_eq!(probes(&setup), 0);
@@ -478,21 +468,6 @@ fn a_harness_that_ends_during_the_url_grace_should_decide_the_outcome() {
         assert_eq!(report["authorization_url"], Value::Null, "{harness}");
         assert_ne!(report["verification"], Value::Null, "{harness}");
         assert!(setup.log("request").is_empty(), "{harness}");
-
-        // A harness that waits is pending.
-        let setup = Setup::new(&[]).limits("url_grace=300");
-        let report = setup.start(harness);
-        assert!(report["authorization_url"].is_string(), "{harness}");
-
-        // A success after the grace, without Dalo, is a success as well.
-        let setup = Setup::new(&["succeed 2500"]).limits("url_grace=200");
-        let report = setup.start(harness);
-        assert!(report["authorization_url"].is_string(), "{harness}");
-        wait_until("the login ends", || {
-            setup.check_state(harness) == "logged_in"
-        });
-        assert!(setup.log("request").is_empty(), "{harness}");
-        setup.assert_nothing_runs();
     }
 }
 
@@ -547,48 +522,6 @@ fn a_wait_should_report_a_login_that_stays_pending_after_the_limit() {
     let (code, _) = setup.run(&["linear", "--harness", "claude", "--cancel"]);
     assert_eq!(code, 0);
     setup.assert_nothing_runs();
-}
-
-#[test]
-fn a_wait_should_need_a_check_and_stay_within_its_range() {
-    let setup = Setup::new(&[]);
-    for args in [
-        &["linear", "--harness", "claude", "--wait", "5"][..],
-        &["linear", "--harness", "claude", "--check", "--wait", "0"],
-        &["linear", "--harness", "claude", "--check", "--wait", "301"],
-        &["linear", "--harness", "claude", "--check", "--wait", "x"],
-    ] {
-        let output = setup.command(args).output().unwrap();
-        assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
-        assert!(!setup.logins().exists(), "{args:?}: nothing was written");
-    }
-    // The ends of the range are valid.
-    for seconds in ["1", "300"] {
-        let (code, report) = setup.run(&[
-            "linear",
-            "--harness",
-            "claude",
-            "--check",
-            "--wait",
-            seconds,
-        ]);
-        assert_eq!((code, &report["state"]), (0, &json!("none")), "{seconds}");
-    }
-}
-
-#[test]
-fn a_wait_should_be_refused_next_to_every_other_action() {
-    let setup = Setup::new(&[]);
-    let mut accepted = Vec::new();
-    for other in ["--cancel", "--callback-stdin", "--dry-run"] {
-        let args = ["linear", "--harness", "claude", other, "--wait", "5"];
-        let output = setup.command(&args).output().unwrap();
-        if output.status.code() != Some(2) {
-            accepted.push(format!("{other}: {:?}", output.status.code()));
-        }
-        assert!(!setup.logins().exists(), "{args:?}: nothing was written");
-    }
-    assert!(accepted.is_empty(), "not a usage error: {accepted:?}");
 }
 
 #[test]

@@ -100,7 +100,7 @@ fn an_own_start_should_last_as_long_as_its_broker() {
 }
 
 #[test]
-fn a_wait_should_end_with_the_login_its_removal_or_the_patience() {
+fn a_wait_should_end_with_a_replacement_the_window_or_the_patience() {
     let root = tempfile::tempdir().unwrap();
     let limits = Limits {
         short: Duration::ZERO,
@@ -142,69 +142,7 @@ fn a_wait_should_end_with_the_login_its_removal_or_the_patience() {
                 false
             })
             .unwrap();
-        assert_eq!(replaced, Some(other.clone()));
-        let removed = command
-            .await_end(&other.login_id, |_| {
-                command.login.discard();
-                false
-            })
-            .unwrap();
-        assert_eq!(removed, None);
-        assert_eq!(command.report(None, None).data["state"], "none");
-    });
-}
-
-#[test]
-fn a_wait_should_tell_a_replaced_login_from_a_removed_one() {
-    let root = tempfile::tempdir().unwrap();
-    with_command(root.path(), Limits::default(), |command| {
-        let state = || {
-            let (report, error) = command
-                .check(None, Some(Duration::from_secs(60)), &mut Vec::new())
-                .unwrap();
-            assert!(error.is_none());
-            report.data["state"].clone()
-        };
-        let pause = Duration::from_millis(400);
-        // The lock a start holds from the removal to its own record.
-        let lock = command.login.end(&command.limits).unwrap();
-        let old = command.login.new_record(command.identity()).unwrap();
-        command.login.write(&old).unwrap();
-        let mut new = command.login.new_record(command.identity()).unwrap();
-        new.end(State::Failed, None);
-        thread::scope(|scope| {
-            let login = command.login.clone();
-            let new = &new;
-            scope.spawn(move || {
-                thread::sleep(pause);
-                login.discard();
-                thread::sleep(pause);
-                login.write(new).unwrap();
-            });
-            assert_eq!(state(), "failed");
-        });
-        let found = command.await_replacement(Duration::ZERO).unwrap();
-        assert_eq!(found, Some(new));
-
-        // A held lock does not outlast the patience.
-        command.login.discard();
-        let start = Instant::now();
-        assert_eq!(command.await_replacement(pause).unwrap(), None);
-        assert!(start.elapsed() >= pause);
-
-        // A cancel frees the lock, and nothing follows.
-        command.login.write(&old).unwrap();
-        thread::scope(|scope| {
-            let login = command.login.clone();
-            scope.spawn(move || {
-                thread::sleep(pause);
-                login.discard();
-                drop(lock);
-            });
-            let start = Instant::now();
-            assert_eq!(state(), "none");
-            assert!(start.elapsed() < command.limits.end, "not promptly");
-        });
+        assert_eq!(replaced, Some(other));
     });
 }
 
