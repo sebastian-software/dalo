@@ -12,7 +12,6 @@
 //! - `give-up <millis>`: exit 1 that long after the URL;
 //! - `succeed <millis>`: exit 0 that long after the URL, without a callback,
 //!   as after a sign-in in a browser on the same machine;
-//! - `delay-exit <millis>`: end that much later after answering a callback;
 //! - `close-listener`: keep running, but stop listening;
 //! - `reject`: answer a valid callback with 400 and keep waiting;
 //! - `hang`: take a callback without ever answering or ending;
@@ -195,8 +194,7 @@ fn serve(root: &Path, style: &Style, mode: &str) -> ExitCode {
             respond(&mut stream, "200 OK", "");
         }
         // Like the harnesses: the login ends a moment after the answer.
-        let delay = millis(mode, "delay-exit").unwrap_or(0);
-        std::thread::sleep(Duration::from_millis(50 + delay));
+        std::thread::sleep(Duration::from_millis(50));
         let denied = target.contains("error=");
         return ExitCode::from(u8::from(denied || has("fail-after-callback")));
     }

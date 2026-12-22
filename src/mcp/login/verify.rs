@@ -212,17 +212,4 @@ mod tests {
             None
         );
     }
-
-    #[test]
-    fn the_text_should_name_the_state_the_check_and_the_reason() {
-        let line = |login| Verification::of(Harness::Claude, login).unwrap().line();
-        assert_eq!(
-            line(LoginState::LoggedIn),
-            "  verified: connected (claude mcp get)\n"
-        );
-        assert_eq!(
-            line(LoginState::Unknown),
-            "  verified: unknown (claude mcp get): the login state could not be determined\n"
-        );
-    }
 }

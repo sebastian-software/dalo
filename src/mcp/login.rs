@@ -378,9 +378,6 @@ impl Command<'_> {
                     && expired.get_or_insert_with(Instant::now).elapsed() >= self.limits.short;
                 over || start.elapsed() >= wait
             })?;
-            if record.is_none() {
-                record = self.await_replacement(wait.saturating_sub(start.elapsed()))?;
-            }
         }
         let verification = record
             .as_ref()
@@ -493,30 +490,6 @@ impl Command<'_> {
             };
             if record.login_id != id || !record.state.live() || give_up(&record) {
                 return Ok(Some(record));
-            }
-            thread::sleep(POLL);
-        }
-    }
-
-    /// Looks for the login that replaces a removed one, for `patience` at
-    /// most; `None` when it was only cancelled. A start removes the old record
-    /// before it writes its own, and in between it waits for the lock of the
-    /// old broker and then holds it. The lock is free for up to one [`POLL`]
-    /// when it changes hands, so only several looks in a row at a free lock
-    /// mean that nothing follows.
-    fn await_replacement(&self, patience: Duration) -> Result<Option<Record>> {
-        const FREE_LOOKS: u32 = 5;
-        let start = Instant::now();
-        let patience = patience.min(self.limits.end);
-        let mut free = 0;
-        loop {
-            let record = self.observe()?;
-            if record.is_some() {
-                return Ok(record);
-            }
-            free = if self.login.held()? { 0 } else { free + 1 };
-            if free >= FREE_LOOKS || start.elapsed() >= patience {
-                return Ok(None);
             }
             thread::sleep(POLL);
         }
