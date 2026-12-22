@@ -196,14 +196,29 @@ fn assert_contract(report: &Value) {
             .keys()
             .collect::<Vec<_>>()
     );
-    for field in ["state", "action"] {
+    let assert_allowed = |field: &str, value: &Value| {
         assert!(
             contract["allowed_values"][format!("login.{field}")]
                 .as_array()
                 .unwrap()
-                .contains(&fields[field]),
-            "{field}: {}",
-            fields[field]
+                .contains(value),
+            "{field}: {value}"
+        );
+    };
+    for field in ["state", "action"] {
+        assert_allowed(field, &fields[field]);
+    }
+    let verification = &fields["verification"];
+    if !verification.is_null() {
+        assert_eq!(fields["state"], "logged_in");
+        assert_allowed("verification.state", &verification["state"]);
+        assert_eq!(
+            verification.as_object().unwrap().keys().collect::<Vec<_>>(),
+            contract["examples"]["login"]["verification"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<Vec<_>>()
         );
     }
 }
@@ -1429,3 +1444,6 @@ fn a_name_with_control_characters_should_start_nothing() {
     assert!(setup.log("start").is_empty());
     assert!(!setup.logins().exists());
 }
+
+#[path = "login_verify.rs"]
+mod verify;

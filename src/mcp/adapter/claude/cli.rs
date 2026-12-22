@@ -602,7 +602,7 @@ pub(super) fn login_state_of(stdout: &[u8]) -> LoginState {
     }
 }
 
-/// Reads the login state of managed entries: one `claude mcp get <name>`
+/// Reads the login state of the named entries: one `claude mcp get -- <name>`
 /// per entry that can hold OAuth state, from a neutral working directory;
 /// every other entry is `not_applicable` without a call, and an entry that
 /// is absent, a missing binary or any failure is `unknown`.
@@ -633,7 +633,8 @@ pub(super) fn login_state(
                     let cli = cli.get_or_insert_with(|| {
                         Cli::new(env, *runner, store.as_deref(), &parsed.projects).ok()
                     });
-                    match cli.as_ref().map(|cli| cli.call("get", &[name], None)) {
+                    // A flag-like name is an option without the `--`.
+                    match cli.as_ref().map(|cli| cli.call("get", &["--", name], None)) {
                         Some(Ok(output)) if output.success() && !output.truncated => {
                             login_state_of(&output.stdout)
                         }

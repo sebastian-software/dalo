@@ -103,7 +103,7 @@ dalo mcp sync --json
   and pass its own `--expect` ([sources and approval](sources-and-approval.md)).
 - A server with audit findings needs `accept-risk` before its `approve`; until then it stays held.
 - After the sync, run the after-sync check in `SKILL.md`. Name the variables in
-  `missing_variables` of `dalo mcp status --json` for the user to set on this machine, and run the
-  login flow for OAuth servers ([auth and logins](auth-and-logins.md)).
+  `missing_variables` of `dalo mcp status --json` for the user to set on this machine, and offer the
+  guided login for OAuth servers ([auth and logins](auth-and-logins.md#explicit-request-only)).
 - On this machine, `adopt` of a name the personal source offers is refused (`not_winning`):
   change that definition in the repository instead.

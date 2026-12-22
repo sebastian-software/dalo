@@ -145,8 +145,8 @@ After the user confirms, pass one `--expect` per entry with the `display_hash` o
 - The result adds `written` and a scoped `sync` document. An entry `outcome` of `lost` means a
   Claude Code entry was removed and could not be added again: the next sync re-adds it in
   reference form, so its variables must be set.
-- Then run the after-sync check from `SKILL.md`, and the login flow for entries that needed a
-  re-login ([auth and logins](auth-and-logins.md)).
+- Then run the after-sync check from `SKILL.md`, and offer the guided login for entries that
+  needed a re-login ([auth and logins](auth-and-logins.md#explicit-request-only)).
 
 ## Flags
 

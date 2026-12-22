@@ -12,12 +12,15 @@
 //!    one that runs, and reports the authorization URL.
 //! 2. `login … --callback-stdin` reads the callback URL from stdin, checks it
 //!    against the waiting login and requests it from the harness.
-//! 3. `login … --check` reports where the login stands; `--cancel` ends it.
+//! 3. `login … --check` reports where the login stands, with `--wait` once it
+//!    has ended; `--cancel` ends it.
 //!
 //! When the browser can reach the port, step 2 is not needed. Dalo never sees
-//! a token; the harness stores it. The state between the commands is in
-//! `logins/` of the MCP store (see [`record`]). A start and a cancel take the
-//! store lock; no command holds the lock of the Dalo store while it waits.
+//! a token; the harness stores it. A command that reports a fresh success
+//! also asks the harness about the connection (see [`verify`]). The state
+//! between the commands is in `logins/` of the MCP store (see [`record`]). A
+//! start and a cancel take the store lock; no command holds the lock of the
+//! Dalo store while it waits.
 
 mod broker;
 mod callback;
@@ -25,6 +28,7 @@ mod limits;
 mod recognize;
 mod record;
 mod url;
+mod verify;
 
 use std::fs::File;
 use std::path::Path;
@@ -37,6 +41,7 @@ use serde_json::json;
 use self::callback::{CallbackUrl, Delivery};
 use self::limits::Limits;
 use self::record::{Identity, Login, POLL, Record, State};
+use self::verify::Verification;
 use crate::error::shell_quote_argument;
 use crate::mcp::adapter::{Adapter, adapter_for};
 use crate::mcp::config::Harness;
@@ -81,6 +86,8 @@ pub struct LoginOptions<'a> {
     pub server: &'a str,
     /// What to do.
     pub action: Action,
+    /// How long a check waits for a running login to end.
+    pub wait: Option<Duration>,
     /// Whether to change nothing.
     pub dry_run: bool,
 }
@@ -113,6 +120,7 @@ pub fn login(
     let LoginOptions {
         server,
         action,
+        wait,
         dry_run,
     } = options;
     let adapter = adapter_for(target.harness).expect("every harness has an adapter");
@@ -136,9 +144,9 @@ pub fn login(
         ),
     };
     match action {
-        Action::Start => command.start(parent_lock),
+        Action::Start => command.start(parent_lock, warnings),
         Action::Complete => command.complete(parent_lock, warnings),
-        Action::Check => command.check(),
+        Action::Check => command.check(parent_lock, wait, warnings),
         Action::Cancel => command.cancel(parent_lock),
     }
 }
@@ -245,7 +253,11 @@ impl Command<'_> {
         lock
     }
 
-    fn start(&self, parent_lock: Option<File>) -> Result<(Report, Option<Error>)> {
+    fn start(
+        &self,
+        parent_lock: Option<File>,
+        warnings: &mut Vec<String>,
+    ) -> Result<(Report, Option<Error>)> {
         self.check_entry()?;
         let program = self.adapter.program();
         if find_program(self.env.path.as_deref(), program.as_ref()).is_none() {
@@ -255,7 +267,7 @@ impl Command<'_> {
             });
         }
         if self.dry_run {
-            return Ok((self.report(self.observe()?.as_ref()), None));
+            return Ok((self.report(self.observe()?.as_ref(), None), None));
         }
         drop(parent_lock);
         let store_lock = self.lock_store()?;
@@ -285,13 +297,14 @@ impl Command<'_> {
         let record = self
             .follow(child)?
             .ok_or_else(|| self.not_pending("it was cancelled while it started"))?;
-        Ok(self.outcome(&record))
+        Ok(self.outcome(&record, warnings))
     }
 
     /// Waits until a starting login shows its URL or ends.
     fn follow(&self, mut child: Option<(String, Child)>) -> Result<Option<Record>> {
         let start = Instant::now();
-        let patience = self.limits.handover + self.limits.end + self.limits.url;
+        let patience =
+            self.limits.handover + self.limits.end + self.limits.url + self.limits.url_grace;
         loop {
             // Before the record: a broker writes it before it ends.
             let broker_ended = child
@@ -343,12 +356,36 @@ impl Command<'_> {
         Ok(Some(record))
     }
 
-    fn check(&self) -> Result<(Report, Option<Error>)> {
-        let record = self.observe()?;
+    fn check(
+        &self,
+        parent_lock: Option<File>,
+        wait: Option<Duration>,
+        warnings: &mut Vec<String>,
+    ) -> Result<(Report, Option<Error>)> {
+        drop(parent_lock);
+        let start = Instant::now();
+        let mut record = self.observe()?;
         if record.is_none() {
             self.check_entry()?;
         }
-        Ok((self.report(record.as_ref()), None))
+        if let (Some(wait), Some(running)) = (wait, &record) {
+            let mut expired = None;
+            // A login that was cancelled or replaced meanwhile is reported as
+            // it stands now.
+            record = self.await_end(&running.login_id, |record| {
+                // The broker needs a moment to record how it ended.
+                let over = record.past_expiry()
+                    && expired.get_or_insert_with(Instant::now).elapsed() >= self.limits.short;
+                over || start.elapsed() >= wait
+            })?;
+            if record.is_none() {
+                record = self.await_replacement(wait.saturating_sub(start.elapsed()))?;
+            }
+        }
+        let verification = record
+            .as_ref()
+            .and_then(|record| self.verify(record, warnings));
+        Ok((self.report(record.as_ref(), verification), None))
     }
 
     fn cancel(&self, parent_lock: Option<File>) -> Result<(Report, Option<Error>)> {
@@ -365,11 +402,11 @@ impl Command<'_> {
             self.waiting(record)?;
         }
         if store_lock.is_none() {
-            return Ok((self.report(self.observe()?.as_ref()), None));
+            return Ok((self.report(self.observe()?.as_ref(), None), None));
         }
         self.login.end(&self.limits)?;
         Ok((
-            self.render("cancelled", None, Some(Action::Start), None),
+            self.render("cancelled", None, Some(Action::Start), None, None),
             None,
         ))
     }
@@ -388,14 +425,14 @@ impl Command<'_> {
         // another command or the browser itself completed the login.
         let record = self.completable(self.observe()?)?;
         let Some(pending) = &record.pending else {
-            return Ok(self.outcome(&record));
+            return Ok(self.outcome(&record, warnings));
         };
         let input = input.map_err(|_| mismatch("stdin could not be read completely"))?;
         let url = CallbackUrl::parse(&input).map_err(mismatch)?;
         drop(input);
         url.check(pending).map_err(mismatch)?;
         if self.dry_run {
-            return Ok((self.report(Some(&record)), None));
+            return Ok((self.report(Some(&record), None), None));
         }
         let delivery = callback::deliver(&url, &pending.callback);
         drop(url);
@@ -408,9 +445,13 @@ impl Command<'_> {
         } else {
             self.limits.result
         };
-        let record = self.await_end(&record.login_id, patience)?;
+        let start = Instant::now();
+        let record = self
+            .await_end(&record.login_id, |_| start.elapsed() >= patience)?
+            .filter(|current| current.login_id == record.login_id)
+            .ok_or_else(|| self.not_pending("it was cancelled or started again"))?;
         if record.state != State::Pending {
-            return Ok(self.outcome(&record));
+            return Ok(self.outcome(&record, warnings));
         }
         if delivery == Delivery::Unreachable {
             return Err(Error::LoginCallbackUnreachable {
@@ -437,16 +478,45 @@ impl Command<'_> {
         Ok((self.report_with_next(&record, next), None))
     }
 
-    /// Waits until the login `id` ends; a pending record means it has not.
-    fn await_end(&self, id: &str, patience: Duration) -> Result<Record> {
-        let start = Instant::now();
+    /// Waits until the login `id` ends or `give_up` says so and returns what
+    /// is recorded then: a live record of that login when it has not ended,
+    /// the record of another login that replaced it, or `None` when it was
+    /// removed.
+    fn await_end(
+        &self,
+        id: &str,
+        mut give_up: impl FnMut(&Record) -> bool,
+    ) -> Result<Option<Record>> {
         loop {
-            let record = self
-                .observe()?
-                .filter(|record| record.login_id == id)
-                .ok_or_else(|| self.not_pending("it was cancelled or started again"))?;
-            if record.state != State::Pending || start.elapsed() >= patience {
+            let Some(record) = self.observe()? else {
+                return Ok(None);
+            };
+            if record.login_id != id || !record.state.live() || give_up(&record) {
+                return Ok(Some(record));
+            }
+            thread::sleep(POLL);
+        }
+    }
+
+    /// Looks for the login that replaces a removed one, for `patience` at
+    /// most; `None` when it was only cancelled. A start removes the old record
+    /// before it writes its own, and in between it waits for the lock of the
+    /// old broker and then holds it. The lock is free for up to one [`POLL`]
+    /// when it changes hands, so only several looks in a row at a free lock
+    /// mean that nothing follows.
+    fn await_replacement(&self, patience: Duration) -> Result<Option<Record>> {
+        const FREE_LOOKS: u32 = 5;
+        let start = Instant::now();
+        let patience = patience.min(self.limits.end);
+        let mut free = 0;
+        loop {
+            let record = self.observe()?;
+            if record.is_some() {
                 return Ok(record);
+            }
+            free = if self.login.held()? { 0 } else { free + 1 };
+            if free >= FREE_LOOKS || start.elapsed() >= patience {
+                return Ok(None);
             }
             thread::sleep(POLL);
         }
@@ -511,14 +581,18 @@ impl Command<'_> {
     /// but the standard one, also one that only `DALO_STORE` selects: the
     /// command may run in a terminal without that variable.
     fn dalo(&self, action: Action) -> String {
+        self.dalo_command(&self.arguments(action))
+    }
+
+    /// `dalo <arguments>` for this store, as [`Command::dalo`] names it.
+    fn dalo_command(&self, arguments: &str) -> String {
         let root = self.paths.root.parent().unwrap_or(&self.paths.root);
-        let arguments = self.arguments(action);
         let standard = self
             .env
             .store_root(None)
             .is_ok_and(|standard| comparable_path(&standard) == comparable_path(&self.paths.root));
         if standard {
-            crate::store::dalo_command(root, &arguments)
+            crate::store::dalo_command(root, arguments)
         } else {
             format!(
                 "dalo --store {} {arguments}",
@@ -527,10 +601,18 @@ impl Command<'_> {
         }
     }
 
-    /// The same login without Dalo, for a terminal. It names the
-    /// configuration directory whenever this process was given one, because
-    /// that terminal may have another.
+    /// The same login without Dalo, for a terminal.
     fn manual(&self) -> String {
+        self.harness_command(&format!(
+            "mcp login --no-browser -- {}",
+            shell_quote_argument(self.server)
+        ))
+    }
+
+    /// `<harness> <arguments>` for a terminal. It names the configuration
+    /// directory whenever this process was given one, because that terminal
+    /// may have another.
+    fn harness_command(&self, arguments: &str) -> String {
         let variable = match self.harness() {
             Harness::Claude => self
                 .env
@@ -550,22 +632,22 @@ impl Command<'_> {
         let prefix = variable.map_or_else(String::new, |(name, dir)| {
             format!("{name}={} ", shell_quote_argument(&dir.to_string_lossy()))
         });
-        format!(
-            "{prefix}{} mcp login --no-browser -- {}",
-            self.adapter.program(),
-            shell_quote_argument(self.server)
-        )
+        format!("{prefix}{} {arguments}", self.adapter.program())
     }
 
     /// The report of a login, with an error when it ended without success.
-    fn outcome(&self, record: &Record) -> (Report, Option<Error>) {
+    /// A fresh success is verified, so call it without any lock.
+    fn outcome(&self, record: &Record, warnings: &mut Vec<String>) -> (Report, Option<Error>) {
         let why = match record.state {
             State::Failed => record
                 .failure
                 .clone()
                 .unwrap_or_else(|| "unknown reason".to_owned()),
             State::Expired => "nobody signed in before it expired".to_owned(),
-            _ => return (self.report(Some(record)), None),
+            _ => {
+                let verification = self.verify(record, warnings);
+                return (self.report(Some(record), verification), None);
+            }
         };
         let error = Error::LoginFailed {
             server: self.server.to_owned(),
@@ -573,10 +655,10 @@ impl Command<'_> {
             why,
             command: self.manual(),
         };
-        (self.report(Some(record)), Some(error))
+        (self.report(Some(record), None), Some(error))
     }
 
-    fn report(&self, record: Option<&Record>) -> Report {
+    fn report(&self, record: Option<&Record>, verification: Option<Verification>) -> Report {
         let next = match record.map(|record| record.state) {
             Some(State::LoggedIn) => None,
             Some(State::Pending) if matches!(self.action, Action::Start | Action::Complete) => {
@@ -590,11 +672,12 @@ impl Command<'_> {
             record,
             next,
             record.and_then(|record| record.failure.as_deref()),
+            verification,
         )
     }
 
     fn report_with_next(&self, record: &Record, next: Action) -> Report {
-        self.render(record.state.as_str(), Some(record), Some(next), None)
+        self.render(record.state.as_str(), Some(record), Some(next), None, None)
     }
 
     fn render(
@@ -603,6 +686,7 @@ impl Command<'_> {
         record: Option<&Record>,
         next: Option<Action>,
         detail: Option<&str>,
+        verification: Option<Verification>,
     ) -> Report {
         let url = record
             .and_then(|record| record.pending.as_ref())
@@ -621,6 +705,7 @@ impl Command<'_> {
             "authorization_url": url,
             "expires_at": expires_at,
             "detail": detail,
+            "verification": verification,
             "next_command": next_command,
             "dry_run": self.dry_run,
         });
@@ -649,6 +734,13 @@ impl Command<'_> {
                 _ => "login failed",
             }
         ));
+        if let Some(verification) = verification {
+            text.push_str(&verification.line());
+        } else if record
+            .is_some_and(|record| record.state == State::LoggedIn && record.past_expiry())
+        {
+            text.push_str("  not verified: the login window has closed\n");
+        }
         if let Some(detail) = detail {
             text.push_str(&format!("  {}\n", escape_field(detail)));
         }

@@ -152,6 +152,7 @@
     "inventory.verdict": ["duplicate", "conflict", "undetermined"],
     "login.action": ["start", "complete", "check", "cancel"],
     "login.state": ["none", "starting", "pending", "logged_in", "failed", "expired", "cancelled"],
+    "login.verification.state": ["connected", "authenticated", "needs_login", "unknown"],
     "next.action": [
       "init",
       "sync",
@@ -710,16 +711,17 @@
       "store": "/home/me/.dalo/mcp"
     },
     "login": {
-      "action": "start",
-      "authorization_url": "https://auth.example.com/authorize?client_id=abc&redirect_uri=http%3A%2F%2Flocalhost%3A49152%2Fcallback&state=xyz",
+      "action": "check",
+      "authorization_url": null,
       "detail": null,
       "dry_run": false,
-      "expires_at": 1765555200,
+      "expires_at": null,
       "harness": "claude",
-      "next_command": "dalo mcp login linear --provider claude --callback-stdin",
+      "next_command": null,
       "server": "linear",
-      "state": "pending",
-      "target": "default-claude"
+      "state": "logged_in",
+      "target": "default-claude",
+      "verification": {"check": "claude mcp get", "detail": null, "state": "connected"}
     },
     "next": {
       "action": "select",

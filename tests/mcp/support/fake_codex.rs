@@ -4,9 +4,13 @@
 //! command. When cargo runs it as a test, without a `mcp` argument, it exits
 //! at once and touches nothing.
 //!
-//! Only `mcp login --no-browser -- <name>` works, see `fake_login.rs`. Like
-//! Codex it also runs without a terminal, and a callback with a wrong `state`
-//! ends the login. It refuses to run (exit 97) unless `CODEX_HOME` lies in a
+//! `mcp login --no-browser -- <name>` works as described in `fake_login.rs`.
+//! Like Codex it also runs without a terminal, and a callback with a wrong
+//! `state` ends the login. `mcp list --json` lists the OAuth servers `linear`
+//! and `oauthy` with the `auth_status` in `<root>/fake-codex-auth` (`o_auth`
+//! when there is none); the value `garbage` prints text that is no JSON.
+//! Every call that reaches a command is logged to `<root>/fake-codex.log` as
+//! one JSON object with its arguments. It refuses to run (exit 97) unless `CODEX_HOME` lies in a
 //! directory marked by `.dalo-mcp-test-root` inside the system temp
 //! directory.
 
@@ -14,8 +18,11 @@
 mod fake_login;
 
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use serde_json::json;
 
 fn test_root() -> Option<PathBuf> {
     let home = fs::canonicalize(std::env::var_os("CODEX_HOME")?).ok()?;
@@ -36,8 +43,11 @@ fn main() -> ExitCode {
         eprintln!("fake codex refuses to run: CODEX_HOME is not inside a test root");
         return ExitCode::from(97);
     };
-    if args.get(1).map(String::as_str) != Some("login") {
-        return ExitCode::from(98);
+    log(&root, &args);
+    match args.get(1).map(String::as_str) {
+        Some("login") => {}
+        Some("list") if args[2..] == ["--json"] => return list(&root),
+        _ => return ExitCode::from(98),
     }
     fake_login::run(
         &root,
@@ -49,4 +59,36 @@ fn main() -> ExitCode {
             wrong_state_ends: true,
         },
     )
+}
+
+fn log(root: &Path, args: &[String]) {
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("fake-codex.log"))
+        .expect("open the fake codex log");
+    writeln!(file, "{}", json!({"args": args})).expect("write the fake codex log");
+}
+
+/// `mcp list --json`: the listing of the configured OAuth servers.
+fn list(root: &Path) -> ExitCode {
+    let status = fs::read_to_string(root.join("fake-codex-auth")).unwrap_or_default();
+    let status = status.trim();
+    if status == "garbage" {
+        println!("this is not a listing");
+        return ExitCode::SUCCESS;
+    }
+    let status = if status.is_empty() { "o_auth" } else { status };
+    let servers: Vec<_> = ["linear", "oauthy"]
+        .iter()
+        .map(|name| {
+            json!({
+                "name": name,
+                "transport": {"type": "streamable_http"},
+                "auth_status": status,
+            })
+        })
+        .collect();
+    println!("{}", serde_json::Value::Array(servers));
+    ExitCode::SUCCESS
 }

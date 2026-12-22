@@ -329,7 +329,7 @@ impl Login {
     }
 
     /// Whether a broker holds the lock.
-    fn held(&self) -> Result<bool> {
+    pub(super) fn held(&self) -> Result<bool> {
         let path = self.lock_path();
         match fs::symlink_metadata(&path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),

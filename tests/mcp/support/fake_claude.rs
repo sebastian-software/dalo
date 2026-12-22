@@ -19,8 +19,9 @@
 //!   exists in local scope, and needs `MCP_CLIENT_SECRET` for
 //!   `--client-secret`;
 //! - `mcp remove [-s local|user] <name>`;
-//! - `mcp get <name>`, printing the recorded output of a failed connection
-//!   from `tests/mcp/fixtures/claude/get/`;
+//! - `mcp get [--] <name>`, printing the recorded output of a failed
+//!   connection from `tests/mcp/fixtures/claude/get/`; a flag-like name needs
+//!   the `--`;
 //! - `mcp login --no-browser -- <name>`, see `fake_login.rs`; like Claude
 //!   Code it refuses to run without a terminal, and a callback with a wrong
 //!   `state` leaves the login waiting;
@@ -45,7 +46,9 @@
 //! - `sleep <subcommand> <name>`: sleep 60 s before doing anything;
 //! - `sleep-after <subcommand> <name>`: do the work, then sleep 60 s;
 //! - `edit-on <subcommand> <name> <target>`: also change `<target>`, as a
-//!   concurrent Claude Code session would.
+//!   concurrent Claude Code session would;
+//! - `status get <name> <connected|needs-authentication|unrecognized>`: what
+//!   `mcp get` prints for the entry; without it, a failed connection.
 //!
 //! `<name>` may be `*`. It prints canary strings that must never reach
 //! dalo-mcp's output or store, and echoes its arguments to stderr.
@@ -63,6 +66,8 @@ use std::time::Duration;
 use serde_json::{Map, Number, Value, json};
 
 const FAILED: &str = include_str!("../fixtures/claude/get/failed.txt");
+const CONNECTED: &str = include_str!("../fixtures/claude/get/connected.txt");
+const NEEDS_AUTHENTICATION: &str = include_str!("../fixtures/claude/get/needs-authentication.txt");
 
 const RESERVED: &[&str] = &[
     "workspace",
@@ -335,7 +340,10 @@ struct Call {
     positional: Vec<String>,
 }
 
-fn parse_call(args: &[String]) -> Call {
+/// Reads the arguments after the subcommand. Like the real CLI, it takes
+/// everything behind `--` as it is and refuses an unknown option before it;
+/// the error is that option.
+fn parse_call(args: &[String]) -> Result<Call, String> {
     let mut call = Call {
         scope: "local".to_owned(),
         client_secret: false,
@@ -346,10 +354,14 @@ fn parse_call(args: &[String]) -> Call {
         match arg.as_str() {
             "-s" | "--scope" => call.scope = iter.next().cloned().unwrap_or_default(),
             "--client-secret" => call.client_secret = true,
+            "--" => call.positional.extend(iter.by_ref().cloned()),
+            option if option.len() > 1 && option.starts_with('-') => {
+                return Err(option.to_owned());
+            }
             _ => call.positional.push(arg.clone()),
         }
     }
-    call
+    Ok(call)
 }
 
 fn main() -> ExitCode {
@@ -393,7 +405,13 @@ fn main() -> ExitCode {
             },
         );
     }
-    let call = parse_call(&args[2..]);
+    let call = match parse_call(&args[2..]) {
+        Ok(call) => call,
+        Err(option) => {
+            eprintln!("error: unknown option '{option}'");
+            return ExitCode::from(1);
+        }
+    };
     let name = call.positional.first().cloned().unwrap_or_default();
     if directives.has("sleep", subcommand, &name) {
         sleep();
@@ -407,7 +425,7 @@ fn main() -> ExitCode {
     let code = match subcommand {
         "add-json" => add_json(&directives, &call, &name, &mut config, &file),
         "remove" => remove(&directives, &call, &name, &mut config, &file),
-        "get" => get(&name, &mut config),
+        "get" => get(&directives, &name, &mut config),
         "list" => {
             for name in servers(&mut config, "user").keys() {
                 println!("{name}: CANARY_FAKE_CLAUDE_STDOUT");
@@ -500,13 +518,23 @@ fn remove(
     0
 }
 
-fn get(name: &str, config: &mut Map<String, Value>) -> u8 {
+fn get(directives: &Directives, name: &str, config: &mut Map<String, Value>) -> u8 {
     let names: BTreeSet<String> = servers(config, "user").keys().cloned().collect();
     if !names.contains(name) {
         eprintln!("No MCP server named \"{name}\"");
         return 1;
     }
-    print!("{}", FAILED.replace("linear", name));
+    let shown = match directives
+        .find("status", "get", name)
+        .and_then(|words| words.get(3))
+        .map(String::as_str)
+    {
+        Some("connected") => CONNECTED,
+        Some("needs-authentication") => NEEDS_AUTHENTICATION,
+        Some("unrecognized") => "no status line in this output\n",
+        _ => FAILED,
+    };
+    print!("{}", shown.replace("linear", name));
     println!("CANARY_FAKE_CLAUDE_STDOUT");
     0
 }

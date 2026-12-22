@@ -5,10 +5,11 @@
 //! therefore starts Dalo once more as a broker: in a session of its own and
 //! on null standard streams. A shell closes the descriptors the caller left
 //! open, so the caller does not wait for the broker: all of them where
-//! `/bin/bash` exists, otherwise those below 10. The broker holds the lock of its
-//! login, runs the harness on a pseudo-terminal, writes the authorization
-//! URL and the outcome into the record, and ends after a fixed time at the
-//! latest. It ends the harness at once when its record is removed.
+//! `/bin/bash` exists, otherwise those below 10. The broker holds the lock of
+//! its login, runs the harness on a pseudo-terminal, writes the authorization
+//! URL, once the harness has been seen to wait after it, and the outcome into
+//! the record, and ends after a fixed time at the latest. It ends the harness
+//! at once when its record is removed.
 
 use std::ffi::OsString;
 use std::io::{self, Read};
@@ -20,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use super::limits::Limits;
 use super::recognize::Recognizer;
-use super::record::{Login, Record, State, now};
+use super::record::{Login, Pending, Record, State, now};
 use crate::mcp::adapter::{Adapter, LoginCall, adapter_for};
 use crate::mcp::config::Harness;
 use crate::mcp::error::{Error, Result};
@@ -128,6 +129,59 @@ fn run(mut args: impl Iterator<Item = OsString>) -> Option<()> {
     Some(())
 }
 
+/// The authorization URL on its way from the output into the record. Every
+/// time is counted from the start of the harness.
+enum UrlWatch {
+    /// The harness has not shown it yet.
+    Reading(Recognizer),
+    /// Recognized, but the harness may still end at once instead of waiting.
+    Grace { pending: Pending, since: Duration },
+    /// It is in the record; further output does not matter.
+    Published,
+}
+
+/// What a look at a [`UrlWatch`] asks for.
+#[derive(Debug, PartialEq, Eq)]
+enum UrlEvent {
+    Nothing,
+    /// The harness has outlived the grace: write the URL into the record.
+    Publish(Pending),
+    /// No URL was recognized in time.
+    Late,
+}
+
+impl UrlWatch {
+    fn new() -> Self {
+        UrlWatch::Reading(Recognizer::new())
+    }
+
+    fn feed(&mut self, bytes: &[u8], now: Duration) {
+        if let UrlWatch::Reading(recognizer) = self
+            && let Some(pending) = recognizer.feed(bytes)
+        {
+            *self = UrlWatch::Grace {
+                pending,
+                since: now,
+            };
+        }
+    }
+
+    /// Call only while the harness runs. A recognized URL has met the time
+    /// limit, however long the grace lasts.
+    fn look(&mut self, now: Duration, limits: &Limits) -> UrlEvent {
+        match self {
+            UrlWatch::Reading(_) if now >= limits.url => UrlEvent::Late,
+            UrlWatch::Grace { since, .. } if now.saturating_sub(*since) >= limits.url_grace => {
+                match std::mem::replace(self, UrlWatch::Published) {
+                    UrlWatch::Grace { pending, .. } => UrlEvent::Publish(pending),
+                    _ => UrlEvent::Nothing,
+                }
+            }
+            _ => UrlEvent::Nothing,
+        }
+    }
+}
+
 /// Runs the harness until the login ends and returns how; `None` when the
 /// record was removed. The harness never outlives this call.
 fn serve(
@@ -154,20 +208,11 @@ fn serve(
     let expires_at = now() + limits.expiry.as_secs().max(1);
     record.expires_at = Some(expires_at);
     let output = process.take_output().map(read_output);
-    let mut recognizer = Recognizer::new();
+    let mut url = UrlWatch::new();
     loop {
         match output.as_ref().map(|output| output.recv_timeout(TICK)) {
-            Some(Ok(bytes)) if record.pending.is_none() => {
-                if let Some(pending) = recognizer.feed(&bytes) {
-                    record.state = State::Pending;
-                    record.pending = Some(pending);
-                    if !login.is_current(&record.login_id) {
-                        return Ok(None);
-                    }
-                    login.write(record)?;
-                }
-            }
-            Some(Ok(_) | Err(RecvTimeoutError::Timeout)) => {}
+            Some(Ok(bytes)) => url.feed(&bytes, start.elapsed()),
+            Some(Err(RecvTimeoutError::Timeout)) => {}
             // The harness let go of its terminal, but still runs.
             Some(Err(RecvTimeoutError::Disconnected)) | None => thread::sleep(TICK),
         }
@@ -185,14 +230,23 @@ fn serve(
         if !login.is_current(&record.login_id) {
             return Ok(None);
         }
-        if record.pending.is_none() && start.elapsed() >= limits.url {
-            return Ok(Some((
-                State::Failed,
-                Some(format!(
-                    "`{}` showed no authorization URL in time",
-                    adapter.program()
-                )),
-            )));
+        // The harness still runs, so a URL that is due is worth opening.
+        match url.look(start.elapsed(), limits) {
+            UrlEvent::Nothing => {}
+            UrlEvent::Publish(pending) => {
+                record.state = State::Pending;
+                record.pending = Some(pending);
+                login.write(record)?;
+            }
+            UrlEvent::Late => {
+                return Ok(Some((
+                    State::Failed,
+                    Some(format!(
+                        "`{}` showed no authorization URL in time",
+                        adapter.program()
+                    )),
+                )));
+            }
         }
         if start.elapsed() >= limits.safety {
             return Ok(Some((State::Expired, None)));
@@ -232,6 +286,41 @@ pub(super) fn ended(child: &mut Child) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const URL: &str = "https://auth.example.test/authorize?client_id=c&state=s&redirect_uri=http%3A%2F%2Flocalhost%3A4711%2Fcallback";
+
+    #[test]
+    fn a_url_just_before_the_limit_should_still_get_its_grace() {
+        let limits = Limits::default();
+        let millis = Duration::from_millis;
+        let mut url = UrlWatch::new();
+        let shown = limits.url - millis(1);
+        assert_eq!(url.look(shown, &limits), UrlEvent::Nothing);
+        url.feed(format!("{URL}\r\n").as_bytes(), shown);
+        // The limit has passed, the grace has not.
+        let end = shown + limits.url_grace;
+        assert_eq!(url.look(limits.url, &limits), UrlEvent::Nothing);
+        assert_eq!(url.look(end - millis(1), &limits), UrlEvent::Nothing);
+        // More output neither restarts the grace nor replaces the URL.
+        url.feed(b"https://auth.example.test/other\r\n", end - millis(1));
+        let UrlEvent::Publish(pending) = url.look(end, &limits) else {
+            panic!("the URL is due");
+        };
+        assert_eq!(pending.authorization_url, URL);
+        assert_eq!(url.look(limits.safety, &limits), UrlEvent::Nothing);
+    }
+
+    #[test]
+    fn a_url_that_never_ends_should_be_late() {
+        let limits = Limits::default();
+        let mut url = UrlWatch::new();
+        url.feed(URL.as_bytes(), Duration::ZERO);
+        assert_eq!(
+            url.look(limits.url - Duration::from_millis(1), &limits),
+            UrlEvent::Nothing
+        );
+        assert_eq!(url.look(limits.url, &limits), UrlEvent::Late);
+    }
 
     #[test]
     fn only_the_hidden_command_should_start_a_broker() {
