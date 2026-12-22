@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.3.0](https://github.com/sebastian-software/dalo/compare/dalo-v2.2.2...dalo-v2.3.0) (2026-12-22)
+
+
+### Features
+
+* **mcp:** verify logins and wait for their result ([61a9972](https://github.com/sebastian-software/dalo/commit/61a9972898a92c644e03d52449948041068133af)), closes [#1192](https://github.com/sebastian-software/dalo/issues/1192)
+
+
+### Bug Fixes
+
+* **mcp:** rank MCP source priorities like skill source priorities ([aa6a5f1](https://github.com/sebastian-software/dalo/commit/aa6a5f12c9ca7b7e1cc37cb4ff6332caeaa5109b)), closes [#1145](https://github.com/sebastian-software/dalo/issues/1145)
+
 ## [2.2.2](https://github.com/sebastian-software/dalo/compare/dalo-v2.2.1...dalo-v2.2.2) (2026-12-19)
 
 
