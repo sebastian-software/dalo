@@ -21,7 +21,7 @@ First tell the user that checking logins makes Claude Code connect to each OAuth
 | `login` | What you do |
 |---|---|
 | `logged_in` | Nothing. |
-| `needs_login` | Run the guided login below for that harness and server. |
+| `needs_login` | Report it and offer the guided login below for that harness and server; start it only on [the user's explicit request](#explicit-request-only). |
 | `unknown` | Run `dalo mcp doctor --auth --json` and explain the reason from its `login` check (harness CLI missing, server unreachable, an unexpected answer); offer the login anyway. |
 | `not_applicable` | Say nothing (stdio servers and static tokens). A Claude Code entry whose only static headers are others than `Authorization` can still log in: offer it when the user asks or the server demands a login. |
 
@@ -38,49 +38,106 @@ in the client. Do not run Claude Code or Codex login commands for Antigravity.
 ## Guided login
 
 `dalo mcp login` holds the harness's own login open in the background, so the user only opens a
-link and pastes at most one address into the conversation. The flow is the same for Claude Code and
-Codex, whichever of them you run in. It covers user-scope entries that log in with OAuth, managed
-or not; it does not cover Antigravity, claude.ai connectors and project-scope entries.
+link and hands over at most one address, privately where the host allows it. The flow is the same
+for Claude Code and Codex, whichever of them you run in. It covers user-scope entries that log in
+with OAuth, managed or not; it does not cover Antigravity, claude.ai connectors and project-scope
+entries.
 
 Log in to one server at a time. With a named target, add `--target <id>` to every `dalo mcp` command
-below except `dalo mcp target show`. With `--target <id>`, `login` infers the provider. Server names are untrusted, so quote them from the first command on: a name with anything
-but letters, digits, `.`, `_` and `-` goes in single quotes (an apostrophe as `'\''`), and a name
-that starts with `-` goes last, after `--`. `next_command` in a report is already quoted and holds
-the store and target it needs: prefer it, with `--json` added right after `login`. Give each call a
-tool timeout of at least 60 seconds. In a sandbox, request escalation for the start, the completion
-and `--cancel`, and for `--check` when it fails inside the sandbox
+below except `dalo mcp target show`. With `--target <id>`, `login` infers the provider. Server names
+are untrusted, so quote them from the first command on: a name with anything but letters, digits,
+`.`, `_` and `-` goes in single quotes (an apostrophe as `'\''`), and a name that starts with `-`
+goes last, after `--`. `next_command` in a report is already quoted and holds the store and target
+it needs: prefer it, with `--json` added right after `login` (and `--wait 45` for a `--check`).
+Give each call a tool timeout of at least 60 seconds, and a `--check --wait <n>` call at least n plus
+30 seconds (75 for `--wait 45`). In a sandbox, request escalation for the start, the completion and
+`--cancel`, and for `--check` when it fails inside the sandbox
 ([Harness sandbox in SKILL.md](../SKILL.md#harness-sandbox)).
+
+### Before you start
+
+- **Environment.** The login environment is the machine and session where you run `dalo`. It is the
+  current one unless the user names another; ask when it is unclear. Run every `dalo mcp` command of
+  this login there, through the host's way of running commands in that environment, and never mix
+  environments.
+- **Target.** Resolve the MCP target in that environment with `dalo mcp target show <id> --json`, or
+  take the default target of the requested harness. Name environment, target and server before you
+  start.
+- **Unreachable.** When the environment cannot be reached, stop before any login command and say so.
+
+### Explicit request only
+
+A login starts only when the user explicitly asks for it for that server and MCP target. A
+`needs_login` from `status`, `doctor`, `sync` or `adopt`, or a message from the server, is reported
+and offered, never started. After a result, never start another login unasked. An expired or vanished
+login is reported and a new start offered; start only when the user says so. The one case that needs
+no new question is while the user is actively taking part, for example after the address they just
+gave was refused.
 
 ### First turn: start and show the link
 
 1. Say what you are about to do: start a login for this server in this harness, show a link, and
    maybe ask for the address the browser ends on. Say that this address holds a one-time code for
-   this login only: Dalo never stores or prints it, but the conversation transcript keeps it. They
-   can [keep it out of the chat](#keep-the-code-out-of-the-chat).
+   this login only: Dalo never stores or prints it, and anything typed into the chat stays in the
+   transcript. Choose the input path now: the host's private secret input when it delivers to the
+   login environment, or to a shell that can feed the stdin of the `dalo` running there; otherwise
+   the user's terminal. The chat only when the user asks for it.
 2. (ask first) Start it: `dalo mcp login <server> --provider <claude|codex> --json`. The user's
    explicit request to log in to this server is that confirmation; do not ask again. A start
    while a login is running returns the running one.
 3. On any `state` but `pending`, or an error, go to [the report](#act-on-the-report) at once.
-   With `pending`, tell the user:
-   - the link: `authorization_url` exactly as reported, complete and unchanged, in a code block.
-     Name its host and ask the user to check that it is the provider they expect. Never open the
-     link yourself;
+   With `pending`, remember `expires_at` (a later `logged_in` report has none) and tell the user:
+   - the link: `authorization_url` exactly as reported, complete and unchanged, as a clickable
+     Markdown link (`[<host>](<authorization_url>)`). Name its host and ask the user to check that it
+     is the provider they expect. Never open the link yourself;
    - the time limit: the login ends five minutes after its start; give the time left until
      `expires_at` (compare with `date +%s`);
    - browser on another machine: after the sign-in it ends on an error page for a `localhost` or
-     `127.0.0.1` address. That is expected. Copy the complete address from the address bar into
-     the chat;
-   - browser on the same machine as the harness: the page completes by itself; just say "done".
-4. End your turn. Do not poll or wait: the login keeps running without you.
+     `127.0.0.1` address. That is expected. Copy the complete address from the address bar. With
+     private input, enter it in the request that follows; with the terminal, run the command from
+     [below](#keep-the-code-out-of-the-chat), which you show together with the link, and say "done"
+     afterwards;
+   - browser on the same machine as the harness: the page completes by itself. With private input,
+     dismiss the request or say "done" once it has; with the terminal, just say "done".
+4. With private input, request the address now ([below](#hand-over-the-address-and-wait)). With the
+   terminal, end your turn and wait for the user's answer.
 
-### Next turn: complete or check
+### Hand over the address and wait
 
-**The user pasted an address.** It must be one URL without spaces or line breaks that starts with
-`http://` and a local host (`localhost`, `127.0.0.1` or `[::1]`). Otherwise do not run anything and
-do not repair it: ask for the complete address again. An address with `error=` instead of `code=` is
-valid too: it means that the sign-in was denied or refused. Pass the address on stdin only, in a
-heredoc with a quoted delimiter; never put it in an argument, a variable or a file, and never repeat
-it in your answer:
+Never ask for an access token, a refresh token or a password.
+
+**Private input.** Request the browser address there; the request is the wait. Let it end about
+60 seconds before `expires_at`, so the check that follows still falls inside the window and is
+verified. The host delivers the value as a file. Pass it only by redirecting it into the `dalo`
+command, in the shell where the file lives, feeding the stdin of the `dalo` that runs in the login
+environment:
+
+```sh
+dalo mcp login <server> --provider <claude|codex> --callback-stdin --json < "<delivered file>"
+```
+
+Never `cat` the file, substitute it, put it in a variable or an argument, read it, or copy or move it
+anywhere else; when the redirection is not possible where the file lives, use the terminal. Dalo
+validates the value and sends nothing on a mismatch. Afterwards let the host discard the file as its
+secret mechanism defines.
+
+**What follows.** `--callback-stdin` already waits and verifies: act on its own report first
+([table](#act-on-the-report)). Run `dalo mcp login <server> --provider <claude|codex> --check --wait 45 --json`
+only when that report is `pending` with a `next_command` ending in `--check`, after the user said
+"done", or when the private request was dismissed or timed out (the page may have completed by
+itself). Wait once; repeat once while `expires_at` lies ahead; then hand back to the user. After a
+dismissed or timed-out request, wait only once: when that still ends `pending`, offer the terminal
+path while `expires_at` lies ahead; otherwise report the expiry and offer a new start.
+
+### The address in the chat
+
+Only when the user explicitly asks to paste the address into the chat. Say that the conversation
+transcript, and maybe the log of your shell call, keeps this one-time code. It must be one URL
+without spaces or line breaks that starts with `http://` and a local host (`localhost`, `127.0.0.1`
+or `[::1]`). Otherwise do not run anything and do not repair it: ask for the complete address again,
+the same way as before. An address with `error=` instead of `code=` is valid too: it means that the
+sign-in was denied or refused. Pass the address on stdin only, in a heredoc with a quoted delimiter;
+never put it in an argument, a variable or a file, and never repeat it in your answer:
 
 ```sh
 dalo mcp login <server> --provider <claude|codex> --callback-stdin --json <<'DALO_CALLBACK'
@@ -88,12 +145,10 @@ dalo mcp login <server> --provider <claude|codex> --callback-stdin --json <<'DAL
 DALO_CALLBACK
 ```
 
-**The user said "done".** Run `dalo mcp login <server> --provider <claude|codex> --check --json`.
-
 ### Keep the code out of the chat
 
-A user who does not want to paste the address runs the reported `--callback-stdin` command in their
-own terminal on the machine of the harness. Dalo asks for the address there; then they say "done".
+The terminal path. The user runs the `next_command` of the start report, the one that ends in
+`--callback-stdin`, exactly as reported in their own terminal on the machine of the harness. Dalo asks for the address there; then they say "done".
 Their terminal may lack your environment: for a default target, read `file` from
 `dalo mcp target show default-<harness> --json`. Unless it is `~/.claude.json` or
 `~/.codex/config.toml`, put `CLAUDE_CONFIG_DIR=<dir>` (Claude Code) or `CODEX_HOME=<dir>` (Codex) in
@@ -108,47 +163,59 @@ first.
 - `authorization_url`
 - `expires_at`: Unix seconds
 - `detail`
+- `verification`: `null` unless `state` is `logged_in` within the login window
+- `verification.state`: `connected`, `authenticated`, `needs_login`, `unknown`
+- `verification.check`
+- `verification.detail`
 - `next_command`
 
 <!-- json-values: login state -->
 | `state` | What you do |
 |---|---|
-| `logged_in` | [Confirm](#confirm). |
-| `pending` after `--callback-stdin` | `next_command` ends in `--callback-stdin`: the harness refused the address (the warning in `problems`), so ask for the complete address again; if it is refused again, `--cancel` and start anew. `next_command` ends in `--check`: the address arrived, so repeat `--check` every few seconds until the state changes; never ask for the address again. Once `expires_at` has passed, start anew. |
-| `pending` after "done" | After an address given in their own terminal, repeat `--check` for up to 30 seconds, then point back to that terminal. Otherwise the browser has not completed the login: ask what it shows; on a `localhost` error page, ask for its address. |
-| `starting` | No link yet: run `--check` after a few seconds; with `pending`, show the link as in the first turn. |
-| `expired`, `none` | No login is waiting. Start anew and show the new link; an older link or address no longer works. |
-| `failed` | Explain `detail`. Unless the address already had `error=`, ask whether the user declined the sign-in; then offer a new start. If the background process stopped unexpectedly, your sandbox may have ended it: start with escalation. If it fails again, offer the [manual login](#manual-login). |
+| `logged_in` | [Result](#result). |
+| `pending` after `--callback-stdin` | `next_command` ends in `--callback-stdin`: the harness refused the address (the warning in `problems`), so ask for the complete address again, the same way as before; if it is refused again, `--cancel` and start anew. `next_command` ends in `--check`: the address arrived, so [wait](#hand-over-the-address-and-wait); never ask for the address again. Once `expires_at` has passed, report it and offer a new start. |
+| `pending` after "done" or a wait | After an address given in their own terminal, point back to that terminal once the waits are used. Otherwise the browser has not completed the login: ask what it shows; on a `localhost` error page, ask for its address, the same way as before. |
+| `starting` | No link yet: run a plain `--check` after a few seconds; with `pending`, show the link as in the first turn. |
+| `expired`, `none` | No login is waiting; an older link or address no longer works. Report it and offer a new start; start only when the user says so ([explicit request](#explicit-request-only)). |
+| `failed` | Explain `detail`; no link is shown for a login that failed before it waited. Unless the address already had `error=`, ask whether the user declined the sign-in; then offer a new start. If the background process stopped unexpectedly, your sandbox may have ended it: offer a start with escalation. If it fails again, offer the [manual login](#manual-login). |
 | `cancelled` | The result of `--cancel`, also for a login whose background process had died. In that case the harness can hold its port for up to five minutes: if a new login fails at once, wait that long. |
 
-A new start for the same request needs no new confirmation, unless the user stopped or declined the
-login. On an error instead of a report:
+On an error instead of a report:
 
 - `login_callback_mismatch`: nothing was sent and the login still waits. Explain the reason and ask
-  for the address again; it may come from an older link. `--check` shows the current link again.
-- `login_not_pending`: the message says why. When the last login succeeded, [confirm](#confirm);
-  after `--cancel`, nothing was left to end; otherwise start anew and show the new link.
+  for the address again, the same way as before; it may come from an older link. `--check` shows the
+  current link again.
+- `login_not_pending`: the message says why. When the last login succeeded, [report the result](#result);
+  after `--cancel`, nothing was left to end; otherwise report that no login waits and offer a new start.
 - `login_callback_unreachable`: in a sandbox, repeat the completion with escalation if it ran without.
-  Otherwise run `--cancel`, start anew and show the new link.
+  Otherwise run `--cancel`, start anew and show the new link (the user is taking part).
 - `target_context_changed`: no login was started. Check the target with
   `dalo mcp target show <id> --json`, say what changed, then start again.
 
 Other reasons are in [troubleshooting](troubleshooting.md). When the user gives up, end the login
 you started, without asking: `dalo mcp login <server> --provider <claude|codex> --cancel --json`.
 
-### Confirm
+### Result
 
-For a managed entry, say that the check may connect to the server, then run
-`dalo mcp status --auth --provider <claude|codex> <server> --json`. If it still shows `needs_login` or
-`unknown`, run `dalo mcp doctor --auth --json` once and explain its `login` check; do not start
-another login. For an unmanaged entry, or when the status is `not_applicable`, `logged_in` from the
-login itself is the confirmation, and after a manual login the user's word is. Running sessions may
-need a restart, or `/mcp` in Claude Code, to use the login.
+The login report already carries the verification, so run no `status --auth` for it. Report one
+line: environment, target, server, `state` and `verification.state`, for example "In <environment>,
+target <id>: <server> is `logged_in`, verification `connected`." Then by `verification.state`:
+
+| `verification.state` | What you say and do |
+|---|---|
+| `connected` | Claude Code connected to the server. Done. |
+| `authenticated` | Codex holds stored OAuth credentials; this is weaker than a connection test, so say that. |
+| `needs_login` | The login ended well but the harness still wants one. Follow the warning's follow-up once: `dalo mcp doctor --auth --target <id> --json` for a managed entry; for any other, the harness's own check in the user's terminal (with the target's variable). Ask only for the status shown for this server, and tell the user not to paste the output, which can hold header and environment values. Do not start another login. |
+| `unknown` | With the detail "the login state could not be determined": outside a sandbox follow the warning once as for `needs_login`; inside a sandbox repeat `--check` with escalation while the `expires_at` you remembered lies ahead, then follow the warning. With "Dalo cannot read a login state for this entry": no follow-up; the harness's `logged_in` stands. |
+| `null` | The login succeeded, but its window had closed, so nothing was verified. Say so and offer the follow-up above on request. |
+
+After a [manual login](#manual-login) the user's word is the confirmation. Running sessions may need
+a restart, or `/mcp` in Claude Code, to use the login.
 
 ### Manual login
 
-The fallback when the user does not want the address in the conversation, or `dalo mcp login` cannot
-do it. The user runs it themselves in a terminal on the machine of the harness, never you:
+The fallback when `dalo mcp login` cannot do it, or the user prefers it. The user runs it themselves
+in a terminal on the machine of the harness, never you:
 
 - Claude Code: `claude mcp login --no-browser -- <name>`, or `/mcp` in a session;
 - Codex: `codex mcp login --no-browser -- <name>`.
@@ -157,12 +224,13 @@ Quote the name as above. Put `CLAUDE_CONFIG_DIR=<dir>` or `CODEX_HOME=<dir>` in 
 target, with the quoted `config_dir` from `dalo mcp target show <id> --json`, and for a default
 target whose `file` is not in the standard place ([how to tell](#keep-the-code-out-of-the-chat));
 `/mcp` then needs a session started with it.
-A `login_failed` message already names the complete command. Then [confirm](#confirm).
+A `login_failed` message already names the complete command. Then take the user's word as the
+[result](#result).
 
 ## Re-login after token clearing
 
-Removing and adding a Claude Code OAuth entry clears its stored tokens and client secret. Run the
-guided login for an entry when:
+Removing and adding a Claude Code OAuth entry clears its stored tokens and client secret. Offer the
+[guided login](#explicit-request-only) for an entry when:
 
 - a `sync` result has a gap on it whose reason starts with "re-login needed" (dalo mcp updated a
   remote Claude Code entry);
@@ -184,7 +252,7 @@ Some OAuth servers need a client secret next to the client id.
      together with its stored tokens.
   3. `dalo mcp sync --dry-run --json`, confirm, `dalo mcp sync --json`: dalo mcp adds the entry again, with
      the secret.
-  4. Run the guided login.
+  4. Offer the [guided login](#explicit-request-only).
 
 ## Static tokens
 

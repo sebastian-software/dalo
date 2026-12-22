@@ -339,9 +339,24 @@ pub enum Command {
         /// argument and never shown.
         #[arg(long, conflicts_with_all = ["check", "cancel"])]
         callback_stdin: bool,
-        /// Show where the login stands (read-only).
+        /// Show where the login stands (read-only). Right after a successful
+        /// login the provider CLI also checks the connection, which for
+        /// Claude Code contacts the server.
         #[arg(long, conflicts_with = "cancel")]
         check: bool,
+        /// With `--check`: wait up to this many seconds (1-300) until the
+        /// login has ended. A success is then checked like with `--check`
+        /// alone, which may contact the server.
+        #[arg(
+            long,
+            value_name = "SECONDS",
+            requires = "check",
+            // `requires` does not apply next to a flag that conflicts with
+            // `--check`.
+            conflicts_with_all = ["callback_stdin", "cancel"],
+            value_parser = clap::value_parser!(u64).range(1..=300)
+        )]
+        wait: Option<u64>,
         /// End the waiting login.
         #[arg(long)]
         cancel: bool,
@@ -1277,6 +1292,39 @@ mod tests {
         let bind = command.find_subcommand("bind").unwrap();
         let long = bind.get_long_about().unwrap().to_string();
         assert!(long.contains("Never syncs"), "{long}");
+    }
+
+    #[test]
+    fn a_login_wait_should_need_a_check_and_stay_in_range() {
+        use clap::error::ErrorKind;
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(
+                ["dalo-mcp", "login", "linear"]
+                    .iter()
+                    .chain(args.iter())
+                    .copied(),
+            )
+        };
+        for seconds in [1, 300] {
+            let cli = parse(&["--check", "--wait", &seconds.to_string()]).unwrap();
+            assert!(matches!(
+                cli.command,
+                Command::Login { check: true, wait: Some(wait), .. } if wait == seconds
+            ));
+        }
+        for (args, kind) in [
+            (&["--wait", "5"][..], ErrorKind::MissingRequiredArgument),
+            (&["--cancel", "--wait", "5"], ErrorKind::ArgumentConflict),
+            (
+                &["--callback-stdin", "--wait", "5"],
+                ErrorKind::ArgumentConflict,
+            ),
+            (&["--check", "--wait", "0"], ErrorKind::ValueValidation),
+            (&["--check", "--wait", "301"], ErrorKind::ValueValidation),
+        ] {
+            let error = parse(args).unwrap_err();
+            assert_eq!((error.kind(), error.exit_code()), (kind, 2), "{args:?}");
+        }
     }
 
     struct Fixture {

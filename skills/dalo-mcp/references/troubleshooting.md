@@ -40,9 +40,9 @@ Relay `error.message` in plain words, then take the next step:
 | `not_selected`, `not_managed`, `unknown_take_over` | The server is not selected, not managed, or unknown: check `dalo mcp status --json`. The message may name a similar name ("did you mean"); confirm it with the user. |
 | `login_unsupported` | Dalo cannot log in here, for the reason in the message: Google Antigravity, a stdio server, a static token or an unusual name. For Antigravity, the user logs in inside the client. |
 | `login_entry_not_found` | The harness has no user-scope entry of this name. The message may name a similar one; confirm it with the user. A selected server may only need a sync; for a claude.ai connector or a project-scope entry, the user logs in inside the harness. |
-| `login_not_pending` | No login is waiting; the message says why. Unless the last one succeeded, start anew and show the new link ([auth and logins](auth-and-logins.md#guided-login)). |
-| `login_callback_mismatch` | The pasted address is incomplete or belongs to another login. Nothing was sent and the login still waits: ask for the complete address of the current link. |
-| `login_callback_unreachable` | The harness no longer listens for the address, or not on this machine; in a sandbox, escalate and retry first. Otherwise `--cancel`, start anew and show the new link. |
+| `login_not_pending` | No login is waiting; the message says why. Unless the last one succeeded, report it and offer a new start; start only when the user says so ([auth and logins](auth-and-logins.md#explicit-request-only)). |
+| `login_callback_mismatch` | The address given is incomplete or belongs to another login. Nothing was sent and the login still waits: ask for the complete address of the current link, the same way as before. |
+| `login_callback_unreachable` | The harness no longer listens for the address, or not on this machine; in a sandbox, escalate and retry first. Otherwise `--cancel`, start anew and show the new link (the user is taking part). |
 | `login_failed` | The login ended without success; `detail` in the report says why. Offer a new start; if it fails again, give the user the command from the message for their own terminal. |
 | `login_target_invalid` | `login` takes one target. Pass `--target <id>` or choose a default root with `--provider <provider>`. |
 | `login_state_unsafe` | Stop (exit 3): an entry in the store's `mcp/logins/` is not what dalo mcp wrote. The user checks the named path and removes it by hand. |
@@ -130,6 +130,15 @@ terminal and check its time, exit status and output themselves; never run it you
 output. Fix it, or make it answer from a cache (see the caching service in
 [auth and logins](auth-and-logins.md#helper-examples)). The client reads the helper once per
 connection, so start a new session after the fix.
+
+## Login verification
+
+A login report with `state: logged_in` carries `verification`; it never changes the exit code.
+`needs_login` and `unknown` add a warning to `problems`; when it names a command, follow it once
+([auth and logins](auth-and-logins.md#result)). `verification: null` means the login window had
+closed, so nothing was checked. Inside a sandbox, `unknown` with "the login state could not be
+determined" usually means the check could not reach the server or the harness: repeat `--check` with
+escalation.
 
 ## Sandboxes
 

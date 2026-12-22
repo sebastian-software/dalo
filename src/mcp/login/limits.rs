@@ -7,6 +7,9 @@ use std::time::Duration;
 pub(super) struct Limits {
     /// Until the harness shows its authorization URL.
     pub url: Duration,
+    /// From the authorization URL until it is published: a harness that ends
+    /// right after it never waited for the browser.
+    pub url_grace: Duration,
     /// Until the harness gives up by itself, as both harnesses do.
     pub expiry: Duration,
     /// Until the broker ends a harness that did not give up.
@@ -16,7 +19,8 @@ pub(super) struct Limits {
     /// For a new broker to take its lock, as others see it. The command that
     /// started it watches the process instead.
     pub handover: Duration,
-    /// For the outcome after a callback that was refused.
+    /// For the outcome after a callback that was refused, or after the login
+    /// expired.
     pub short: Duration,
     /// For an earlier broker to end.
     pub end: Duration,
@@ -26,6 +30,7 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             url: Duration::from_secs(30),
+            url_grace: Duration::from_millis(300),
             expiry: Duration::from_secs(300),
             safety: Duration::from_secs(360),
             result: Duration::from_secs(30),
@@ -56,6 +61,7 @@ impl Limits {
             };
             match name {
                 "url" => self.url = value,
+                "url_grace" => self.url_grace = value,
                 "expiry" => self.expiry = value,
                 "safety" => self.safety = value,
                 "result" => self.result = value,
@@ -75,11 +81,12 @@ mod tests {
 
     #[test]
     fn overrides_should_change_only_the_named_limits() {
-        let limits = Limits::default().with("url=20,end=x,other=1,result=5");
+        let limits = Limits::default().with("url=20,url_grace=7,end=x,other=1,result=5");
         assert_eq!(
             limits,
             Limits {
                 url: Duration::from_millis(20),
+                url_grace: Duration::from_millis(7),
                 result: Duration::from_millis(5),
                 ..Limits::default()
             }

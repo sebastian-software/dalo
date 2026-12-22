@@ -190,7 +190,10 @@ names only. To check the Claude Code permission rules dalo mcp owns (from a `too
   named what it changes. A general request up front ("set everything up", "approve all", "don't
   ask me") is a request to plan, not a confirmation: still preview and ask at each step.
 - The one exception is `login`: the user's explicit request to log in to this server confirms its
-  start, without a preview or another question. Cancelling a login you started needs none either.
+  start, without a preview or another question. A `needs_login` from `status`, `doctor`, `sync` or
+  `adopt` is no such request. Name the login environment first
+  ([auth and logins](references/auth-and-logins.md#before-you-start)). Cancelling a login you
+  started needs no confirmation either.
 - Pass exactly the `--expect` value from the preview the user confirmed. Never re-run the preview
   between the confirmation and the apply to obtain a fresh value.
 - A command without `--expect` applies right after the confirmation. If another dalo mcp command ran
@@ -312,11 +315,14 @@ the user saw that preview, and it covers that one apply; for `login` see the exc
 - If the user pastes a secret anyway: do not repeat it, say that the conversation transcript keeps
   it, and recommend rotating it.
 - The one exception is the browser address of a login you started with `dalo mcp login`. Its one-time
-  code is short-lived and works only for that waiting login, and Dalo never stores or prints it; the
-  conversation transcript, and maybe the log of your shell call, keeps it. Say so before you start;
-  a user who does not want that enters the address in their own terminal
-  ([auth and logins](references/auth-and-logins.md#keep-the-code-out-of-the-chat)). Never ask for a token, a password
-  or a client secret.
+  code is short-lived and works only for that waiting login, and Dalo never stores or prints it. Ask
+  for it in this order: the host's private secret input, then the user's own terminal on the harness
+  machine, and the chat only when the user explicitly asks for it (the transcript, and maybe the log
+  of your shell call, then keeps it; say so first). Never write the address to a file; the only file
+  allowed is one the host's secret input delivered, and you pass it only as
+  `--callback-stdin --json < "<delivered file>"`, never read, copy, substitute or move it
+  ([auth and logins](references/auth-and-logins.md#hand-over-the-address-and-wait)).
+  Never ask for a token, a password or a client secret.
 - Harness-local client secrets (Codex) are entered by the user in their own editor. You never edit
   harness configuration files.
 
@@ -364,8 +370,8 @@ Claude Code connect to each OAuth server to check it.
    `recurring_vanish`.
 3. Tell the user that new or changed servers load in a new session; in Claude Code, `/mcp` also
    reloads them.
-4. If an entry has a gap whose reason starts with "re-login needed", run the login flow
-   ([auth and logins](references/auth-and-logins.md)).
+4. If an entry has a gap whose reason starts with "re-login needed", offer the guided login
+   ([auth and logins](references/auth-and-logins.md#explicit-request-only)).
 5. If the Claude Code harness `notices` ask to restart running Claude Code sessions, tell the user
    to restart them: a running session may not enforce tightened permission rules and can drop
    them ([conflicts and drift](references/conflicts-and-drift.md)).
@@ -403,8 +409,9 @@ If your harness runs commands in a sandbox (Codex does by default), run every lo
 read inside it. Request escalation for that one dalo mcp command line for every apply, and for the
 commands that reach the network even as a preview or read:
 `dalo mcp status --auth --json` and `dalo mcp doctor --auth --json`. `dalo mcp login` needs it for the
-start, `--callback-stdin` and `--cancel`, and for `--check` when that fails inside the sandbox: the
-login reaches the OAuth server, uses a loopback port and leaves a process that outlives the call.
+start, `--callback-stdin` and `--cancel`, and for `--check` when that fails inside the sandbox or
+its verification is `unknown` because the state could not be determined: the login
+reaches the OAuth server, uses a loopback port and leaves a process that outlives the call.
 The justification names what the command writes or reaches: the
 MCP store (`mcp/` under the selected Dalo store), the harness file it changes (Codex's `config.toml`, or Claude
 Code's configuration through the `claude` CLI, plus Claude Code's user settings file for a server

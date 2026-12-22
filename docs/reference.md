@@ -2216,7 +2216,7 @@ rules, its JSON report includes `permission_rule_changes[]` (`server`, `array`,
 ```sh
 dalo mcp login <server> (--provider <claude|codex> | --target <id>)
 dalo mcp login <server> --provider <provider> --callback-stdin
-dalo mcp login <server> --provider <provider> --check
+dalo mcp login <server> --provider <provider> --check [--wait <SECONDS>]
 dalo mcp login <server> --provider <provider> --cancel
 ```
 
@@ -2228,12 +2228,15 @@ a token, exchanges a code or touches token storage; the harness stores the
 token in its own way. Without a flag, the command starts a login, or shows the
 one that is already running, and returns while the login keeps waiting in a
 background process. The harness ends an unfinished login after five minutes;
-`expires_at` is that moment.
+`expires_at` is that moment. The report shows `pending` and the URL only once
+the harness has kept waiting for 300 ms after printing it; a harness that exits
+non-zero in that time makes the login `failed`, without a URL.
 
 Finish the login in one of two ways:
 
 - **The browser runs on the same machine.** The harness receives the callback
-  itself. Run `--check`; it reports `logged_in` once the harness is done.
+  itself. Run `--check`, or `--check --wait <SECONDS>` to wait for the result; it
+  reports `logged_in` once the harness is done.
 - **The browser runs on another machine.** It ends on a `localhost` page that
   cannot be opened. Copy the full address from its address bar and pass it to
   `--callback-stdin` on stdin, for example with a quoted here-document. Dalo
@@ -2252,7 +2255,8 @@ transcript or command line.
 | `--provider <claude\|codex\|antigravity>` | The provider whose default target to log in to. Not needed with `--target`, which implies the provider; if both are given, they must match. `antigravity` is accepted but refused with `login_unsupported`, because Google Antigravity has no login command. |
 | `--target <id>` | The named target, at most once. Without it, the default target of `--provider`; one of the two is required. `--all-targets` is refused. |
 | `--callback-stdin` | Reads one line of at most 8 KiB from stdin and delivers it to the waiting login. On a terminal it prompts for the line on stderr, so the URL need not pass through an agent conversation. |
-| `--check` | Reports where the login stands. Read-only; ignores `--dry-run`. |
+| `--check` | Reports where the login stands. Read-only; ignores `--dry-run`. For a login that just succeeded, it also verifies the connection (see below). It releases the shared lock of the Dalo store before any wait or verification. |
+| `--wait <SECONDS>` | Only with `--check` (`--callback-stdin` and `--cancel` refuse it); 1 to 300, otherwise exit `2`. Waits until the login is no longer `starting` or `pending`, or until the time or `expires_at` passes, and reports the first other state or, on timeout, the last `starting` or `pending` report. If another login replaces the waiting one, it reports the new login; if the record disappears, for example through `--cancel`, it reports `none` with exit `0`. |
 | `--cancel` | Ends the waiting login and its background process. If that process died, it clears the record and reports `cancelled`; the harness can then keep waiting until its own five-minute limit. |
 | `--dry-run` | Reports the target and entry, or the check of a callback, and starts or sends nothing. |
 
@@ -2277,6 +2281,7 @@ With `--json`, the command prints one object, without the `targets[]` wrapper:
 | `authorization_url` | The URL to open; only while `pending`, otherwise `null`. |
 | `expires_at` | Unix seconds while the login is live, otherwise `null`. |
 | `detail` | Why a login failed, without harness output; otherwise `null`. |
+| `verification` | `null` unless `state` is `logged_in` and the login window is still open; otherwise an object, see below. |
 | `next_command` | The command that fits the state, or `null` after `logged_in`. |
 | `dry_run` | Whether nothing was changed. |
 | `problems[]` | As for every MCP report. |
@@ -2290,6 +2295,29 @@ names `--check`. When a started or completed login ends as
 `failed` or `expired`, the command prints the report and exits `4` with
 `login_failed`; `--check` exits `0` for every recorded state. The other login
 reasons are listed in [MCP errors and JSON output](#mcp-errors-and-json-output).
+
+After a fresh `logged_in`, Dalo asks the harness's own read-only check about the
+same entry in the same target and reports the answer in `verification`, which
+never changes `state` or the exit code. It runs when a login ends in a start, a
+`--callback-stdin`, a `--check` or a `--check --wait`, but only until
+`expires_at`; a later `--check`, a login that succeeds after `expires_at` and any
+call with `--dry-run` except `--check` report `verification: null` and contact
+no server. The check can connect to the server: Claude Code runs
+`claude mcp get`, while Codex runs `codex mcp list --json`, which shows stored
+credentials only. It covers entries Dalo does not own, too. The object holds:
+
+| Field | Value |
+| --- | --- |
+| `state` | `connected` (Claude Code reports a connection), `authenticated` (Codex reports stored OAuth credentials), `needs_login`, or `unknown` (the answer could not be read, or the entry has no readable login state). |
+| `check` | The harness command, without arguments: `claude mcp get` or `codex mcp list`. |
+| `detail` | A short fixed reason for `needs_login` and `unknown`, never harness output; otherwise `null`. |
+
+`needs_login` and an `unknown` whose login state could not be determined add a
+warning to `problems[]` with a follow-up: `dalo mcp doctor --auth --target <id>`
+for a managed entry, the harness's own check for any other entry. An `unknown`
+for an entry whose login state Dalo cannot read adds a warning without a
+follow-up. The text report adds a `verified: <state> (<check>)[: <detail>]` line, or
+`not verified: the login window has closed` when the window had closed.
 
 ### `dalo mcp bind` and `dalo mcp unbind`
 

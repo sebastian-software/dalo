@@ -2063,7 +2063,7 @@ rules, its JSON report includes <code>permission_rule_changes[]</code> (<code>se
 <h3 id="dalo-mcp-login"><a class="doc-anchor" href="#dalo-mcp-login"><code>dalo mcp login</code></a></h3>
 <pre><code class="language-sh">dalo mcp login &lt;server&gt; (--provider &lt;claude|codex&gt; | --target &lt;id&gt;)
 dalo mcp login &lt;server&gt; --provider &lt;provider&gt; --callback-stdin
-dalo mcp login &lt;server&gt; --provider &lt;provider&gt; --check
+dalo mcp login &lt;server&gt; --provider &lt;provider&gt; --check [--wait &lt;SECONDS&gt;]
 dalo mcp login &lt;server&gt; --provider &lt;provider&gt; --cancel
 </code></pre>
 <p>Log a server in to Claude Code or Codex through OAuth when no browser runs on
@@ -2074,11 +2074,14 @@ a token, exchanges a code or touches token storage; the harness stores the
 token in its own way. Without a flag, the command starts a login, or shows the
 one that is already running, and returns while the login keeps waiting in a
 background process. The harness ends an unfinished login after five minutes;
-<code>expires_at</code> is that moment.</p>
+<code>expires_at</code> is that moment. The report shows <code>pending</code> and the URL only once
+the harness has kept waiting for 300 ms after printing it; a harness that exits
+non-zero in that time makes the login <code>failed</code>, without a URL.</p>
 <p>Finish the login in one of two ways:</p>
 <ul>
 <li><strong>The browser runs on the same machine.</strong> The harness receives the callback
-itself. Run <code>--check</code>; it reports <code>logged_in</code> once the harness is done.</li>
+itself. Run <code>--check</code>, or <code>--check --wait &lt;SECONDS&gt;</code> to wait for the result; it
+reports <code>logged_in</code> once the harness is done.</li>
 <li><strong>The browser runs on another machine.</strong> It ends on a <code>localhost</code> page that
 cannot be opened. Copy the full address from its address bar and pass it to
 <code>--callback-stdin</code> on stdin, for example with a quoted here-document. Dalo
@@ -2112,7 +2115,11 @@ transcript or command line.</p>
 </tr>
 <tr>
 <td><code>--check</code></td>
-<td>Reports where the login stands. Read-only; ignores <code>--dry-run</code>.</td>
+<td>Reports where the login stands. Read-only; ignores <code>--dry-run</code>. For a login that just succeeded, it also verifies the connection (see below). It releases the shared lock of the Dalo store before any wait or verification.</td>
+</tr>
+<tr>
+<td><code>--wait &lt;SECONDS&gt;</code></td>
+<td>Only with <code>--check</code> (<code>--callback-stdin</code> and <code>--cancel</code> refuse it); 1 to 300, otherwise exit <code>2</code>. Waits until the login is no longer <code>starting</code> or <code>pending</code>, or until the time or <code>expires_at</code> passes, and reports the first other state or, on timeout, the last <code>starting</code> or <code>pending</code> report. If another login replaces the waiting one, it reports the new login; if the record disappears, for example through <code>--cancel</code>, it reports <code>none</code> with exit <code>0</code>.</td>
 </tr>
 <tr>
 <td><code>--cancel</code></td>
@@ -2169,6 +2176,10 @@ state of the running login to <code>logins/</code> in the MCP store.</p>
 <td>Why a login failed, without harness output; otherwise <code>null</code>.</td>
 </tr>
 <tr>
+<td><code>verification</code></td>
+<td><code>null</code> unless <code>state</code> is <code>logged_in</code> and the login window is still open; otherwise an object, see below.</td>
+</tr>
+<tr>
 <td><code>next_command</code></td>
 <td>The command that fits the state, or <code>null</code> after <code>logged_in</code>.</td>
 </tr>
@@ -2190,6 +2201,41 @@ names <code>--check</code>. When a started or completed login ends as
 <code>failed</code> or <code>expired</code>, the command prints the report and exits <code>4</code> with
 <code>login_failed</code>; <code>--check</code> exits <code>0</code> for every recorded state. The other login
 reasons are listed in <a href="#mcp-errors-and-json-output">MCP errors and JSON output</a>.</p>
+<p>After a fresh <code>logged_in</code>, Dalo asks the harness&#39;s own read-only check about the
+same entry in the same target and reports the answer in <code>verification</code>, which
+never changes <code>state</code> or the exit code. It runs when a login ends in a start, a
+<code>--callback-stdin</code>, a <code>--check</code> or a <code>--check --wait</code>, but only until
+<code>expires_at</code>; a later <code>--check</code>, a login that succeeds after <code>expires_at</code> and any
+call with <code>--dry-run</code> except <code>--check</code> report <code>verification: null</code> and contact
+no server. The check can connect to the server: Claude Code runs
+<code>claude mcp get</code>, while Codex runs <code>codex mcp list --json</code>, which shows stored
+credentials only. It covers entries Dalo does not own, too. The object holds:</p>
+<div class="doc-table"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>state</code></td>
+<td><code>connected</code> (Claude Code reports a connection), <code>authenticated</code> (Codex reports stored OAuth credentials), <code>needs_login</code>, or <code>unknown</code> (the answer could not be read, or the entry has no readable login state).</td>
+</tr>
+<tr>
+<td><code>check</code></td>
+<td>The harness command, without arguments: <code>claude mcp get</code> or <code>codex mcp list</code>.</td>
+</tr>
+<tr>
+<td><code>detail</code></td>
+<td>A short fixed reason for <code>needs_login</code> and <code>unknown</code>, never harness output; otherwise <code>null</code>.</td>
+</tr>
+</tbody></table></div>
+<p><code>needs_login</code> and an <code>unknown</code> whose login state could not be determined add a
+warning to <code>problems[]</code> with a follow-up: <code>dalo mcp doctor --auth --target &lt;id&gt;</code>
+for a managed entry, the harness&#39;s own check for any other entry. An <code>unknown</code>
+for an entry whose login state Dalo cannot read adds a warning without a
+follow-up. The text report adds a <code>verified: &lt;state&gt; (&lt;check&gt;)[: &lt;detail&gt;]</code> line, or
+<code>not verified: the login window has closed</code> when the window had closed.</p>
 <h3 id="dalo-mcp-bind-and-dalo-mcp-unbind"><a class="doc-anchor" href="#dalo-mcp-bind-and-dalo-mcp-unbind"><code>dalo mcp bind</code> and <code>dalo mcp unbind</code></a></h3>
 <pre><code class="language-sh">dalo mcp bind &lt;server&gt; --headers-helper &lt;path&gt; [--arg &lt;a&gt;]... [--target &lt;id&gt;]... [--dry-run]
 dalo mcp bind &lt;server&gt; --from-harness [--target &lt;id&gt;]... [--dry-run]

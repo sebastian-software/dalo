@@ -379,6 +379,7 @@ fn login_command(
         harness,
         callback_stdin,
         check,
+        wait,
         cancel,
     } = &cli.command
     else {
@@ -409,6 +410,7 @@ fn login_command(
     let options = LoginOptions {
         server,
         action,
+        wait: wait.map(std::time::Duration::from_secs),
         dry_run: cli.dry_run,
     };
     super::with_warnings(ui, |warnings| {

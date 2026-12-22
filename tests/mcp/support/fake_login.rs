@@ -10,6 +10,9 @@
 //! - `exit-zero`: exit 0 without a URL;
 //! - `no-url`: show no URL and keep running;
 //! - `give-up <millis>`: exit 1 that long after the URL;
+//! - `succeed <millis>`: exit 0 that long after the URL, without a callback,
+//!   as after a sign-in in a browser on the same machine;
+//! - `delay-exit <millis>`: end that much later after answering a callback;
 //! - `close-listener`: keep running, but stop listening;
 //! - `reject`: answer a valid callback with 400 and keep waiting;
 //! - `hang`: take a callback without ever answering or ending;
@@ -137,10 +140,9 @@ fn serve(root: &Path, style: &Style, mode: &str) -> ExitCode {
     }
     std::io::stdout().flush().expect("flush");
     let start = Instant::now();
-    let lifetime = mode
-        .lines()
-        .find_map(|line| line.strip_prefix("give-up "))
-        .and_then(|millis| millis.parse().ok())
+    let succeed = millis(mode, "succeed");
+    let lifetime = succeed
+        .or_else(|| millis(mode, "give-up"))
         .map_or(LIFETIME, Duration::from_millis);
     if has("close-listener") {
         drop(listener);
@@ -193,11 +195,22 @@ fn serve(root: &Path, style: &Style, mode: &str) -> ExitCode {
             respond(&mut stream, "200 OK", "");
         }
         // Like the harnesses: the login ends a moment after the answer.
-        std::thread::sleep(Duration::from_millis(50));
+        let delay = millis(mode, "delay-exit").unwrap_or(0);
+        std::thread::sleep(Duration::from_millis(50 + delay));
         let denied = target.contains("error=");
         return ExitCode::from(u8::from(denied || has("fail-after-callback")));
     }
-    ExitCode::from(1)
+    ExitCode::from(u8::from(succeed.is_none()))
+}
+
+/// The number of a directive such as `give-up 300`.
+fn millis(mode: &str, directive: &str) -> Option<u64> {
+    mode.lines().find_map(|line| {
+        line.strip_prefix(directive)?
+            .strip_prefix(' ')?
+            .parse()
+            .ok()
+    })
 }
 
 /// The target and the `Host` of a request.
